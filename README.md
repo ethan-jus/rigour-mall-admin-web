@@ -75,9 +75,7 @@ npm run dev
 
 先阅读 [CONTRIBUTING.md](CONTRIBUTING.md) 和 [AGENTS.md](AGENTS.md)。使用功能分支提交 PR；远端只允许 Squash 合并，合并后自动删除源分支。
 
-本分支已增加 `web-verify`。首次工程 PR 在 GitHub 运行通过后，维护者将其与现有 `repository-policy` 一起加入 main 必需检查。
-
-**仓库已公开，main 分支保护已启用。** 所有变更必须通过 PR，由另一位有写权限的同事批准，且 GitHub Actions 的 `repository-policy` 检查通过后才能合并；管理员同样受约束。详细规则见 CONTRIBUTING.md。
+GitHub 的 `main` 已启用分支保护。PR 需要另一位有写权限的同事批准，并通过 `repository-policy` 和 `web-verify` 两项检查后才能合并。管理员同样受约束。详细规则见 [CONTRIBUTING.md](CONTRIBUTING.md)。
 
 ## 成员邀请
 

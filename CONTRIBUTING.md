@@ -28,7 +28,7 @@ git diff --cached --check
 
 Actions 使用 Ubuntu 24.04 托管运行器、只读 GITHUB_TOKEN 和固定提交 SHA 的 checkout；不运行 pull_request_target，不允许 Actions 自动批准 PR。
 
-## 应用验证与首次启用门禁
+## 应用验证
 
 本仓库的应用检查名为 `web-verify`，在 PR 和 main 推送时运行。本地使用 README 列出的运行时版本执行同一组命令。
 
@@ -38,7 +38,7 @@ npm test
 npm run build
 ```
 
-截至 2026-12-07，GitHub 远端必需检查为 `repository-policy`。首次工程 PR 的应用工作流在 GitHub 运行成功后，维护者在合并前应用本分支的保护配置，回读确认 `repository-policy` 与 `web-verify` 都已设为必需检查。两个检查使用同一个 GitHub Actions 身份。
+2026-12-07 已在 GitHub Actions 验证并启用 `repository-policy` 和 `web-verify` 两项必需检查。
 
 ## 审核人与访问权限
 
@@ -48,11 +48,9 @@ CODEOWNERS 暂由 @ethan-jus 维护，成员到位后分配模块负责人。初
 
 ## 分支保护状态
 
-截至 2026-11-26，仓库已改为公开，main 的服务端分支保护已通过 GitHub API 启用并回读验证。必须经 PR、至少一位有写权限的同事批准、基于最新 main 的 repository-policy 检查通过且讨论全部解决后，才能使用 Squash 合并。新提交撤销旧批准，最后推送必须由其他人批准；管理员同样受约束，禁止强推和删除 main。
+公开仓库的 main 由 GitHub 服务端保护。PR 必须获得至少一位有写权限的同事批准，与最新 main 对齐，通过 `repository-policy`、`web-verify` 并解决讨论后方可 Squash 合并。新提交撤销旧批准，最后一次推送须由其他人批准。管理员同样受约束，禁止强推和删除 main。
 
-CI 检查来源绑定 GitHub Actions（app_id=15368）。该检查当前只验证仓库规范；首次应用工程 PR 必须按上文增加真实构建门禁。CODEOWNERS 审核不是额外强制条件，另一位有写权限的同事即可完成所需批准。
-
-本分支的 .github/branch-protection.json 是包含应用检查的目标配置。维护者在新工作流运行后执行以下命令，并回读远端结果。
+两项检查均绑定 GitHub Actions（app_id=15368）。保护配置记录在 `.github/branch-protection.json`，维护者可用下面的命令更新并核对。
 
 ```sh
 gh api --method PUT repos/{owner}/{repo}/branches/main/protection   --input .github/branch-protection.json
