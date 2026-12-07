@@ -1,0 +1,61 @@
+:root {
+  font-family: "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
+  color: #29233c;
+  background: #f6f5fa;
+  --el-color-primary: #6642bd;
+  --el-color-primary-dark-2: #503296;
+  --el-color-primary-light-3: #8364c9;
+  --el-color-primary-light-9: #f2edfa;
+  font-synthesis: none;
+}
+* { box-sizing: border-box; }
+body, h1, h2, h3, p { margin: 0; }
+button, select { font: inherit; }
+button { cursor: pointer; }
+button:disabled { cursor: wait; }
+button:focus-visible, select:focus-visible { outline: 3px solid #795bc0; outline-offset: 3px; }
+h1 { font-size: clamp(27px, 3vw, 36px); letter-spacing: -.04em; }
+h2 { font-size: 18px; }
+.topbar, .brand, .page-heading, .list-heading, .meta, .form-actions { display: flex; align-items: center; }
+.brand { gap: 10px; font-weight: 680; white-space: nowrap; }
+.brand-mark {
+  display: grid; place-items: center; width: 32px; height: 32px; border-radius: 7px;
+  background: #422779; color: white; font: italic 800 21px/1 system-ui, sans-serif;
+}
+.product-name { padding-left: 14px; margin-left: 3px; border-left: 1px solid #ded8ea; font-size: 14px; color: #675f78; font-weight: 500; }
+.topbar { justify-content: space-between; padding: 13px clamp(18px, 4vw, 60px); border-bottom: 1px solid #e2deeb; background: white; }
+.workspace { max-width: 1160px; margin: 42px auto; padding: 0 clamp(18px, 4vw, 48px); }
+.eyebrow { color: #61526f; font-size: 13px; margin-bottom: 12px; }
+.page-heading, .list-heading { gap: 16px; justify-content: space-between; }
+.subtext { margin-top: 8px; color: #625a70; font-size: 14px; line-height: 1.7; }
+.directory, .editor, .login-card { background: white; border: 1px solid #e0dce8; border-radius: 10px; }
+.directory, .editor { margin-top: 24px; }
+.list-heading { padding: 17px 23px; border-bottom: 1px solid #e9e5ef; }
+.count { color: #756b80; font-size: 14px; font-weight: 500; margin-left: 6px; }
+.text-button { background: none; border: 0; padding: 5px 2px; color: #6241a2; font-size: 14px; white-space: nowrap; }
+.text-button:hover { text-decoration: underline; }
+.empty { padding: 48px 24px; text-align: center; color: #70677a; }
+.faq { display: flex; align-items: flex-start; justify-content: space-between; gap: 20px; padding: 20px 23px; }
+.faq + .faq { border-top: 1px solid #eeeaf2; }
+.faq-content { min-width: 0; overflow-wrap: anywhere; }
+.meta { gap: 12px; color: #70677a; font-size: 12px; }
+.status { padding: 2px 7px; background: #f0edf3; color: #615a68; border-radius: 4px; }
+.status.enabled { background: #e6f4ec; color: #246647; }
+.faq h3 { margin: 8px 0 5px; font-size: 16px; }
+.answer { white-space: pre-wrap; line-height: 1.65; color: #5d5567; font-size: 14px; }
+.editor { padding: 22px; }
+label { display: block; font-size: 14px; font-weight: 550; margin: 18px 0 7px; }
+select { border: 1px solid #c8c1d3; border-radius: 4px; padding: 6px 10px; color: inherit; background: white; }
+.form-actions { margin-top: 18px; justify-content: flex-end; }
+.error, .notice { margin-top: 14px; font-size: 14px; line-height: 1.55; }
+.error { color: #963544; }
+.notice { color: #246647; }
+.connection, .login-wrap { min-height: 100svh; display: grid; align-content: center; justify-items: center; gap: 16px; padding: 18px; }
+.login-card { width: min(100%, 420px); padding: clamp(24px, 5vw, 40px); box-shadow: 0 8px 32px #38254e0b; }
+.login-heading { margin: 30px 0 22px; }
+.sign-in { margin-top: 24px; width: 100%; }
+@media (max-width: 540px) {
+  .product-name { display: none; }
+  .workspace { margin: 25px auto; }
+  .list-heading, .faq { padding: 16px; }
+}

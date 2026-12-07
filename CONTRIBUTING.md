@@ -28,11 +28,17 @@ git diff --cached --check
 
 Actions 使用 Ubuntu 24.04 托管运行器、只读 GITHUB_TOKEN 和固定提交 SHA 的 checkout；不运行 pull_request_target，不允许 Actions 自动批准 PR。
 
-## 首次引入应用工程
+## 应用验证与首次启用门禁
 
-首次引入应用工程的 PR 必须同时添加真实构建与有效测试工作流，并更新本地验证命令。后端新增 backend-verify，使用已确定的 Java 25 工具链执行真实 Maven verify；Web 新增 web-verify，锁定运行时和包管理器，执行锁文件安装、类型检查（采用 TypeScript 时）和生产构建，并运行已有测试。
+本仓库的应用检查名为 `web-verify`，在 PR 和 main 推送时运行。本地使用 README 列出的运行时版本执行同一组命令。
 
-维护者必须在首次工程 PR 合并前，把新的检查名称加入远端必需检查并确认实际成功。当前这一步由维护者人工执行，仓库脚本不会自动启用应用门禁。repository-policy 不能代替应用验证。禁止用 continue-on-error、吞掉退出码或“没有工程文件所以跳过”伪装构建成功。没有测试时明确说明，不声称业务测试通过。
+```sh
+npm ci
+npm test
+npm run build
+```
+
+截至 2026-12-07，GitHub 远端必需检查为 `repository-policy`。首次工程 PR 的应用工作流在 GitHub 运行成功后，维护者在合并前应用本分支的保护配置，回读确认 `repository-policy` 与 `web-verify` 都已设为必需检查。两个检查使用同一个 GitHub Actions 身份。
 
 ## 审核人与访问权限
 
@@ -46,7 +52,7 @@ CODEOWNERS 暂由 @ethan-jus 维护，成员到位后分配模块负责人。初
 
 CI 检查来源绑定 GitHub Actions（app_id=15368）。该检查当前只验证仓库规范；首次应用工程 PR 必须按上文增加真实构建门禁。CODEOWNERS 审核不是额外强制条件，另一位有写权限的同事即可完成所需批准。
 
-已应用的配置保存在 .github/branch-protection.json；修改该文件不会自动修改远端规则。后续经审核调整时，由维护者执行并回读验证：
+本分支的 .github/branch-protection.json 是包含应用检查的目标配置。维护者在新工作流运行后执行以下命令，并回读远端结果。
 
 ```sh
 gh api --method PUT repos/{owner}/{repo}/branches/main/protection   --input .github/branch-protection.json

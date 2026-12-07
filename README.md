@@ -2,9 +2,32 @@
 
 负责运营、财务、仓库、销售和客服等后台管理界面，通过后端 API 访问业务数据。小程序属于独立客户端范围。
 
-本仓库已初始化协作规范与基础 CI，尚未创建应用工程或业务实现。
+本仓库已包含可以直接运行的 Vue 管理端，首个页面是客户服务下的常见问题。登录、列表、新增和启停均调用后端。
 
 关联仓库：[rigour-mall-backend](https://github.com/ethan-jus/rigour-mall-backend)。
+
+## 运行与开发
+
+两个仓库放在同一父目录后，可以从后端仓运行 `./scripts/init-local.sh` 和 `docker compose -f compose.full.yaml up -d --build --wait`。浏览器打开[本地运营管理台](http://127.0.0.1:8180)。本地账号为 `developer`，密码取自后端仓库 `.env` 的 `MALL_DEV_PASSWORD`。
+
+**前端热更新。** 单独启动后端 API 后，在本仓库使用下表指定的 Node 和 npm。若使用 nvm，请先执行 `nvm install && nvm use`。
+
+```sh
+npm ci
+npm run dev
+```
+
+打开 Vite 输出的本机地址。开发服务器默认将 `/api` 同源转发至 `http://127.0.0.1:8080`。如本机 API 使用其他端口，可执行 `MALL_API_TARGET=http://127.0.0.1:8081 npm run dev`。前端不保存密码和 CSRF 令牌，登录状态通过服务端设置的 HttpOnly 会话 Cookie 维持。
+
+| 位置 | 责任 |
+|---|---|
+| [src/App.vue](src/App.vue) | 员工会话、常见问题列表、状态和并发冲突反馈 |
+| [src/views](src/views) | 登录表单及 FAQ 编辑表单 |
+| [src/api/support.ts](src/api/support.ts) | 接口类型、同源会话、写请求 CSRF 与版本号 |
+| [tests/support.test.mjs](tests/support.test.mjs) | 会话轮换及过期版本的客户端契约测试 |
+| [nginx.conf](nginx.conf) / [生产网关配置示例](deploy/nginx.production.conf.example) | 本地静态文件和 API 反代 / 两台应用主机的 HTTPS 入口 |
+
+`npm test` 运行客户端测试，`npm run build` 先执行类型检查，再把静态文件输出到 `dist/`。Docker 多阶段构建以相同的锁文件和 Node 版本生成 Nginx 镜像。生产网关需挂载真实证书、设置域名和两台应用主机的私网地址。
 
 ## 已确定技术基线
 
@@ -19,15 +42,15 @@
 | 类型检查 | TypeScript **6.0.3**、vue-tsc **3.3.14** |
 | 生产构建 | Vite **8.4.0**、`@vitejs/plugin-vue` **6.0.11** |
 
-工程初始化时将直接依赖固定到上述版本，提交 `package-lock.json`。Web CI 使用 `npm ci` 按锁文件安装，再执行 `vue-tsc --noEmit` 和 `vite build`。构建产物为静态文件，由 Nginx **1.30.8 Stable** 提供访问。
+直接依赖及 package-lock.json 已锁定。Web CI 使用 `npm ci` 安装，执行 `npm test`、`vue-tsc --noEmit` 和 `vite build`。构建产物为静态文件，由 Nginx **1.30.8 Stable** 提供访问。
 
-独立 Vue 工程已用上述精确版本完成锁文件安装、类型检查和生产构建，并在 Chrome 中验证了 Element Plus 按钮交互。 当前 Actions 使用 `ubuntu-24.04` 和固定提交的 `actions/checkout` **v7.0.1** 执行仓库规范检查。
+本仓库的 CI 使用 `ubuntu-24.04`、`actions/checkout` **v7.0.1** 与 `actions/setup-node` **v6.1.0**，两个 Action 都固定到提交 SHA。
 
 ## 开发协作
 
 先阅读 [CONTRIBUTING.md](CONTRIBUTING.md) 和 [AGENTS.md](AGENTS.md)。使用功能分支提交 PR；远端只允许 Squash 合并，合并后自动删除源分支。
 
-当前检查为 `repository-policy`，仅检查仓库规范，不代表应用已编译或业务测试已通过。
+本分支已增加 `web-verify`。首次工程 PR 在 GitHub 运行通过后，维护者将其与现有 `repository-policy` 一起加入 main 必需检查。
 
 **仓库已公开，main 分支保护已启用。** 所有变更必须通过 PR，由另一位有写权限的同事批准，且 GitHub Actions 的 `repository-policy` 检查通过后才能合并；管理员同样受约束。详细规则见 CONTRIBUTING.md。
 

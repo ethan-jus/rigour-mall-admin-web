@@ -5,6 +5,10 @@
       {
         "context": "repository-policy",
         "app_id": 15368
+      },
+      {
+        "context": "web-verify",
+        "app_id": 15368
       }
     ]
   },
