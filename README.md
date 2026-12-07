@@ -34,6 +34,25 @@ npm run dev
 
 `npm test` 运行客户端测试，`npm run build` 先执行类型检查，再把静态文件输出到 `dist/`。Docker 多阶段构建以相同的锁文件和 Node 版本生成 Nginx 镜像。生产网关需挂载真实证书、设置域名和两台应用主机的私网地址。
 
+## 业务页面开发入口
+
+12 月 4 日原型侧栏的 23 个固定入口分属 12 个目录，系统管理另外保留「角色与授权」「菜单管理」。仓库名称随员工获授权的仓库生成。在下表中找到负责的菜单，直接编辑对应的 Vue 文件即可，菜单分组、路径、面包屑和页面权限均已接通。
+
+例如，「订单管理 → 订单列表」的初始路径是 `/modules/orders`，对应 `Orders.vue`。菜单管理员可以修改显示名称和访问路径，页面仍按后端的 `viewKey` 加载同一组件。下表的 17 个页面当前只有空白内容区。
+
+| 侧栏目录 | 菜单与页面文件 |
+|---|---|
+| 运营看板 | [商城实时数据中心 · MallDataCenter.vue](src/pages/MallDataCenter.vue) |
+| 用户管理 | [用户列表 · Users.vue](src/pages/Users.vue) |
+| 俱乐部管理 | [俱乐部列表 · Clubs.vue](src/pages/Clubs.vue) |
+| 供应商管理 | [供应商列表 · Suppliers.vue](src/pages/Suppliers.vue)、[品类管理 · Categories.vue](src/pages/Categories.vue)、[商品列表 · Products.vue](src/pages/Products.vue) |
+| 备货管理 | [备货计划 · StockPlans.vue](src/pages/StockPlans.vue)、[到货情况 · Arrivals.vue](src/pages/Arrivals.vue) |
+| 商品管理 | [在售商品 · OnSale.vue](src/pages/OnSale.vue) |
+| 订单管理 | [订单列表 · Orders.vue](src/pages/Orders.vue) |
+| 财务管理 | [订单账款 · Receivables.vue](src/pages/Receivables.vue)、[供应商账款 · Payables.vue](src/pages/Payables.vue)、[待开票列表 · InvoicePending.vue](src/pages/InvoicePending.vue)、[已开票列表 · InvoiceDone.vue](src/pages/InvoiceDone.vue) |
+| 鹰眼设备 | [用户状态 · HawkUsers.vue](src/pages/HawkUsers.vue)、[俱乐部用户 · HawkClubs.vue](src/pages/HawkClubs.vue) |
+| 小程序管理 | [首页 Banner 设置 · Banners.vue](src/pages/Banners.vue) |
+
 ## 已确定技术基线
 
 **2026-12-01** 生效，应用工程初始化采用以下版本。

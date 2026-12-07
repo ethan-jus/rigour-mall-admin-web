@@ -21,11 +21,14 @@ const glyph: Record<string, string> = {
 function toggle(id: string) {
   folded.value = folded.value.includes(id) ? folded.value.filter((k) => k !== id) : [...folded.value, id]
 }
+function pageMarker(icon: string) {
+  return /^\d{2}[a-z]?$/.test(icon) ? icon.toUpperCase() : glyph[icon] || '›'
+}
 </script>
 <template>
   <template v-for="item in props.items.filter((x) => x.parentId === parent)" :key="item.id">
     <RouterLink v-if="item.path" :to="item.path" class="nav-item" active-class="is-active"
-      ><span class="nav-index">›</span><span>{{ item.title }}</span></RouterLink
+      ><span class="nav-index" aria-hidden="true">{{ pageMarker(item.icon) }}</span><span>{{ item.title }}</span></RouterLink
     >
     <div v-else class="nav-group">
       <button class="nav-group-head" :aria-expanded="!folded.includes(item.id)" @click="toggle(item.id)">
