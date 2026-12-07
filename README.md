@@ -10,7 +10,7 @@
 
 ## 运行与开发
 
-两个仓库放在同一父目录后，可以从后端仓运行 `./scripts/init-local.sh` 和 `docker compose -f compose.full.yaml up -d --build --wait`。浏览器打开[本地运营管理台](http://127.0.0.1:8180)。本地账号为 `developer`，密码取自后端仓库 `.env` 的 `MALL_DEV_PASSWORD`。
+两个仓库放在同一父目录后，可以从后端仓运行 `./scripts/init-local.sh` 和 `docker compose -f compose.full.yaml up -d --build --wait`。浏览器打开[本地运营管理台](http://127.0.0.1:8180)。本地员工账号和初始密码见后端仓库 `.env` 的 `MALL_DEV_USERNAME` 和 `MALL_DEV_PASSWORD`。未指定用户名时默认使用 `developer`。
 
 **前端热更新。** 单独启动后端 API 后，在本仓库使用下表指定的 Node 和 npm。若使用 nvm，请先执行 `nvm install && nvm use`。
 
