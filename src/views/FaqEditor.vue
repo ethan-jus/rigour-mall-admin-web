@@ -17,8 +17,7 @@ function save() {
 </script>
 
 <template>
-  <form class="editor" aria-labelledby="editor-heading" @submit.prevent="save">
-    <h2 id="editor-heading">新增常见问题</h2>
+  <form class="editor" aria-label="新增常见问题" @submit.prevent="save">
     <label for="faq-category">分类</label>
     <select id="faq-category" v-model="category"><option v-for="item in categories" :key="item">{{ item }}</option></select>
     <label for="faq-question">问题</label>

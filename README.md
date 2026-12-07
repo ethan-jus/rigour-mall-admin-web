@@ -2,7 +2,9 @@
 
 负责运营、财务、仓库、销售和客服等后台管理界面，通过后端 API 访问业务数据。小程序属于独立客户端范围。
 
-本仓库已包含可以直接运行的 Vue 管理端，首个页面是客户服务下的常见问题。登录、列表、新增和启停均调用后端。
+管理端依据 12 月 4 日原型实现。登录页沿用原型的双栏、商城主视觉、商品图及浅紫 / 科技两套主题。员工可用账号密码登录。综合看板显示真实授权入口，系统管理包含员工账号、角色与授权、菜单管理、系统操作记录、修改密码。账号管理页保留原型表格下方的角色授权面板。
+
+菜单标题、分组、业务路径和权限来自 `GET /api/admin/v1/session/me`。角色可以分别配置页面、操作和数据范围。客户服务已接入普通常见问题，仓库入口显示当前员工可访问的真实授权仓库。原型里的演示账号、业务统计和仓库样例不进入运行数据。
 
 关联仓库：[rigour-mall-backend](https://github.com/ethan-jus/rigour-mall-backend)。
 
@@ -21,9 +23,12 @@ npm run dev
 
 | 位置 | 责任 |
 |---|---|
-| [src/App.vue](src/App.vue) | 员工会话、常见问题列表、状态和并发冲突反馈 |
-| [src/views](src/views) | 登录表单及 FAQ 编辑表单 |
-| [src/api/support.ts](src/api/support.ts) | 接口类型、同源会话、写请求 CSRF 与版本号 |
+| [src/App.vue](src/App.vue) | 后台外框、侧栏、面包屑、已授权菜单搜索、主题与退出 |
+| [src/views/LoginView.vue](src/views/LoginView.vue) | 按原型实现的员工登录页，记住账号只保存用户名 |
+| [src/router.ts](src/router.ts) | 根据服务端路径注册已授权的页面，用视图标识匹配本地组件 |
+| [src/pages](src/pages) / [src/components](src/components) | 系统管理、综合看板、常见问题、仓库资料与授权面板 |
+| [src/api/system.ts](src/api/system.ts) / [src/api/http.ts](src/api/http.ts) | 接口契约、会话、CSRF、数据范围与 CSV 导出 |
+| [src/api/support.ts](src/api/support.ts) | 常见问题接口、启停及版本校验 |
 | [tests/support.test.mjs](tests/support.test.mjs) | 会话轮换及过期版本的客户端契约测试 |
 | [nginx.conf](nginx.conf) / [生产网关配置示例](deploy/nginx.production.conf.example) | 本地静态文件和 API 反代 / 两台应用主机的 HTTPS 入口 |
 
@@ -39,6 +44,7 @@ npm run dev
 |---|---|
 | Node.js / npm | **24.23.0 LTS / 11.21.3** |
 | 页面框架与组件库 | Vue **3.5.46**、Element Plus **2.14.9** |
+| 客户端路由 | Vue Router **4.6.5**，使用后端目录注册业务页面 |
 | 类型检查 | TypeScript **6.0.3**、vue-tsc **3.3.14** |
 | 生产构建 | Vite **8.4.0**、`@vitejs/plugin-vue` **6.0.11** |
 

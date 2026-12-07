@@ -1,0 +1,125 @@
+import { read, mutate, query } from './http.ts'
+export type Scope = 'SELF' | 'UNIT' | 'ALL'
+export interface RoleRef {
+  code: string
+  name: string
+}
+export interface Unit {
+  id: string
+  name: string
+  kind: 'DEPARTMENT' | 'WAREHOUSE'
+}
+export interface Grant {
+  code: string
+  scope: Scope
+}
+export interface Role extends RoleRef {
+  builtin: boolean
+  enabled: boolean
+  version: number
+  grants: Grant[]
+}
+export interface Link {
+  id: string
+  parentId: string | null
+  title: string
+  icon: string
+  path: string | null
+  viewKey: string | null
+  permissionCode: string | null
+  resourceId: string | null
+}
+export interface Session {
+  username: string
+  name: string
+  roles: RoleRef[]
+  permissions: Record<string, Scope>
+  menus: Link[]
+}
+export interface Menu {
+  id: string
+  parentId: string | null
+  title: string
+  icon: string
+  permissionCode: string | null
+  routePath: string | null
+  sortOrder: number
+  enabled: boolean
+  sourceType: string
+  version: number
+}
+export interface Capability {
+  code: string
+  name: string
+  pageCode: string | null
+  viewKey: string | null
+  sortOrder: number
+  scopeKind: string
+}
+export interface Catalog {
+  menus: Menu[]
+  capabilities: Capability[]
+}
+export interface Account {
+  id: string
+  username: string
+  name: string
+  phone: string
+  roles: RoleRef[]
+  units: Unit[]
+  enabled: boolean
+  version: number
+  createdAt: string
+  lastLogin: string | null
+  actions: string[]
+}
+export interface Options {
+  roles: RoleRef[]
+  filterRoles: RoleRef[]
+  units: Unit[]
+}
+export interface Audit {
+  id: number
+  actorName: string
+  roles: string
+  area: string
+  actionName: string
+  target: string
+  result: string
+  ip: string
+  occurredAt: string
+  details?: string
+}
+export interface Page<T> {
+  items: T[]
+  total: number
+  page: number
+  size: number
+}
+export const system = '/api/admin/v1/system/'
+export const sessionPath = '/api/admin/v1/session/'
+export const getCatalog = () => read<Catalog>(system + 'menu-catalog')
+export const getRoles = () => read<Role[]>(system + 'roles')
+export const getOptions = () => read<Options>(system + 'account-options')
+export const getAccounts = (p: Record<string, string | number>) =>
+  read<Page<Account>>(system + 'accounts?' + query(p))
+export const save = (resource: string, id: string | null, body: unknown) =>
+  mutate(system + resource + (id ? '/' + encodeURIComponent(id) : ''), id ? 'PUT' : 'POST', body)
+export const remove = (resource: string, id: string, version: number) =>
+  mutate(system + resource + '/' + encodeURIComponent(id) + '?version=' + version, 'DELETE')
+const businessTime = new Intl.DateTimeFormat('sv-SE', {
+  timeZone: 'Asia/Shanghai',
+  year: 'numeric',
+  month: '2-digit',
+  day: '2-digit',
+  hour: '2-digit',
+  minute: '2-digit',
+  second: '2-digit',
+  hour12: false,
+})
+export const when = (stamp?: string | null) => (stamp ? businessTime.format(new Date(stamp + 'Z')) : '—')
+export const scopeNames: Record<Scope, string> = {
+  ALL: '全部数据',
+  UNIT: '本人及所属部门 / 仓库',
+  SELF: '仅本人',
+}

@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120" width="120" height="120" role="img" aria-label="瑞盖体育商城后台标志 09 方形版">
+  <title>瑞盖体育商城后台标志 · 09 方形版</title>
+  <desc>R 字徽章购物袋，后台管理主图标。</desc>
+  <rect width="120" height="120" rx="26" fill="#F2EFFA"/>
+  <path d="M32 42 H88 L94 98 H26 Z" fill="#7A4DE8"/>
+  <path d="M46 42 V34 A14 14 0 0 1 74 34 V42" fill="none" stroke="#5B2FD1" stroke-width="7" stroke-linecap="round"/>
+  <text x="60" y="82" font-family="Arial, sans-serif" font-size="34" font-weight="800" text-anchor="middle" fill="#FFFFFF">R</text>
+</svg>
