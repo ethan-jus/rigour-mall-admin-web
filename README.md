@@ -6,9 +6,22 @@
 
 关联仓库：[rigour-mall-backend](https://github.com/ethan-jus/rigour-mall-backend)。
 
-## 技术栈状态
+## 已确定技术基线
 
-管理 Web 的框架、组件库、Node.js 与包管理器版本尚未在本轮确定。首次工程初始化 PR 应明确稳定兼容版本、提交锁文件，并建立真实的类型检查与生产构建；本轮不擅自选定框架或生成业务页面。
+**2026-12-01** 生效，应用工程初始化采用以下版本。
+
+## 管理 Web 依赖
+
+| 用途 | 固定版本 |
+|---|---|
+| Node.js / npm | **24.23.0 LTS / 11.21.3** |
+| 页面框架与组件库 | Vue **3.5.46**、Element Plus **2.14.9** |
+| 类型检查 | TypeScript **6.0.3**、vue-tsc **3.3.14** |
+| 生产构建 | Vite **8.4.0**、`@vitejs/plugin-vue` **6.0.11** |
+
+工程初始化时将直接依赖固定到上述版本，提交 `package-lock.json`。Web CI 使用 `npm ci` 按锁文件安装，再执行 `vue-tsc --noEmit` 和 `vite build`。构建产物为静态文件，由 Nginx **1.30.8 Stable** 提供访问。
+
+独立 Vue 工程已用上述精确版本完成锁文件安装、类型检查和生产构建，并在 Chrome 中验证了 Element Plus 按钮交互。 当前 Actions 使用 `ubuntu-24.04` 和固定提交的 `actions/checkout` **v7.0.1** 执行仓库规范检查。
 
 ## 开发协作
 
