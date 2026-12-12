@@ -28,27 +28,33 @@ git diff --cached --check
 
 Actions 使用 Ubuntu 24.04 托管运行器、只读 GITHUB_TOKEN 和固定提交 SHA 的 checkout；不运行 pull_request_target，不允许 Actions 自动批准 PR。
 
-## 首次引入应用工程
+## 应用验证
 
-首次引入应用工程的 PR 必须同时添加真实构建与有效测试工作流，并更新本地验证命令。后端新增 backend-verify，使用已确定的 Java 25 工具链执行真实 Maven verify；Web 新增 web-verify，锁定运行时和包管理器，执行锁文件安装、类型检查（采用 TypeScript 时）和生产构建，并运行已有测试。
+本仓库的应用检查名为 `web-verify`，在 PR 和 main 推送时运行。本地使用 README 列出的运行时版本执行同一组命令。
 
-维护者必须在首次工程 PR 合并前，把新的检查名称加入远端必需检查并确认实际成功。当前这一步由维护者人工执行，仓库脚本不会自动启用应用门禁。repository-policy 不能代替应用验证。禁止用 continue-on-error、吞掉退出码或“没有工程文件所以跳过”伪装构建成功。没有测试时明确说明，不声称业务测试通过。
+```sh
+npm ci
+npm test
+npm run build
+```
+
+2026-12-07 已在 GitHub Actions 验证并启用 `repository-policy` 和 `web-verify` 两项必需检查。
 
 ## 审核人与访问权限
 
 CODEOWNERS 暂由 @ethan-jus 维护，成员到位后分配模块负责人。初始目标规则要求一位同事批准，暂不强制所有 PR 必须由 CODEOWNERS 批准，以免唯一负责人提交自己的 PR 时无人可审。不要在 CODEOWNERS 中填写没有仓库权限的人。
 
-个人私有仓库按 GitHub 用户名或邮箱定向邀请；邀请被接受后才有访问权限。公司组织建立后再迁移，并分配后端、Web 和维护者团队。
+仓库已经公开，任何人都可阅读代码；协作写入权限按 GitHub 用户名或邮箱定向邀请，接受后获得。公司组织建立后再迁移，并分配后端、Web 和维护者团队。
 
 ## 分支保护状态
 
-截至 2026-11-26，GitHub 对此账号的私有仓库分支保护 API 返回 HTTP 403，要求升级 GitHub Pro。当前合并选项和 Actions 权限已配置，但 PR 审批、必需检查、禁止强推/删除等服务端保护尚未启用。升级前只能依靠协作约定，建议启用保护后再正式开展多人开发。
+公开仓库的 main 由 GitHub 服务端保护。PR 必须获得至少一位有写权限的同事批准，与最新 main 对齐，通过 `repository-policy`、`web-verify` 并解决讨论后方可 Squash 合并。新提交撤销旧批准，最后一次推送须由其他人批准。管理员同样受约束，禁止强推和删除 main。
 
-目标配置保存在 .github/branch-protection.json，该文件不会自动应用。升级 Pro 后，维护者在仓库目录执行并回读验证：
+两项检查均绑定 GitHub Actions（app_id=15368）。保护配置记录在 `.github/branch-protection.json`，维护者可用下面的命令更新并核对。
 
 ```sh
 gh api --method PUT repos/{owner}/{repo}/branches/main/protection   --input .github/branch-protection.json
 gh api repos/{owner}/{repo}/branches/main/protection
 ```
 
-目标：必须 PR、一位同事批准、新提交撤销旧批准、最后推送由其他人批准、讨论全部解决、repository-policy 基于最新 main 通过、线性历史、禁止强推和删除，管理员同样受约束。成功启用后更新本节状态。仓库所有者仍有修改设置的能力，保护不是不可撤销的权限隔离。
+修改协作文件也必须走 PR，不得为了合并自己的 PR 临时关闭保护或降低审核人数。仓库所有者仍有修改设置的能力，保护不是不可撤销的权限隔离。

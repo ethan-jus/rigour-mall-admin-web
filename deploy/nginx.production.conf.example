@@ -1,0 +1,34 @@
+# 部署时将两个上游主机、域名和证书路径替换为本环境配置。
+log_format mall_upstream '$time_iso8601 $request_method $uri $status '
+                         'upstream=$upstream_addr upstream_status=$upstream_status seconds=$request_time';
+
+upstream mall_nodes {
+    server mall-app-a.internal:8080 max_fails=2 fail_timeout=10s;
+    server mall-app-b.internal:8080 max_fails=2 fail_timeout=10s;
+}
+
+server {
+    listen 443 ssl;
+    server_name mall.example.org;
+    ssl_certificate /etc/nginx/tls/fullchain.pem;
+    ssl_certificate_key /etc/nginx/tls/privkey.pem;
+    root /usr/share/nginx/html;
+    access_log /var/log/nginx/access.log mall_upstream;
+
+    location /api/ {
+        proxy_pass http://mall_nodes;
+        proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header X-Forwarded-For $remote_addr;
+    }
+
+    location /assets/ {
+        add_header Cache-Control "public, max-age=31536000, immutable";
+        try_files $uri =404;
+    }
+
+    location / {
+        add_header Cache-Control "no-cache";
+        try_files $uri $uri/ /index.html;
+    }
+}
