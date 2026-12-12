@@ -1,7 +1,7 @@
 import { shallowRef } from 'vue'
 import { createRouter, createWebHistory, type RouteRecordRaw } from 'vue-router'
-import { ApiError, read } from './api/http'
-import { sessionPath, type Session } from './api/system'
+import { ApiError, clearAccessToken, getAccessToken, read } from './api/http'
+import { type Session } from './api/system'
 import Login from './views/LoginView.vue'
 import State from './views/RouteState.vue'
 
@@ -25,6 +25,7 @@ let signature = ''
 let initialized = false
 let loading: Promise<void> | undefined
 export function clearSession() {
+  clearAccessToken()
   staff.value = null
   for (const remove of removers) remove()
   removers = []
@@ -33,8 +34,13 @@ export function clearSession() {
 export function refreshSession() {
   if (loading) return loading
   loading = (async () => {
+    if (!getAccessToken()) {
+      clearSession()
+      initialized = true
+      return
+    }
     try {
-      const s = await read<Session>(sessionPath + 'me')
+      const s = await read<Session>('/api/admin/v1/auth/me')
       const routes = s.menus.filter((m) => m.path && m.viewKey)
       const next = JSON.stringify(routes)
       if (signature !== next) {

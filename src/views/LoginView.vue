@@ -30,8 +30,8 @@ async function submit() {
     await router.replace(staff.value.menus.some((m) => m.path === next.split(/[?#]/)[0]) ? next : home())
   } catch (cause) {
     error.value =
-      cause instanceof ApiError && cause.status === 401
-        ? '账号或密码错误，或账号已被停用或临时锁定'
+      cause instanceof ApiError && [401, 429].includes(cause.status)
+        ? cause.message
         : '登录未完成，请检查连接后重试'
   } finally {
     busy.value = false

@@ -1,3 +1,25 @@
+const TOKEN_KEY = 'rg-admin-access-token'
+let memoryToken: string | null = null
+
+export function getAccessToken(): string | null {
+  if (typeof localStorage !== 'undefined') {
+    return localStorage.getItem(TOKEN_KEY)
+  }
+  return memoryToken
+}
+
+export function setAccessToken(token: string | null) {
+  memoryToken = token
+  if (typeof localStorage !== 'undefined') {
+    if (token) localStorage.setItem(TOKEN_KEY, token)
+    else localStorage.removeItem(TOKEN_KEY)
+  }
+}
+
+export function clearAccessToken() {
+  setAccessToken(null)
+}
+
 export class ApiError extends Error {
   constructor(readonlyStatus: number, message?: string) {
     super(
@@ -7,6 +29,7 @@ export class ApiError extends Error {
           403: '没有执行此操作的权限',
           404: '记录不存在或不在授权范围内',
           409: '记录已更新，请刷新后重试',
+          429: '登录失败次数过多，账号已暂时锁定',
         }[readonlyStatus] ??
           '请求未完成'),
     )
@@ -14,26 +37,45 @@ export class ApiError extends Error {
   }
   readonly status: number
 }
+
 export async function request(path: string, init?: RequestInit) {
-  const response = await fetch(path, { credentials: 'same-origin', cache: 'no-store', ...init })
+  const headers = new Headers(init?.headers)
+  const token = getAccessToken()
+  if (token && !headers.has('Authorization')) {
+    headers.set('Authorization', `Bearer ${token}`)
+  }
+  const response = await fetch(path, {
+    credentials: 'same-origin',
+    cache: 'no-store',
+    ...init,
+    headers,
+  })
   if (response.ok) return response
   const problem = await response.json().catch(() => null)
-  if (typeof window !== 'undefined' && [401, 403].includes(response.status) && !path.includes('/session/')) {
+  if (response.status === 401 && !path.includes('/auth/login')) {
+    clearAccessToken()
+  }
+  if (
+    typeof window !== 'undefined' &&
+    [401, 403].includes(response.status) &&
+    !path.includes('/auth/') &&
+    !path.includes('/session/')
+  ) {
     window.dispatchEvent(new CustomEvent('staff-access-changed', { detail: response.status }))
   }
   throw new ApiError(response.status, problem?.detail)
 }
+
 export async function write(path: string, method: string, body?: BodyInit, type?: string) {
-  const csrf: { headerName: string; token: string } = await (
-    await request('/api/admin/v1/session/csrf')
-  ).json()
-  const headers = new Headers({ [csrf.headerName]: csrf.token })
+  const headers = new Headers()
   if (type) headers.set('Content-Type', type)
   return request(path, { method, headers, body })
 }
+
 export async function read<T>(path: string): Promise<T> {
   return (await request(path)).json()
 }
+
 export async function mutate(path: string, method: string, value?: unknown) {
   return write(
     path,
@@ -42,12 +84,32 @@ export async function mutate(path: string, method: string, value?: unknown) {
     value === undefined ? undefined : 'application/json',
   )
 }
+
 export async function login(username: string, password: string) {
-  await write('/api/admin/v1/session/login', 'POST', new URLSearchParams({ username, password }))
+  const response = await write(
+    '/api/admin/v1/auth/login',
+    'POST',
+    JSON.stringify({ username, password }),
+    'application/json',
+  )
+  const data: { accessToken: string; tokenType: string; expiresIn: number } = await response.json()
+  if (!data?.accessToken) {
+    throw new ApiError(500, '登录响应缺少访问令牌')
+  }
+  setAccessToken(data.accessToken)
+  return data
 }
+
 export async function logout() {
-  await write('/api/admin/v1/session/logout', 'POST')
+  try {
+    if (getAccessToken()) {
+      await write('/api/admin/v1/auth/logout', 'POST')
+    }
+  } finally {
+    clearAccessToken()
+  }
 }
+
 export function query(params: Record<string, string | number | boolean | undefined>) {
   const search = new URLSearchParams()
   for (const [k, v] of Object.entries(params)) if (v !== undefined && v !== '') search.set(k, String(v))
