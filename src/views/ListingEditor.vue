@@ -1,0 +1,385 @@
+<script setup lang="ts">
+import { computed, nextTick, ref, useId, watch } from 'vue'
+import { ElAutocomplete } from 'element-plus'
+import 'element-plus/theme-chalk/el-autocomplete.css'
+import 'element-plus/theme-chalk/el-popper.css'
+import {
+  getProductOptions,
+  listingCasePackQty,
+  uploadListingImages,
+  type Listing,
+  type ListingDraft,
+  type ListingImageReference,
+  type ListingStatus,
+  type ProductOption,
+  type SaleUnitMode,
+} from '../api/listings'
+import { listingProductName, listingStatusLabels } from '../api/listingExport'
+import ListingImagePreview from '../components/ListingImagePreview.vue'
+import { can } from '../router'
+import { useTask } from '../task'
+
+const props = defineProps<{ listing: Listing | null; busy: boolean }>()
+const emit = defineEmits<{ save: [draft: ListingDraft]; uploading: [active: boolean] }>()
+const productInputId = useId()
+const fileInputId = useId()
+const imageCountId = useId()
+const optionSize = 20
+const imageLimit = 10
+const imageSizeLimit = 8 * 1024 * 1024
+const casePackLimit = 2_147_483_647
+const imageTypes = ['image/jpeg', 'image/png', 'image/webp']
+const priceFormat = new Intl.NumberFormat('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 4 })
+type ListingChoice = ProductOption & { value: string }
+type EditorPhoto = ListingImageReference & { fileName?: string }
+
+const keyword = ref('')
+const selectedProduct = ref<ListingChoice | null>(null)
+const product = computed(() => props.listing ?? selectedProduct.value)
+const saleUnitMode = ref<SaleUnitMode>(props.listing?.saleUnitMode ?? 'SINGLE')
+const casePackQty = ref(props.listing ? listingCasePackQty(props.listing) ?? 1 : null)
+const status = ref<ListingStatus>(props.listing?.status ?? 'PENDING')
+const description = ref(props.listing?.description ?? '')
+const images = ref<EditorPhoto[]>([...(props.listing?.images ?? [])])
+const validationError = ref('')
+const validationMessage = ref<HTMLElement | null>(null)
+const optionsError = ref('')
+const noMatches = ref(false)
+const { busy: uploading, error: uploadError, notice: uploadNotice, run: runUpload } = useTask()
+watch(uploading, (active) => emit('uploading', active), { flush: 'sync' })
+
+const statusChoices = computed(() => {
+  const allowed = new Set<ListingStatus>([props.listing?.status ?? 'PENDING'])
+  const actions = props.listing?.allowedActions ?? ['PUBLISH']
+  if (can('onSale.status')) {
+    if (actions.includes('PUBLISH')) allowed.add('ON_SALE')
+    if (actions.includes('UNPUBLISH')) allowed.add('PENDING')
+    if (actions.includes('OFF_SHELF')) allowed.add('OFF_SHELF')
+  }
+  const order: ListingStatus[] = ['PENDING', 'ON_SALE', 'OFF_SHELF']
+  return order.filter((value) => allowed.has(value))
+})
+const drafts = new Map<string, { casePackQty: number | null; description: string; images: EditorPhoto[] }>()
+let candidateChoices = new Map<string, ListingChoice>()
+let searchSequence = 0
+
+function choiceLabel(option: ProductOption) {
+  const name = option.spec ? option.productName + ' · ' + option.spec : option.productName
+  return name + ' · ' + option.skuCode
+}
+
+async function searchProducts(query: string) {
+  const sequence = ++searchSequence
+  const recorded = selectedProduct.value
+  if (recorded?.value === query) return [recorded]
+  optionsError.value = ''
+  noMatches.value = false
+  try {
+    const response = await getProductOptions(query.trim(), 1, optionSize)
+    if (sequence !== searchSequence) return
+    noMatches.value = response.items.length === 0
+    const options = response.items.map((option) => ({ ...option, value: choiceLabel(option) }))
+    candidateChoices = new Map(options.map((option) => [option.skuCode, option]))
+    return options
+  } catch (cause) {
+    if (sequence !== searchSequence) return
+    optionsError.value = cause instanceof Error ? cause.message : '商品库查询失败，请重试。'
+    return []
+  }
+}
+
+function changeSearch(value: string | number) {
+  searchSequence += 1
+  validationError.value = ''
+  optionsError.value = ''
+  noMatches.value = false
+  const recorded = selectedProduct.value
+  if (!recorded || String(value) === recorded.value) return
+  drafts.set(recorded.skuCode, { casePackQty: casePackQty.value, description: description.value, images: [...images.value] })
+  selectedProduct.value = null
+  casePackQty.value = null
+  description.value = ''
+  images.value = []
+  uploadError.value = ''
+  uploadNotice.value = ''
+}
+
+function selectProduct(selection: Record<string, unknown>) {
+  const option = typeof selection.skuCode === 'string' ? candidateChoices.get(selection.skuCode) : undefined
+  if (!option || selectedProduct.value?.skuCode === option.skuCode) return
+  const draft = drafts.get(option.skuCode)
+  selectedProduct.value = option
+  casePackQty.value = draft ? draft.casePackQty : option.defaultPackQty ?? 1
+  if (draft) {
+    description.value = draft.description
+    images.value = [...draft.images]
+  }
+  uploadError.value = ''
+  uploadNotice.value = ''
+}
+
+function selectImages(event: Event) {
+  const input = event.target as HTMLInputElement
+  const files = Array.from(input.files ?? [])
+  input.value = ''
+  if (!files.length || props.busy || uploading.value) return
+
+  validationError.value = ''
+  void runUpload(async () => {
+    if (images.value.length + files.length > imageLimit) {
+      throw new Error('最多保留 ' + imageLimit + ' 张图片，请减少本次选择。')
+    }
+    const invalid = files.find((file) => file.size === 0 || file.size > imageSizeLimit || !imageTypes.includes(file.type))
+    if (invalid) {
+      throw new Error('「' + invalid.name + '」无法上传。请选择不超过 8 MiB 的 JPG、PNG 或 WebP 图片。')
+    }
+    const uploaded = await uploadListingImages(files)
+    if (uploaded.length !== files.length || uploaded.some((image) => !image.file_key || !image.url)) {
+      throw new Error('上传返回的图片信息不完整，请重试。')
+    }
+    const next = [...images.value, ...uploaded]
+    if (new Set(next.map((image) => image.file_key)).size !== next.length) {
+      throw new Error('上传返回了重复的图片，请检查后重试。')
+    }
+    images.value = next
+  }, '已上传 ' + files.length + ' 张图片。')
+}
+
+function setMainImage(index: number) {
+  const [image] = images.value.splice(index, 1)
+  if (image) images.value.unshift(image)
+}
+
+function removeImage(index: number) {
+  images.value.splice(index, 1)
+  uploadError.value = ''
+  uploadNotice.value = ''
+}
+
+async function showValidation(message: string) {
+  validationError.value = message
+  await nextTick()
+  validationMessage.value?.focus()
+}
+
+function save() {
+  if (props.busy || uploading.value) return
+  validationError.value = ''
+  const chosen = product.value
+  if (!chosen) {
+    void showValidation('请从商品库搜索并选择商品名称及规格。')
+    return
+  }
+  const quantity = casePackQty.value
+  if (quantity == null || !Number.isInteger(quantity) || quantity < 1) {
+    void showValidation('整箱数量须为大于 0 的整数。')
+    return
+  }
+  if (quantity > casePackLimit) {
+    void showValidation('整箱数量不能超过 2147483647。')
+    return
+  }
+  const trimmedDescription = description.value.trim()
+  if (!trimmedDescription) {
+    void showValidation('请填写商品描述。')
+    return
+  }
+  if (!images.value.length || images.value.length > imageLimit) {
+    void showValidation('请保留 1 至 ' + imageLimit + ' 张效果图。')
+    return
+  }
+  emit('save', {
+    productCode: chosen.productCode,
+    skuCode: chosen.skuCode,
+    saleUnitMode: saleUnitMode.value,
+    casePackQty: quantity,
+    status: status.value,
+    description: trimmedDescription,
+    imageFileKeys: images.value.map((image) => image.file_key),
+  })
+}
+</script>
+
+<template>
+  <form id="listing-edit-form" class="sale-editor" novalidate @submit.prevent="save">
+    <p v-if="validationError" ref="validationMessage" class="sale-error" tabindex="-1" role="alert">{{ validationError }}</p>
+    <section class="sale-section">
+      <h3>选择商品并完善信息</h3>
+      <p class="sale-note">通过商品名称搜索选择规格，选择后自动带出品类、售价、供应商和单位。</p>
+      <div class="sale-grid">
+        <label class="sale-field sale-wide" :for="productInputId">
+          <span>商品名称<b class="sale-required">*</b></span>
+          <input v-if="listing" :id="productInputId" :value="listingProductName(listing)" readonly />
+          <ElAutocomplete
+            v-else
+            :id="productInputId"
+            v-model="keyword"
+            :fetch-suggestions="searchProducts"
+            :teleported="false"
+            :disabled="busy || uploading"
+            :maxlength="100"
+            aria-label="商品名称"
+            aria-required="true"
+            fit-input-width
+            highlight-first-item
+            placeholder="输入商品名称、商品编码或 SKU 编码搜索选择"
+            @input="changeSearch"
+            @clear="changeSearch('')"
+            @select="selectProduct"
+          />
+        </label>
+        <p v-if="optionsError" class="sale-match sale-error sale-wide" role="alert">{{ optionsError }}</p>
+        <p v-else class="sale-match sale-wide" :class="{ 'is-matched': product, 'is-empty': noMatches }" role="status">
+          <template v-if="product">
+            {{ listing ? '已绑定' : '已选择' }} {{ product.productName }} · {{ product.skuCode }}，相关信息已自动带出。
+          </template>
+          <template v-else-if="noMatches">未找到可选规格，请调整搜索内容。</template>
+          <template v-else>请选择商品库中的商品及规格。</template>
+        </p>
+        <label class="sale-field">
+          <span>品类<em>自动带出</em></span>
+          <input :value="product?.categoryName ?? ''" readonly />
+        </label>
+        <label class="sale-field">
+          <span>售卖价格（元）<em>自动带出</em></span>
+          <input :value="product ? priceFormat.format(product.baseSalePrice) : ''" readonly />
+        </label>
+        <label class="sale-field">
+          <span>供应商名称<em>自动带出</em></span>
+          <input :value="product ? product.supplierName || '—' : ''" readonly />
+        </label>
+        <label class="sale-field">
+          <span>单位方式<b class="sale-required">*</b></span>
+          <select v-model="saleUnitMode" required :disabled="busy">
+            <option value="SINGLE">单个</option>
+            <option value="CASE">整箱</option>
+          </select>
+        </label>
+        <label class="sale-field">
+          <span>整箱数量<b class="sale-required">*</b></span>
+          <input
+            v-model.number="casePackQty" type="number" min="1" :max="casePackLimit" step="1" required :disabled="busy"
+          />
+        </label>
+        <label class="sale-field">
+          <span>商品状态<b class="sale-required">*</b></span>
+          <select v-model="status" required :disabled="busy || statusChoices.length < 2">
+            <option v-for="value in statusChoices" :key="value" :value="value">{{ listingStatusLabels[value] }}</option>
+          </select>
+        </label>
+        <p class="sale-unit-note sale-wide">
+          <template v-if="product">
+            基础单位为 {{ product.baseUnit }}。<template v-if="casePackQty">1 箱等于 {{ casePackQty }} {{ product.baseUnit }}。</template>
+          </template>
+          <template v-else>选择商品后带出基础单位和箱规。</template>
+        </p>
+        <label class="sale-field sale-wide">
+          <span>商品描述<b class="sale-required">*</b></span>
+          <textarea v-model="description" rows="4" maxlength="6000" placeholder="填写商品描述" required :disabled="busy" />
+        </label>
+      </div>
+    </section>
+
+    <section class="sale-section" :aria-busy="uploading">
+      <h3>效果图 <b class="sale-required">*</b></h3>
+      <p class="sale-note">共 1–{{ imageLimit }} 张。可追加图片，第一张作为列表主图。</p>
+      <label class="sale-image-drop" :for="fileInputId" :class="{ 'is-disabled': busy || uploading || images.length >= imageLimit }">
+        <input
+          :id="fileInputId" type="file" :accept="imageTypes.join(',')" multiple :aria-describedby="imageCountId"
+          :disabled="busy || uploading || images.length >= imageLimit"
+          @change="selectImages"
+        />
+        <strong>{{ uploading ? '正在上传效果图…' : images.length >= imageLimit ? '已达到 10 张上限' : '＋ 上传效果图' }}</strong>
+        <span>支持单张或多张追加，每张不超过 8 MiB。</span>
+      </label>
+      <p :id="imageCountId" class="sale-photo-count" role="status">
+        已添加 {{ images.length }} / {{ imageLimit }} 张 · {{ images.length ? '第一张为主图' : '请至少添加 1 张' }}
+      </p>
+      <p v-if="uploadError" class="sale-error" role="alert">{{ uploadError }}</p>
+      <p v-else-if="uploadNotice" class="sale-note" role="status">{{ uploadNotice }}</p>
+      <ol v-if="images.length" class="sale-photo-grid" aria-label="效果图展示顺序">
+        <li v-for="(image, index) in images" :key="image.file_key" class="sale-photo-card">
+          <div class="sale-photo-preview">
+            <ListingImagePreview :image="image" :alt="(product?.productName || '商品') + '效果图 ' + (index + 1)" show-key />
+          </div>
+          <span class="sale-photo-caption">{{ image.fileName || '效果图 ' + (index + 1) }}</span>
+          <div class="sale-photo-actions">
+            <button
+              type="button" class="btn btn-sm" :class="{ 'btn-soft': index === 0 }"
+              :disabled="busy || uploading || index === 0" @click="setMainImage(index)"
+            >{{ index === 0 ? '主图' : '设为主图' }}</button>
+            <button type="button" class="btn btn-sm btn-danger" :disabled="busy || uploading" @click="removeImage(index)">移除</button>
+          </div>
+        </li>
+      </ol>
+      <p class="sale-photo-count">至少 1 张，最多 {{ imageLimit }} 张。可在缩略图下设为主图或移除。</p>
+    </section>
+
+  </form>
+</template>
+
+<style scoped>
+.sale-editor { font-size: 14px; color: var(--text-1); }
+.sale-section + .sale-section { margin-top: 24px; }
+.sale-section h3 { margin: 0 0 10px; font-size: 16px; }
+.sale-note { margin: 0 0 16px; color: var(--text-3); font-size: 13px; line-height: 1.8; }
+.sale-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 15px 18px; }
+.sale-field { display: grid; gap: 8px; min-width: 0; }
+.sale-field > span { color: var(--text-2); font-size: 14px; font-weight: 600; }
+.sale-field em { margin-left: 8px; padding: 2px 6px; border-radius: 5px; background: var(--brand-soft); color: var(--brand); font-size: 12px; font-style: normal; }
+.sale-required { margin-left: 3px; color: var(--danger); }
+.sale-wide { grid-column: 1 / -1; }
+.sale-field > input, .sale-field select, .sale-field textarea {
+  width: 100%; padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px;
+  background: var(--surface-2); color: var(--text-1); font-size: 14px;
+}
+.sale-field > input[readonly] { background: var(--brand-soft); }
+.sale-field textarea { min-height: 105px; resize: vertical; }
+.sale-field .el-autocomplete {
+  --el-input-bg-color: var(--surface-2);
+  --el-input-border-color: var(--line);
+  --el-input-border-radius: 8px;
+  --el-input-text-color: var(--text-1);
+  --el-input-placeholder-color: var(--text-3);
+  --el-input-hover-border-color: var(--line-strong);
+  --el-input-focus-border-color: var(--brand);
+}
+.sale-field :deep(.el-input__wrapper) { padding: 4px 12px; }
+.sale-field :deep(.el-input__inner) { height: 32px; }
+.sale-match, .sale-unit-note { margin: 0; color: var(--text-3); font-size: 13px; line-height: 1.7; }
+.sale-match.is-matched { color: var(--success); }
+.sale-match.is-empty { color: var(--warn); }
+.sale-error { margin: 0 0 16px; padding: 12px 14px; border: 1px solid var(--danger); border-radius: 8px; background: var(--danger-soft); color: var(--danger); }
+.sale-image-drop {
+  position: relative; display: grid; place-content: center; justify-items: center; gap: 8px;
+  min-height: 100px; padding: 18px; border: 1px dashed var(--line-strong); border-radius: 10px;
+  background: var(--surface-2); color: var(--brand); cursor: pointer;
+}
+.sale-image-drop:hover { border-color: var(--brand); background: var(--brand-soft); }
+.sale-image-drop input { position: absolute; inset: 0; width: 100%; opacity: 0; cursor: pointer; }
+.sale-image-drop.is-disabled { cursor: not-allowed; opacity: 0.7; }
+.sale-image-drop input:disabled { cursor: not-allowed; }
+.sale-image-drop:focus-within { outline: 3px solid var(--brand); outline-offset: 2px; }
+.sale-image-drop strong { font-size: 16px; font-weight: 600; }
+.sale-image-drop span { color: var(--text-2); font-size: 13px; }
+.sale-photo-count { color: var(--text-3); font-size: 12px; }
+.sale-photo-count { margin: 9px 0; }
+.sale-photo-grid { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 12px; margin: 0; padding: 0; list-style: none; }
+.sale-photo-card { display: grid; gap: 5px; min-width: 0; padding: 8px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); }
+.sale-photo-preview { min-width: 0; height: 100px; }
+.sale-photo-preview :deep(.photo-preview img) { object-fit: contain; background: white; }
+.sale-photo-caption { overflow: hidden; color: var(--text-2); font-size: 11px; white-space: nowrap; text-overflow: ellipsis; }
+.sale-photo-actions { display: flex; flex-wrap: wrap; gap: 4px; }
+@media (max-width: 980px) {
+  .sale-photo-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+}
+@media (max-width: 680px) {
+  .sale-photo-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+@media (max-width: 650px) {
+  .sale-grid { grid-template-columns: 1fr; }
+}
+@media (max-width: 430px) {
+  .sale-photo-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+</style>
