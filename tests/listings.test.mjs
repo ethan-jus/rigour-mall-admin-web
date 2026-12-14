@@ -1,0 +1,187 @@
+import assert from 'node:assert/strict'
+import test from 'node:test'
+import { exportListings, listingUnit } from '../src/api/listingExport.ts'
+import { changeListingStatus, createListing, deleteListing, downloadListingTemplate, getListingSupplierOptions, getListings, importListings, updateListing, uploadListingImages } from '../src/api/listings.ts'
+
+test('listing writes preserve the request key and send the backend version contract', async (t) => {
+  const calls = []
+  t.mock.method(globalThis, 'fetch', async (path, request) => {
+    calls.push({
+      path,
+      method: request.method,
+      key: request.headers.get('Idempotency-Key'),
+      body: JSON.parse(request.body),
+    })
+    return new Response(null, { status: 200 })
+  })
+
+  const draft = {
+    productCode: 'SPU-001',
+    skuCode: 'SKU-002',
+    saleUnitMode: 'CASE',
+    casePackQty: 6,
+    description: '测试规格',
+    imageFileKeys: ['catalog/test.jpg'],
+  }
+  const singleDraft = { ...draft, saleUnitMode: 'SINGLE', casePackQty: 12 }
+  const listing = { saleProductNo: '9007199254740993', version: 3 }
+  const paths = '/api/admin/v1/catalog/listings'
+
+  await createListing(draft, 'create-key')
+  await createListing(draft, 'create-key')
+  await createListing({ ...draft, status: 'ON_SALE' }, 'create-published')
+  await createListing(singleDraft, 'create-single')
+  await updateListing(listing, draft, 'update-key')
+  await updateListing(listing, { ...singleDraft, casePackQty: 24 }, 'update-single')
+  await updateListing(listing, { ...draft, status: 'OFF_SHELF' }, 'update-status')
+  await changeListingStatus(listing, 'ON_SALE', 'publish-key')
+
+  const boxBody = { ...draft, boxQty: 6 }
+  const create = { path: paths, method: 'POST', key: 'create-key', body: { ...boxBody, status: 'PENDING' } }
+  assert.deepEqual(calls, [
+    create,
+    create,
+    { path: paths, method: 'POST', key: 'create-published', body: { ...boxBody, status: 'ON_SALE' } },
+    { path: paths, method: 'POST', key: 'create-single', body: { ...singleDraft, boxQty: 1, status: 'PENDING' } },
+    { path: `${paths}/${listing.saleProductNo}`, method: 'PUT', key: 'update-key', body: { ...boxBody, version: 3 } },
+    {
+      path: `${paths}/${listing.saleProductNo}`,
+      method: 'PUT',
+      key: 'update-single',
+      body: { ...singleDraft, casePackQty: 24, boxQty: 1, version: 3 },
+    },
+    {
+      path: `${paths}/${listing.saleProductNo}`,
+      method: 'PUT',
+      key: 'update-status',
+      body: { ...boxBody, status: 'OFF_SHELF', version: 3 },
+    },
+    {
+      path: `${paths}/${listing.saleProductNo}/status`,
+      method: 'PATCH',
+      key: 'publish-key',
+      body: { status: 'ON_SALE', version: 3 },
+    },
+  ])
+})
+
+test('listing unit displays the saved case quantity and can read older responses', () => {
+  const single = { baseUnit: '个', saleUnitMode: 'SINGLE', boxQty: 1, defaultPackQty: 6 }
+
+  assert.equal(listingUnit({ ...single, casePackQty: 24 }), '个 / 整箱 24 个')
+  assert.equal(listingUnit(single), '个 / 整箱 6 个')
+  assert.equal(listingUnit({ ...single, saleUnitMode: 'CASE', boxQty: 12 }), '个 / 整箱 12 个')
+  assert.equal(listingUnit({ ...single, defaultPackQty: null }), '个')
+})
+
+test('listing images use a multipart files field and preserve upload result order', async (t) => {
+  const files = [
+    new File([new Uint8Array([0xff, 0xd8, 0xff])], 'front.jpg', { type: 'image/jpeg' }),
+    new File([new Uint8Array([0x89, 0x50, 0x4e, 0x47])], 'side.png', { type: 'image/png' }),
+  ]
+  const uploaded = files.map((file) => ({
+    fileName: file.name,
+    file_key: `mall/listing/${file.name}`,
+    url: `https://mall.example.test/mall/listing/${file.name}`,
+    contentType: file.type,
+    sizeBytes: file.size,
+  }))
+
+  t.mock.method(globalThis, 'fetch', async (path, init) => {
+    assert.equal(path, '/api/admin/v1/catalog/listing-images')
+    assert.equal(init.method, 'POST')
+    assert.equal(init.headers.get('Content-Type'), null)
+    const browserRequest = new Request(`http://localhost${path}`, init)
+    assert.match(browserRequest.headers.get('Content-Type'), /^multipart\/form-data; boundary=/)
+    const body = await browserRequest.formData()
+    assert.deepEqual([...body.keys()], ['files', 'files'])
+    assert.deepEqual(
+      body.getAll('files').map(({ name, type, size }) => ({ name, type, size })),
+      files.map(({ name, type, size }) => ({ name, type, size })),
+    )
+    return Response.json(uploaded)
+  })
+
+  assert.deepEqual(await uploadListingImages(files), uploaded)
+})
+
+test('listing draft deletion and spreadsheet import preserve versions, modes and request keys', async (t) => {
+  const result = { createdCount: 1, updatedCount: 1, failedCount: 1, skippedCount: 0, errors: [{ rowNumber: 4, message: '箱规无效' }] }
+  const listing = { saleProductNo: 'SALE-123', version: 5 }
+  const draft = {
+    file: new File(['xlsx'], 'import.xlsx', { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }),
+    importMode: 'CREATE_OR_UPDATE',
+    duplicateStrategy: 'OVERWRITE',
+  }
+  const paths = []
+  t.mock.method(globalThis, 'fetch', async (path, init) => {
+    paths.push(path)
+    if (init.method === 'DELETE') {
+      assert.equal(init.headers.get('Idempotency-Key'), 'delete-key')
+      assert.equal(init.body, undefined)
+      return new Response(null, { status: 204 })
+    }
+    assert.equal(init.method, 'POST')
+    assert.equal(init.headers.get('Idempotency-Key'), 'import-key')
+    assert.equal(init.headers.get('Content-Type'), null)
+    const body = await new Request(`http://localhost${path}`, init).formData()
+    assert.equal(body.get('file').name, 'import.xlsx')
+    assert.equal(body.get('importMode'), 'CREATE_OR_UPDATE')
+    assert.equal(body.get('duplicateStrategy'), 'OVERWRITE')
+    return Response.json(result)
+  })
+
+  assert.equal((await deleteListing(listing, 'delete-key')).status, 204)
+  assert.deepEqual(await importListings(draft, 'import-key'), result)
+  assert.deepEqual(paths, [
+    '/api/admin/v1/catalog/listings/SALE-123?version=5',
+    '/api/admin/v1/catalog/listings/imports',
+  ])
+})
+
+test('listing filters use supplier codes and Excel downloads keep the server workbook format', async (t) => {
+  const supplierOptions = { items: [{ supplierCode: 'S-1', supplierName: '供应商' }] }
+  const filename = '在售商品-2026-12-14.xlsx'
+  const excelMime = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+  const templateMime = 'application/vnd.ms-excel'
+  const payload = new Uint8Array([0x50, 0x4b, 0x03, 0x04])
+  const requests = []
+
+  t.mock.method(globalThis, 'fetch', async (path) => {
+    requests.push(path)
+    if (path.endsWith('/supplier-options')) return Response.json(supplierOptions)
+    if (path.includes('supplierCode=')) return Response.json({ items: [], page: 1, size: 10, total: 0 })
+    if (path.endsWith('/import-template')) return new Response(payload, { headers: { 'Content-Type': templateMime } })
+    assert.equal(path, '/api/admin/v1/catalog/listings/export')
+    return new Response(payload, { headers: {
+      'Content-Type': excelMime,
+      'Content-Disposition': `attachment; filename*=UTF-8''${encodeURIComponent(filename)}`,
+      'X-Export-Count': '101',
+    } })
+  })
+  let downloadedBlob
+  let clicked = false
+  const anchor = { click() { clicked = true } }
+  Object.defineProperty(globalThis, 'document', { configurable: true, value: { createElement: () => anchor } })
+  t.after(() => { delete globalThis.document })
+  t.mock.method(URL, 'createObjectURL', (blob) => { downloadedBlob = blob; return 'blob:listing-test' })
+
+  assert.deepEqual(await getListingSupplierOptions(), supplierOptions)
+  await getListings({ productName: '', categoryCode: '', supplierCode: 'S-1', status: '' }, 1, 10)
+  await downloadListingTemplate()
+  assert.ok(clicked)
+  assert.equal(anchor.download, '在售商品-导入模板.xls')
+  assert.equal(downloadedBlob.type, templateMime)
+  clicked = false
+  assert.equal(await exportListings(), 101)
+  assert.deepEqual(requests, [
+    '/api/admin/v1/catalog/listings/supplier-options',
+    '/api/admin/v1/catalog/listings?supplierCode=S-1&page=1&size=10',
+    '/api/admin/v1/catalog/listings/import-template',
+    '/api/admin/v1/catalog/listings/export',
+  ])
+  assert.ok(clicked)
+  assert.equal(anchor.download, filename)
+  assert.equal(downloadedBlob.type, excelMime)
+  assert.deepEqual(new Uint8Array(await downloadedBlob.arrayBuffer()), payload)
+})

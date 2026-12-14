@@ -116,9 +116,15 @@ export function query(params: Record<string, string | number | boolean | undefin
   return search.toString()
 }
 
-export async function downloadCsv(path: string, filename: string) {
+export async function downloadFile(path: string, filename: string) {
   const response = await request(path)
-  const url = URL.createObjectURL(await response.blob())
+  saveDownload(await response.blob(), filename)
+}
+
+export const downloadCsv = downloadFile
+
+export function saveDownload(file: Blob, filename: string) {
+  const url = URL.createObjectURL(file)
   const link = document.createElement('a')
   link.href = url
   link.download = filename
