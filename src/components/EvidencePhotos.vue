@@ -1,0 +1,83 @@
+<script setup lang="ts">
+import { onUnmounted, ref, watch } from 'vue'
+import { photoUrl, uploadPhoto } from '../api/supply'
+
+const props = defineProps<{ modelValue?: string[] | null; readonly?: boolean }>()
+const emit = defineEmits<{ 'update:modelValue': [string[]]; busy: [boolean] }>()
+const images = ref<Record<string, string>>({})
+const busy = ref(false)
+const error = ref('')
+let disposed = false
+watch(() => props.modelValue, async (keys) => {
+  for (const [key, url] of Object.entries(images.value)) {
+    if (!keys?.includes(key)) {
+      URL.revokeObjectURL(url)
+      delete images.value[key]
+    }
+  }
+  for (const key of keys ?? []) {
+    if (images.value[key]) continue
+    try {
+      const url = await photoUrl(key)
+      if (disposed || !props.modelValue?.includes(key) || images.value[key]) URL.revokeObjectURL(url)
+      else images.value[key] = url
+    } catch {
+      error.value = '部分凭证无法读取，请检查访问权限'
+    }
+  }
+}, { immediate: true })
+onUnmounted(() => {
+  disposed = true
+  Object.values(images.value).forEach(URL.revokeObjectURL)
+  emit('busy', false)
+})
+async function select(event: Event) {
+  const input = event.target as HTMLInputElement
+  const files = Array.from(input.files ?? [])
+  input.value = ''
+  const next = [...(props.modelValue ?? [])]
+  if (next.length + files.length > 10 || files.some(f => f.size > 1024 * 1024 || !['image/jpeg', 'image/png'].includes(f.type))) {
+    error.value = '最多 10 张 JPG 或 PNG 图片，每张不超过 1 MB'
+    return
+  }
+  error.value = ''
+  busy.value = true
+  emit('busy', true)
+  try {
+    for (const file of files) {
+      next.push(await uploadPhoto(file))
+      if (disposed) return
+      emit('update:modelValue', [...next])
+    }
+  } catch (e) {
+    error.value = e instanceof Error ? e.message : '上传失败'
+  } finally {
+    busy.value = false
+    emit('busy', false)
+  }
+}
+</script>
+
+<template>
+  <div class="evidence">
+    <template v-if="!readonly">
+      <input type="file" multiple accept="image/jpeg,image/png" aria-label="上传凭证照片"
+        :disabled="busy || (modelValue?.length ?? 0) >= 10" @change="select">
+      <small>{{ busy ? '上传中…' : '选填，最多 10 张 JPG / PNG，每张不超过 1 MB' }}</small>
+    </template>
+    <span v-for="(key, index) of modelValue" :key="key">
+      <a v-if="images[key]" :href="images[key]" target="_blank" rel="noopener noreferrer">
+        <img :src="images[key]" :alt="'凭证照片 ' + (index + 1)">
+      </a>
+      <button v-if="!readonly" type="button" class="op-btn" :disabled="busy"
+        @click="emit('update:modelValue', modelValue!.filter(k => k !== key))">移除</button>
+    </span>
+    <small v-if="error" class="error" role="alert">{{ error }}</small>
+  </div>
+</template>
+
+<style scoped>
+.evidence, .evidence span { display:flex; align-items:center; gap:8px; flex-wrap:wrap }
+.evidence img { width:62px; height:54px; object-fit:cover; border-radius:6px; vertical-align:middle }
+.evidence input { max-width:100% }
+</style>

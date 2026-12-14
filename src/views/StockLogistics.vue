@@ -1,0 +1,40 @@
+<script setup lang="ts">
+import { stockTime } from '../api/inventory'
+import EditorDialog from '../components/EditorDialog.vue'
+
+defineProps<{
+  no: string
+  carrierName?: string | null
+  trackingNo?: string | null
+  dispatchedAt?: string | null
+  fromName?: string | null
+  toName?: string | null
+  address?: string | null
+  receipts?: { receiptNo?: string | null; receivedAt: string }[]
+}>()
+defineEmits<{ close: [] }>()
+</script>
+
+<template>
+  <EditorDialog class="supply-dialog" title="物流详情" eyebrow="LOGISTICS" @close="$emit('close')">
+    <dl class="facts">
+      <dt>关联单据</dt><dd>{{ no }}</dd>
+      <dt>承运商</dt><dd>{{ carrierName || '—' }}</dd>
+      <dt>运单号</dt><dd>{{ trackingNo || '—' }}</dd>
+      <template v-if="fromName"><dt>调出仓库</dt><dd>{{ fromName }}</dd></template>
+      <template v-if="toName"><dt>收货仓库</dt><dd>{{ toName }}</dd></template>
+      <template v-if="address"><dt>收货地址</dt><dd>{{ address }}</dd></template>
+    </dl>
+    <template v-if="dispatchedAt || receipts?.length">
+      <h3>系统登记记录</h3>
+      <div v-if="dispatchedAt" class="timeline-item done">
+        <span class="timeline-dot"></span><div class="timeline-copy"><strong>已发出</strong><small>{{ stockTime(dispatchedAt) }}</small></div>
+      </div>
+      <div v-for="item in receipts" :key="item.receiptNo || item.receivedAt" class="timeline-item done">
+        <span class="timeline-dot"></span>
+        <div class="timeline-copy"><strong>收货登记 · {{ item.receiptNo || no }}</strong><small>{{ stockTime(item.receivedAt) }}</small></div>
+      </div>
+    </template>
+    <div class="form-actions"><button class="btn" @click="$emit('close')">返回详情</button></div>
+  </EditorDialog>
+</template>
