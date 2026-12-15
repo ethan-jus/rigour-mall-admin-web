@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, useId } from 'vue'
+import { newRequestKey } from '../api/http'
 import {
   changePromotionStatus,
   createPromotionRule,
@@ -113,7 +114,7 @@ function loadDetail() {
 function keyFor(payload: unknown) {
   const serialized = JSON.stringify(payload)
   if (attempt?.payload === serialized) return attempt.key
-  const key = crypto.randomUUID()
+  const key = newRequestKey()
   attempt = { payload: serialized, key }
   return key
 }

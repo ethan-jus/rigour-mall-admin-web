@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, defineAsyncComponent, onMounted, ref } from 'vue'
+import { newRequestKey } from '../api/http'
 import {
   changeListingStatus,
   createListing,
@@ -202,7 +203,7 @@ function closeDialog() {
 function keyFor(payload: unknown) {
   const serialized = JSON.stringify(payload)
   if (attempt?.payload === serialized) return attempt.key
-  const key = crypto.randomUUID()
+  const key = newRequestKey()
   attempt = { payload: serialized, key }
   return key
 }

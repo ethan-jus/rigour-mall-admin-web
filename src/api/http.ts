@@ -1,3 +1,10 @@
+// 普通 HTTP 开发地址不提供 randomUUID，仍可使用浏览器的密码学随机数。
+// 在表单创建时生成一次，写入重试沿用同一个键。
+export function newRequestKey() {
+  return crypto.randomUUID?.() ??
+    Array.from(crypto.getRandomValues(new Uint8Array(16)), byte => byte.toString(16).padStart(2, '0')).join('')
+}
+
 const TOKEN_KEY = 'rg-admin-access-token'
 let memoryToken: string | null = null
 

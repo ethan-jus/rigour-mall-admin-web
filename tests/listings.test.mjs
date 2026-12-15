@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
+import { newRequestKey } from '../src/api/http.ts'
 import { exportListings, listingUnit } from '../src/api/listingExport.ts'
 import { canKeepEmptyListingImages, changeListingStatus, createListing, deleteListing, downloadListingTemplate, getListingSupplierOptions, getListings, importListings, updateListing, uploadListingImages } from '../src/api/listings.ts'
 
@@ -194,4 +195,27 @@ test('listing filters use supplier codes and Excel downloads keep the server wor
   assert.equal(anchor.download, filename)
   assert.equal(downloadedBlob.type, excelMime)
   assert.deepEqual(new Uint8Array(await downloadedBlob.arrayBuffer()), payload)
+})
+
+test('普通 HTTP 下上传 CSV 保留文件内容、独立的重复策略和重试请求键', async (t) => {
+  t.mock.method(globalThis.crypto, 'randomUUID', () => undefined)
+  const key = newRequestKey()
+  assert.match(key, /^[a-f0-9]{32}$/)
+  assert.notEqual(key, newRequestKey())
+  const csv = '商品名称,品类,售卖价格,成本价,单位,供应商名称,库存,累计销量,商品状态,发布状态\r\n皮头,配件,18.6,,件,,,,待发布,false'
+  const file = new File([csv], '台球用品.csv', { type: 'text/csv' })
+  const draft = { file, importMode: 'CREATE_ONLY', duplicateStrategy: 'OVERWRITE' }
+  const result = { createdCount: 1, updatedCount: 0, skippedCount: 0, failedCount: 0, errors: [] }
+  t.mock.method(globalThis, 'fetch', async (path, init) => {
+    assert.equal(path, '/api/admin/v1/catalog/listings/imports')
+    assert.equal(init.headers.get('Idempotency-Key'), key)
+    const data = await new Request('http://dev.test' + path, init).formData()
+    assert.equal(data.get('file').name, file.name)
+    assert.equal(await data.get('file').text(), csv)
+    assert.equal(data.get('importMode'), 'CREATE_ONLY')
+    assert.equal(data.get('duplicateStrategy'), 'OVERWRITE')
+    return Response.json(result)
+  })
+  assert.deepEqual(await importListings(draft, key), result)
+  assert.deepEqual(await importListings(draft, key), result)
 })
