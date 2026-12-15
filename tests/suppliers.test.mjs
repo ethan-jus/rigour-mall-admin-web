@@ -54,7 +54,7 @@ test('supplier api filters, creates with contacts/banks/certs, updates status an
     contacts: [{ contactName: '李四', contactType: '业务联系人', phone: '13900139000', email: '', position: '', isDefault: true }],
     bankAccounts: [],
     certificates: [],
-    offers: [{ spuId: '126239212850159617', supplyPrice: 880, quoteUnit: '张', minOrderQty: 1, supplyCycleDays: 7, validFrom: '', validTo: '2027-12-31', remark: '总部仓发货', enabled: true }],
+    offers: [{ skuId: '126239212850159618', spuId: '126239212850159617', supplyPrice: 880, quoteUnit: '张', minOrderQty: 1, supplyCycleDays: 7, validFrom: '', validTo: '2027-12-31', remark: '总部仓发货', enabled: true }],
   })
   await updateSupplierStatus(created.supplier, false, 'PAUSED')
   await deleteSupplier({ ...created.supplier, version: 2 })
@@ -64,6 +64,7 @@ test('supplier api filters, creates with contacts/banks/certs, updates status an
   assert.equal(calls[1].init.method, 'POST')
   assert.equal(JSON.parse(calls[1].init.body).contacts.length, 1)
   assert.equal(JSON.parse(calls[1].init.body).offers[0].spuId, '126239212850159617')
+  assert.equal(JSON.parse(calls[1].init.body).offers[0].skuId, '126239212850159618')
   assert.equal(calls[2].url, '/api/admin/v1/supply/suppliers/201/status')
   assert.equal(calls[2].init.method, 'PUT')
   assert.equal(calls[3].url, '/api/admin/v1/supply/suppliers/201?version=2')

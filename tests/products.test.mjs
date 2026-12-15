@@ -108,7 +108,7 @@ test('product api filters, creates with attributes/skus, updates preserving sku 
           skuCode: 'SKU000501',
           specSummary: '988 蓝色 / 整张',
           basePrice: 1380,
-          costPrice: 950,
+          costPrice: null,
           piecesPerBox: 1,
           saleUom: 'PIECE',
           minSaleQty: 1,
@@ -132,6 +132,7 @@ test('product api filters, creates with attributes/skus, updates preserving sku 
   assert.equal(calls[2].url, '/api/admin/v1/catalog/products/301')
   assert.equal(calls[2].init.method, 'PUT')
   assert.equal(JSON.parse(calls[2].init.body).skus[0].id, '126239212850159699')
+  assert.equal(JSON.parse(calls[2].init.body).skus[0].costPrice, null)
   assert.equal(calls[3].url, '/api/admin/v1/catalog/products/301/status')
   assert.equal(calls[3].init.method, 'PUT')
   assert.equal(calls[4].url, '/api/admin/v1/catalog/products/301?version=3')

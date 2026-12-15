@@ -18,6 +18,7 @@ import {
 import { listingProductName, listingStatusLabels } from '../api/listingExport'
 import ListingImagePreview from '../components/ListingImagePreview.vue'
 import { hasGlobalPermission as can } from '../router'
+import { imageTypes } from '../api/media'
 import { useTask } from '../task'
 
 const props = defineProps<{ listing: Listing | null; busy: boolean }>()
@@ -27,9 +28,7 @@ const fileInputId = useId()
 const imageCountId = useId()
 const optionSize = 20
 const imageLimit = 10
-const imageSizeLimit = 8 * 1024 * 1024
 const casePackLimit = 2_147_483_647
-const imageTypes = ['image/jpeg', 'image/png', 'image/webp']
 const priceFormat = new Intl.NumberFormat('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 4 })
 type ListingChoice = ProductOption & { value: string }
 type EditorPhoto = ListingImageReference & { fileName?: string }
@@ -130,10 +129,6 @@ function selectImages(event: Event) {
   void runUpload(async () => {
     if (images.value.length + files.length > imageLimit) {
       throw new Error('最多保留 ' + imageLimit + ' 张图片，请减少本次选择。')
-    }
-    const invalid = files.find((file) => file.size === 0 || file.size > imageSizeLimit || !imageTypes.includes(file.type))
-    if (invalid) {
-      throw new Error('「' + invalid.name + '」无法上传。请选择不超过 8 MiB 的 JPG、PNG 或 WebP 图片。')
     }
     const uploaded = await uploadListingImages(files)
     if (uploaded.length !== files.length || uploaded.some((image) => !image.file_key || !image.url)) {

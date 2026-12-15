@@ -17,7 +17,8 @@ export interface ProductSku {
   skuCode: string
   specSummary: string
   basePrice: number
-  costPrice: number
+  costPrice: number | null
+  customBox?: boolean
   piecesPerBox: number
   saleUom: string
   minSaleQty: number
@@ -53,9 +54,13 @@ export interface ProductItem {
   version: number
   createdAt: string
   updatedAt: string
+  creatorName: string | null
+  updaterName: string | null
+  supplierName: string | null
 }
 
 export interface SimpleProductOption {
+  unitName: string
   id: string
   code: string
   name: string
@@ -151,6 +156,12 @@ export async function saveProduct(
   draft: ProductDraft,
   existing?: ProductItem,
 ): Promise<ProductDetail> {
+  draft.attributes.forEach((a, i) => {
+    if (!a.attrName.trim() || !a.attrValue.trim()) throw new Error(`请补全第 ${i + 1} 行商品属性，或移除该行`)
+  })
+  draft.skus.forEach((s, i) => {
+    if (!s.specSummary.trim() || !s.basePrice) throw new Error(`请补全第 ${i + 1} 行规格和销售价`)
+  })
   const payload = {
     ...(existing ? { version: existing.version } : { code: draft.code.trim() || undefined }),
     name: draft.name.trim(),
@@ -175,7 +186,6 @@ export async function saveProduct(
     masterStatus: draft.masterStatus,
     enabled: draft.enabled,
     attributes: draft.attributes
-      .filter((a) => a.attrName.trim() && a.attrValue.trim())
       .map((a, idx) => ({
         attrName: a.attrName.trim(),
         attrValue: a.attrValue.trim(),
@@ -183,13 +193,12 @@ export async function saveProduct(
         sortOrder: Number.isFinite(a.sortOrder) ? a.sortOrder : idx,
       })),
     skus: draft.skus
-      .filter((s) => s.specSummary.trim())
       .map((s) => ({
         ...(s.id ? { id: s.id } : {}),
         skuCode: s.skuCode.trim() || null,
         specSummary: s.specSummary.trim(),
         basePrice: Number.isFinite(s.basePrice) ? s.basePrice : 0,
-        costPrice: Number.isFinite(s.costPrice) ? s.costPrice : 0,
+        costPrice: Number.isFinite(s.costPrice) ? s.costPrice : null,
         piecesPerBox:
           Number.isFinite(s.piecesPerBox) && s.piecesPerBox > 0 ? Math.trunc(s.piecesPerBox) : 1,
         saleUom: s.saleUom || 'PIECE',
@@ -222,4 +231,23 @@ export async function updateProductStatus(
 
 export async function deleteProduct(item: ProductItem): Promise<void> {
   await mutate(basePath + '/' + encodeURIComponent(item.id) + '?version=' + item.version, 'DELETE')
+}
+
+export const matchingSuppliers = (name: string, productId?: string) =>
+  read<import('./suppliers.ts').SupplierOption[]>(basePath + '/supplier-matches?' + query({ name, productId }))
+
+export async function productStock() {
+  const { available, items } = await read<{
+    available: boolean
+    items: { productCode: string; skuCode: string; quantity: number }[]
+  }>(basePath + '/stock')
+  if (!available) return null
+  const products = new Map<string, number>()
+  const skus = new Map<string, number>()
+  for (const item of items) {
+    const qty = Number(item.quantity)
+    skus.set(item.skuCode, qty)
+    products.set(item.productCode, (products.get(item.productCode) ?? 0) + qty)
+  }
+  return { products, skus, low: [...products.values()].filter(n => n < 5).length }
 }

@@ -34,6 +34,8 @@ export interface SupplierCertificate {
 
 export interface SupplierOffer {
   id?: string
+  skuId?: string | null
+  skuCode?: string | null
   spuId: string
   productCode?: string | null
   productName?: string | null
@@ -55,6 +57,7 @@ export interface SupplierItem {
   supplierType: string | null
   supplierLevel: string | null
   industry: string | null
+  mainCategoryCode: string | null
   mainCategoryName: string | null
   sourceChannel: string | null
   cooperationStatus: CooperationStatus
@@ -79,6 +82,8 @@ export interface SupplierItem {
   version: number
   createdAt: string
   updatedAt: string
+  creatorName: string | null
+  updaterName: string | null
 }
 
 export interface SupplierDetail {
@@ -108,6 +113,7 @@ export interface SupplierFilters {
   cooperationStatus?: '' | CooperationStatus
   supplierLevel?: string
   mainCategoryName?: string
+  mainCategoryCode?: string
   enabled?: '' | 'true' | 'false'
 }
 
@@ -118,6 +124,7 @@ export interface SupplierDraft {
   supplierType: string
   supplierLevel: string
   industry: string
+  mainCategoryCode: string
   mainCategoryName: string
   sourceChannel: string
   cooperationStatus: CooperationStatus
@@ -171,6 +178,7 @@ export const listSuppliers = (filters: SupplierFilters, page = 1, size = 20) => 
     cooperationStatus: filters.cooperationStatus || undefined,
     supplierLevel: filters.supplierLevel || undefined,
     mainCategoryName: filters.mainCategoryName || undefined,
+    mainCategoryCode: filters.mainCategoryCode || undefined,
     enabled: filters.enabled === 'true' ? true : filters.enabled === 'false' ? false : undefined,
     page,
     size,
@@ -189,6 +197,21 @@ export async function saveSupplier(
   draft: SupplierDraft,
   existing?: SupplierItem,
 ): Promise<SupplierDetail> {
+  const contacts = draft.contacts.filter(c => c.id || c.contactName.trim() || c.phone.trim() || c.email.trim() || c.position.trim())
+  contacts.forEach((c, i) => {
+    if (!c.contactName.trim() || !c.phone.trim()) throw new Error(`联系人第 ${i + 1} 行请填全姓名和手机号，或移除该行`)
+  })
+  draft.bankAccounts.forEach((b, i) => {
+    if (!b.accountName.trim() || !b.bankName.trim() || !b.accountNo.trim())
+      throw new Error(`银行账户第 ${i + 1} 行请填全户名、开户行和账号，或移除该行`)
+  })
+  draft.offers.forEach((o, i) => {
+    if (!o.spuId || !o.supplyPrice || !o.supplyCycleDays || (!o.id && !o.validTo))
+      throw new Error(`可供应商品第 ${i + 1} 行请填写商品、价格、供货周期和到期日`)
+  })
+  draft.certificates.forEach((c, i) => {
+    if (!c.certName.trim()) throw new Error(`资质第 ${i + 1} 行请填写名称，或移除该行`)
+  })
   const payload = {
     ...(existing ? { version: existing.version } : { supplierCode: draft.supplierCode.trim() || undefined }),
     name: draft.name.trim(),
@@ -196,7 +219,10 @@ export async function saveSupplier(
     supplierType: draft.supplierType || null,
     supplierLevel: draft.supplierLevel || null,
     industry: draft.industry.trim() || null,
+    mainCategoryCode: draft.mainCategoryCode || null,
     mainCategoryName: draft.mainCategoryName.trim() || null,
+    provinceCode: existing?.provinceCode,
+    cityCode: existing?.cityCode,
     sourceChannel: draft.sourceChannel.trim() || null,
     cooperationStatus: draft.cooperationStatus,
     enabled: draft.enabled,
@@ -217,8 +243,7 @@ export async function saveSupplier(
     ndaSigned: draft.ndaSigned,
     qaSigned: draft.qaSigned,
     remark: draft.remark.trim() || null,
-    contacts: draft.contacts
-      .filter((c) => c.contactName.trim() && c.phone.trim())
+    contacts: contacts
       .map((c) => ({
         contactName: c.contactName.trim(),
         contactType: c.contactType || null,
@@ -228,7 +253,6 @@ export async function saveSupplier(
         isDefault: c.isDefault,
       })),
     bankAccounts: draft.bankAccounts
-      .filter((b) => b.accountName.trim() && b.bankName.trim() && b.accountNo.trim())
       .map((b) => ({
         accountName: b.accountName.trim(),
         bankName: b.bankName.trim(),
@@ -238,7 +262,6 @@ export async function saveSupplier(
         isDefault: b.isDefault,
       })),
     certificates: draft.certificates
-      .filter((cert) => cert.certName.trim() || cert.certNo.trim() || cert.fileKey.trim())
       .map((cert) => ({
         certType: cert.certType || 'LICENSE',
         certName: cert.certName.trim() || null,
@@ -247,8 +270,9 @@ export async function saveSupplier(
         expiresOn: cert.expiresOn || null,
       })),
     offers: draft.offers
-      .filter((o) => o.spuId)
       .map((o) => ({
+        id: o.id,
+        skuId: o.skuId ?? null,
         spuId: o.spuId,
         supplyPrice: Number.isFinite(o.supplyPrice) ? o.supplyPrice : 0,
         quoteUnit: o.quoteUnit || '件',

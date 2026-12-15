@@ -1,3 +1,4 @@
+import { uploadFiles } from './media.ts'
 import { query, read, request, saveDownload } from './http.ts'
 import type { CatalogTimestamp } from './catalogTime.ts'
 import type { Page } from './system.ts'
@@ -256,10 +257,7 @@ export const getProductOptions = (keyword: string, page: number, size: number, s
 
 /** 上传效果图到 COS。保存货架时只提交返回的对象键。 */
 export async function uploadListingImages(files: readonly File[]): Promise<UploadedListingImage[]> {
-  const body = new FormData()
-  for (const file of files) body.append('files', file)
-  const response = await request(`${catalog}/listing-images`, { method: 'POST', body })
-  return response.json()
+  return uploadFiles<UploadedListingImage[]>(`${catalog}/listing-images`, files, 'files')
 }
 
 /** 货架写入携带幂等键。同一提交重试时沿用原键。 */

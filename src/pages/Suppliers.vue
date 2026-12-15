@@ -2,12 +2,11 @@
 import { computed, onMounted, reactive, ref } from 'vue'
 import { categoryOptions, type CategoryOption } from '../api/categories'
 import { loadDicts, type DictMap } from '../api/dicts'
-import { signSupplierCertUrl, uploadSupplierCert } from '../api/media'
+import { newRequestKey } from '../api/http'
+import FileUpload from '../components/FileUpload.vue'
+import { signSupplierCertUrl } from '../api/media'
 import {
-  listProducts,
-  masterStatusLabels,
   simpleProductOptions,
-  type ProductItem,
   type SimpleProductOption,
 } from '../api/products'
 import {
@@ -25,12 +24,16 @@ import {
   type SupplierFilters,
   type SupplierItem,
   type SupplierSummary,
+  type SupplierOffer,
 } from '../api/suppliers'
 import { when, type Page } from '../api/system'
 import { can } from '../router'
 import { useTask } from '../task'
 import PageTitle from '../components/PageTitle.vue'
+import MasterBatch from '../components/MasterBatch.vue'
+import MasterAudit from '../components/MasterAudit.vue'
 import StatStrip from '../components/StatStrip.vue'
+import RelatedProducts from '../components/RelatedProducts.vue'
 import Pager from '../components/Pager.vue'
 import EditorDialog from '../components/EditorDialog.vue'
 
@@ -41,7 +44,7 @@ const emptyFilters: SupplierFilters = {
   supplierType: '',
   cooperationStatus: '',
   supplierLevel: '',
-  mainCategoryName: '',
+  mainCategoryCode: '',
   enabled: '',
 }
 const filters = reactive<SupplierFilters>({ ...emptyFilters })
@@ -52,11 +55,12 @@ const categories = ref<CategoryOption[]>([])
 const productChoices = ref<SimpleProductOption[]>([])
 const dicts = ref<DictMap>({})
 
+const detailTabs = ['基础信息', '法人信息', '可供应商品信息', '联系人', '银行账户', '合作结算信息', '资质证照', '协议与备注', '系统自动生成字段', '平台关联商品']
+const detailTab = ref(detailTabs[0])
 const dialogMode = ref<'closed' | 'view' | 'edit' | 'delete' | 'offers'>('closed')
 const current = ref<SupplierItem>()
 const currentDetail = ref<SupplierDetail>()
-const linkedProducts = ref<ProductItem[]>([])
-const certUploadingIdx = ref<number | null>(null)
+const certUploading = ref(false)
 
 const supplierTypes = computed(() => dicts.value.supplier_type ?? [])
 const supplierLevels = computed(() => dicts.value.supplier_level ?? [])
@@ -85,10 +89,11 @@ function emptyDraft(): SupplierDraft {
     supplierType: supplierTypes.value[0]?.code || '',
     supplierLevel: supplierLevels.value[2]?.code || supplierLevels.value[0]?.code || '',
     industry: supplierIndustries.value[0]?.code || '',
+    mainCategoryCode: '',
     mainCategoryName: '',
     sourceChannel: supplierSources.value[1]?.code || supplierSources.value[0]?.code || '',
-    cooperationStatus: 'COOPERATING',
-    enabled: true,
+    cooperationStatus: 'PENDING_REVIEW',
+    enabled: false,
     creditCode: '',
     registeredAddress: '',
     detailAddress: '',
@@ -124,7 +129,7 @@ const draft = reactive<SupplierDraft>(emptyDraft())
 const cards = computed(() => [
   { label: '供应商数量', value: summary.value?.total, unit: '家', tone: 'violet', icon: '◈', foot: '全部建档供应商' },
   { label: '合作中供应商数', value: summary.value?.cooperating, unit: '家', tone: 'green', icon: '↗', foot: '可正常下单采购' },
-  { label: '停止合作供应商', value: summary.value?.stopped, unit: '家', tone: 'red', icon: '○', foot: '禁用后不可新增品类关联' },
+  { label: '停止合作供应商', value: summary.value?.stopped, unit: '家', tone: 'red', icon: '○', foot: '统计暂停及停止合作的供应商' },
 ])
 
 function statusChipClass(status: CooperationStatus) {
@@ -190,6 +195,7 @@ function openEdit(item: SupplierItem) {
       supplierType: s.supplierType || '',
       supplierLevel: s.supplierLevel || '',
       industry: s.industry || '',
+      mainCategoryCode: s.mainCategoryCode || '',
       mainCategoryName: s.mainCategoryName || '',
       sourceChannel: s.sourceChannel || '',
       cooperationStatus: s.cooperationStatus,
@@ -209,8 +215,9 @@ function openEdit(item: SupplierItem) {
       qaSigned: s.qaSigned,
       remark: s.remark || '',
       contacts: detail.contacts.map((c) => ({
+        id: c.id,
         contactName: c.contactName,
-        contactType: c.contactType || contactTypes.value[0]?.code || '业务联系人',
+        contactType: c.contactType || '',
         phone: c.phone,
         email: c.email || '',
         position: c.position || '',
@@ -225,6 +232,7 @@ function openEdit(item: SupplierItem) {
         isDefault: b.isDefault,
       })),
       certificates: detail.certificates.map((cert) => ({
+        id: cert.id,
         certType: cert.certType || 'LICENSE',
         certName: cert.certName || '',
         certNo: cert.certNo || '',
@@ -232,6 +240,9 @@ function openEdit(item: SupplierItem) {
         expiresOn: cert.expiresOn || '',
       })),
       offers: (detail.offers || []).map((o) => ({
+        id: o.id,
+        skuId: o.skuId,
+        skuCode: o.skuCode,
         spuId: o.spuId,
         productCode: o.productCode || '',
         productName: o.productName || '',
@@ -255,14 +266,8 @@ function openView(item: SupplierItem) {
     const detail = await getSupplierDetail(item.id)
     currentDetail.value = detail
     current.value = detail.supplier
-    linkedProducts.value = []
+    detailTab.value = detailTabs[0]
     dialogMode.value = 'view'
-    try {
-      const page = await listProducts({ supplierId: item.id }, 1, 50)
-      linkedProducts.value = page.items
-    } catch {
-      linkedProducts.value = []
-    }
   })
 }
 
@@ -281,12 +286,19 @@ function openDelete(item: SupplierItem) {
 }
 
 function closeDialog() {
-  if (busy.value) return
+  if (busy.value || certUploading.value) return
   dialogMode.value = 'closed'
   current.value = undefined
   currentDetail.value = undefined
-  linkedProducts.value = []
   error.value = ''
+}
+
+function offerStatus(o: SupplierOffer) {
+  const today = new Date().toLocaleDateString('sv-SE', { timeZone: 'Asia/Shanghai' })
+  if (o.validTo && o.validTo < today) return '已过期'
+  if (!o.enabled) return '暂停'
+  if (o.validFrom && o.validFrom > today) return '未生效'
+  return '可供'
 }
 
 function addOffer() {
@@ -308,16 +320,19 @@ function addOffer() {
 function onSelectOfferProduct(idx: number) {
   const row = draft.offers[idx]
   if (!row) return
+  row.validFrom = ''
+  row.validTo = ''
+  row.remark = ''
   const chosen = productChoiceMap.value.get(row.spuId)
   if (chosen) {
     row.productCode = chosen.code
     row.productName = chosen.name
-    if (!row.supplyPrice && chosen.minCostPrice != null) {
-      row.supplyPrice = Number(chosen.minCostPrice)
-    }
+    row.quoteUnit = chosen.unitName
+    row.supplyPrice = Number(chosen.minCostPrice ?? 0)
   } else {
     row.productCode = ''
     row.productName = ''
+    row.supplyPrice = 0
   }
 }
 
@@ -345,31 +360,13 @@ function addBank() {
 
 function addCert() {
   draft.certificates.push({
+    id: newRequestKey(),
     certType: 'LICENSE',
     certName: '营业执照',
     certNo: '',
     fileKey: '',
     expiresOn: '',
   })
-}
-
-async function onUploadCertFile(idx: number, event: Event) {
-  const input = event.target as HTMLInputElement
-  const file = input.files?.[0]
-  input.value = ''
-  if (!file) return
-  certUploadingIdx.value = idx
-  error.value = ''
-  try {
-    const res = await uploadSupplierCert(file)
-    if (draft.certificates[idx]) {
-      draft.certificates[idx].fileKey = res.fileKey
-    }
-  } catch (err) {
-    error.value = err instanceof Error ? err.message : '资质文件上传失败'
-  } finally {
-    certUploadingIdx.value = null
-  }
 }
 
 async function openCertAttachment(fileKey: string) {
@@ -383,6 +380,7 @@ async function openCertAttachment(fileKey: string) {
 }
 
 function submitEdit() {
+  if (certUploading.value) return
   const editing = current.value
   void run(async () => {
     await saveSupplier(draft, editing)
@@ -423,13 +421,14 @@ onMounted(() =>
 <template>
   <PageTitle
     eyebrow="MODULE 04 · SUPPLIER MANAGEMENT"
-    description="流程①：供应商全生命周期档案——基础信息、可供应商品信息、法人、联系人、银行账户、结算与资质证照；启用后可在品类 / 商品中关联。"
+    description="可先保存待审核档案。补齐简称、信用代码及有效报价后，可转为合作中并在品类与商品中选用。"
   />
-  <StatStrip :cards="cards" />
+  <StatStrip class="cols-3" :cards="cards" />
 
-  <section v-if="can('suppliers.create')" class="panel supply-operations">
+  <section v-if="can('suppliers.create') || can('suppliers.export')" class="panel supply-operations">
     <div class="supply-actions">
-      <button class="btn btn-primary" :disabled="busy" @click="openCreate">＋ 新供应商</button>
+      <MasterBatch module="suppliers" title="供应商" :filters="applied" :disabled="busy" @imported="run(() => load(1))" />
+      <button v-if="can('suppliers.create')" class="btn btn-primary" :disabled="busy" @click="openCreate">＋ 新供应商</button>
     </div>
   </section>
 
@@ -465,9 +464,9 @@ onMounted(() =>
       </label>
       <label class="field">
         <span>主营供货品类</span>
-        <select v-model="filters.mainCategoryName">
+        <select v-model="filters.mainCategoryCode">
           <option value="">全部品类</option>
-          <option v-for="c in categories" :key="c.id" :value="c.name">{{ c.name }}</option>
+          <option v-for="c in categories" :key="c.id" :value="c.code">{{ c.name }}（{{ c.code }}）</option>
         </select>
       </label>
       <div class="filter-actions">
@@ -489,11 +488,13 @@ onMounted(() =>
     </div>
 
     <div class="table-wrap">
-      <table class="data-table">
+      <table class="data-table master-list supplier-list">
         <thead>
           <tr>
             <th>序号</th>
             <th>供应商名称</th>
+            <th>供应商状态</th>
+            <th>启用状态</th>
             <th>供应商编码</th>
             <th>供应商类型</th>
             <th>供应商等级</th>
@@ -503,8 +504,6 @@ onMounted(() =>
             <th>法人电话</th>
             <th>结算方式</th>
             <th>账期天数</th>
-            <th>供应商状态</th>
-            <th>启用状态</th>
             <th>更新时间</th>
             <th class="op-cell">操作</th>
           </tr>
@@ -522,6 +521,16 @@ onMounted(() =>
               <strong class="strong">{{ item.shortName || item.name }}</strong>
               <span v-if="item.shortName && item.shortName !== item.name" class="cell-sub">{{ item.name }}</span>
             </td>
+            <td>
+              <span class="chip" :class="statusChipClass(item.cooperationStatus)">
+                {{ cooperationStatusLabels[item.cooperationStatus] }}
+              </span>
+            </td>
+            <td>
+              <span class="chip" :class="item.enabled ? 'chip-success' : 'chip-muted'">
+                {{ item.enabled ? '启用' : '停用' }}
+              </span>
+            </td>
             <td class="muted">{{ item.supplierCode }}</td>
             <td>{{ item.supplierType || '—' }}</td>
             <td>{{ item.supplierLevel || '—' }}</td>
@@ -535,16 +544,6 @@ onMounted(() =>
             <td class="muted">{{ item.legalPhone || '—' }}</td>
             <td>{{ item.settlementMode || '—' }}</td>
             <td>{{ item.settlementDays }} 天</td>
-            <td>
-              <span class="chip" :class="statusChipClass(item.cooperationStatus)">
-                {{ cooperationStatusLabels[item.cooperationStatus] }}
-              </span>
-            </td>
-            <td>
-              <span class="chip" :class="item.enabled ? 'chip-success' : 'chip-muted'">
-                {{ item.enabled ? '启用' : '停用' }}
-              </span>
-            </td>
             <td class="muted">{{ when(item.updatedAt) }}</td>
             <td class="op-cell">
               <div class="op-group">
@@ -570,7 +569,7 @@ onMounted(() =>
     size="xl"
     eyebrow="MODULE 04 · SUPPLIER FORM"
     :title="current ? '编辑供应商档案' : '新增供应商档案'"
-    description="录入供应商主体、可供应商品、联系人、结算账户与资质证照；启用并合作中后可在品类与商品主档中选择。"
+    description="先保存待审核档案。正式合作前请补齐简称、18 位信用代码和至少一条有效报价。"
     @close="closeDialog"
   >
     <form id="supplier-edit-form" @submit.prevent="submitEdit">
@@ -586,12 +585,12 @@ onMounted(() =>
             <input v-model.trim="draft.name" required maxlength="128" placeholder="企业营业执照全称" />
           </div>
           <div class="form-item">
-            <label>供应商简称<span class="req">*</span></label>
-            <input v-model.trim="draft.shortName" required maxlength="64" placeholder="便于后台列表与选品展示" />
+            <label>供应商简称（合作必填）</label>
+            <input v-model.trim="draft.shortName" :required="draft.enabled" maxlength="64" placeholder="便于后台列表与选品展示" />
           </div>
           <div class="form-item">
-            <label>统一社会信用代码</label>
-            <input v-model.trim="draft.creditCode" maxlength="64" placeholder="18 位统一社会信用代码" />
+            <label>统一社会信用代码（合作必填）</label>
+            <input v-model.trim="draft.creditCode" maxlength="18" pattern="[A-Za-z0-9]{18}" :required="draft.enabled" placeholder="18 位字母或数字" />
           </div>
           <div class="form-item">
             <label>供应商类型</label>
@@ -617,9 +616,9 @@ onMounted(() =>
           </div>
           <div class="form-item">
             <label>主营供货品类</label>
-            <select v-model="draft.mainCategoryName">
-              <option value="">请选择主营品类</option>
-              <option v-for="c in categories" :key="c.id" :value="c.name">{{ c.name }}</option>
+            <select v-model="draft.mainCategoryCode" @change="draft.mainCategoryName = ''">
+              <option value="">{{ draft.mainCategoryName && !draft.mainCategoryCode ? draft.mainCategoryName + '（待匹配）' : '请选择主营品类' }}</option>
+              <option v-for="c in categories" :key="c.id" :value="c.code">{{ c.name }}（{{ c.code }}）</option>
             </select>
           </div>
           <div class="form-item">
@@ -638,7 +637,8 @@ onMounted(() =>
           </div>
           <div class="form-item">
             <label>供应商状态</label>
-            <select v-model="draft.cooperationStatus">
+            <select v-model="draft.cooperationStatus" :disabled="!can('suppliers.status')"
+              @change="draft.enabled = draft.cooperationStatus === 'COOPERATING'">
               <option value="COOPERATING">合作中</option>
               <option value="PENDING_REVIEW">待审核</option>
               <option value="PAUSED">暂停合作</option>
@@ -647,7 +647,7 @@ onMounted(() =>
           </div>
           <div class="form-item">
             <label>启用状态</label>
-            <select v-model="draft.enabled">
+            <select v-model="draft.enabled" disabled>
               <option :value="true">启用</option>
               <option :value="false">停用</option>
             </select>
@@ -656,9 +656,9 @@ onMounted(() =>
             <label>供应商编码</label>
             <input
               v-model.trim="draft.supplierCode"
-              :disabled="Boolean(current)"
+              readonly
               maxlength="64"
-              placeholder="留空由系统自动生成（如 SUP000001）"
+              placeholder="系统自动生成"
             />
           </div>
         </div>
@@ -685,7 +685,7 @@ onMounted(() =>
         <div class="form-section-head">
           <span class="sec-no">3</span>
           <h4>可供应商品信息（{{ draft.offers.length }}）</h4>
-          <small>选择商品库已有商品自动带出编码与参考成本价</small>
+          <small>报价按主单位填写，到期日需晚于今天。正式合作至少需要一条有效报价。</small>
           <button type="button" class="btn btn-soft btn-sm" style="margin-left: auto" @click="addOffer">
             ＋ 添加可供应商品
           </button>
@@ -711,26 +711,24 @@ onMounted(() =>
               </tr>
               <tr v-for="(offer, i) in draft.offers" :key="i">
                 <td>
-                  <select v-model="offer.spuId" style="max-width: 210px" @change="onSelectOfferProduct(i)">
+                  <select v-model="offer.spuId" required :disabled="!!offer.skuId" style="max-width: 210px" @change="onSelectOfferProduct(i)">
                     <option value="">请选择商品</option>
                     <option v-for="p in productChoices" :key="p.id" :value="p.id">
                       {{ p.name }}（{{ p.code }}）
                     </option>
                   </select>
                 </td>
-                <td><input :value="offer.productCode || '—'" readonly /></td>
+                <td><input :value="offer.productCode || '—'" readonly /><small v-if="offer.skuId">{{ offer.skuCode || offer.skuId }}</small></td>
                 <td><input v-model.number="offer.supplyPrice" type="number" step="0.01" min="0.01" /></td>
                 <td>
-                  <select v-model="offer.quoteUnit">
-                    <option v-for="u in unitOptions" :key="u.code" :value="u.code">{{ u.label }}</option>
-                  </select>
+                  <input :value="offer.quoteUnit" readonly />
                 </td>
                 <td><input v-model.number="offer.supplyCycleDays" type="number" min="1" max="365" /></td>
-                <td><input v-model="offer.validTo" type="date" /></td>
+                <td><input v-model="offer.validTo" type="date" :required="!offer.id" /></td>
                 <td><input v-model.trim="offer.remark" placeholder="如：总部仓发货" maxlength="255" /></td>
                 <td>
                   <select v-model="offer.enabled">
-                    <option :value="true">可供</option>
+                    <option :value="true">{{ offerStatus({ ...offer, enabled: true }) }}</option>
                     <option :value="false">暂停</option>
                   </select>
                 </td>
@@ -880,8 +878,7 @@ onMounted(() =>
         <div class="form-section-head">
           <span class="sec-no">7</span>
           <h4>资质证照（{{ draft.certificates.length }}）</h4>
-          <small>支持上传 JPG / PNG / WebP / PDF 至受控私桶 COS</small>
-          <button type="button" class="btn btn-soft btn-sm" style="margin-left: auto" @click="addCert">
+          <button type="button" class="btn btn-soft btn-sm" style="margin-left: auto" :disabled="certUploading || busy" @click="addCert">
             ＋ 添加资质证照
           </button>
         </div>
@@ -892,7 +889,7 @@ onMounted(() =>
                 <th>资质名称</th>
                 <th>证件编号</th>
                 <th style="width: 145px">有效期</th>
-                <th style="width: 180px">附件上传（私桶）</th>
+                <th style="width: 180px">附件上传</th>
                 <th style="width: 60px">操作</th>
               </tr>
             </thead>
@@ -900,33 +897,15 @@ onMounted(() =>
               <tr v-if="!draft.certificates.length">
                 <td colspan="5" class="sub-empty">暂无资质证照</td>
               </tr>
-              <tr v-for="(cert, i) in draft.certificates" :key="i">
+              <tr v-for="(cert, i) in draft.certificates" :key="cert.id">
                 <td><input v-model.trim="cert.certName" placeholder="如：营业执照" maxlength="80" /></td>
                 <td><input v-model.trim="cert.certNo" placeholder="证件编号" maxlength="64" /></td>
                 <td><input v-model="cert.expiresOn" type="date" /></td>
                 <td>
-                  <div class="op-group">
-                    <label class="btn btn-xs btn-soft" style="cursor: pointer">
-                      {{ certUploadingIdx === i ? '上传中…' : (cert.fileKey ? '重传附件' : '⇧ 上传附件') }}
-                      <input
-                        type="file"
-                        accept="image/jpeg,image/png,image/webp,application/pdf"
-                        hidden
-                        :disabled="certUploadingIdx === i"
-                        @change="(e) => onUploadCertFile(i, e)"
-                      />
-                    </label>
-                    <button
-                      v-if="cert.fileKey && cert.fileKey.startsWith('file:')"
-                      type="button"
-                      class="link-btn"
-                      @click="openCertAttachment(cert.fileKey)"
-                    >
-                      查看
-                    </button>
-                  </div>
+                  <FileUpload v-model="cert.fileKey" purpose="supplier-cert" :disabled="busy || certUploading"
+                    @uploading="certUploading = $event" @preview="openCertAttachment" />
                 </td>
-                <td><button type="button" class="op-btn danger" @click="draft.certificates.splice(i, 1)">移除</button></td>
+                <td><button type="button" class="op-btn danger" :disabled="certUploading" @click="draft.certificates.splice(i, 1)">移除</button></td>
               </tr>
             </tbody>
           </table>
@@ -965,20 +944,16 @@ onMounted(() =>
           <span class="sec-no">9</span>
           <h4>系统自动生成字段（页面不录入）</h4>
         </div>
-        <div class="auto-grid">
-          <div class="auto-item"><span>供应商编码</span><strong>{{ current?.supplierCode || '系统自动生成' }}</strong></div>
-          <div class="auto-item"><span>创建时间</span><strong>{{ current ? when(current.createdAt) : '系统自动写入' }}</strong></div>
-          <div class="auto-item"><span>更新时间</span><strong>{{ current ? when(current.updatedAt) : '系统自动写入' }}</strong></div>
-        </div>
+        <MasterAudit :item="current" />
       </section>
 
-      <p v-if="error" class="error" role="alert">{{ error }}</p>
     </form>
 
     <template #footer>
-      <span class="dialog-footer-hint">{{ current ? `版本号 v${current.version}` : '启用且合作中的供应商可立刻在品类与商品主档中选择' }}</span>
-      <button type="button" class="btn" :disabled="busy" @click="closeDialog">取消</button>
-      <button type="submit" form="supplier-edit-form" class="btn btn-primary" :disabled="busy">
+      <span v-if="error" class="error" role="alert">{{ error }}</span>
+      <span v-else class="dialog-footer-hint">{{ current ? `版本号 v${current.version}` : '可先保存为待审核，正式合作需填写简称、信用代码及有效报价' }}</span>
+      <button type="button" class="btn" :disabled="busy || certUploading" @click="closeDialog">取消</button>
+      <button type="submit" form="supplier-edit-form" class="btn btn-primary" :disabled="busy || certUploading">
         {{ busy ? '保存中…' : '保存' }}
       </button>
     </template>
@@ -1011,12 +986,12 @@ onMounted(() =>
           </tr>
           <tr v-for="o in currentDetail.offers" :key="o.id">
             <td><strong>{{ o.productName || `#${o.spuId}` }}</strong></td>
-            <td class="muted">{{ o.productCode || '—' }}</td>
+            <td class="muted">{{ o.productCode || '—' }}{{ o.skuId ? ' / ' + (o.skuCode || o.skuId) : '' }}</td>
             <td class="money">{{ formatPrice(o.supplyPrice) }}</td>
             <td>{{ o.quoteUnit }}</td>
             <td>{{ o.supplyCycleDays }} 天</td>
             <td class="muted">{{ o.validTo || '长期有效' }}</td>
-            <td><span class="chip" :class="o.enabled ? 'chip-success' : 'chip-muted'">{{ o.enabled ? '可供' : '暂停' }}</span></td>
+            <td><span class="chip" :class="offerStatus(o) === '可供' ? 'chip-success' : 'chip-muted'">{{ offerStatus(o) }}</span></td>
             <td>{{ o.remark || '—' }}</td>
           </tr>
         </tbody>
@@ -1035,11 +1010,12 @@ onMounted(() =>
     @close="closeDialog"
   >
     <template v-if="currentDetail">
-      <section class="form-section">
-        <div class="form-section-head">
-          <span class="sec-no">1</span>
-          <h4>基础、法人与结算信息</h4>
-        </div>
+      <nav class="tabs master-tabs" aria-label="详情分组">
+        <button v-for="label in detailTabs" :key="label" type="button" class="tab"
+          :class="{ 'is-active': detailTab === label }" :aria-pressed="detailTab === label"
+          @click="detailTab = label">{{ label }}</button>
+      </nav>
+      <section v-if="detailTab === '基础信息'" class="form-section">
         <dl class="detail-kv cols-3">
           <div><dt>供应商全称</dt><dd>{{ currentDetail.supplier.name }}</dd></div>
           <div><dt>供应商简称</dt><dd>{{ currentDetail.supplier.shortName || '—' }}</dd></div>
@@ -1048,130 +1024,132 @@ onMounted(() =>
           <div><dt>类型 / 等级</dt><dd>{{ [currentDetail.supplier.supplierType, currentDetail.supplier.supplierLevel].filter(Boolean).join(' · ') || '—' }}</dd></div>
           <div><dt>所属行业 / 来源</dt><dd>{{ [currentDetail.supplier.industry, currentDetail.supplier.sourceChannel].filter(Boolean).join(' · ') || '—' }}</dd></div>
           <div><dt>主营供货品类</dt><dd>{{ currentDetail.supplier.mainCategoryName || '—' }}</dd></div>
+          <div><dt>状态</dt><dd><span class="chip" :class="statusChipClass(currentDetail.supplier.cooperationStatus)">{{ cooperationStatusLabels[currentDetail.supplier.cooperationStatus] }}</span></dd></div>
+          <div class="full"><dt>注册 / 经营地址</dt><dd>{{ [currentDetail.supplier.registeredAddress, currentDetail.supplier.detailAddress].filter(Boolean).join(' ｜ ') || '—' }}</dd></div>
+        </dl>
+      </section>
+      <section v-if="detailTab === '法人信息'" class="form-section">
+        <dl class="detail-kv cols-3">
           <div><dt>法人信息</dt><dd>{{ [currentDetail.supplier.legalPerson, currentDetail.supplier.legalPhone].filter(Boolean).join(' / ') || '—' }}</dd></div>
+        </dl>
+      </section>
+      <template v-if="detailTab === '可供应商品信息'">
+        <section v-if="currentDetail.offers?.length" class="form-section">
+          <div class="form-section-head">
+            <h4>可供应商品明细（{{ currentDetail.offers.length }}）</h4>
+          </div>
+          <div class="sub-table-wrap">
+            <table class="sub-table">
+              <thead>
+                <tr><th>商品名称</th><th>商品编码</th><th>供货单价</th><th>供货周期</th><th>到期时间</th><th>状态</th></tr>
+              </thead>
+              <tbody>
+                <tr v-for="o in currentDetail.offers" :key="o.id">
+                  <td><strong>{{ o.productName || `#${o.spuId}` }}</strong></td>
+                  <td class="muted">{{ o.productCode || '—' }}{{ o.skuId ? ' / ' + (o.skuCode || o.skuId) : '' }}</td>
+                  <td class="money">{{ formatPrice(o.supplyPrice) }}</td>
+                  <td>{{ o.supplyCycleDays }} 天</td>
+                  <td class="muted">{{ o.validTo || '长期' }}</td>
+                  <td><span class="chip" :class="offerStatus(o) === '可供' ? 'chip-success' : 'chip-muted'">{{ offerStatus(o) }}</span></td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </section>
+        <p v-else class="empty-state">暂无可供应商品信息</p>
+      </template>
+      <template v-if="detailTab === '联系人'">
+        <section v-if="currentDetail.contacts.length" class="form-section">
+          <div class="form-section-head"><span class="sec-no">3</span><h4>联系人（{{ currentDetail.contacts.length }}）</h4></div>
+          <div class="sub-table-wrap">
+            <table class="sub-table">
+              <thead><tr><th>姓名</th><th>类型</th><th>手机号</th><th>邮箱</th><th>默认</th></tr></thead>
+              <tbody>
+                <tr v-for="c in currentDetail.contacts" :key="c.id">
+                  <td><strong>{{ c.contactName }}</strong></td>
+                  <td>{{ c.contactType || '—' }}</td>
+                  <td>{{ c.phone }}</td>
+                  <td>{{ c.email || '—' }}</td>
+                  <td>{{ c.isDefault ? '是' : '否' }}</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </section>
+        <p v-else class="empty-state">暂无联系人</p>
+      </template>
+      <template v-if="detailTab === '银行账户'">
+        <section v-if="currentDetail.bankAccounts.length" class="form-section">
+          <div class="form-section-head"><span class="sec-no">4</span><h4>对公银行账户（{{ currentDetail.bankAccounts.length }}）</h4></div>
+          <div class="sub-table-wrap">
+            <table class="sub-table">
+              <thead><tr><th>账户名称</th><th>开户行</th><th>银行账号</th><th>联行号</th><th>默认</th></tr></thead>
+              <tbody>
+                <tr v-for="b in currentDetail.bankAccounts" :key="b.id">
+                  <td><strong>{{ b.accountName }}</strong></td>
+                  <td>{{ b.bankName }}</td>
+                  <td>{{ b.accountNo }}</td>
+                  <td>{{ b.cnapsCode || '—' }}</td>
+                  <td>{{ b.isDefault ? '是' : '否' }}</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </section>
+        <p v-else class="empty-state">暂无银行账户</p>
+      </template>
+      <section v-if="detailTab === '合作结算信息'" class="form-section">
+        <dl class="detail-kv cols-3">
           <div><dt>结算与账期</dt><dd>{{ currentDetail.supplier.settlementMode || '—' }}（{{ currentDetail.supplier.settlementDays }} 天）</dd></div>
           <div><dt>开票与税率</dt><dd>{{ [currentDetail.supplier.invoiceType, currentDetail.supplier.taxRate].filter(Boolean).join(' · ') || '—' }}</dd></div>
           <div><dt>交付与交期</dt><dd>{{ currentDetail.supplier.deliveryMode || '—' }}{{ currentDetail.supplier.leadTimeDays !== null ? ` · ${currentDetail.supplier.leadTimeDays} 天` : '' }}</dd></div>
-          <div><dt>状态</dt><dd><span class="chip" :class="statusChipClass(currentDetail.supplier.cooperationStatus)">{{ cooperationStatusLabels[currentDetail.supplier.cooperationStatus] }}</span></dd></div>
+        </dl>
+      </section>
+      <template v-if="detailTab === '资质证照'">
+        <section v-if="currentDetail.certificates.length" class="form-section">
+          <div class="form-section-head"><span class="sec-no">5</span><h4>资质证照（{{ currentDetail.certificates.length }}）</h4></div>
+          <div class="sub-table-wrap">
+            <table class="sub-table">
+              <thead><tr><th>资质名称</th><th>证件编号</th><th>有效期</th><th>附件</th></tr></thead>
+              <tbody>
+                <tr v-for="cert in currentDetail.certificates" :key="cert.id">
+                  <td><strong>{{ cert.certName || cert.certType }}</strong></td>
+                  <td>{{ cert.certNo || '—' }}</td>
+                  <td>{{ cert.expiresOn || '长期' }}</td>
+                  <td>
+                    <button
+                      v-if="cert.fileKey && cert.fileKey.startsWith('file:')"
+                      type="button"
+                      class="link-btn"
+                      @click="openCertAttachment(cert.fileKey)"
+                    >
+                      查看附件 →
+                    </button>
+                    <span v-else class="muted">未上传</span>
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </section>
+        <p v-else class="empty-state">暂无资质证照</p>
+      </template>
+      <section v-if="detailTab === '协议与备注'" class="form-section">
+        <dl class="detail-kv cols-3">
           <div><dt>协议签署</dt><dd>保密协议：{{ currentDetail.supplier.ndaSigned ? '已签署' : '未签署' }} · 质量协议：{{ currentDetail.supplier.qaSigned ? '已签署' : '未签署' }}</dd></div>
-          <div class="full"><dt>注册 / 经营地址</dt><dd>{{ [currentDetail.supplier.registeredAddress, currentDetail.supplier.detailAddress].filter(Boolean).join(' ｜ ') || '—' }}</dd></div>
           <div class="full"><dt>备注</dt><dd>{{ currentDetail.supplier.remark || '—' }}</dd></div>
         </dl>
       </section>
-
-      <section v-if="currentDetail.offers?.length" class="form-section">
-        <div class="form-section-head">
-          <span class="sec-no">2</span>
-          <h4>可供应商品明细（{{ currentDetail.offers.length }}）</h4>
-        </div>
-        <div class="sub-table-wrap">
-          <table class="sub-table">
-            <thead>
-              <tr><th>商品名称</th><th>商品编码</th><th>供货单价</th><th>供货周期</th><th>到期时间</th><th>状态</th></tr>
-            </thead>
-            <tbody>
-              <tr v-for="o in currentDetail.offers" :key="o.id">
-                <td><strong>{{ o.productName || `#${o.spuId}` }}</strong></td>
-                <td class="muted">{{ o.productCode || '—' }}</td>
-                <td class="money">{{ formatPrice(o.supplyPrice) }}</td>
-                <td>{{ o.supplyCycleDays }} 天</td>
-                <td class="muted">{{ o.validTo || '长期' }}</td>
-                <td><span class="chip" :class="o.enabled ? 'chip-success' : 'chip-muted'">{{ o.enabled ? '可供' : '暂停' }}</span></td>
-              </tr>
-            </tbody>
-          </table>
-        </div>
+      <section v-if="detailTab === '系统自动生成字段'" class="form-section">
+        <MasterAudit :item="current" />
       </section>
-
-      <section v-if="currentDetail.contacts.length" class="form-section">
-        <div class="form-section-head"><span class="sec-no">3</span><h4>联系人（{{ currentDetail.contacts.length }}）</h4></div>
-        <div class="sub-table-wrap">
-          <table class="sub-table">
-            <thead><tr><th>姓名</th><th>类型</th><th>手机号</th><th>邮箱</th><th>默认</th></tr></thead>
-            <tbody>
-              <tr v-for="c in currentDetail.contacts" :key="c.id">
-                <td><strong>{{ c.contactName }}</strong></td>
-                <td>{{ c.contactType || '—' }}</td>
-                <td>{{ c.phone }}</td>
-                <td>{{ c.email || '—' }}</td>
-                <td>{{ c.isDefault ? '是' : '否' }}</td>
-              </tr>
-            </tbody>
-          </table>
-        </div>
-      </section>
-
-      <section v-if="currentDetail.bankAccounts.length" class="form-section">
-        <div class="form-section-head"><span class="sec-no">4</span><h4>对公银行账户（{{ currentDetail.bankAccounts.length }}）</h4></div>
-        <div class="sub-table-wrap">
-          <table class="sub-table">
-            <thead><tr><th>账户名称</th><th>开户行</th><th>银行账号</th><th>联行号</th><th>默认</th></tr></thead>
-            <tbody>
-              <tr v-for="b in currentDetail.bankAccounts" :key="b.id">
-                <td><strong>{{ b.accountName }}</strong></td>
-                <td>{{ b.bankName }}</td>
-                <td>{{ b.accountNo }}</td>
-                <td>{{ b.cnapsCode || '—' }}</td>
-                <td>{{ b.isDefault ? '是' : '否' }}</td>
-              </tr>
-            </tbody>
-          </table>
-        </div>
-      </section>
-
-      <section v-if="currentDetail.certificates.length" class="form-section">
-        <div class="form-section-head"><span class="sec-no">5</span><h4>资质证照（{{ currentDetail.certificates.length }}）</h4></div>
-        <div class="sub-table-wrap">
-          <table class="sub-table">
-            <thead><tr><th>资质名称</th><th>证件编号</th><th>有效期</th><th>附件</th></tr></thead>
-            <tbody>
-              <tr v-for="cert in currentDetail.certificates" :key="cert.id">
-                <td><strong>{{ cert.certName || cert.certType }}</strong></td>
-                <td>{{ cert.certNo || '—' }}</td>
-                <td>{{ cert.expiresOn || '长期' }}</td>
-                <td>
-                  <button
-                    v-if="cert.fileKey && cert.fileKey.startsWith('file:')"
-                    type="button"
-                    class="link-btn"
-                    @click="openCertAttachment(cert.fileKey)"
-                  >
-                    查看私桶附件 →
-                  </button>
-                  <span v-else class="muted">未上传</span>
-                </td>
-              </tr>
-            </tbody>
-          </table>
-        </div>
-      </section>
-
-      <section class="form-section">
-        <div class="form-section-head">
-          <span class="sec-no">6</span>
-          <h4>平台关联商品（{{ linkedProducts.length }}）</h4>
-        </div>
-        <div class="sub-table-wrap">
-          <table class="sub-table">
-            <thead><tr><th>商品名称</th><th>商品编码</th><th>所属品类</th><th>销售价</th><th>SKU 数</th><th>状态</th></tr></thead>
-            <tbody>
-              <tr v-if="!linkedProducts.length"><td colspan="6" class="sub-empty">暂无绑定该供应商的平台商品</td></tr>
-              <tr v-for="p in linkedProducts" :key="p.id">
-                <td><strong>{{ p.name }}</strong></td>
-                <td class="muted">{{ p.code }}</td>
-                <td>{{ p.categoryName || '—' }}</td>
-                <td class="money">{{ formatPrice(p.minBasePrice) }}</td>
-                <td>{{ p.skuCount }} 个</td>
-                <td><span class="chip" :class="p.masterStatus === 'ACTIVE' ? 'chip-success' : 'chip-warn'">{{ masterStatusLabels[p.masterStatus] }}</span></td>
-              </tr>
-            </tbody>
-          </table>
-        </div>
-      </section>
-      <p v-if="error" class="error" role="alert">{{ error }}</p>
+      <RelatedProducts v-if="current && detailTab === '平台关联商品'" :supplier-id="current.id" />
     </template>
     <template #footer>
-      <button type="button" class="btn btn-primary" @click="closeDialog">关闭</button>
+      <span v-if="error" class="error" role="alert">{{ error }}</span>
+      <button type="button" class="btn" @click="closeDialog">关闭</button>
+      <button v-if="current && can('suppliers.edit')" type="button" class="btn btn-primary"
+        :disabled="busy" @click="openEdit(current)">编辑此记录</button>
     </template>
   </EditorDialog>
 
@@ -1186,7 +1164,7 @@ onMounted(() =>
     </p>
     <p v-if="error" class="error" role="alert">{{ error }}</p>
     <template #footer>
-      <button type="button" class="btn" :disabled="busy" @click="closeDialog">取消</button>
+      <button type="button" class="btn" :disabled="busy || certUploading" @click="closeDialog">取消</button>
       <button type="button" class="btn btn-danger" :disabled="busy" @click="confirmDelete">确认删除</button>
     </template>
   </EditorDialog>

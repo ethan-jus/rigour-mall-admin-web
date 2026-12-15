@@ -23,6 +23,9 @@ export interface CategoryItem {
   version: number
   createdAt: string
   updatedAt: string
+  creatorName: string | null
+  updaterName: string | null
+  defaultSupplierName: string | null
 }
 
 export interface CategoryOption {
@@ -94,6 +97,8 @@ export async function saveCategory(draft: CategoryDraft, existing?: CategoryItem
     alias: draft.alias.trim() || null,
     iconKey: draft.iconKey.trim() || null,
     description: draft.description.trim() || null,
+    parentId: existing?.parentId,
+    defaultCreditTermCode: existing?.defaultCreditTermCode,
     defaultSupplierId: draft.defaultSupplierId || null,
     sortOrder: Number.isFinite(draft.sortOrder) ? Math.trunc(draft.sortOrder) : 0,
     status: draft.status,

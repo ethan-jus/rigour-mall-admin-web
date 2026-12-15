@@ -13,14 +13,13 @@ const url = ref('')
 
 watch(
   () => props.imageKey,
-  async (val) => {
+  async (val, _, onCleanup) => {
+    let current = true
+    onCleanup(() => { current = false })
     url.value = ''
     if (!val || !isCosImageKey(val)) return
-    try {
-      url.value = await resolvePublicImageUrl(val)
-    } catch {
-      url.value = ''
-    }
+    const resolved = await resolvePublicImageUrl(val).catch(() => '')
+    if (current) url.value = resolved
   },
   { immediate: true },
 )
@@ -30,6 +29,7 @@ watch(
   <img
     v-if="url"
     :src="url"
+    @error="url = ''"
     :alt="alt || '图片'"
     class="thumb"
     :class="{ 'thumb-lg': large }"

@@ -537,3 +537,9 @@ input[type=checkbox] { accent-color: var(--brand); }
 @media (max-width: 720px) {
   .auto-grid, .detail-kv, .detail-kv.cols-3 { grid-template-columns: 1fr; }
 }
+
+.master-tabs { flex-wrap: wrap; padding: 0; margin-bottom: 16px; }
+.master-tabs .tab { padding-inline: 10px; }
+.master-list th, .master-list td { padding-inline: 9px; }
+.master-list .strong, .master-list .cell-sub { display: block; min-width: 120px; max-width: 220px; white-space: normal; overflow-wrap: anywhere; }
+.master-list td.low-stock { color: var(--danger); font-weight: 700; }
