@@ -32,6 +32,21 @@ export interface SupplierCertificate {
   expiresOn: string
 }
 
+export interface SupplierOffer {
+  id?: string
+  spuId: string
+  productCode?: string | null
+  productName?: string | null
+  supplyPrice: number
+  quoteUnit: string
+  minOrderQty: number
+  supplyCycleDays: number
+  validFrom: string
+  validTo: string
+  remark: string
+  enabled: boolean
+}
+
 export interface SupplierItem {
   id: string
   supplierCode: string
@@ -71,6 +86,7 @@ export interface SupplierDetail {
   contacts: SupplierContact[]
   bankAccounts: SupplierBankAccount[]
   certificates: SupplierCertificate[]
+  offers: SupplierOffer[]
 }
 
 export interface SupplierSummary {
@@ -91,6 +107,7 @@ export interface SupplierFilters {
   supplierType?: string
   cooperationStatus?: '' | CooperationStatus
   supplierLevel?: string
+  mainCategoryName?: string
   enabled?: '' | 'true' | 'false'
 }
 
@@ -122,6 +139,7 @@ export interface SupplierDraft {
   contacts: SupplierContact[]
   bankAccounts: SupplierBankAccount[]
   certificates: SupplierCertificate[]
+  offers: SupplierOffer[]
 }
 
 export const cooperationStatusLabels: Record<CooperationStatus, string> = {
@@ -131,12 +149,18 @@ export const cooperationStatusLabels: Record<CooperationStatus, string> = {
   TERMINATED: '停止合作',
 }
 
-export const supplierTypes = ['生产制造商', '品牌代理商', '贸易经销商', 'OEM 代工厂'] as const
-export const supplierLevels = ['战略供应商', '核心供应商', '普通供应商', '备选供应商'] as const
-export const settlementModes = ['月结 30 天', '款到发货', '月结 60 天', '货到付款'] as const
-export const invoiceTypes = ['增值税专用发票', '增值税普通发票'] as const
-export const taxRates = ['13%', '9%', '6%', '免税'] as const
-export const deliveryModes = ['供应商送货', '自提', '第三方物流'] as const
+export const supplierDictCodes = [
+  'supplier_type',
+  'supplier_level',
+  'supplier_industry',
+  'supplier_source',
+  'supplier_contact_type',
+  'settlement_mode',
+  'invoice_type',
+  'tax_rate',
+  'delivery_mode',
+  'product_unit',
+] as const
 
 const basePath = '/api/admin/v1/supply/suppliers'
 
@@ -146,6 +170,7 @@ export const listSuppliers = (filters: SupplierFilters, page = 1, size = 20) => 
     supplierType: filters.supplierType || undefined,
     cooperationStatus: filters.cooperationStatus || undefined,
     supplierLevel: filters.supplierLevel || undefined,
+    mainCategoryName: filters.mainCategoryName || undefined,
     enabled: filters.enabled === '' ? undefined : filters.enabled === 'true',
     page,
     size,
@@ -181,11 +206,14 @@ export async function saveSupplier(
     legalPerson: draft.legalPerson.trim() || null,
     legalPhone: draft.legalPhone.trim() || null,
     settlementMode: draft.settlementMode || null,
-    settlementDays: Number.isFinite(draft.settlementDays) ? draft.settlementDays : 0,
+    settlementDays: Number.isFinite(draft.settlementDays) ? Math.max(0, Math.trunc(draft.settlementDays)) : 0,
     invoiceType: draft.invoiceType || null,
     taxRate: draft.taxRate || null,
     deliveryMode: draft.deliveryMode || null,
-    leadTimeDays: draft.leadTimeDays === null || Number.isNaN(draft.leadTimeDays) ? null : draft.leadTimeDays,
+    leadTimeDays:
+      draft.leadTimeDays === null || Number.isNaN(draft.leadTimeDays)
+        ? null
+        : Math.max(0, Math.trunc(draft.leadTimeDays)),
     ndaSigned: draft.ndaSigned,
     qaSigned: draft.qaSigned,
     remark: draft.remark.trim() || null,
@@ -210,13 +238,27 @@ export async function saveSupplier(
         isDefault: b.isDefault,
       })),
     certificates: draft.certificates
-      .filter((cert) => cert.certName.trim() || cert.certNo.trim())
+      .filter((cert) => cert.certName.trim() || cert.certNo.trim() || cert.fileKey.trim())
       .map((cert) => ({
         certType: cert.certType || 'LICENSE',
         certName: cert.certName.trim() || null,
         certNo: cert.certNo.trim() || null,
         fileKey: cert.fileKey.trim() || null,
         expiresOn: cert.expiresOn || null,
+      })),
+    offers: draft.offers
+      .filter((o) => o.spuId)
+      .map((o) => ({
+        spuId: o.spuId,
+        supplyPrice: Number.isFinite(o.supplyPrice) ? o.supplyPrice : 0,
+        quoteUnit: o.quoteUnit || '件',
+        minOrderQty: Number.isFinite(o.minOrderQty) && o.minOrderQty > 0 ? Math.trunc(o.minOrderQty) : 1,
+        supplyCycleDays:
+          Number.isFinite(o.supplyCycleDays) && o.supplyCycleDays > 0 ? Math.trunc(o.supplyCycleDays) : 7,
+        validFrom: o.validFrom || null,
+        validTo: o.validTo || null,
+        remark: o.remark.trim() || null,
+        enabled: o.enabled,
       })),
   }
   const res = await mutate(

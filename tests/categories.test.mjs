@@ -28,6 +28,7 @@ test('category api builds filter query, saves drafts, toggles publish and delete
     alias: '球台布',
     iconKey: '▣',
     description: '赛事级台呢',
+    defaultSupplierId: '126236643139534849',
     sortOrder: 10,
     status: 'ENABLED',
     published: true,
@@ -38,6 +39,7 @@ test('category api builds filter query, saves drafts, toggles publish and delete
   assert.equal(calls[0].url, '/api/admin/v1/catalog/categories?keyword=%E5%8F%B0%E5%91%A2&status=ENABLED&published=true&page=2&size=10')
   assert.equal(calls[1].url, '/api/admin/v1/catalog/categories')
   assert.equal(calls[1].init.method, 'POST')
+  assert.equal(JSON.parse(calls[1].init.body).defaultSupplierId, '126236643139534849')
   assert.equal(calls[2].url, '/api/admin/v1/catalog/categories/101/publish')
   assert.equal(calls[2].init.method, 'PUT')
   assert.deepEqual(JSON.parse(calls[2].init.body), { version: 1, published: true })

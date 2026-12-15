@@ -55,6 +55,15 @@ export interface ProductItem {
   updatedAt: string
 }
 
+export interface SimpleProductOption {
+  id: string
+  code: string
+  name: string
+  categoryName: string | null
+  minCostPrice: number | null
+  minBasePrice: number | null
+}
+
 export interface ProductDetail {
   product: ProductItem
   attributes: ProductAttribute[]
@@ -100,8 +109,8 @@ export interface ProductDraft {
 
 export const masterStatusLabels: Record<MasterStatus, string> = {
   DRAFT: '草稿',
-  ACTIVE: '可售主档',
-  DISCONTINUED: '停售归档',
+  ACTIVE: '可售',
+  DISCONTINUED: '停售',
 }
 
 export const skuStatusLabels: Record<SkuStatus, string> = {
@@ -109,13 +118,12 @@ export const skuStatusLabels: Record<SkuStatus, string> = {
   DISABLED: '停用',
 }
 
-export const unitOptions = ['件', '盒', '套', '张', '支', '颗', '副', '箱'] as const
-export const saleUomOptions = ['PIECE', 'BOX'] as const
-export const saleUomLabels: Record<string, string> = {
-  PIECE: '按件销售',
-  BOX: '按箱销售',
-}
-export const productTaxRates = ['13%', '9%', '6%', '免税'] as const
+export const productDictCodes = [
+  'product_unit',
+  'product_aux_unit',
+  'tax_rate',
+  'sale_uom',
+] as const
 
 const basePath = '/api/admin/v1/catalog/products'
 
@@ -134,6 +142,8 @@ export const listProducts = (filters: ProductFilters, page = 1, size = 20) => {
 
 export const productSummary = () => read<ProductSummary>(basePath + '/summary')
 
+export const simpleProductOptions = () => read<SimpleProductOption[]>(basePath + '/simple-options')
+
 export const getProductDetail = (id: string) =>
   read<ProductDetail>(basePath + '/' + encodeURIComponent(id))
 
@@ -145,8 +155,9 @@ export async function saveProduct(
     ...(existing ? { version: existing.version } : { code: draft.code.trim() || undefined }),
     name: draft.name.trim(),
     shortName: draft.shortName.trim() || null,
-    categoryId: Number(draft.categoryId),
-    supplierId: draft.supplierId ? Number(draft.supplierId) : null,
+    // 18 位雪花 ID 严禁转 JS Number，直接按字符串传输由后端 Jackson 反序列化为 long
+    categoryId: draft.categoryId,
+    supplierId: draft.supplierId || null,
     brandName: draft.brandName.trim() || null,
     description: draft.description.trim() || null,
     imageKey: draft.imageKey.trim() || null,
@@ -174,7 +185,7 @@ export async function saveProduct(
     skus: draft.skus
       .filter((s) => s.specSummary.trim())
       .map((s) => ({
-        ...(s.id ? { id: Number(s.id) } : {}),
+        ...(s.id ? { id: s.id } : {}),
         skuCode: s.skuCode.trim() || null,
         specSummary: s.specSummary.trim(),
         basePrice: Number.isFinite(s.basePrice) ? s.basePrice : 0,

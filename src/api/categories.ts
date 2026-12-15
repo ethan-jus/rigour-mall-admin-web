@@ -25,6 +25,15 @@ export interface CategoryItem {
   updatedAt: string
 }
 
+export interface CategoryOption {
+  id: string
+  code: string
+  name: string
+  shortName: string | null
+  enabled: boolean
+  published: boolean
+}
+
 export interface CategorySummary {
   total: number
   published: number
@@ -44,6 +53,7 @@ export interface CategoryDraft {
   alias: string
   iconKey: string
   description: string
+  defaultSupplierId: string
   sortOrder: number
   status: CategoryStatus
   published: boolean
@@ -69,6 +79,9 @@ export const listCategories = (filters: CategoryFilters, page = 1, size = 20) =>
   return read<Page<CategoryItem>>(basePath + (qs ? '?' + qs : ''))
 }
 
+export const categoryOptions = (enabledOnly = false) =>
+  read<CategoryOption[]>(basePath + '/all-options?' + query({ enabledOnly }))
+
 export const categorySummary = () => read<CategorySummary>(basePath + '/summary')
 
 export const getCategory = (id: string) => read<CategoryItem>(basePath + '/' + encodeURIComponent(id))
@@ -81,7 +94,8 @@ export async function saveCategory(draft: CategoryDraft, existing?: CategoryItem
     alias: draft.alias.trim() || null,
     iconKey: draft.iconKey.trim() || null,
     description: draft.description.trim() || null,
-    sortOrder: Number.isFinite(draft.sortOrder) ? draft.sortOrder : 0,
+    defaultSupplierId: draft.defaultSupplierId || null,
+    sortOrder: Number.isFinite(draft.sortOrder) ? Math.trunc(draft.sortOrder) : 0,
     status: draft.status,
     published: draft.published,
   }

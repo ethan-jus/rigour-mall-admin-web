@@ -2,17 +2,19 @@
 import { computed, onMounted, reactive, ref } from 'vue'
 import {
   categoryStatusLabels,
-  categorySummary,
   deleteCategory,
   listCategories,
   saveCategory,
   setCategoryPublished,
+  categorySummary,
   type CategoryDraft,
   type CategoryFilters,
   type CategoryItem,
   type CategoryStatus,
   type CategorySummary,
 } from '../api/categories'
+import { listProducts, masterStatusLabels, type ProductItem } from '../api/products'
+import { supplierOptions, type SupplierOption } from '../api/suppliers'
 import { when, type Page } from '../api/system'
 import { can } from '../router'
 import { useTask } from '../task'
@@ -20,6 +22,8 @@ import PageTitle from '../components/PageTitle.vue'
 import StatStrip from '../components/StatStrip.vue'
 import Pager from '../components/Pager.vue'
 import EditorDialog from '../components/EditorDialog.vue'
+import MasterThumb from '../components/MasterThumb.vue'
+import MasterImageUpload from '../components/MasterImageUpload.vue'
 
 const { run, error, notice, busy } = useTask()
 
@@ -28,33 +32,74 @@ const filters = reactive<CategoryFilters>({ ...emptyFilters })
 const applied = ref<CategoryFilters>({ ...emptyFilters })
 const data = ref<Page<CategoryItem>>({ items: [], page: 1, size: 20, total: 0 })
 const summary = ref<CategorySummary>()
+const suppliers = ref<SupplierOption[]>([])
 
 const dialogMode = ref<'closed' | 'view' | 'edit' | 'delete'>('closed')
 const current = ref<CategoryItem>()
+const relatedProducts = ref<ProductItem[]>([])
 
-const draft = reactive<CategoryDraft>({
-  code: '',
-  name: '',
-  shortName: '',
-  alias: '',
-  iconKey: '▣',
-  description: '',
-  sortOrder: 0,
-  status: 'ENABLED',
-  published: true,
+const supplierNameMap = computed(() => {
+  const map = new Map<string, string>()
+  for (const s of suppliers.value) {
+    map.set(s.id, s.shortName || s.name)
+  }
+  return map
 })
 
+function supplierLabel(id: string | null): string {
+  if (!id) return '—'
+  return supplierNameMap.value.get(id) || `#${id}`
+}
+
+function emptyDraft(): CategoryDraft {
+  return {
+    code: '',
+    name: '',
+    shortName: '',
+    alias: '',
+    iconKey: '',
+    description: '',
+    defaultSupplierId: '',
+    sortOrder: 0,
+    status: 'ENABLED',
+    published: true,
+  }
+}
+
+const draft = reactive<CategoryDraft>(emptyDraft())
+
 const cards = computed(() => [
-  { label: '品类数量', value: summary.value?.total, unit: '个', tone: 'violet', icon: '▣', foot: '全部未删品类' },
-  { label: '在售品类数', value: summary.value?.published, unit: '个', tone: 'green', icon: '↗', foot: '已发布可用' },
-  { label: '停售 / 待发布', value: summary.value?.unpublished, unit: '个', tone: 'orange', icon: '○', foot: '草稿 / 停用 / 归档' },
+  { label: '品类数量', value: summary.value?.total, unit: '个', tone: 'violet', icon: '▣', foot: '全部建档品类' },
+  { label: '在售品类数', value: summary.value?.published, unit: '个', tone: 'green', icon: '↗', foot: '已发布可供商品选用' },
+  { label: '停售品类数', value: summary.value?.unpublished, unit: '个', tone: 'orange', icon: '○', foot: '草稿 / 停用 / 归档' },
 ])
+
+function statusChipClass(status: CategoryStatus) {
+  if (status === 'ENABLED') return 'chip-success'
+  if (status === 'DRAFT') return 'chip-warn'
+  if (status === 'DISABLED') return 'chip-danger'
+  return 'chip-muted'
+}
+
+function formatPrice(val: number | null | undefined): string {
+  if (val === null || val === undefined || Number.isNaN(Number(val))) return '—'
+  return '¥' + Number(val).toFixed(2)
+}
+
+async function refreshSuppliers() {
+  try {
+    suppliers.value = await supplierOptions()
+  } catch {
+    suppliers.value = []
+  }
+}
 
 async function load(page = 1, updateFilters = false) {
   const params = { ...(updateFilters ? filters : applied.value) }
   const [rows, totals] = await Promise.all([
     listCategories(params, page, data.value.size),
     categorySummary(),
+    refreshSuppliers(),
   ])
   data.value = rows
   summary.value = totals
@@ -67,42 +112,48 @@ function reset() {
 }
 
 function openCreate() {
-  current.value = undefined
-  Object.assign(draft, {
-    code: '',
-    name: '',
-    shortName: '',
-    alias: '',
-    iconKey: '▣',
-    description: '',
-    sortOrder: 0,
-    status: 'ENABLED' as CategoryStatus,
-    published: true,
+  void run(async () => {
+    await refreshSuppliers()
+    current.value = undefined
+    Object.assign(draft, emptyDraft())
+    error.value = ''
+    dialogMode.value = 'edit'
   })
-  error.value = ''
-  dialogMode.value = 'edit'
 }
 
 function openEdit(item: CategoryItem) {
-  current.value = item
-  Object.assign(draft, {
-    code: item.code,
-    name: item.name,
-    shortName: item.shortName || '',
-    alias: item.alias || '',
-    iconKey: item.iconKey || '▣',
-    description: item.description || '',
-    sortOrder: item.sortOrder,
-    status: item.status,
-    published: item.published,
+  void run(async () => {
+    await refreshSuppliers()
+    current.value = item
+    Object.assign(draft, {
+      code: item.code,
+      name: item.name,
+      shortName: item.shortName || '',
+      alias: item.alias || '',
+      iconKey: item.iconKey || '',
+      description: item.description || '',
+      defaultSupplierId: item.defaultSupplierId || '',
+      sortOrder: item.sortOrder,
+      status: item.status,
+      published: item.published,
+    })
+    error.value = ''
+    dialogMode.value = 'edit'
   })
-  error.value = ''
-  dialogMode.value = 'edit'
 }
 
 function openView(item: CategoryItem) {
-  current.value = item
-  dialogMode.value = 'view'
+  void run(async () => {
+    current.value = item
+    relatedProducts.value = []
+    dialogMode.value = 'view'
+    try {
+      const page = await listProducts({ categoryId: item.id }, 1, 50)
+      relatedProducts.value = page.items
+    } catch {
+      relatedProducts.value = []
+    }
+  })
 }
 
 function openDelete(item: CategoryItem) {
@@ -115,6 +166,7 @@ function closeDialog() {
   if (busy.value) return
   dialogMode.value = 'closed'
   current.value = undefined
+  relatedProducts.value = []
   error.value = ''
 }
 
@@ -125,15 +177,15 @@ function submitEdit() {
     dialogMode.value = 'closed'
     current.value = undefined
     await load(editing ? data.value.page : 1, !editing)
-  }, editing ? '品类信息已更新' : '品类已新增')
+  }, editing ? '品类资料已更新' : '品类已创建')
 }
 
 function togglePublish(item: CategoryItem) {
-  const nextPublished = !item.published
+  const next = !item.published
   void run(async () => {
-    await setCategoryPublished(item, nextPublished)
+    await setCategoryPublished(item, next)
     await load(data.value.page)
-  }, nextPublished ? '品类已发布，可在商品与在售管理中选用' : '品类已取消发布')
+  }, next ? '品类已发布' : '品类已取消发布')
 }
 
 function confirmDelete() {
@@ -154,7 +206,7 @@ onMounted(() => run(() => load()))
 <template>
   <PageTitle
     eyebrow="MODULE 05 · CATEGORY"
-    description="维护商品主数据品类体系；品类编码自动生成，发布后可在商品列表与在售商品中选用。"
+    description="流程②：完成供应商建档后维护品类；品类 ID、编码与审计字段由后台自动生成，发布后可在商品列表 / 在售商品中选择。"
   />
   <StatStrip :cards="cards" />
 
@@ -168,7 +220,7 @@ onMounted(() => run(() => load()))
     <div class="filter-row">
       <label class="field">
         <span>品类名称 / 编码</span>
-        <input v-model.trim="filters.keyword" placeholder="名称、编码、简称或别名" maxlength="80" />
+        <input v-model.trim="filters.keyword" placeholder="请输入品类名称、简称或编码" maxlength="80" />
       </label>
       <label class="field">
         <span>品类状态</span>
@@ -200,7 +252,7 @@ onMounted(() => run(() => load()))
 
   <section class="panel" :aria-busy="busy">
     <div class="panel-heading supply-heading">
-      <h2>品类列表清单</h2>
+      <h2>品类管理清单</h2>
       <div class="right">
         <span class="count-badge">共 {{ data.total }} 条</span>
       </div>
@@ -211,62 +263,68 @@ onMounted(() => run(() => load()))
         <thead>
           <tr>
             <th>序号</th>
+            <th>图标</th>
             <th>品类名称</th>
+            <th>品类 ID</th>
             <th>品类编码</th>
-            <th>关联商品</th>
+            <th>默认供应商</th>
+            <th>关联商品数</th>
             <th>排序号</th>
             <th>品类状态</th>
             <th>发布状态</th>
             <th>更新时间</th>
-            <th>操作</th>
+            <th class="op-cell">操作</th>
           </tr>
         </thead>
         <tbody>
           <tr v-if="!data.items.length">
-            <td colspan="9" class="empty">暂无符合条件的品类记录</td>
+            <td colspan="12" class="empty-state">
+              <span class="empty-icon">▣</span>
+              暂无符合条件的品类记录
+            </td>
           </tr>
           <tr v-for="(item, idx) in data.items" :key="item.id">
-            <td>{{ (data.page - 1) * data.size + idx + 1 }}</td>
+            <td class="idx">{{ (data.page - 1) * data.size + idx + 1 }}</td>
+            <td><MasterThumb :image-key="item.iconKey" :alt="item.name" fallback="▣" /></td>
             <td>
-              <strong>{{ item.iconKey ? item.iconKey + ' ' : '' }}{{ item.name }}</strong>
-              <small v-if="item.shortName || item.alias" class="muted">
+              <strong class="strong">{{ item.name }}</strong>
+              <span v-if="item.shortName || item.alias" class="cell-sub">
                 {{ [item.shortName, item.alias].filter(Boolean).join(' · ') }}
-              </small>
+              </span>
             </td>
-            <td><code>{{ item.code }}</code></td>
-            <td>{{ item.productCount }} 个</td>
+            <td class="muted">{{ item.id }}</td>
+            <td class="muted">{{ item.code }}</td>
+            <td>{{ supplierLabel(item.defaultSupplierId) }}</td>
+            <td><strong>{{ item.productCount }}</strong> 个</td>
             <td>{{ item.sortOrder }}</td>
             <td>
-              <span class="badge" :class="item.status === 'ENABLED' ? 'ok' : 'muted'">
+              <span class="chip" :class="statusChipClass(item.status)">
                 {{ categoryStatusLabels[item.status] }}
               </span>
             </td>
             <td>
-              <span class="badge" :class="item.published ? 'ok' : 'warn'">
+              <span class="chip" :class="item.published ? 'chip-success' : 'chip-warn'">
                 {{ item.published ? '已发布' : '待发布' }}
               </span>
             </td>
-            <td>{{ when(item.updatedAt) }}</td>
-            <td class="actions">
-              <button class="btn btn-sm" :disabled="busy" @click="openView(item)">查看</button>
-              <button v-if="can('categories.edit')" class="btn btn-sm" :disabled="busy" @click="openEdit(item)">编辑</button>
-              <button
-                v-if="can('categories.publish')"
-                class="btn btn-sm"
-                :disabled="busy"
-                @click="togglePublish(item)"
-              >
-                {{ item.published ? '下线' : '发布' }}
-              </button>
-              <button
-                v-if="can('categories.delete')"
-                class="btn btn-sm danger"
-                :disabled="busy || item.productCount > 0"
-                :title="item.productCount > 0 ? '存在关联商品，不可删除' : '删除该品类'"
-                @click="openDelete(item)"
-              >
-                删除
-              </button>
+            <td class="muted">{{ when(item.updatedAt) }}</td>
+            <td class="op-cell">
+              <div class="op-group">
+                <button class="op-btn" :disabled="busy" @click="openView(item)">查看</button>
+                <button v-if="can('categories.edit')" class="op-btn" :disabled="busy" @click="openEdit(item)">编辑</button>
+                <button v-if="can('categories.publish')" class="op-btn" :disabled="busy" @click="togglePublish(item)">
+                  {{ item.published ? '取消发布' : '发布' }}
+                </button>
+                <button
+                  v-if="can('categories.delete')"
+                  class="op-btn danger"
+                  :disabled="busy || item.productCount > 0"
+                  :title="item.productCount > 0 ? '存在关联商品，不可删除' : '删除该品类'"
+                  @click="openDelete(item)"
+                >
+                  删除
+                </button>
+              </div>
             </td>
           </tr>
         </tbody>
@@ -278,94 +336,191 @@ onMounted(() => run(() => load()))
   <EditorDialog
     v-if="dialogMode === 'edit'"
     size="lg"
+    eyebrow="MODULE 05 · CATEGORY FORM"
     :title="current ? '编辑品类' : '新增品类'"
+    description="品类 ID 与业务编码由后台自动生成，保存并发布后可在商品列表与在售商品中选择。"
     @close="closeDialog"
   >
-    <form class="form-stack" @submit.prevent="submitEdit">
-      <label class="field">
-        <span>品类名称 *</span>
-        <input v-model.trim="draft.name" required maxlength="80" placeholder="如：赛事级台呢" />
-      </label>
-      <div class="form-grid">
-        <label class="field">
-          <span>品类编码</span>
-          <input
-            v-model.trim="draft.code"
-            :disabled="Boolean(current)"
-            maxlength="64"
-            placeholder="留空自动生成（如 CAT000001）"
-          />
-        </label>
-        <label class="field">
-          <span>品类简称</span>
-          <input v-model.trim="draft.shortName" maxlength="40" placeholder="如：台呢" />
-        </label>
-      </div>
-      <div class="form-grid">
-        <label class="field">
-          <span>品类别名 / 搜索同义词</span>
-          <input v-model.trim="draft.alias" maxlength="120" placeholder="多个词用逗号分隔" />
-        </label>
-        <label class="field">
-          <span>图标标识</span>
-          <input v-model.trim="draft.iconKey" maxlength="64" placeholder="如：▣" />
-        </label>
-      </div>
-      <div class="form-grid">
-        <label class="field">
-          <span>品类状态</span>
-          <select v-model="draft.status">
-            <option value="ENABLED">启用</option>
-            <option value="DRAFT">草稿</option>
-            <option value="DISABLED">停用</option>
-            <option value="ARCHIVED">归档</option>
-          </select>
-        </label>
-        <label class="field">
-          <span>排序号</span>
-          <input v-model.number="draft.sortOrder" type="number" min="0" max="99999" />
-        </label>
-      </div>
-      <label class="field">
-        <span><input v-model="draft.published" type="checkbox" :disabled="draft.status !== 'ENABLED'" /> 立即发布（在商品与在售管理中可选）</span>
-      </label>
-      <label class="field">
-        <span>品类描述</span>
-        <textarea v-model.trim="draft.description" rows="3" maxlength="500" placeholder="品类说明与适用范围" />
-      </label>
+    <form id="category-edit-form" @submit.prevent="submitEdit">
+      <section class="form-section">
+        <div class="form-section-head">
+          <span class="sec-no">1</span>
+          <h4>品类信息</h4>
+          <small>基础名称、默认供应商与图标配置</small>
+        </div>
+        <div class="form-grid">
+          <div class="form-item">
+            <label>品类名称<span class="req">*</span></label>
+            <input v-model.trim="draft.name" required maxlength="80" placeholder="如：赛事级台呢" />
+          </div>
+          <div class="form-item">
+            <label>品类简称</label>
+            <input v-model.trim="draft.shortName" maxlength="40" placeholder="如：台呢" />
+          </div>
+          <div class="form-item">
+            <label>品类别名</label>
+            <input v-model.trim="draft.alias" maxlength="120" placeholder="同义词 / 俗称，方便搜索" />
+          </div>
+          <div class="form-item">
+            <label>品类编码（业务编码）</label>
+            <input
+              v-model.trim="draft.code"
+              :disabled="Boolean(current)"
+              maxlength="64"
+              placeholder="留空由系统自动生成，如 CAT000001"
+            />
+          </div>
+          <div class="form-item">
+            <label>品类状态</label>
+            <select v-model="draft.status">
+              <option value="ENABLED">启用</option>
+              <option value="DRAFT">草稿</option>
+              <option value="DISABLED">停用</option>
+              <option value="ARCHIVED">归档</option>
+            </select>
+          </div>
+          <div class="form-item">
+            <label>发布状态</label>
+            <select v-model="draft.published">
+              <option :value="true">已发布</option>
+              <option :value="false">待发布</option>
+            </select>
+          </div>
+          <div class="form-item">
+            <label>默认供应商</label>
+            <select v-model="draft.defaultSupplierId">
+              <option value="">暂不指定</option>
+              <option v-for="s in suppliers" :key="s.id" :value="s.id">
+                {{ s.shortName || s.name }}（{{ s.supplierCode }}）
+              </option>
+            </select>
+          </div>
+          <div class="form-item">
+            <label>排序号</label>
+            <input v-model.number="draft.sortOrder" type="number" min="0" max="9999" placeholder="越小越靠前" />
+          </div>
+          <div class="form-item span-2">
+            <label>品类图标 / 品类图</label>
+            <MasterImageUpload v-model="draft.iconKey" :disabled="busy" hint="上传后自动托管至公桶 COS 并实时展示缩略图" />
+          </div>
+          <div class="form-item span-2">
+            <label>品类描述</label>
+            <textarea v-model.trim="draft.description" rows="3" maxlength="500" placeholder="品类说明、适用范围与选品指引" />
+          </div>
+        </div>
+      </section>
+
+      <section class="form-section">
+        <div class="form-section-head">
+          <span class="sec-no">2</span>
+          <h4>系统自动生成字段（页面不录入）</h4>
+          <small>以下字段由后台自动维护，仅作展示</small>
+        </div>
+        <div class="auto-grid">
+          <div class="auto-item"><span>品类 ID（主键）</span><strong>{{ current?.id || '后台自动生成' }}</strong></div>
+          <div class="auto-item"><span>创建时间</span><strong>{{ current ? when(current.createdAt) : '系统自动写入' }}</strong></div>
+          <div class="auto-item"><span>更新时间</span><strong>{{ current ? when(current.updatedAt) : '系统自动写入' }}</strong></div>
+        </div>
+      </section>
+
       <p v-if="error" class="error" role="alert">{{ error }}</p>
-      <div class="form-actions">
-        <button type="button" class="btn" :disabled="busy" @click="closeDialog">取消</button>
-        <button type="submit" class="btn btn-primary" :disabled="busy">{{ busy ? '保存中…' : '保存' }}</button>
-      </div>
     </form>
-  </EditorDialog>
 
-  <EditorDialog v-if="dialogMode === 'view' && Boolean(current)" size="lg" title="品类详情" @close="closeDialog">
-    <dl v-if="current" class="detail-grid">
-      <div><dt>品类名称</dt><dd>{{ current.name }}</dd></div>
-      <div><dt>品类编码</dt><dd><code>{{ current.code }}</code></dd></div>
-      <div><dt>品类简称</dt><dd>{{ current.shortName || '—' }}</dd></div>
-      <div><dt>品类别名</dt><dd>{{ current.alias || '—' }}</dd></div>
-      <div><dt>品类状态</dt><dd>{{ categoryStatusLabels[current.status] }}</dd></div>
-      <div><dt>发布状态</dt><dd>{{ current.published ? '已发布' : '待发布' }}</dd></div>
-      <div><dt>排序号</dt><dd>{{ current.sortOrder }}</dd></div>
-      <div><dt>关联商品数</dt><dd>{{ current.productCount }} 个</dd></div>
-      <div><dt>创建时间</dt><dd>{{ when(current.createdAt) }}</dd></div>
-      <div><dt>更新时间</dt><dd>{{ when(current.updatedAt) }}</dd></div>
-      <div class="full"><dt>品类描述</dt><dd>{{ current.description || '—' }}</dd></div>
-    </dl>
-    <div class="form-actions">
-      <button type="button" class="btn btn-primary" @click="closeDialog">关闭</button>
-    </div>
-  </EditorDialog>
-
-  <EditorDialog v-if="dialogMode === 'delete' && Boolean(current)" size="sm" title="确认删除品类" @close="closeDialog">
-    <p v-if="current">确认逻辑删除品类「<strong>{{ current.name }}</strong>」（<code>{{ current.code }}</code>）吗？删除后将不再显示在列表中。</p>
-    <p v-if="error" class="error" role="alert">{{ error }}</p>
-    <div class="form-actions">
+    <template #footer>
+      <span class="dialog-footer-hint">{{ current ? `版本号 v${current.version}` : '保存后即可在商品列表与供应商档案中下拉选择' }}</span>
       <button type="button" class="btn" :disabled="busy" @click="closeDialog">取消</button>
-      <button type="button" class="btn danger" :disabled="busy" @click="confirmDelete">确认删除</button>
-    </div>
+      <button type="submit" form="category-edit-form" class="btn btn-primary" :disabled="busy">
+        {{ busy ? '保存中…' : '保存' }}
+      </button>
+    </template>
+  </EditorDialog>
+
+  <EditorDialog
+    v-if="dialogMode === 'view' && Boolean(current)"
+    size="lg"
+    eyebrow="MODULE 05 · CATEGORY DETAIL"
+    :title="current ? `${current.name} · 品类详情` : '品类详情'"
+    @close="closeDialog"
+  >
+    <template v-if="current">
+      <section class="form-section">
+        <div class="form-section-head">
+          <span class="sec-no">1</span>
+          <h4>品类基础信息</h4>
+        </div>
+        <dl class="detail-kv cols-3">
+          <div><dt>品类名称</dt><dd>{{ current.name }}</dd></div>
+          <div><dt>品类简称</dt><dd>{{ current.shortName || '—' }}</dd></div>
+          <div><dt>品类别名</dt><dd>{{ current.alias || '—' }}</dd></div>
+          <div><dt>品类 ID</dt><dd>{{ current.id }}</dd></div>
+          <div><dt>品类编码</dt><dd>{{ current.code }}</dd></div>
+          <div><dt>默认供应商</dt><dd>{{ supplierLabel(current.defaultSupplierId) }}</dd></div>
+          <div><dt>品类状态</dt><dd><span class="chip" :class="statusChipClass(current.status)">{{ categoryStatusLabels[current.status] }}</span></dd></div>
+          <div><dt>发布状态</dt><dd><span class="chip" :class="current.published ? 'chip-success' : 'chip-warn'">{{ current.published ? '已发布' : '待发布' }}</span></dd></div>
+          <div><dt>排序号</dt><dd>{{ current.sortOrder }}</dd></div>
+          <div><dt>品类图标</dt><dd><MasterThumb :image-key="current.iconKey" :alt="current.name" fallback="▣" /></dd></div>
+          <div><dt>创建时间</dt><dd>{{ when(current.createdAt) }}</dd></div>
+          <div><dt>更新时间</dt><dd>{{ when(current.updatedAt) }}</dd></div>
+          <div class="full"><dt>品类描述</dt><dd>{{ current.description || '—' }}</dd></div>
+        </dl>
+      </section>
+
+      <section class="form-section">
+        <div class="form-section-head">
+          <span class="sec-no">2</span>
+          <h4>品类下关联商品（{{ relatedProducts.length }}）</h4>
+        </div>
+        <div class="sub-table-wrap">
+          <table class="sub-table">
+            <thead>
+              <tr>
+                <th>商品名称</th>
+                <th>商品编码</th>
+                <th>销售价</th>
+                <th>成本价</th>
+                <th>SKU 数</th>
+                <th>状态</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr v-if="!relatedProducts.length">
+                <td colspan="6" class="sub-empty">该品类下暂未建档商品</td>
+              </tr>
+              <tr v-for="p in relatedProducts" :key="p.id">
+                <td><strong>{{ p.name }}</strong></td>
+                <td class="muted">{{ p.code }}</td>
+                <td class="money">{{ formatPrice(p.minBasePrice) }}</td>
+                <td class="money">{{ formatPrice(p.minCostPrice) }}</td>
+                <td>{{ p.skuCount }} 个</td>
+                <td>
+                  <span class="chip" :class="p.masterStatus === 'ACTIVE' ? 'chip-success' : 'chip-warn'">
+                    {{ masterStatusLabels[p.masterStatus] }}
+                  </span>
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+    </template>
+    <template #footer>
+      <button type="button" class="btn btn-primary" @click="closeDialog">关闭</button>
+    </template>
+  </EditorDialog>
+
+  <EditorDialog
+    v-if="dialogMode === 'delete' && Boolean(current)"
+    size="sm"
+    title="确认删除品类"
+    @close="closeDialog"
+  >
+    <p v-if="current">
+      确认逻辑删除品类「<strong>{{ current.name }}</strong>」（<code>{{ current.code }}</code>）吗？删除后将不再在列表中显示。
+    </p>
+    <p v-if="error" class="error" role="alert">{{ error }}</p>
+    <template #footer>
+      <button type="button" class="btn" :disabled="busy" @click="closeDialog">取消</button>
+      <button type="button" class="btn btn-danger" :disabled="busy" @click="confirmDelete">确认删除</button>
+    </template>
   </EditorDialog>
 </template>

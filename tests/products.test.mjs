@@ -50,8 +50,8 @@ test('product api filters, creates with attributes/skus, updates preserving sku 
     code: '',
     name: '安迪赛事级台呢',
     shortName: '安迪台呢',
-    categoryId: '10',
-    supplierId: '201',
+    categoryId: '126239212850159616',
+    supplierId: '126236643139534849',
     brandName: '安迪',
     description: '赛事专用台呢',
     imageKey: '',
@@ -104,7 +104,7 @@ test('product api filters, creates with attributes/skus, updates preserving sku 
       attributes: [],
       skus: [
         {
-          id: '501',
+          id: '126239212850159699',
           skuCode: 'SKU000501',
           specSummary: '988 蓝色 / 整张',
           basePrice: 1380,
@@ -126,10 +126,12 @@ test('product api filters, creates with attributes/skus, updates preserving sku 
   assert.equal(calls[0].url, '/api/admin/v1/catalog/products?keyword=%E5%8F%B0%E5%91%A2&categoryId=10&masterStatus=ACTIVE&enabled=true&page=1&size=20')
   assert.equal(calls[1].url, '/api/admin/v1/catalog/products')
   assert.equal(calls[1].init.method, 'POST')
+  assert.equal(JSON.parse(calls[1].init.body).categoryId, '126239212850159616')
+  assert.equal(JSON.parse(calls[1].init.body).supplierId, '126236643139534849')
   assert.equal(JSON.parse(calls[1].init.body).skus.length, 1)
   assert.equal(calls[2].url, '/api/admin/v1/catalog/products/301')
   assert.equal(calls[2].init.method, 'PUT')
-  assert.equal(JSON.parse(calls[2].init.body).skus[0].id, 501)
+  assert.equal(JSON.parse(calls[2].init.body).skus[0].id, '126239212850159699')
   assert.equal(calls[3].url, '/api/admin/v1/catalog/products/301/status')
   assert.equal(calls[3].init.method, 'PUT')
   assert.equal(calls[4].url, '/api/admin/v1/catalog/products/301?version=3')
