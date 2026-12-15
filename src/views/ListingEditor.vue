@@ -284,7 +284,7 @@ function save() {
 
     <section class="sale-section" :aria-busy="uploading">
       <h3>效果图 <b v-if="imageRequired" class="sale-required">*</b></h3>
-      <p class="sale-note">{{ imageRequired ? '至少 1 张，最多 ' + imageLimit + ' 张。第一张作为列表主图。' : '待发布草稿可先保存，发布前须添加至少 1 张效果图。' }}</p>
+      <p class="sale-note">{{ imageRequired ? '至少 1 张，最多 ' + imageLimit + ' 张。第一张作为列表主图。' : '当前操作可保留空图集，发布前须添加至少 1 张效果图。' }}</p>
       <label class="sale-image-drop" :for="fileInputId" :class="{ 'is-disabled': busy || uploading || images.length >= imageLimit }">
         <input
           :id="fileInputId" type="file" :accept="imageTypes.join(',')" multiple :aria-describedby="imageCountId"

@@ -233,12 +233,14 @@ export function listingCasePackQty(listing: Listing) {
   return listing.casePackQty ?? (listing.saleUnitMode === 'CASE' ? listing.boxQty : listing.defaultPackQty)
 }
 
-/** 已保存的未发布无图草稿仍可修改资料。新建、已有图片和发布操作都保留图集要求。 */
+/** 未发布无图草稿允许保存，原本无图的在售商品允许停售。不得移除全部已有图片或无图发布。 */
 export function canKeepEmptyListingImages(
   listing: Pick<Listing, 'status' | 'firstPublishedAt' | 'images'> | null,
   target: ListingStatus,
 ) {
-  return target === 'PENDING' && listing?.status === 'PENDING' && !listing.firstPublishedAt && !listing.images.length
+  if (!listing || listing.images.length) return false
+  if (listing.status === 'ON_SALE' && target === 'OFF_SHELF') return true
+  return target === 'PENDING' && listing.status === 'PENDING' && !listing.firstPublishedAt
 }
 
 export const getCategoryOptions = () =>

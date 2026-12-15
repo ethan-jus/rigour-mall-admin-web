@@ -75,7 +75,11 @@ test('listing unit displays the saved case quantity and can read older responses
   assert.equal(listingUnit({ ...single, defaultPackQty: null }), '个')
 })
 
-test('only an existing, never-published empty draft can keep an empty gallery', () => {
+test('an image-free listing can be stopped but cannot be published or lose an existing gallery', () => {
+  const live = { status: 'ON_SALE', firstPublishedAt: '2026-12-15T08:00:00Z', images: [] }
+  assert.equal(canKeepEmptyListingImages(live, 'OFF_SHELF'), true)
+  assert.equal(canKeepEmptyListingImages(live, 'ON_SALE'), false)
+  assert.equal(canKeepEmptyListingImages({ ...live, images: [{ file_key: 'saved-image' }] }, 'OFF_SHELF'), false)
   const draft = { status: 'PENDING', firstPublishedAt: null, images: [] }
   assert.equal(canKeepEmptyListingImages(draft, 'PENDING'), true)
   assert.equal(canKeepEmptyListingImages(draft, 'ON_SALE'), false)
