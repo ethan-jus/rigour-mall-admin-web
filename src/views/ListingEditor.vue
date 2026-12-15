@@ -4,6 +4,7 @@ import { ElAutocomplete } from 'element-plus'
 import 'element-plus/theme-chalk/el-autocomplete.css'
 import 'element-plus/theme-chalk/el-popper.css'
 import {
+  canKeepEmptyListingImages,
   getProductOptions,
   listingCasePackQty,
   uploadListingImages,
@@ -16,7 +17,7 @@ import {
 } from '../api/listings'
 import { listingProductName, listingStatusLabels } from '../api/listingExport'
 import ListingImagePreview from '../components/ListingImagePreview.vue'
-import { can } from '../router'
+import { hasGlobalPermission as can } from '../router'
 import { useTask } from '../task'
 
 const props = defineProps<{ listing: Listing | null; busy: boolean }>()
@@ -41,6 +42,7 @@ const casePackQty = ref(props.listing ? listingCasePackQty(props.listing) ?? 1 :
 const status = ref<ListingStatus>(props.listing?.status ?? 'PENDING')
 const description = ref(props.listing?.description ?? '')
 const images = ref<EditorPhoto[]>([...(props.listing?.images ?? [])])
+const imageRequired = computed(() => !canKeepEmptyListingImages(props.listing, status.value))
 const validationError = ref('')
 const validationMessage = ref<HTMLElement | null>(null)
 const optionsError = ref('')
@@ -184,7 +186,7 @@ function save() {
     void showValidation('请填写商品描述。')
     return
   }
-  if (!images.value.length || images.value.length > imageLimit) {
+  if ((imageRequired.value && !images.value.length) || images.value.length > imageLimit) {
     void showValidation('请保留 1 至 ' + imageLimit + ' 张效果图。')
     return
   }
@@ -281,8 +283,8 @@ function save() {
     </section>
 
     <section class="sale-section" :aria-busy="uploading">
-      <h3>效果图 <b class="sale-required">*</b></h3>
-      <p class="sale-note">共 1–{{ imageLimit }} 张。可追加图片，第一张作为列表主图。</p>
+      <h3>效果图 <b v-if="imageRequired" class="sale-required">*</b></h3>
+      <p class="sale-note">{{ imageRequired ? '至少 1 张，最多 ' + imageLimit + ' 张。第一张作为列表主图。' : '待发布草稿可先保存，发布前须添加至少 1 张效果图。' }}</p>
       <label class="sale-image-drop" :for="fileInputId" :class="{ 'is-disabled': busy || uploading || images.length >= imageLimit }">
         <input
           :id="fileInputId" type="file" :accept="imageTypes.join(',')" multiple :aria-describedby="imageCountId"
@@ -293,7 +295,7 @@ function save() {
         <span>支持单张或多张追加，每张不超过 8 MiB。</span>
       </label>
       <p :id="imageCountId" class="sale-photo-count" role="status">
-        已添加 {{ images.length }} / {{ imageLimit }} 张 · {{ images.length ? '第一张为主图' : '请至少添加 1 张' }}
+        已添加 {{ images.length }} / {{ imageLimit }} 张 · {{ images.length ? '第一张为主图' : imageRequired ? '请至少添加 1 张' : '发布前请添加图片' }}
       </p>
       <p v-if="uploadError" class="sale-error" role="alert">{{ uploadError }}</p>
       <p v-else-if="uploadNotice" class="sale-note" role="status">{{ uploadNotice }}</p>
@@ -312,7 +314,7 @@ function save() {
           </div>
         </li>
       </ol>
-      <p class="sale-photo-count">至少 1 张，最多 {{ imageLimit }} 张。可在缩略图下设为主图或移除。</p>
+      <p v-if="images.length" class="sale-photo-count">最多 {{ imageLimit }} 张。可在缩略图下设为主图或移除。</p>
     </section>
 
   </form>

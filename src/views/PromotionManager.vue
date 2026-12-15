@@ -17,7 +17,7 @@ import {
 } from '../api/promotions'
 import EditorDialog from '../components/EditorDialog.vue'
 import Pager from '../components/Pager.vue'
-import { can } from '../router'
+import { hasGlobalPermission as can } from '../router'
 import { useTask } from '../task'
 import PromotionEditor from './PromotionEditor.vue'
 
@@ -77,6 +77,7 @@ const eyebrow = computed(() => {
   }
 })
 function loadPage(page = data.value?.page ?? 1) {
+  if (!can('onSale.promotions')) return
   return runList(async () => {
     const filters = { keyword: '', status: '' } as const
     const result = await getPromotionPage(page, pageSize, filters)
@@ -103,7 +104,7 @@ function close() {
 
 function loadDetail() {
   const current = view.value
-  if (current.kind !== 'edit') return
+  if (!can('onSale.promotions') || current.kind !== 'edit') return
   void run(async () => {
     detail.value = await getPromotionRule(current.rule.ruleNo)
   })
@@ -118,6 +119,7 @@ function keyFor(payload: unknown) {
 }
 
 function finish(work: (key: string) => Promise<unknown>, payload: unknown, message: string, firstPage = false) {
+  if (!can('onSale.promotions')) return
   void run(async () => {
     await work(keyFor(payload))
     attempt = undefined
@@ -128,16 +130,16 @@ function finish(work: (key: string) => Promise<unknown>, payload: unknown, messa
 }
 
 function saveRule(draft: PromotionDraft) {
-  if (view.value.kind === 'create') {
+  if (view.value.kind === 'create' && can('onSale.create')) {
     finish((key) => createPromotionRule(draft, key), ['create', draft], '已新增规则。点击「生效」后才会应用。', true)
-  } else if (view.value.kind === 'edit' && detail.value) {
+  } else if (view.value.kind === 'edit' && detail.value && canOperate(detail.value, 'EDIT', 'onSale.edit')) {
     const rule = detail.value
     finish((key) => updatePromotionRule(rule, draft, key), ['edit', rule.ruleNo, rule.version, draft], '规则已更新。')
   }
 }
 
 function saveDefault(draft: DefaultPromotionDraft) {
-  finish((key) => updateDefaultPromotion(draft, key), ['default', draft], '默认促销配置已保存。点击「生效」后才会应用。')
+  if (canSaveDefault.value) finish((key) => updateDefaultPromotion(draft, key), ['default', draft], '默认促销配置已保存。点击「生效」后才会应用。')
 }
 
 function toggleDefault() {
@@ -167,7 +169,7 @@ function confirmDelete() {
 }
 
 function canOperate(rule: PromotionRule, action: PromotionAction, permission: string) {
-  return can(permission) && rule.allowedActions.includes(action)
+  return can('onSale.promotions') && can(permission) && rule.allowedActions.includes(action)
 }
 
 function quantityLabel(item: PromotionItem) {

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { exportListings, listingUnit } from '../src/api/listingExport.ts'
-import { changeListingStatus, createListing, deleteListing, downloadListingTemplate, getListingSupplierOptions, getListings, importListings, updateListing, uploadListingImages } from '../src/api/listings.ts'
+import { canKeepEmptyListingImages, changeListingStatus, createListing, deleteListing, downloadListingTemplate, getListingSupplierOptions, getListings, importListings, updateListing, uploadListingImages } from '../src/api/listings.ts'
 
 test('listing writes preserve the request key and send the backend version contract', async (t) => {
   const calls = []
@@ -72,6 +72,16 @@ test('listing unit displays the saved case quantity and can read older responses
   assert.equal(listingUnit(single), '个 / 整箱 6 个')
   assert.equal(listingUnit({ ...single, saleUnitMode: 'CASE', boxQty: 12 }), '个 / 整箱 12 个')
   assert.equal(listingUnit({ ...single, defaultPackQty: null }), '个')
+})
+
+test('only an existing, never-published empty draft can keep an empty gallery', () => {
+  const draft = { status: 'PENDING', firstPublishedAt: null, images: [] }
+  assert.equal(canKeepEmptyListingImages(draft, 'PENDING'), true)
+  assert.equal(canKeepEmptyListingImages(draft, 'ON_SALE'), false)
+  assert.equal(canKeepEmptyListingImages(draft, 'OFF_SHELF'), false)
+  assert.equal(canKeepEmptyListingImages({ ...draft, firstPublishedAt: '2026-12-15T08:00:00Z' }, 'PENDING'), false)
+  assert.equal(canKeepEmptyListingImages({ ...draft, images: [{ file_key: 'saved-image' }] }, 'PENDING'), false)
+  assert.equal(canKeepEmptyListingImages(null, 'PENDING'), false)
 })
 
 test('listing images use a multipart files field and preserve upload result order', async (t) => {

@@ -10,6 +10,7 @@ import {
   type ListingImportResult,
 } from '../api/listings'
 import EditorDialog from '../components/EditorDialog.vue'
+import { hasGlobalPermission as can } from '../router'
 import { useTask } from '../task'
 
 const props = defineProps<{ canEdit: boolean }>()
@@ -69,7 +70,7 @@ function changeMode() {
 
 function submit() {
   const workbook = file.value
-  if (!workbook || result.value || busy.value) return
+  if (!can('onSale.import') || !can('onSale.create') || !workbook || result.value || busy.value) return
   void run(async () => {
     const draft = {
       file: workbook,
@@ -84,6 +85,10 @@ function submit() {
     result.value = await importListings(draft, attempt.key)
     emit('imported')
   })
+}
+
+function downloadTemplate() {
+  if (can('onSale.import') && can('onSale.create')) void run(downloadListingTemplate, '模板已下载。')
 }
 
 function downloadErrors() {
@@ -106,7 +111,7 @@ function close() {
       <p class="import-note">
         <span aria-hidden="true">⇧</span>
         <span>
-          请先<button type="button" class="link-btn" :disabled="busy" @click="run(downloadListingTemplate, '模板已下载。')">下载模板</button>。
+          请先<button type="button" class="link-btn" :disabled="busy" @click="downloadTemplate">下载模板</button>。
           「商品名称」列填准确名称。同名或有多种规格时请填 SKU 编码。新模板导入为待发布，状态可留空。
           支持 .xls、.xlsx，单次最多 500 行、8 MiB。
         </span>
