@@ -136,4 +136,13 @@ test('product api filters, creates with attributes/skus, updates preserving sku 
   assert.equal(calls[3].init.method, 'PUT')
   assert.equal(calls[4].url, '/api/admin/v1/catalog/products/301?version=3')
   assert.equal(calls[4].init.method, 'DELETE')
+
+  t.mock.restoreAll()
+  const omitCalls = []
+  t.mock.method(globalThis, 'fetch', async (url) => {
+    omitCalls.push(url)
+    return Response.json({ items: [], total: 0, page: 1, size: 50 })
+  })
+  await listProducts({ categoryId: '126236643139534850' }, 1, 50)
+  assert.equal(omitCalls[0], '/api/admin/v1/catalog/products?categoryId=126236643139534850&page=1&size=50')
 })

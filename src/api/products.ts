@@ -133,7 +133,7 @@ export const listProducts = (filters: ProductFilters, page = 1, size = 20) => {
     categoryId: filters.categoryId || undefined,
     masterStatus: filters.masterStatus || undefined,
     supplierId: filters.supplierId || undefined,
-    enabled: filters.enabled === '' ? undefined : filters.enabled === 'true',
+    enabled: filters.enabled === 'true' ? true : filters.enabled === 'false' ? false : undefined,
     page,
     size,
   })

@@ -124,7 +124,7 @@ const draft = reactive<SupplierDraft>(emptyDraft())
 const cards = computed(() => [
   { label: '供应商数量', value: summary.value?.total, unit: '家', tone: 'violet', icon: '◈', foot: '全部建档供应商' },
   { label: '合作中供应商数', value: summary.value?.cooperating, unit: '家', tone: 'green', icon: '↗', foot: '可正常下单采购' },
-  { label: '合作停止供应商数', value: summary.value?.stopped, unit: '家', tone: 'red', icon: '○', foot: '禁用后不可新增品类关联' },
+  { label: '停止合作供应商', value: summary.value?.stopped, unit: '家', tone: 'red', icon: '○', foot: '禁用后不可新增品类关联' },
 ])
 
 function statusChipClass(status: CooperationStatus) {
@@ -711,7 +711,7 @@ onMounted(() =>
               </tr>
               <tr v-for="(offer, i) in draft.offers" :key="i">
                 <td>
-                  <select v-model="offer.spuId" @change="onSelectOfferProduct(i)">
+                  <select v-model="offer.spuId" style="max-width: 210px" @change="onSelectOfferProduct(i)">
                     <option value="">请选择商品</option>
                     <option v-for="p in productChoices" :key="p.id" :value="p.id">
                       {{ p.name }}（{{ p.code }}）

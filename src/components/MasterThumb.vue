@@ -45,13 +45,16 @@ watch(
   place-items: center;
   width: 38px;
   height: 38px;
+  padding: 0 3px;
   border-radius: 9px;
   border: 1px solid var(--line);
   background: var(--brand-soft);
   color: var(--brand-ink);
-  font-size: 15px;
+  font-size: 12px;
   font-weight: 700;
+  white-space: nowrap;
   overflow: hidden;
+  text-overflow: ellipsis;
 }
 .thumb-fallback.thumb-lg {
   width: 62px;

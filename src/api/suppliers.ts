@@ -171,7 +171,7 @@ export const listSuppliers = (filters: SupplierFilters, page = 1, size = 20) => 
     cooperationStatus: filters.cooperationStatus || undefined,
     supplierLevel: filters.supplierLevel || undefined,
     mainCategoryName: filters.mainCategoryName || undefined,
-    enabled: filters.enabled === '' ? undefined : filters.enabled === 'true',
+    enabled: filters.enabled === 'true' ? true : filters.enabled === 'false' ? false : undefined,
     page,
     size,
   })

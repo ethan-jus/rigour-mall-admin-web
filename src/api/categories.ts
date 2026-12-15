@@ -72,7 +72,7 @@ export const listCategories = (filters: CategoryFilters, page = 1, size = 20) =>
   const qs = query({
     keyword: filters.keyword?.trim() || undefined,
     status: filters.status || undefined,
-    published: filters.published === '' ? undefined : filters.published === 'true',
+    published: filters.published === 'true' ? true : filters.published === 'false' ? false : undefined,
     page,
     size,
   })
