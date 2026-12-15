@@ -1,0 +1,238 @@
+<script setup lang="ts">
+import { ref } from 'vue'
+import {
+  exportPlan, reviewPlan, type Decision, type Plan, type PlanDetail, type PlanItem,
+} from '../api/stockPlans'
+import { newRequestKey } from '../api/supply'
+import { useTask } from '../task'
+import EditorDialog from '../components/EditorDialog.vue'
+import EvidencePhotos from '../components/EvidencePhotos.vue'
+import StockBatchForm from './StockBatchForm.vue'
+import StockProduct from './StockProduct.vue'
+import StockQuantity from './StockQuantity.vue'
+import StockReceiptHistory from './StockReceiptHistory.vue'
+import { batchDetails, modeTitles, progress, purchaseRows, saveIfCurrent, statuses, timestamp, type BatchDetails, type PlanMode } from './stockPlan'
+
+const { detail, arrivals, mode, notice } = defineProps<{ detail: PlanDetail; arrivals: boolean; mode: PlanMode; notice: string }>()
+const emit = defineEmits<{ close: []; saved: [message: string]; invalidate: [message: string]; open: [row: Plan, mode: PlanMode | 'edit'] }>()
+const { busy, error, run } = useTask()
+const { plan } = detail
+const approved = plan.status === 'APPROVED'
+const reviewing = mode === 'review' && plan.actions.includes('stockPlans.review')
+const purchasing = mode === 'purchase'
+// 兼任销售或审批的人员可能看到更多明细。采购办理只呈现其实际获准采购的行与批次。
+const purchase = purchasing ? purchaseRows(detail) : null
+const { items, deliveries } = purchase ?? detail
+const totals = purchase ?? plan
+const partialScope = items.length !== detail.items.length
+const receiving = mode === 'arrival'
+const batchList = receiving || (arrivals && mode === 'view')
+const exportCode = approved ? 'stockPlans.export' : 'stockPlans.reviewExport'
+const exporting = !arrivals && plan.actions.includes(exportCode) &&
+  items.some(row => row.actions.includes(exportCode))
+const shipping = purchasing && items.some(row => row.actions.includes('arrivals.ship'))
+const title = mode === 'view' && arrivals ? '到货情况详情' : modeTitles[mode]
+const eyebrow = {
+  view: arrivals ? 'RECORD DETAIL · 到货情况' : 'RECORD DETAIL · 备货计划',
+  items: 'STOCK PLAN · LIVE ITEMS', review: 'STOCK PLAN APPROVAL',
+  purchase: 'PURCHASE · PER PRODUCT / MULTIPLE BATCHES', arrival: 'ARRIVAL · GROUPED SHIPMENTS',
+}
+const batchStatus = { SHIPPED: '待验收', PARTIAL_RECEIVED: '部分验收', RECEIVED: '已验收' }
+const comment = ref('')
+const requestKey = newRequestKey()
+const operation = ref<{ ship: PlanItem } | { receive: BatchDetails }>()
+const batches = deliveries.map(batch => batchDetails(detail, batch))
+const groups = [...new Set(items.map(row => row.categoryName))].map(category => {
+  const rows = items.filter(row => row.categoryName === category)
+  return {
+    category, rows,
+    exportable: exporting && rows.some(row => row.actions.includes(exportCode)),
+    batches: batches.filter(({ lines }) => lines[0]?.item?.categoryName === category),
+  }
+})
+const reviews = (purchasing || batchList ? [] : detail.reviews).map(review => ({
+  ...review,
+  snapshot: review.snapshotJson ? JSON.parse(review.snapshotJson) as Pick<PlanDetail, 'plan' | 'items'> : null,
+}))
+function review(decision: Decision) {
+  void run(async () => {
+    if (decision === 'REJECTED' && !comment.value.trim()) throw new Error('驳回计划时请填写审批意见')
+    const change = reviewPlan(plan, requestKey, decision, comment.value)
+    if (!await saveIfCurrent(change, message => emit('invalidate', message))) return
+    emit('saved', decision === 'APPROVED' ? '备货计划已批准' : '备货计划已驳回，申请人可修改后重提')
+  })
+}
+function download(selection?: { itemId?: string; categoryName?: string }) {
+  void run(() => exportPlan(plan, selection))
+}
+</script>
+
+<template>
+  <EditorDialog
+    class="supply-dialog plan-detail" :eyebrow="eyebrow[mode]" :title="title + ' · ' + plan.planNo"
+    @close="!busy && emit('close')"
+  >
+    <p v-if="notice" class="notice" role="status">{{ notice }}</p>
+    <dl class="overview">
+      <div><dt>计划编号</dt><dd>{{ plan.planNo }}</dd></div>
+      <div><dt>计划月份</dt><dd>{{ plan.planMonth }}</dd></div>
+      <div><dt>申请人</dt><dd>{{ plan.applicantName }} · {{ timestamp(plan.submittedAt) }}</dd></div>
+      <div><dt>审批状态</dt><dd>{{ statuses[plan.status] }}{{ plan.revision ? ' · 第 ' + plan.revision + ' 版' : '' }}</dd></div>
+      <div v-if="plan.warehouseName"><dt>计划仓库</dt><dd>{{ plan.warehouseName }}</dd></div>
+      <div v-if="plan.deliveryAddress"><dt>收货地址</dt><dd>{{ plan.deliveryAddress }}</dd></div>
+      <div><dt>商品项数</dt><dd>{{ items.length }} 项 · {{ groups.length }} 个品类</dd></div>
+      <div><dt>备货折合件数</dt><dd>{{ totals.requestedQty }} 件</dd></div>
+      <div v-if="approved"><dt>到货状态</dt><dd><template v-if="!partialScope">{{ progress[plan.progress] }} · </template>合格 {{ totals.qualifiedQty }} / {{ totals.approvedQty }} 件</dd></div>
+      <div v-if="plan.remark"><dt>备注</dt><dd>{{ plan.remark }}</dd></div>
+    </dl>
+    <div class="toolbar">
+      <span v-if="batchList">可按批分次验收。仅合格数量入库，拒收数量可重新发货。</span>
+      <span v-else-if="purchasing">仅显示采购授权范围内的明细及批次。同品类、同收货仓的商品可合并发货，拒收件可补发。</span>
+      <span v-else>明细按品类分组，按申请时的箱规换算件数。各商品的实际收货仓和地址以明细为准。</span>
+      <span class="spacer" />
+      <button v-if="exporting" class="btn btn-soft btn-sm" :disabled="busy" @click="download()">下载总Excel</button>
+    </div>
+    <template v-if="!batchList">
+      <section v-for="group in groups" :key="group.category" class="panel">
+        <div class="panel-heading">
+          <h2>{{ group.category }}</h2><span class="count-badge">{{ group.rows.length }} 项商品</span>
+          <div v-if="group.exportable" class="right">
+            <button class="btn btn-sm" :disabled="busy" @click="download({ categoryName: group.category })">下载此类Excel</button>
+          </div>
+        </div>
+        <div class="table-wrap">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>商品 / 规格</th><th>录入单位</th><th>计划折合</th><th>期望到货日</th><th>实际收货仓 / 地址</th>
+                <template v-if="approved"><th>累计发货</th><th>验收合格</th><th>拒收</th><th>待验收</th><th>可继续发货</th></template>
+                <th v-if="shipping || exporting" class="op-cell">操作</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr v-for="row in group.rows" :key="row.id">
+                <td class="wrap-cell"><StockProduct :item="row" /></td>
+                <td>
+                  {{ row.inputQty }} {{ row.unitMode === 'BOX' ? '箱' : '件' }}
+                  <span class="cell-sub">{{ row.packQty }} 件 / 箱</span>
+                </td>
+                <td><StockQuantity :qty="row.requestedQty" :pack="row.packQty" /></td><td>{{ row.expectedOn }}</td>
+                <td class="wrap-cell">{{ row.receivingWarehouseName }}<span class="cell-sub">{{ row.receivingAddress }}</span></td>
+                <template v-if="approved">
+                  <td><StockQuantity :qty="row.shippedQty" :pack="row.packQty" /></td>
+                  <td><StockQuantity :qty="row.qualifiedQty" :pack="row.packQty" /></td>
+                  <td><StockQuantity :qty="row.rejectedQty" :pack="row.packQty" /></td>
+                  <td><StockQuantity :qty="row.pendingQty" :pack="row.packQty" /></td>
+                  <td><StockQuantity :qty="row.remainingQty" :pack="row.packQty" /></td>
+                </template>
+                <td v-if="shipping || exporting" class="op-cell">
+                  <button v-if="exporting && row.actions.includes(exportCode)" class="op-btn" :disabled="busy" @click="download({ itemId: row.id })">下载Excel</button>
+                  <button v-if="shipping && row.actions.includes('arrivals.ship') && row.remainingQty > 0" class="btn btn-sm btn-primary" :disabled="busy" @click="operation = { ship: row }">登记采购发货</button>
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+    </template>
+    <template v-if="approved && (purchasing || batchList)">
+      <h3>采购发货与到货批次</h3>
+      <p v-if="!batches.length" class="inline-note">暂无发货批次，登记发货后可按批验收。</p>
+      <template v-for="group in groups" :key="group.category">
+        <h4 v-if="group.batches.length">{{ group.category }} · {{ group.batches.length }} 个批次</h4>
+        <section v-for="entry in group.batches" :key="entry.batch.id" class="panel">
+          <div class="panel-heading">
+            <div>
+              <h2>批次 {{ entry.batch.deliveryNo }} <span class="chip chip-info">{{ batchStatus[entry.batch.status] }}</span></h2>
+              <p>{{ entry.batch.carrierName }} · {{ entry.batch.trackingNo }} · {{ entry.batch.shippedOn }} 发货</p>
+              <p>登记人 {{ entry.batch.createdByName || entry.batch.createdBy }} · {{ timestamp(entry.batch.createdAt) }}</p>
+              <p v-if="entry.batch.remark">{{ entry.batch.remark }}</p>
+            </div>
+            <div class="right">
+              <span v-if="!entry.lines.some(line => line.pendingQty)" class="chip chip-success">已全部处理</span>
+              <button v-else-if="receiving && entry.lines.some(line => line.pendingQty && line.item?.actions.includes('arrivals.receive'))"
+                class="btn btn-primary btn-sm" :disabled="busy" @click="operation = { receive: entry }">到货验收</button>
+            </div>
+          </div>
+          <div class="table-wrap">
+            <table class="data-table">
+              <thead><tr><th>商品 / 规格</th><th>本批发货</th><th>累计合格</th><th>累计拒收</th><th>待验收</th><th>入库仓库</th></tr></thead>
+              <tbody>
+                <tr v-for="line in entry.lines" :key="line.id">
+                  <td class="wrap-cell"><StockProduct v-if="line.item" :item="line.item" /></td>
+                  <td><StockQuantity :qty="line.shippedQty" :pack="line.item?.packQty" /></td>
+                  <td><StockQuantity :qty="line.qualifiedQty" :pack="line.item?.packQty" /></td>
+                  <td><StockQuantity :qty="line.rejectedQty" :pack="line.item?.packQty" /></td>
+                  <td><StockQuantity :qty="line.pendingQty" :pack="line.item?.packQty" /></td>
+                  <td class="wrap-cell">{{ line.item?.receivingWarehouseName }}<span class="cell-sub">{{ line.item?.receivingAddress }}</span></td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+          <div class="toolbar">
+            <EvidencePhotos v-if="entry.batch.photoKeys?.length" :model-value="entry.batch.photoKeys" readonly />
+            <small v-else class="muted">本批暂无发货照片</small>
+          </div>
+          <StockReceiptHistory :history="entry.history" />
+        </section>
+      </template>
+    </template>
+    <h3 v-if="reviews.length">审批记录</h3>
+    <div v-for="review in reviews" :key="review.revision" class="record">
+      <b>第 {{ review.revision }} 版 · {{ statuses[review.decision] }}</b> · {{ review.reviewerName }} · {{ timestamp(review.reviewedAt) }}
+      <div v-if="review.comment">审批意见 · {{ review.comment }}</div>
+      <details v-if="review.snapshot">
+        <summary>查看当次申请</summary>
+        <div>{{ review.snapshot.plan.planMonth }} · {{ review.snapshot.plan.warehouseName }} · {{ review.snapshot.plan.deliveryAddress }}</div>
+        <div v-if="review.snapshot.plan.remark">{{ review.snapshot.plan.remark }}</div>
+        <div v-for="line in review.snapshot.items" :key="line.id">
+          {{ line.productName }} · {{ line.skuCode }} {{ line.specSummary }} ·
+          {{ line.inputQty }} {{ line.unitMode === 'BOX' ? '箱' : '件' }}（{{ line.packQty }} 件 / 箱，共 {{ line.requestedQty }} 件）·
+          {{ line.expectedOn }} · {{ line.receivingWarehouseName }} · {{ line.receivingAddress }}
+        </div>
+      </details>
+    </div>
+    <p v-if="error" class="error" role="alert">{{ error }}</p>
+    <label v-if="reviewing" class="field">
+      <span>审批意见（驳回时必填）</span><textarea v-model.trim="comment" rows="3" placeholder="填写审批意见" maxlength="500" @input="error = ''" />
+    </label>
+    <div class="form-actions">
+      <small v-if="reviewing" class="muted">审批针对本次提交的整张计划</small>
+      <small v-else-if="exporting" class="muted">Excel 只包含有导出权限的明细</small>
+      <button class="btn" :disabled="busy" @click="emit('close')">{{ reviewing ? '取消' : '关闭' }}</button>
+      <button v-if="mode === 'view' && !arrivals && plan.actions.includes('stockPlans.submit')" class="btn btn-primary" :disabled="busy"
+        @click="emit('open', plan, 'edit')">编辑该记录</button>
+      <button v-if="!purchasing && plan.actions.includes('stockPlans.purchase')" class="btn btn-primary" :disabled="busy"
+        @click="emit('open', plan, 'purchase')">{{ receiving ? '返回商品采购' : '采购分批发货' }}</button>
+      <button v-if="!receiving && (arrivals || plan.actions.includes('arrivals')) && approved" class="btn btn-soft" :disabled="busy"
+        @click="emit('open', plan, 'arrival')">查看分批到货</button>
+      <template v-if="reviewing">
+        <button class="btn btn-danger" :disabled="busy" @click="review('REJECTED')">驳回</button>
+        <button class="btn btn-primary" :disabled="busy" @click="review('APPROVED')">整单批准</button>
+      </template>
+    </div>
+  </EditorDialog>
+  <StockBatchForm v-if="operation" :detail="detail" :operation="operation" @close="operation = undefined" @cancel="emit('close')"
+    @saved="emit('saved', $event)" @invalidate="emit('invalidate', $event)" />
+</template>
+
+<style scoped>
+.plan-detail { width: min(1160px, calc(100% - 24px)); overflow-wrap: anywhere; }
+.overview { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 380px), 1fr));
+  gap: 1px; padding: 1px; background: var(--line); border-radius: 10px; overflow: hidden; }
+.overview div { display: grid; grid-template-columns: 92px 1fr; background: var(--surface); }
+.overview div:last-child:nth-child(odd) { grid-column: 1 / -1; }
+.data-table th, .data-table td { padding-inline: 9px; }
+.overview dt, .overview dd { margin: 0; padding: 10px; font-size: 12px; }
+.overview dt { color: var(--text-2); background: var(--surface-2); }
+.panel { margin-bottom: 14px; border: 1px solid var(--line); }
+.panel-heading { background: var(--surface-2); }
+.panel-heading h2 { font-size: 13px; }
+.op-cell button { display: block; margin: 3px auto; }
+h3 { margin-top: 20px; font-size: 15px; }
+h4 { color: var(--text-2); }
+.form-actions small { margin-right: auto; }
+.toolbar { margin-bottom: 10px; border-radius: 9px; font-size: 12px; }
+.record { padding: 12px 16px; border-top: 1px solid var(--line); color: var(--text-2); font-size: 12px; line-height: 1.8; }
+summary { color: var(--brand-ink); cursor: pointer; }
+</style>

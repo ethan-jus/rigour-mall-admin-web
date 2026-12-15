@@ -22,7 +22,12 @@ onMounted(() => element.value?.showModal())
       <button type="button" class="reference-dialog-close" aria-label="关闭弹窗" @click="emit('close')">×</button>
     </header>
     <div v-else class="dialog-heading">
-      <h2>{{ title }}</h2>
+      <div v-if="eyebrow || description">
+        <span v-if="eyebrow" class="eyebrow">{{ eyebrow }}</span>
+        <h2>{{ title }}</h2>
+        <p v-if="description">{{ description }}</p>
+      </div>
+      <h2 v-else>{{ title }}</h2>
       <button type="button" class="btn btn-ghost" aria-label="关闭" @click="emit('close')">×</button>
     </div>
     <div v-if="size" class="reference-dialog-body"><slot /></div>

@@ -1,3 +1,6 @@
+<script setup lang="ts">
+import StockWorkspace from '../views/StockWorkspace.vue'
+</script>
 <template>
-  <div />
+  <StockWorkspace view="stock-plans" />
 </template>

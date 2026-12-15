@@ -1,0 +1,261 @@
+import assert from 'node:assert/strict'
+import test from 'node:test'
+import { ApiError, setAccessToken } from '../src/api/http.ts'
+import {
+  coverageText, deleteWarehouse, listWarehouses, locationText, saveWarehouse, toggleCoverage, warehouseByUnit,
+} from '../src/api/warehouses.ts'
+import {
+  adjustLot, downloadReceiptTemplate, duplicateReceiptRows, exportChecklist, exportPending, getInventory, getLotSource, inventoryRows,
+  inventoryTotals, pendingLines, pendingTotal, previewReceipt, printableChecklist, receiptLines, receiptQty,
+  receiveStock, sendTransfer, signTransfer,
+} from '../src/api/inventory.ts'
+
+const base = '/api/admin/v1/supply/warehouses'
+const warehouseId = '9007199254740993'
+const unitId = '25'
+
+test('配送范围切换整省和多市时，其他省的覆盖保持独立', () => {
+  const cities = [{ code: 'A1' }, { code: 'A2' }, { code: 'A3' }]
+  const partial = toggleCoverage(['A', 'B1'], 'A', cities, 'A2')
+  assert.deepEqual(partial, ['B1', 'A1', 'A3'])
+  assert.deepEqual(toggleCoverage(partial, 'A', cities), ['B1', 'A'])
+  assert.deepEqual(toggleCoverage(['A', 'B1'], 'A', cities), ['B1'])
+  assert.deepEqual(toggleCoverage([], 'A', cities, 'A1'), ['A1'])
+  const areas = new Map([['A', { level: 1, name: '甲省' }], ['A1', { level: 2, name: '甲市', parentCode: 'A' }]])
+  assert.equal(coverageText({ coverageMode: 'ALL', coverageCodes: ['A1'] }, areas), '全国')
+  assert.equal(coverageText({ coverageMode: 'CUSTOM', coverageCodes: ['A1'] }, areas), '甲省 / 甲市')
+})
+
+test('直辖市与省直辖县级行政区划保留三级编码，地址省略重复市名和中间分组', () => {
+  const regions = new Map([
+    ['110000', { level: 1, name: '北京市' }],
+    ['110100', { level: 2, name: '北京市', parentCode: '110000' }],
+    ['110105', { level: 3, name: '朝阳区', parentCode: '110100' }],
+    ['410000', { level: 1, name: '河南省' }],
+    ['410100', { level: 2, name: '郑州市', parentCode: '410000' }],
+    ['410300', { level: 2, name: '洛阳市', parentCode: '410000' }],
+    ['419000', { level: 2, name: '省直辖县级行政区划', parentCode: '410000' }],
+    ['419001', { level: 3, name: '济源市', parentCode: '419000' }],
+    ['440000', { level: 1, name: '广东省' }],
+    ['441900', { level: 2, name: '东莞市', parentCode: '440000' }],
+    ['441900121', { level: 3, name: '虎门镇', parentCode: '441900' }],
+  ])
+  const display = (provinceCode, cityCode, districtCode) => locationText({ provinceCode, cityCode, districtCode }, regions)
+  assert.equal(coverageText({ coverageMode: 'CUSTOM', coverageCodes: ['410100', '110100', '410300'] }, regions),
+    '河南省 / 郑州市、洛阳市；北京市')
+  assert.equal(display('110000', '110100', '110105'), '北京市 / 朝阳区')
+  assert.equal(display('410000', '419000', '419001'), '河南省 / 济源市')
+  assert.equal(display('440000', '441900', '441900121'), '广东省 / 东莞市 / 虎门镇')
+  assert.equal(coverageText({ coverageMode: 'CUSTOM', coverageCodes: ['110100'] }, regions), '北京市')
+})
+
+test('建仓可绑定单元，编辑改全国清空旧覆盖，旧版本冲突不重试', async (t) => {
+  const calls = []
+  t.mock.method(globalThis, 'fetch', async (url, init) => {
+    calls.push([url, init.method, JSON.parse(init.body)])
+    return init.method === 'POST'
+      ? Response.json({ id: warehouseId }, { status: 201 })
+      : Response.json({ detail: '旧版本' }, { status: 409 })
+  })
+  const form = { coverageMode: 'CUSTOM', coverageCodes: ['A', 'B2'], areaM2: 0 }
+  await saveWarehouse(form, undefined, unitId)
+  await assert.rejects(
+    saveWarehouse({ ...form, coverageMode: 'ALL' }, { id: warehouseId, version: 3 }),
+    (e) => e instanceof ApiError && e.status === 409,
+  )
+  assert.equal(calls.length, 2)
+  assert.deepEqual(calls[0], [base, 'POST', { ...form, leaseStart: null, leaseEnd: null, iamUnitId: unitId }])
+  assert.deepEqual(calls[1], [base + '/' + warehouseId, 'PUT', {
+    coverageMode: 'ALL', coverageCodes: [], areaM2: 0, leaseStart: null, leaseEnd: null, version: 3,
+  }])
+})
+
+test('删除误建仓携带业务仓版本，有业务引用时保留后端提示且不自动重试', async (t) => {
+  const calls = []
+  t.mock.method(globalThis, 'fetch', async (url, init) => {
+    calls.push([url, init.method, init.body])
+    return Response.json({ detail: '已有库存记录，请停用仓库' }, { status: 409 })
+  })
+  await assert.rejects(
+    deleteWarehouse({ id: warehouseId, version: 2 }),
+    (e) => e instanceof ApiError && e.status === 409 && e.message === '已有库存记录，请停用仓库',
+  )
+  assert.deepEqual(calls, [[base + '/' + warehouseId + '?version=2', 'DELETE', undefined]])
+})
+
+test('动态仓入口使用授权单元，库存使用真实业务仓 ID，受限访问返回 404', async (t) => {
+  const paths = []
+  t.mock.method(globalThis, 'fetch', async (url, init) => {
+    paths.push(url)
+    assert.equal(init.headers.get('Authorization'), 'Bearer warehouse-test')
+    if (url.endsWith('/inventory')) return Response.json({}, { status: 404 })
+    return Response.json({ id: warehouseId, iamUnitId: unitId })
+  })
+  setAccessToken('warehouse-test')
+  t.after(() => setAccessToken(null))
+  const warehouse = await warehouseByUnit(unitId)
+  await assert.rejects(getInventory(warehouse.id), (e) => e instanceof ApiError && e.status === 404)
+  await listWarehouses({ keyword: 'A&B', cityCode: '', status: 'ENABLED', full: 'false' }, 2, 10)
+  assert.deepEqual(paths, [
+    base + '/by-unit/' + unitId,
+    base + '/' + warehouseId + '/inventory',
+    base + '?keyword=A%26B&status=ENABLED&full=false&page=2&size=10',
+  ])
+})
+
+test('整仓与单据核货清单仅按业务仓发起 GET，导出权限不足时不触发签收', async (t) => {
+  const calls = []
+  t.mock.method(globalThis, 'fetch', async (url, init) => {
+    calls.push([url, init.method || 'GET'])
+    return Response.json({ detail: '没有导出权限' }, { status: 403 })
+  })
+  const forbidden = (e) => e instanceof ApiError && e.status === 403
+  await assert.rejects(exportPending(warehouseId), forbidden)
+  await assert.rejects(exportChecklist(warehouseId, { id: '87', transferNo: 'DB-1' }), forbidden)
+  assert.deepEqual(calls, [
+    [base + '/' + warehouseId + '/checklist/export', 'GET'],
+    [base + '/transfers/87/export?warehouseId=' + warehouseId, 'GET'],
+  ])
+})
+
+test('入库模板与预览使用当前仓授权，拒绝无效文件，预览不提交入库', async (t) => {
+  const calls = []
+  const lines = [{ sku: { id: '1', skuCode: '00001', packQty: 8 }, inputUnit: 'BOX', inputQty: 4 }]
+  t.mock.method(globalThis, 'fetch', async (url, init) => {
+    calls.push([url, init.method || 'GET', init.body?.get('file').name])
+    return init.method ? Response.json(lines) : Response.json({}, { status: 403 })
+  })
+  await assert.rejects(downloadReceiptTemplate(warehouseId), (e) => e.status === 403)
+  for (const file of [new File([], 'empty.csv'), new File(['123'], 'a.tsv'), new File([new Uint8Array(1048577)], 'b.xls')]) {
+    await assert.rejects(previewReceipt(warehouseId, file), /文件/)
+  }
+  const names = ['a.xlsx', 'b.XLS', 'c.csv']
+  for (const name of names) {
+    const preview = await previewReceipt(warehouseId, new File(['00001'], name))
+    assert.deepEqual(preview, lines)
+    assert.equal(receiptQty(preview[0]), 32)
+    assert.deepEqual(receiptLines(preview), [{ skuId: '1', packQty: 8, inputUnit: 'BOX', inputQty: 4 }])
+  }
+  const path = base + '/' + warehouseId + '/receipts/'
+  assert.deepEqual(calls, [[path + 'template', 'GET', undefined], ...names.map((n) => [path + 'preview', 'POST', n])])
+})
+
+test('入库预览仅标记同一文件中相同 SKU、单位和数量的后续行，不改动原明细', () => {
+  const first = { sku: { id: '1' }, inputUnit: 'PIECE', inputQty: 3 }
+  const lines = [first, { ...first, inputQty: 4 }, { ...first, inputUnit: 'BOX' },
+    { ...first, sku: { id: '2' } }, { ...first }, first]
+  assert.deepEqual([...duplicateReceiptRows(lines)], [4, 5])
+  lines[4].inputQty = 5
+  assert.deepEqual([...duplicateReceiptRows(lines)], [5])
+  assert.equal(lines.length, 6)
+})
+
+test('入库校验 500 行边界、件箱换算、异常数量与整单失败行号', () => {
+  const row = { sku: { id: '1', packQty: 12 }, inputUnit: 'BOX', inputQty: 2 }
+  assert.equal(receiptQty(row), 24)
+  assert.equal(receiptQty({ ...row, inputUnit: 'PIECE' }), 2)
+  for (const count of [0, 501]) assert.throws(() => receiptLines(Array(count).fill(row)), /500 行/)
+  assert.equal(receiptLines(Array(500).fill(row)).length, 500)
+  for (const inputQty of [0, -1, 0.5, 178956971, '', null, NaN]) {
+    assert.throws(() => receiptLines([row, { ...row, inputQty }]), /第 2 行/)
+  }
+})
+
+test('核货打印按仓或单据重新读取受控 CSV，保留逗号、换行和引号，转义商品与地址', async (t) => {
+  const header = '"调拨单","转出仓","收货仓","地址","承运商","运单号","来源批次","规格编码","商品","规格","箱规","发出件数","待核"'
+  const row = '"T-1","甲仓","乙仓","<地址>&","承运商","001234","002","009","<script>","甲,""号""\n乙","4","8","3"'
+  let csv = '\uFEFF' + header + '\r\n' + row + '\r\n'
+  const calls = []
+  t.mock.method(globalThis, 'fetch', async (url, init) => {
+    calls.push([url, init.method || 'GET'])
+    return new Response(csv)
+  })
+  const html = await printableChecklist(warehouseId)
+  assert.ok(html.includes('&lt;地址&gt;&amp;') && html.includes('&lt;script&gt;') && !html.includes('<script>'))
+  assert.ok(html.includes('甲,"号"\n乙') && html.includes('001234') && html.includes('<b>3</b>'))
+  assert.match(html, /本仓全部待入库/)
+  assert.match(await printableChecklist(warehouseId, { id: '42' }), /当前单据/)
+  assert.deepEqual(calls, [
+    [base + '/' + warehouseId + '/checklist/export', 'GET'],
+    [base + '/transfers/42/export?warehouseId=' + warehouseId, 'GET'],
+  ])
+  csv = header
+  await assert.rejects(printableChecklist(warehouseId), /已无待收/)
+  csv = header + '\n"缺字段"'
+  await assert.rejects(printableChecklist(warehouseId), /格式有误/)
+})
+
+test('待入库逐行展示本仓未结清调拨，来源单据只读取指定仓与批次', async (t) => {
+  const item = { id: 'A', shippedQty: 5, qualifiedQty: 2, rejectedQty: 1, shortQty: 1, damagedQty: 1 }
+  const transfer = { toWarehouseId: warehouseId, items: [item, { ...item, id: 'B', shippedQty: 6 }, { ...item, id: 'C', shippedQty: 9 }] }
+  const pending = pendingLines([transfer, { ...transfer, toWarehouseId: '2' }], warehouseId)
+  assert.deepEqual(pending.map(({ item }) => item.id), ['B', 'C'])
+  t.mock.method(globalThis, 'fetch', async (url, init) => {
+    assert.equal(url, base + '/' + warehouseId + '/lots/90%2F01/source')
+    assert.equal(init.method ?? 'GET', 'GET')
+    return Response.json({}, { status: 404 })
+  })
+  await assert.rejects(getLotSource(warehouseId, '90/01'), (e) => e.status === 404)
+})
+
+test('库存和业务状态分开显示，发票、售后及单据级记录不重复计入总件数', () => {
+  const data = {
+    balances: [{ availableQty: 12, reservedQty: 4, inTransitQty: 20 }],
+    lots: [{ skuId: 's', remainingQty: 16 }, { skuId: 's', remainingQty: 0 }],
+    activities: [
+      { status: 'PENDING', qty: null }, { status: 'SHIPPED', qty: 2 }, { status: 'SIGNED', qty: 5 },
+      { status: 'INVOICE', qty: null }, { status: 'AFTERSALE', qty: 3 }, { status: 'RETURNED', qty: 1 },
+    ],
+  }
+  assert.deepEqual(inventoryTotals(data), { stored: 16, sold: 5, returned: 1, total: 23 })
+  assert.deepEqual(inventoryRows(data).map((r) => r.status),
+    ['在库', '已出清', '待出库', '待出库', '已签收', '申请发票', '待售后', '已售后'])
+})
+
+test('手工入库保留箱规，库存更正和调拨携带批次版本，重复请求保持同一请求号', async (t) => {
+  const calls = []
+  t.mock.method(globalThis, 'fetch', async (url, init) => {
+    calls.push([url, init.method, JSON.parse(init.body)])
+    return new Response(null, { status: 204 })
+  })
+  const lot = { id: '9007199254740997', version: 8 }
+  const inputs = [{ skuId: '200', inputUnit: 'BOX', inputQty: 2, packQty: 12 }]
+  await receiveStock(warehouseId, 'receipt-id', inputs, '期初')
+  await adjustLot(warehouseId, 'audit-id', lot, -1, '盘点')
+  const order = {
+    targetWarehouseId: '88', carrierName: '承运商', trackingNo: 'A-1', photoKeys: [],
+    items: [{ lotId: lot.id, version: lot.version, qty: 5 }],
+  }
+  await sendTransfer(warehouseId, 'dispatch-id', order)
+  await sendTransfer(warehouseId, 'dispatch-id', order)
+  const path = base + '/' + warehouseId
+  assert.deepEqual(calls[0], [path + '/receipts', 'POST', { requestKey: 'receipt-id', items: inputs, reason: '期初' }])
+  assert.deepEqual(calls[1], [path + '/adjustments', 'POST', {
+    requestKey: 'audit-id', lotId: lot.id, version: 8, deltaQty: -1, reason: '盘点',
+  }])
+  assert.deepEqual(calls[2], [path + '/transfers', 'POST', { requestKey: 'dispatch-id', ...order }])
+  assert.deepEqual(calls[3], calls[2])
+})
+
+test('调拨验收只传本次办理行，未到部分继续待收，破损、拒收和短少分别校验', async (t) => {
+  const calls = []
+  t.mock.method(globalThis, 'fetch', async (url, init) => {
+    calls.push([url, JSON.parse(init.body)])
+    return new Response(null, { status: 204 })
+  })
+  const line = { id: '1', shippedQty: 10, qualifiedQty: 7, damagedQty: 1, rejectedQty: 0, shortQty: 0 }
+  const order = { id: '55', version: 4, items: [line] }
+  assert.equal(pendingTotal(order), 2)
+  const empty = { itemId: '1', qualifiedQty: 0, damagedQty: 0, rejectedQty: 0, shortQty: 0, reason: '' }
+  const sign = (changes) => signTransfer(order, 'sign-id', [{ ...empty, ...changes }], [])
+  assert.throws(() => sign({}), /至少/)
+  assert.throws(() => sign({ qualifiedQty: -1 }), /非负整数/)
+  assert.throws(() => sign({ qualifiedQty: 2, rejectedQty: 1, reason: '损坏' }), /超过/)
+  for (const field of ['damagedQty', 'rejectedQty', 'shortQty']) assert.throws(() => sign({ [field]: 1 }), /原因/)
+  assert.equal(calls.length, 0)
+  const short = { ...empty, shortQty: 2, reason: '已核实短少' }
+  await signTransfer(order, 'short-id', [{ ...empty, itemId: '2' }, short], ['proof-id'])
+  assert.deepEqual(calls[0], [base + '/transfers/55/receipts', {
+    requestKey: 'short-id', version: 4, items: [short], photoKeys: ['proof-id'],
+  }])
+})
