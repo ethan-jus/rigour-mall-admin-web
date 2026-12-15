@@ -1,3 +1,4 @@
+import { checkChoice, type DictMap } from './dicts.ts'
 import { mutate, query, read } from './http.ts'
 import type { SaleUnitMode } from './listings.ts'
 import type { Page } from './system.ts'
@@ -208,12 +209,31 @@ export const getProductDetail = (id: string) =>
 export async function saveProduct(
   draft: ProductDraft,
   existing?: ProductItem,
+  dicts?: DictMap,
 ): Promise<ProductDetail> {
+  if (!draft.name.trim() || !draft.categoryId || !draft.unitName.trim()) throw new Error('请填写商品名称并选择品类和主计量单位')
+  if (dicts) {
+    checkChoice(dicts, 'product_unit', '主计量单位', draft.unitName, existing?.unitName)
+    checkChoice(dicts, 'product_aux_unit', '辅助计量单位', draft.auxUnitName, existing?.auxUnitName)
+    checkChoice(dicts, 'tax_rate', '税率', draft.taxRate, existing?.taxRate)
+  }
+  if (draft.leadTimeDays != null && String(draft.leadTimeDays) !== '' &&
+      (!Number.isInteger(draft.leadTimeDays) || draft.leadTimeDays < 0 || draft.leadTimeDays > 365)) throw new Error('交货周期须为 0 至 365 天')
+  if (!draft.skus.length) throw new Error('请至少添加一条规格')
+  if (draft.enabled && draft.masterStatus === 'ACTIVE' && !draft.skus.some(s => s.status === 'ENABLED'))
+    throw new Error('可售商品至少需要一条启用规格')
+  const positive = (v: number) => Number.isInteger(v) && v >= 1 && v <= 10000
+  if ((draft.auxUnitName || String(draft.boxRatio) !== '') && !positive(draft.boxRatio)) throw new Error('换算比例须为 1 至 10000 的整数')
+  const price = (v: number) => /^[0-9]{1,16}(?:[.][0-9]{1,2})?$/.test(String(v))
   draft.attributes.forEach((a, i) => {
     if (!a.attrName.trim() || !a.attrValue.trim()) throw new Error(`请补全第 ${i + 1} 行商品属性，或移除该行`)
   })
   draft.skus.forEach((s, i) => {
-    if (!s.specSummary.trim() || !s.basePrice) throw new Error(`请补全第 ${i + 1} 行规格和销售价`)
+    if (dicts) checkChoice(dicts, 'sale_uom', '销售方式', s.saleUom, null)
+    if (!positive(s.piecesPerBox) || !positive(s.minSaleQty) || !s.saleUom)
+      throw new Error(`第 ${i + 1} 行请填写正确的箱装件数、销售方式和起订量`)
+    if (s.costPrice != null && String(s.costPrice) !== '' && !price(s.costPrice)) throw new Error(`第 ${i + 1} 行成本价不正确`)
+    if (!s.specSummary.trim() || !price(s.basePrice) || s.basePrice <= 0) throw new Error(`请补全第 ${i + 1} 行规格和销售价`)
   })
   const payload = {
     ...(existing ? { version: existing.version } : { code: draft.code.trim() || undefined }),
@@ -225,13 +245,13 @@ export async function saveProduct(
     brandName: draft.brandName.trim() || null,
     description: draft.description.trim() || null,
     imageKey: draft.imageKey.trim() || null,
-    unitName: draft.unitName.trim() || '件',
+    unitName: draft.unitName.trim(),
     auxUnitName: draft.auxUnitName.trim() || null,
     boxRatio: Number.isFinite(draft.boxRatio) && draft.boxRatio > 0 ? Math.trunc(draft.boxRatio) : 1,
     taxRate: draft.taxRate || null,
     needCert: draft.needCert,
     leadTimeDays:
-      draft.leadTimeDays === null || Number.isNaN(draft.leadTimeDays)
+      draft.leadTimeDays === null || String(draft.leadTimeDays) === ''
         ? null
         : Math.max(0, Math.trunc(draft.leadTimeDays)),
     tags: draft.tags.trim() || null,
@@ -254,7 +274,7 @@ export async function saveProduct(
         costPrice: Number.isFinite(s.costPrice) ? s.costPrice : null,
         piecesPerBox:
           Number.isFinite(s.piecesPerBox) && s.piecesPerBox > 0 ? Math.trunc(s.piecesPerBox) : 1,
-        saleUom: s.saleUom || 'PIECE',
+        saleUom: s.saleUom,
         minSaleQty:
           Number.isFinite(s.minSaleQty) && s.minSaleQty > 0 ? Math.trunc(s.minSaleQty) : 1,
         barcode: s.barcode.trim() || null,

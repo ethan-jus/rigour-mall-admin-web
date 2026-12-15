@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref } from 'vue'
 import { categoryOptions, type CategoryOption } from '../api/categories'
-import { loadDicts, type DictMap } from '../api/dicts'
+import { choices, dictLabel, loadDicts, type DictMap } from '../api/dicts'
 import {
   deleteProduct,
   getProductDetail,
@@ -84,10 +84,11 @@ const dialogMode = ref<'closed' | 'view' | 'edit' | 'delete'>('closed')
 const current = ref<ProductItem>()
 const currentDetail = ref<ProductDetail>()
 
-const unitOptions = computed(() => dicts.value.product_unit ?? [])
-const auxUnitOptions = computed(() => dicts.value.product_aux_unit ?? [])
-const taxRateOptions = computed(() => dicts.value.tax_rate ?? [])
-const saleUomOptions = computed(() => dicts.value.sale_uom ?? [])
+const saleUomOptions = computed(() => choices(dicts.value, 'sale_uom'))
+function units(unit: string, aux: string | null, ratio: number) {
+  const name = dictLabel(dicts.value, 'product_unit', unit)
+  return aux ? `1 ${dictLabel(dicts.value, 'product_aux_unit', aux)} = ${ratio} ${name}` : name
+}
 
 const supplierNameMap = computed(() => {
   const map = new Map<string, string>()
@@ -115,12 +116,12 @@ function emptyDraft(): ProductDraft {
     brandName: '',
     description: '',
     imageKey: '',
-    unitName: unitOptions.value[0]?.code || '件',
-    auxUnitName: auxUnitOptions.value[0]?.code || '箱',
+    unitName: '',
+    auxUnitName: '',
     boxRatio: 1,
-    taxRate: taxRateOptions.value[0]?.code || '',
+    taxRate: '',
     needCert: false,
-    leadTimeDays: 7,
+    leadTimeDays: null,
     tags: '',
     remark: '',
     masterStatus: 'DRAFT',
@@ -129,11 +130,11 @@ function emptyDraft(): ProductDraft {
     skus: [
       {
         skuCode: '',
-        specSummary: '标准规格',
+        specSummary: '',
         basePrice: 0,
         costPrice: null,
         piecesPerBox: 1,
-        saleUom: saleUomOptions.value[0]?.code || 'PIECE',
+        saleUom: saleUomOptions.value.find(o => o.code === 'PIECE')?.code ?? '',
         minSaleQty: 1,
         barcode: '',
         status: 'ENABLED',
@@ -171,7 +172,7 @@ async function refreshReferences() {
   const [catList, supList, dictMap] = await Promise.all([
     categoryOptions(false),
     supplierOptions(),
-    loadDicts(productDictCodes),
+    loadDicts(productDictCodes, true),
   ])
   categories.value = catList
   suppliers.value = supList
@@ -227,7 +228,7 @@ function openEdit(item: ProductItem) {
       brandName: p.brandName || '',
       description: p.description || '',
       imageKey: p.imageKey || '',
-      unitName: p.unitName || unitOptions.value[0]?.code || '件',
+      unitName: p.unitName || '',
       auxUnitName: p.auxUnitName || '',
       boxRatio: p.boxRatio || 1,
       taxRate: p.taxRate || '',
@@ -251,7 +252,7 @@ function openEdit(item: ProductItem) {
         basePrice: Number(s.basePrice),
         costPrice: s.costPrice == null ? null : Number(s.costPrice),
         piecesPerBox: s.piecesPerBox,
-        saleUom: s.saleUom || 'PIECE',
+        saleUom: s.saleUom,
         minSaleQty: s.minSaleQty || 1,
         barcode: s.barcode || '',
         status: s.status,
@@ -303,7 +304,7 @@ function addSku() {
     basePrice: 0,
     costPrice: null,
     piecesPerBox: Math.max(1, draft.boxRatio || 1),
-    saleUom: saleUomOptions.value[0]?.code || 'PIECE',
+    saleUom: saleUomOptions.value.find(o => o.code === 'PIECE')?.code ?? '',
     minSaleQty: 1,
     barcode: '',
     status: 'ENABLED',
@@ -322,7 +323,7 @@ function submitEdit() {
   }
   const editing = current.value
   void run(async () => {
-    await saveProduct(draft, editing)
+    await saveProduct(draft, editing, dicts.value)
     dialogMode.value = 'closed'
     current.value = undefined
     await load(editing ? data.value.page : 1, !editing)
@@ -474,8 +475,8 @@ onMounted(() =>
             <td>{{ item.supplierName || supplierLabel(item.supplierId) }}</td>
             <td class="money">{{ formatPrice(item.minCostPrice) }}</td>
             <td class="money">{{ formatPrice(item.minBasePrice) }}</td>
-            <td>{{ item.unitName }}</td>
-            <td>1 {{ item.auxUnitName || '箱' }} = {{ item.boxRatio }} {{ item.unitName }}</td>
+            <td>{{ dictLabel(dicts, 'product_unit', item.unitName) }}</td>
+            <td>{{ item.auxUnitName ? units(item.unitName, item.auxUnitName, item.boxRatio) : '—' }}</td>
             <td :class="{ 'low-stock': (stock?.products.get(item.code) ?? 5) < 5 }">
               {{ stock?.products.get(item.code) ?? '—' }}
             </td>
@@ -523,11 +524,11 @@ onMounted(() =>
             </datalist>
           </div>
           <div class="form-item">
-            <label>商品简称<span v-if="!current" class="req">*</span></label>
+            <label>商品简称</label>
             <input v-model.trim="draft.shortName" maxlength="64" placeholder="便于列表、小票与移动端展示" />
           </div>
           <div class="form-item">
-            <label>商品编码（SPU）<span v-if="!current" class="req">*</span></label>
+            <label>商品编码（SPU）</label>
             <input
               v-model.trim="draft.code"
               :disabled="Boolean(current)"
@@ -549,7 +550,7 @@ onMounted(() =>
             <input v-model.trim="draft.brandName" maxlength="80" placeholder="如：瑞盖、安迪、世创" />
           </div>
           <div class="form-item">
-            <label>商品状态<span v-if="!current" class="req">*</span></label>
+            <label>商品状态</label>
             <select v-model="draft.masterStatus" :disabled="!can('products.status')" @change="draft.enabled = draft.masterStatus === 'ACTIVE'">
               <option value="ACTIVE">可售</option>
               <option value="DISCONTINUED">停售</option>
@@ -564,11 +565,11 @@ onMounted(() =>
             </select>
           </div>
           <div class="form-item">
-            <label>商品图片<span v-if="!current" class="req">*</span></label>
+            <label>商品图片</label>
             <FileUpload @uploading="uploading = $event" v-model="draft.imageKey" :disabled="busy" purpose="image" />
           </div>
           <div class="form-item span-2">
-            <label>商品描述<span v-if="!current" class="req">*</span></label>
+            <label>商品描述</label>
             <textarea v-model.trim="draft.description" rows="2" maxlength="1000" placeholder="商品卖点、适用场景与规格说明" />
           </div>
         </div>
@@ -582,21 +583,22 @@ onMounted(() =>
         </div>
         <div class="form-grid cols-3">
           <div class="form-item">
-            <label>主计量单位<span v-if="!current" class="req">*</span></label>
-            <select v-model="draft.unitName">
-              <option v-for="u in unitOptions" :key="u.code" :value="u.code">{{ u.label }}</option>
+            <label>主计量单位<span class="req">*</span></label>
+            <select v-model="draft.unitName" required>
+              <option value="">请选择主计量单位</option>
+              <option v-for="u in choices(dicts, 'product_unit', draft.unitName)" :disabled="!u.enabled" :key="u.code" :value="u.code">{{ u.label }}</option>
             </select>
           </div>
           <div class="form-item">
-            <label>辅助计量单位<span v-if="!current" class="req">*</span></label>
+            <label>辅助计量单位</label>
             <select v-model="draft.auxUnitName">
               <option value="">不设置</option>
-              <option v-for="u in auxUnitOptions" :key="u.code" :value="u.code">{{ u.label }}</option>
+              <option v-for="u in choices(dicts, 'product_aux_unit', draft.auxUnitName)" :disabled="!u.enabled" :key="u.code" :value="u.code">{{ u.label }}</option>
             </select>
           </div>
           <div class="form-item">
-            <label>换算比例（1 {{ draft.auxUnitName || '箱' }} = ? {{ draft.unitName }}）<span v-if="!current" class="req">*</span></label>
-            <input v-model.number="draft.boxRatio" @input="updateBoxRatio" type="number" min="1" max="9999" />
+            <label>换算比例<span v-if="draft.auxUnitName">（1 {{ dictLabel(dicts, 'product_aux_unit', draft.auxUnitName) }} = ? {{ dictLabel(dicts, 'product_unit', draft.unitName) }}）<span class="req">*</span></span></label>
+            <input v-model.number="draft.boxRatio" :required="!!draft.auxUnitName" @input="updateBoxRatio" type="number" min="1" max="10000" />
           </div>
         </div>
       </section>
@@ -614,8 +616,8 @@ onMounted(() =>
           <table class="sub-table">
             <thead>
               <tr>
-                <th>属性名称</th>
-                <th>属性值</th>
+                <th>属性名称<span class="req">*</span></th>
+                <th>属性值<span class="req">*</span></th>
                 <th style="width: 120px">是否前台展示</th>
                 <th style="width: 72px">操作</th>
               </tr>
@@ -625,8 +627,8 @@ onMounted(() =>
                 <td colspan="4" class="sub-empty">暂无属性参数，点击右上角「＋ 添加属性」录入</td>
               </tr>
               <tr v-for="(attr, i) in draft.attributes" :key="i">
-                <td><input v-model.trim="attr.attrName" placeholder="如：材质 / 型号" maxlength="80" /></td>
-                <td><input v-model.trim="attr.attrValue" placeholder="如：赛事级澳洲羊毛" maxlength="255" /></td>
+                <td><input v-model.trim="attr.attrName" required placeholder="如：材质 / 型号" maxlength="64" /></td>
+                <td><input v-model.trim="attr.attrValue" required placeholder="如：赛事级澳洲羊毛" maxlength="255" /></td>
                 <td>
                   <select v-model="attr.showFront">
                     <option :value="true">是</option>
@@ -645,7 +647,7 @@ onMounted(() =>
       <section class="form-section">
         <div class="form-section-head">
           <span class="sec-no">4</span>
-          <h4>SKU 规格（可多行添加）<span v-if="current" style="color: var(--danger)">*</span></h4>
+          <h4>SKU 规格（可多行添加）<span class="req">*</span></h4>
           <small>至少保留 1 条有效 SKU；已有 SKU 编辑时自动保留原编码，不破坏在售与库存引用</small>
           <button type="button" class="btn btn-soft btn-sm" style="margin-left: auto" @click="addSku">
             ＋ 添加 SKU
@@ -655,14 +657,14 @@ onMounted(() =>
           <table class="sub-table">
             <thead>
               <tr>
-                <th style="min-width: 180px">规格组合<span v-if="current"> *</span></th>
+                <th style="min-width: 180px">规格组合<span class="req">*</span></th>
                 <th style="min-width: 120px">SKU 编码</th>
                 <th style="width: 105px">成本价（元）</th>
-                <th style="width: 105px">销售价（元）</th>
+                <th style="width: 105px">销售价（元）<span class="req">*</span></th>
                 <th>库存</th>
-                <th style="width: 88px">箱装件数</th>
-                <th style="width: 112px">销售方式</th>
-                <th style="width: 82px">起订量<span v-if="!current" class="req">*</span></th>
+                <th style="width: 88px">箱装件数<span class="req">*</span></th>
+                <th style="width: 112px">销售方式<span class="req">*</span></th>
+                <th style="width: 82px">起订量<span class="req">*</span></th>
                 <th style="min-width: 110px">条码</th>
                 <th style="width: 90px">状态</th>
                 <th style="width: 64px">操作</th>
@@ -675,13 +677,13 @@ onMounted(() =>
                 <td><input v-model.number="sku.costPrice" type="number" step="0.01" min="0" /></td>
                 <td><input v-model.number="sku.basePrice" type="number" step="0.01" min="0.01" required /></td>
                 <td>{{ sku.id ? stock?.skus.get(sku.skuCode) ?? '—' : '—' }}</td>
-                <td><input v-model.number="sku.piecesPerBox" @input="sku.customBox = true" type="number" min="1" /><small v-if="sku.piecesPerBox !== draft.boxRatio">独立箱规</small></td>
+                <td><input v-model.number="sku.piecesPerBox" required max="10000" @input="sku.customBox = true" type="number" min="1" /><small v-if="sku.piecesPerBox !== draft.boxRatio">独立箱规</small></td>
                 <td>
-                  <select v-model="sku.saleUom">
+                  <select v-model="sku.saleUom" required>
                     <option v-for="u in saleUomOptions" :key="u.code" :value="u.code">{{ u.label }}</option>
                   </select>
                 </td>
-                <td><input v-model.number="sku.minSaleQty" type="number" min="1" /></td>
+                <td><input v-model.number="sku.minSaleQty" required max="10000" type="number" min="1" /></td>
                 <td><input v-model.trim="sku.barcode" placeholder="可选" maxlength="64" /></td>
                 <td>
                   <select v-model="sku.status" :disabled="Boolean(sku.id) && !can('products.status')">
@@ -714,7 +716,7 @@ onMounted(() =>
         </div>
         <div class="form-grid cols-3">
           <div class="form-item">
-            <label>绑定供应商<span v-if="!current" class="req">*</span></label>
+            <label>绑定供应商</label>
             <select v-model="draft.supplierId">
               <option value="">暂不绑定</option>
               <option v-if="draft.supplierId && !matches.some(s => s.id === draft.supplierId)" :value="draft.supplierId" disabled>
@@ -727,29 +729,29 @@ onMounted(() =>
             <small class="muted">{{ matches.length ? '可选供货商 ' + matches.length + ' 家' : '无匹配时可先建档，再维护供货报价' }}</small>
           </div>
           <div class="form-item">
-            <label>交货周期（天）<span v-if="!current" class="req">*</span></label>
+            <label>交货周期（天）</label>
             <input v-model.number="draft.leadTimeDays" type="number" min="0" max="365" placeholder="如：7" />
           </div>
           <div class="form-item">
-            <label>商品税率<span v-if="!current" class="req">*</span></label>
+            <label>商品税率</label>
             <select v-model="draft.taxRate">
               <option value="">请选择</option>
-              <option v-for="r in taxRateOptions" :key="r.code" :value="r.code">{{ r.label }}</option>
+              <option v-for="r in choices(dicts, 'tax_rate', draft.taxRate)" :disabled="!r.enabled" :key="r.code" :value="r.code">{{ r.label }}</option>
             </select>
           </div>
           <div class="form-item">
-            <label>是否需要资质<span v-if="!current" class="req">*</span></label>
+            <label>是否需要资质</label>
             <select v-model="draft.needCert">
               <option :value="true">是</option>
               <option :value="false">否</option>
             </select>
           </div>
           <div class="form-item span-2">
-            <label>商品标签<span v-if="!current" class="req">*</span></label>
+            <label>商品标签</label>
             <input v-model.trim="draft.tags" maxlength="255" placeholder="多个标签用逗号分隔，如：赛事专用,热销" />
           </div>
           <div class="form-item span-2">
-            <label>备注<span v-if="!current" class="req">*</span></label>
+            <label>备注</label>
             <textarea v-model.trim="draft.remark" rows="2" maxlength="500" placeholder="内部备注说明" />
           </div>
         </div>
@@ -806,7 +808,7 @@ onMounted(() =>
       </section>
       <section v-if="detailTab === '规格单位信息'" class="form-section">
         <dl class="detail-kv cols-3">
-          <div><dt>主 / 辅单位与箱规</dt><dd>{{ currentDetail.product.unitName }}（1 {{ currentDetail.product.auxUnitName || '箱' }} = {{ currentDetail.product.boxRatio }} {{ currentDetail.product.unitName }}）</dd></div>
+          <div><dt>主 / 辅单位与箱规</dt><dd>{{ units(currentDetail.product.unitName, currentDetail.product.auxUnitName, currentDetail.product.boxRatio) }}</dd></div>
         </dl>
       </section>
       <template v-if="detailTab === 'SPU 属性'">
@@ -886,7 +888,7 @@ onMounted(() =>
       </section>
       <section v-if="detailTab === '合规信息'" class="form-section">
         <dl class="detail-kv cols-3">
-          <div><dt>税率 / 资质要求</dt><dd>{{ currentDetail.product.taxRate || '—' }} · {{ currentDetail.product.needCert ? '需要资质' : '无需资质' }}</dd></div>
+          <div><dt>税率 / 资质要求</dt><dd>{{ dictLabel(dicts, 'tax_rate', currentDetail.product.taxRate) || '—' }} · {{ currentDetail.product.needCert ? '需要资质' : '无需资质' }}</dd></div>
         </dl>
       </section>
       <section v-if="detailTab === '其他'" class="form-section">

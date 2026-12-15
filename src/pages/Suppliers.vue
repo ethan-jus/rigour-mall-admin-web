@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref } from 'vue'
 import { categoryOptions, type CategoryOption } from '../api/categories'
-import { loadDicts, type DictMap } from '../api/dicts'
+import { choices, dictLabel, loadDicts, type DictMap } from '../api/dicts'
 import { newRequestKey } from '../api/http'
 import FileUpload from '../components/FileUpload.vue'
 import { signSupplierCertUrl } from '../api/media'
@@ -10,13 +10,13 @@ import {
   type SimpleProductOption,
 } from '../api/products'
 import {
-  cooperationStatusLabels,
   deleteSupplier,
   getSupplierDetail,
   listSuppliers,
   saveSupplier,
   supplierDictCodes,
   supplierSummary,
+  unchangedOffer,
   updateSupplierStatus,
   type CooperationStatus,
   type SupplierDetail,
@@ -62,16 +62,18 @@ const current = ref<SupplierItem>()
 const currentDetail = ref<SupplierDetail>()
 const certUploading = ref(false)
 
-const supplierTypes = computed(() => dicts.value.supplier_type ?? [])
-const supplierLevels = computed(() => dicts.value.supplier_level ?? [])
-const supplierIndustries = computed(() => dicts.value.supplier_industry ?? [])
-const supplierSources = computed(() => dicts.value.supplier_source ?? [])
-const contactTypes = computed(() => dicts.value.supplier_contact_type ?? [])
-const settlementModes = computed(() => dicts.value.settlement_mode ?? [])
-const invoiceTypes = computed(() => dicts.value.invoice_type ?? [])
-const taxRates = computed(() => dicts.value.tax_rate ?? [])
-const deliveryModes = computed(() => dicts.value.delivery_mode ?? [])
-const unitOptions = computed(() => dicts.value.product_unit ?? [])
+function label(type: string, code?: string | null) {
+  return dictLabel(dicts.value, type, code) || '—'
+}
+
+function changeSettlement() {
+  const mode = dicts.value.settlement_mode?.find(o => o.code === draft.settlementMode)
+  draft.settlementDays = mode?.days ?? 0
+}
+
+function selectDefault(rows: { isDefault: boolean }[], index: number) {
+  if (rows[index].isDefault) rows.forEach((row, i) => { row.isDefault = i === index })
+}
 
 const productChoiceMap = computed(() => {
   const map = new Map<string, SimpleProductOption>()
@@ -86,12 +88,12 @@ function emptyDraft(): SupplierDraft {
     supplierCode: '',
     name: '',
     shortName: '',
-    supplierType: supplierTypes.value[0]?.code || '',
-    supplierLevel: supplierLevels.value[2]?.code || supplierLevels.value[0]?.code || '',
-    industry: supplierIndustries.value[0]?.code || '',
+    supplierType: '',
+    supplierLevel: '',
+    industry: '',
     mainCategoryCode: '',
     mainCategoryName: '',
-    sourceChannel: supplierSources.value[1]?.code || supplierSources.value[0]?.code || '',
+    sourceChannel: '',
     cooperationStatus: 'PENDING_REVIEW',
     enabled: false,
     creditCode: '',
@@ -99,25 +101,16 @@ function emptyDraft(): SupplierDraft {
     detailAddress: '',
     legalPerson: '',
     legalPhone: '',
-    settlementMode: settlementModes.value[0]?.code || '',
-    settlementDays: 30,
-    invoiceType: invoiceTypes.value[0]?.code || '',
-    taxRate: taxRates.value[0]?.code || '',
-    deliveryMode: deliveryModes.value[0]?.code || '',
-    leadTimeDays: 7,
+    settlementMode: '',
+    settlementDays: 0,
+    invoiceType: '',
+    taxRate: '',
+    deliveryMode: '',
+    leadTimeDays: null,
     ndaSigned: false,
     qaSigned: false,
     remark: '',
-    contacts: [
-      {
-        contactName: '',
-        contactType: contactTypes.value[0]?.code || '业务联系人',
-        phone: '',
-        email: '',
-        position: '',
-        isDefault: true,
-      },
-    ],
+    contacts: [],
     bankAccounts: [],
     certificates: [],
     offers: [],
@@ -146,7 +139,7 @@ function formatPrice(val: number | null | undefined): string {
 
 async function refreshReferences() {
   const [dictMap, catList, prodList] = await Promise.all([
-    loadDicts(supplierDictCodes),
+    loadDicts(supplierDictCodes, true),
     categoryOptions(false),
     simpleProductOptions(),
   ])
@@ -233,7 +226,7 @@ function openEdit(item: SupplierItem) {
       })),
       certificates: detail.certificates.map((cert) => ({
         id: cert.id,
-        certType: cert.certType || 'LICENSE',
+        certType: cert.certType || '',
         certName: cert.certName || '',
         certNo: cert.certNo || '',
         fileKey: cert.fileKey || '',
@@ -247,9 +240,9 @@ function openEdit(item: SupplierItem) {
         productCode: o.productCode || '',
         productName: o.productName || '',
         supplyPrice: Number(o.supplyPrice),
-        quoteUnit: o.quoteUnit || '件',
+        quoteUnit: o.quoteUnit,
         minOrderQty: o.minOrderQty || 1,
-        supplyCycleDays: o.supplyCycleDays || 7,
+        supplyCycleDays: o.supplyCycleDays,
         validFrom: o.validFrom || '',
         validTo: o.validTo || '',
         remark: o.remark || '',
@@ -307,9 +300,9 @@ function addOffer() {
     productCode: '',
     productName: '',
     supplyPrice: 0,
-    quoteUnit: unitOptions.value[0]?.code || '件',
+    quoteUnit: '',
     minOrderQty: 1,
-    supplyCycleDays: draft.leadTimeDays || 7,
+    supplyCycleDays: draft.leadTimeDays || 1,
     validFrom: '',
     validTo: '',
     remark: '',
@@ -328,10 +321,11 @@ function onSelectOfferProduct(idx: number) {
     row.productCode = chosen.code
     row.productName = chosen.name
     row.quoteUnit = chosen.unitName
-    row.supplyPrice = Number(chosen.minCostPrice ?? 0)
+    row.supplyPrice = 0
   } else {
     row.productCode = ''
     row.productName = ''
+    row.quoteUnit = ''
     row.supplyPrice = 0
   }
 }
@@ -339,7 +333,7 @@ function onSelectOfferProduct(idx: number) {
 function addContact() {
   draft.contacts.push({
     contactName: '',
-    contactType: contactTypes.value[0]?.code || '业务联系人',
+    contactType: '',
     phone: '',
     email: '',
     position: '',
@@ -361,8 +355,8 @@ function addBank() {
 function addCert() {
   draft.certificates.push({
     id: newRequestKey(),
-    certType: 'LICENSE',
-    certName: '营业执照',
+    certType: '',
+    certName: '',
     certNo: '',
     fileKey: '',
     expiresOn: '',
@@ -383,7 +377,7 @@ function submitEdit() {
   if (certUploading.value) return
   const editing = current.value
   void run(async () => {
-    await saveSupplier(draft, editing)
+    await saveSupplier(draft, editing, dicts.value, currentDetail.value)
     dialogMode.value = 'closed'
     current.value = undefined
     await load(editing ? data.value.page : 1, !editing)
@@ -442,24 +436,21 @@ onMounted(() =>
         <span>供应商类型</span>
         <select v-model="filters.supplierType">
           <option value="">全部类型</option>
-          <option v-for="t in supplierTypes" :key="t.code" :value="t.code">{{ t.label }}</option>
+          <option v-for="t in dicts.supplier_type" :key="t.code" :value="t.code">{{ t.label }}</option>
         </select>
       </label>
       <label class="field">
         <span>供应商状态</span>
         <select v-model="filters.cooperationStatus">
           <option value="">全部状态</option>
-          <option value="COOPERATING">合作中</option>
-          <option value="PENDING_REVIEW">待审核</option>
-          <option value="PAUSED">暂停合作</option>
-          <option value="TERMINATED">停止合作</option>
+          <option v-for="o in choices(dicts, 'supplier_status')" :key="o.code" :value="o.code">{{ o.label }}</option>
         </select>
       </label>
       <label class="field">
         <span>供应商等级</span>
         <select v-model="filters.supplierLevel">
           <option value="">全部等级</option>
-          <option v-for="lv in supplierLevels" :key="lv.code" :value="lv.code">{{ lv.label }}</option>
+          <option v-for="lv in dicts.supplier_level" :key="lv.code" :value="lv.code">{{ lv.label }}</option>
         </select>
       </label>
       <label class="field">
@@ -523,7 +514,7 @@ onMounted(() =>
             </td>
             <td>
               <span class="chip" :class="statusChipClass(item.cooperationStatus)">
-                {{ cooperationStatusLabels[item.cooperationStatus] }}
+                {{ label('supplier_status', item.cooperationStatus) }}
               </span>
             </td>
             <td>
@@ -532,8 +523,8 @@ onMounted(() =>
               </span>
             </td>
             <td class="muted">{{ item.supplierCode }}</td>
-            <td>{{ item.supplierType || '—' }}</td>
-            <td>{{ item.supplierLevel || '—' }}</td>
+            <td>{{ label('supplier_type', item.supplierType) }}</td>
+            <td>{{ label('supplier_level', item.supplierLevel) }}</td>
             <td>{{ item.mainCategoryName || '—' }}</td>
             <td>
               <button type="button" class="link-btn" :disabled="busy" @click="openOffersQuick(item)">
@@ -542,8 +533,8 @@ onMounted(() =>
             </td>
             <td>{{ item.legalPerson || '—' }}</td>
             <td class="muted">{{ item.legalPhone || '—' }}</td>
-            <td>{{ item.settlementMode || '—' }}</td>
-            <td>{{ item.settlementDays }} 天</td>
+            <td>{{ label('settlement_mode', item.settlementMode) }}</td>
+            <td>{{ item.settlementMode || item.settlementDays ? item.settlementDays + ' 天' : '—' }}</td>
             <td class="muted">{{ when(item.updatedAt) }}</td>
             <td class="op-cell">
               <div class="op-group">
@@ -569,7 +560,7 @@ onMounted(() =>
     size="xl"
     eyebrow="MODULE 04 · SUPPLIER FORM"
     :title="current ? '编辑供应商档案' : '新增供应商档案'"
-    description="先保存待审核档案。正式合作前请补齐简称、18 位信用代码和至少一条有效报价。"
+    description="待审核可先建档。转为合作中时，需填写简称、18 位信用代码并至少保留一条有效报价。"
     @close="closeDialog"
   >
     <form id="supplier-edit-form" @submit.prevent="submitEdit">
@@ -585,64 +576,61 @@ onMounted(() =>
             <input v-model.trim="draft.name" required maxlength="128" placeholder="企业营业执照全称" />
           </div>
           <div class="form-item">
-            <label>供应商简称<span v-if="!current" class="req">*</span><span v-else>（合作必填）</span></label>
+            <label>供应商简称<span v-if="draft.enabled" class="req">*</span></label>
             <input v-model.trim="draft.shortName" :required="draft.enabled" maxlength="64" placeholder="便于后台列表与选品展示" />
           </div>
           <div class="form-item">
-            <label>统一社会信用代码<span v-if="!current" class="req">*</span><span v-else>（合作必填）</span></label>
+            <label>统一社会信用代码<span v-if="draft.enabled" class="req">*</span></label>
             <input v-model.trim="draft.creditCode" maxlength="18" pattern="[A-Za-z0-9]{18}" :required="draft.enabled" placeholder="18 位字母或数字" />
           </div>
           <div class="form-item">
-            <label>供应商类型<span v-if="!current" class="req">*</span></label>
+            <label>供应商类型</label>
             <select v-model="draft.supplierType">
               <option value="">请选择</option>
-              <option v-for="t in supplierTypes" :key="t.code" :value="t.code">{{ t.label }}</option>
+              <option v-for="t in choices(dicts, 'supplier_type', draft.supplierType)" :disabled="!t.enabled" :key="t.code" :value="t.code">{{ t.label }}</option>
             </select>
           </div>
           <div class="form-item">
-            <label>注册地址<span v-if="!current" class="req">*</span></label>
+            <label>注册地址</label>
             <input v-model.trim="draft.registeredAddress" maxlength="255" placeholder="工商注册地址" />
           </div>
           <div class="form-item">
-            <label>实际经营地址<span v-if="!current" class="req">*</span></label>
+            <label>实际经营地址</label>
             <input v-model.trim="draft.detailAddress" maxlength="255" placeholder="办公或工厂实际地址" />
           </div>
           <div class="form-item">
-            <label>所属行业<span v-if="!current" class="req">*</span></label>
+            <label>所属行业</label>
             <select v-model="draft.industry">
               <option value="">请选择</option>
-              <option v-for="ind in supplierIndustries" :key="ind.code" :value="ind.code">{{ ind.label }}</option>
+              <option v-for="ind in choices(dicts, 'supplier_industry', draft.industry)" :disabled="!ind.enabled" :key="ind.code" :value="ind.code">{{ ind.label }}</option>
             </select>
           </div>
           <div class="form-item">
-            <label>主营供货品类<span v-if="!current" class="req">*</span></label>
+            <label>主营供货品类</label>
             <select v-model="draft.mainCategoryCode" @change="draft.mainCategoryName = ''">
               <option value="">{{ draft.mainCategoryName && !draft.mainCategoryCode ? draft.mainCategoryName + '（待匹配）' : '请选择主营品类' }}</option>
               <option v-for="c in categories" :key="c.id" :value="c.code">{{ c.name }}（{{ c.code }}）</option>
             </select>
           </div>
           <div class="form-item">
-            <label>供应商来源<span v-if="!current" class="req">*</span></label>
+            <label>供应商来源</label>
             <select v-model="draft.sourceChannel">
               <option value="">请选择</option>
-              <option v-for="src in supplierSources" :key="src.code" :value="src.code">{{ src.label }}</option>
+              <option v-for="src in choices(dicts, 'supplier_source', draft.sourceChannel)" :disabled="!src.enabled" :key="src.code" :value="src.code">{{ src.label }}</option>
             </select>
           </div>
           <div class="form-item">
-            <label>供应商等级<span v-if="!current" class="req">*</span></label>
+            <label>供应商等级</label>
             <select v-model="draft.supplierLevel">
               <option value="">请选择</option>
-              <option v-for="lv in supplierLevels" :key="lv.code" :value="lv.code">{{ lv.label }}</option>
+              <option v-for="lv in choices(dicts, 'supplier_level', draft.supplierLevel)" :disabled="!lv.enabled" :key="lv.code" :value="lv.code">{{ lv.label }}</option>
             </select>
           </div>
           <div class="form-item">
-            <label>供应商状态<span v-if="!current" class="req">*</span></label>
+            <label>供应商状态</label>
             <select v-model="draft.cooperationStatus" :disabled="!can('suppliers.status')"
               @change="draft.enabled = draft.cooperationStatus === 'COOPERATING'">
-              <option value="COOPERATING">合作中</option>
-              <option value="PENDING_REVIEW">待审核</option>
-              <option value="PAUSED">暂停合作</option>
-              <option value="TERMINATED">停止合作</option>
+              <option v-for="o in choices(dicts, 'supplier_status')" :key="o.code" :value="o.code">{{ o.label }}</option>
             </select>
           </div>
           <div class="form-item">
@@ -671,11 +659,11 @@ onMounted(() =>
         </div>
         <div class="form-grid">
           <div class="form-item">
-            <label>法人姓名<span v-if="!current" class="req">*</span></label>
+            <label>法人姓名</label>
             <input v-model.trim="draft.legalPerson" maxlength="80" placeholder="法定代表人姓名" />
           </div>
           <div class="form-item">
-            <label>法人联系电话<span v-if="!current" class="req">*</span></label>
+            <label>法人联系电话</label>
             <input v-model.trim="draft.legalPhone" maxlength="24" placeholder="联系电话" />
           </div>
         </div>
@@ -684,8 +672,8 @@ onMounted(() =>
       <section class="form-section">
         <div class="form-section-head">
           <span class="sec-no">3</span>
-          <h4>可供应商品信息（{{ draft.offers.length }}）</h4>
-          <small>报价按主单位填写，到期日需晚于今天。正式合作至少需要一条有效报价。</small>
+          <h4>可供应商品信息（{{ draft.offers.length }}）<span v-if="draft.enabled" class="req">*</span></h4>
+          <small>新增或修改报价须填写晚于今天的到期日。原长期报价可保持不变。</small>
           <button type="button" class="btn btn-soft btn-sm" style="margin-left: auto" @click="addOffer">
             ＋ 添加可供应商品
           </button>
@@ -694,12 +682,12 @@ onMounted(() =>
           <table class="sub-table">
             <thead>
               <tr>
-                <th style="min-width: 180px">商品名称<span class="req">*</span></th>
-                <th style="min-width: 110px">商品编码<span v-if="!current" class="req">*</span></th>
-                <th style="width: 105px">供货单价(元)<span v-if="!current" class="req">*</span></th>
+                <th style="min-width: 180px">商品名称<span v-if="draft.offers.length" class="req">*</span></th>
+                <th style="min-width: 110px">商品编码</th>
+                <th style="width: 105px">供货单价(元)<span v-if="draft.offers.length" class="req">*</span></th>
                 <th style="width: 86px">报价单位</th>
-                <th style="width: 86px">供货周期(天)<span v-if="!current" class="req">*</span></th>
-                <th style="width: 132px">到期时间<span v-if="!current" class="req">*</span></th>
+                <th style="width: 86px">供货周期(天)<span v-if="draft.offers.length" class="req">*</span></th>
+                <th style="width: 132px">到期时间<span v-if="draft.offers.some(row => !unchangedOffer(row, currentDetail))" class="req">*</span></th>
                 <th style="min-width: 110px">备注</th>
                 <th style="width: 88px">供货状态</th>
                 <th style="width: 60px">操作</th>
@@ -719,12 +707,12 @@ onMounted(() =>
                   </select>
                 </td>
                 <td><input :value="offer.productCode || '—'" readonly /><small v-if="offer.skuId">{{ offer.skuCode || offer.skuId }}</small></td>
-                <td><input v-model.number="offer.supplyPrice" type="number" step="0.01" min="0.01" /></td>
+                <td><input v-model.number="offer.supplyPrice" required type="number" step="0.01" min="0.01" /></td>
                 <td>
-                  <input :value="offer.quoteUnit" readonly />
+                  <input :value="dictLabel(dicts, 'product_unit', offer.quoteUnit)" readonly />
                 </td>
-                <td><input v-model.number="offer.supplyCycleDays" type="number" min="1" max="365" /></td>
-                <td><input v-model="offer.validTo" type="date" :required="!offer.id" /></td>
+                <td><input v-model.number="offer.supplyCycleDays" required type="number" min="1" max="365" /></td>
+                <td><input v-model="offer.validTo" type="date" :required="!unchangedOffer(offer, currentDetail)" /></td>
                 <td><input v-model.trim="offer.remark" placeholder="如：总部仓发货" maxlength="255" /></td>
                 <td>
                   <select v-model="offer.enabled">
@@ -753,9 +741,9 @@ onMounted(() =>
           <table class="sub-table">
             <thead>
               <tr>
-                <th>联系人姓名</th>
-                <th>联系人类型</th>
-                <th>手机号</th>
+                <th>联系人姓名<span v-if="draft.contacts.length" class="req">*</span></th>
+                <th>联系人类型</th><th>职位</th>
+                <th>手机号<span v-if="draft.contacts.length" class="req">*</span></th>
                 <th>邮箱</th>
                 <th style="width: 112px">默认联系人</th>
                 <th style="width: 60px">操作</th>
@@ -763,19 +751,21 @@ onMounted(() =>
             </thead>
             <tbody>
               <tr v-if="!draft.contacts.length">
-                <td colspan="6" class="sub-empty">暂无联系人</td>
+                <td colspan="7" class="sub-empty">暂无联系人</td>
               </tr>
               <tr v-for="(c, i) in draft.contacts" :key="i">
-                <td><input v-model.trim="c.contactName" placeholder="姓名" maxlength="80" /></td>
+                <td><input v-model.trim="c.contactName" required placeholder="姓名" maxlength="80" /></td>
                 <td>
                   <select v-model="c.contactType">
-                    <option v-for="ct in contactTypes" :key="ct.code" :value="ct.code">{{ ct.label }}</option>
+                    <option value="">请选择</option>
+                    <option v-for="ct in choices(dicts, 'supplier_contact_type', c.contactType)" :disabled="!ct.enabled" :key="ct.code" :value="ct.code">{{ ct.label }}</option>
                   </select>
                 </td>
-                <td><input v-model.trim="c.phone" placeholder="手机号" maxlength="24" /></td>
-                <td><input v-model.trim="c.email" placeholder="邮箱（可选）" maxlength="128" /></td>
+                <td><input v-model.trim="c.position" maxlength="64" placeholder="职位（可选）" /></td>
+                <td><input v-model.trim="c.phone" required placeholder="手机号" maxlength="11" pattern="1[3-9][0-9]{9}" /></td>
+                <td><input v-model.trim="c.email" type="email" placeholder="邮箱（可选）" maxlength="128" /></td>
                 <td>
-                  <select v-model="c.isDefault">
+                  <select v-model="c.isDefault" @change="selectDefault(draft.contacts, i)">
                     <option :value="true">是</option>
                     <option :value="false">否</option>
                   </select>
@@ -799,9 +789,10 @@ onMounted(() =>
           <table class="sub-table">
             <thead>
               <tr>
-                <th>账户名称</th>
-                <th>开户行</th>
-                <th>银行账号</th>
+                <th>账户名称<span v-if="draft.bankAccounts.length" class="req">*</span></th>
+                <th>开户行<span v-if="draft.bankAccounts.length" class="req">*</span></th>
+                <th>开户支行</th>
+                <th>银行账号<span v-if="draft.bankAccounts.length" class="req">*</span></th>
                 <th>联行号</th>
                 <th style="width: 120px">默认结算账户</th>
                 <th style="width: 60px">操作</th>
@@ -809,15 +800,16 @@ onMounted(() =>
             </thead>
             <tbody>
               <tr v-if="!draft.bankAccounts.length">
-                <td colspan="6" class="sub-empty">暂无银行账户</td>
+                <td colspan="7" class="sub-empty">暂无银行账户</td>
               </tr>
               <tr v-for="(b, i) in draft.bankAccounts" :key="i">
-                <td><input v-model.trim="b.accountName" placeholder="对公账户名称" maxlength="128" /></td>
-                <td><input v-model.trim="b.bankName" placeholder="开户银行" maxlength="128" /></td>
-                <td><input v-model.trim="b.accountNo" placeholder="银行账号" maxlength="64" /></td>
-                <td><input v-model.trim="b.cnapsCode" placeholder="联行号（可选）" maxlength="32" /></td>
+                <td><input v-model.trim="b.accountName" required placeholder="对公账户名称" maxlength="128" /></td>
+                <td><input v-model.trim="b.bankName" required placeholder="开户银行" maxlength="128" /></td>
+                <td><input v-model.trim="b.branchName" maxlength="128" placeholder="开户支行（可选）" /></td>
+                <td><input v-model.trim="b.accountNo" required placeholder="银行账号" maxlength="64" /></td>
+                <td><input v-model.trim="b.cnapsCode" placeholder="联行号（可选）" maxlength="12" pattern="[0-9]{12}" /></td>
                 <td>
-                  <select v-model="b.isDefault">
+                  <select v-model="b.isDefault" @change="selectDefault(draft.bankAccounts, i)">
                     <option :value="true">是</option>
                     <option :value="false">否</option>
                   </select>
@@ -836,39 +828,39 @@ onMounted(() =>
         </div>
         <div class="form-grid cols-3">
           <div class="form-item">
-            <label>结算方式<span v-if="!current" class="req">*</span></label>
-            <select v-model="draft.settlementMode">
+            <label>结算方式</label>
+            <select v-model="draft.settlementMode" @change="changeSettlement">
               <option value="">请选择</option>
-              <option v-for="m in settlementModes" :key="m.code" :value="m.code">{{ m.label }}</option>
+              <option v-for="m in choices(dicts, 'settlement_mode', draft.settlementMode)" :disabled="!m.enabled" :key="m.code" :value="m.code">{{ m.label }}</option>
             </select>
           </div>
           <div class="form-item">
-            <label>账期天数<span v-if="!current" class="req">*</span></label>
-            <input v-model.number="draft.settlementDays" type="number" min="0" max="3650" />
+            <label>账期天数</label>
+            <input :value="draft.settlementMode || draft.settlementDays ? draft.settlementDays : ''" readonly placeholder="随结算方式带出" />
           </div>
           <div class="form-item">
-            <label>开票类型<span v-if="!current" class="req">*</span></label>
+            <label>开票类型</label>
             <select v-model="draft.invoiceType">
               <option value="">请选择</option>
-              <option v-for="t in invoiceTypes" :key="t.code" :value="t.code">{{ t.label }}</option>
+              <option v-for="t in choices(dicts, 'invoice_type', draft.invoiceType)" :disabled="!t.enabled" :key="t.code" :value="t.code">{{ t.label }}</option>
             </select>
           </div>
           <div class="form-item">
-            <label>税率<span v-if="!current" class="req">*</span></label>
+            <label>税率</label>
             <select v-model="draft.taxRate">
               <option value="">请选择</option>
-              <option v-for="r in taxRates" :key="r.code" :value="r.code">{{ r.label }}</option>
+              <option v-for="r in choices(dicts, 'tax_rate', draft.taxRate)" :disabled="!r.enabled" :key="r.code" :value="r.code">{{ r.label }}</option>
             </select>
           </div>
           <div class="form-item">
-            <label>交付方式<span v-if="!current" class="req">*</span></label>
+            <label>交付方式</label>
             <select v-model="draft.deliveryMode">
               <option value="">请选择</option>
-              <option v-for="d in deliveryModes" :key="d.code" :value="d.code">{{ d.label }}</option>
+              <option v-for="d in choices(dicts, 'delivery_mode', draft.deliveryMode)" :disabled="!d.enabled" :key="d.code" :value="d.code">{{ d.label }}</option>
             </select>
           </div>
           <div class="form-item">
-            <label>预估交期（天）<span v-if="!current" class="req">*</span></label>
+            <label>预估交期（天）</label>
             <input v-model.number="draft.leadTimeDays" type="number" min="0" max="365" />
           </div>
         </div>
@@ -886,7 +878,7 @@ onMounted(() =>
           <table class="sub-table">
             <thead>
               <tr>
-                <th>资质名称</th>
+                <th>证照类型<span v-if="draft.certificates.length" class="req">*</span></th><th>资质名称<span v-if="draft.certificates.length" class="req">*</span></th>
                 <th>证件编号</th>
                 <th style="width: 145px">有效期</th>
                 <th style="width: 180px">附件上传</th>
@@ -895,10 +887,14 @@ onMounted(() =>
             </thead>
             <tbody>
               <tr v-if="!draft.certificates.length">
-                <td colspan="5" class="sub-empty">暂无资质证照</td>
+                <td colspan="6" class="sub-empty">暂无资质证照</td>
               </tr>
               <tr v-for="(cert, i) in draft.certificates" :key="cert.id">
-                <td><input v-model.trim="cert.certName" placeholder="如：营业执照" maxlength="80" /></td>
+                <td><select v-model="cert.certType" required>
+                  <option value="">请选择</option>
+                  <option v-for="o in choices(dicts, 'supplier_cert_type', cert.certType)" :key="o.code" :value="o.code" :disabled="!o.enabled">{{ o.label }}</option>
+                </select></td>
+                <td><input v-model.trim="cert.certName" required placeholder="如：营业执照" maxlength="80" /></td>
                 <td><input v-model.trim="cert.certNo" placeholder="证件编号" maxlength="64" /></td>
                 <td><input v-model="cert.expiresOn" type="date" /></td>
                 <td>
@@ -919,21 +915,21 @@ onMounted(() =>
         </div>
         <div class="form-grid">
           <div class="form-item">
-            <label>是否签署保密协议<span v-if="!current" class="req">*</span></label>
+            <label>是否签署保密协议</label>
             <select v-model="draft.ndaSigned">
               <option :value="true">已签署</option>
               <option :value="false">未签署</option>
             </select>
           </div>
           <div class="form-item">
-            <label>是否签署质量协议<span v-if="!current" class="req">*</span></label>
+            <label>是否签署质量协议</label>
             <select v-model="draft.qaSigned">
               <option :value="true">已签署</option>
               <option :value="false">未签署</option>
             </select>
           </div>
           <div class="form-item span-2">
-            <label>备注<span v-if="!current" class="req">*</span></label>
+            <label>备注</label>
             <textarea v-model.trim="draft.remark" rows="2" maxlength="500" placeholder="可填写合作说明、返点政策等" />
           </div>
         </div>
@@ -988,7 +984,7 @@ onMounted(() =>
             <td><strong>{{ o.productName || `#${o.spuId}` }}</strong></td>
             <td class="muted">{{ o.productCode || '—' }}{{ o.skuId ? ' / ' + (o.skuCode || o.skuId) : '' }}</td>
             <td class="money">{{ formatPrice(o.supplyPrice) }}</td>
-            <td>{{ o.quoteUnit }}</td>
+            <td>{{ label('product_unit', o.quoteUnit) }}</td>
             <td>{{ o.supplyCycleDays }} 天</td>
             <td class="muted">{{ o.validTo || '长期有效' }}</td>
             <td><span class="chip" :class="offerStatus(o) === '可供' ? 'chip-success' : 'chip-muted'">{{ offerStatus(o) }}</span></td>
@@ -1021,10 +1017,10 @@ onMounted(() =>
           <div><dt>供应商简称</dt><dd>{{ currentDetail.supplier.shortName || '—' }}</dd></div>
           <div><dt>供应商编码</dt><dd>{{ currentDetail.supplier.supplierCode }}</dd></div>
           <div><dt>信用代码</dt><dd>{{ currentDetail.supplier.creditCode || '—' }}</dd></div>
-          <div><dt>类型 / 等级</dt><dd>{{ [currentDetail.supplier.supplierType, currentDetail.supplier.supplierLevel].filter(Boolean).join(' · ') || '—' }}</dd></div>
-          <div><dt>所属行业 / 来源</dt><dd>{{ [currentDetail.supplier.industry, currentDetail.supplier.sourceChannel].filter(Boolean).join(' · ') || '—' }}</dd></div>
+          <div><dt>类型 / 等级</dt><dd>{{ [dictLabel(dicts, 'supplier_type', currentDetail.supplier.supplierType), dictLabel(dicts, 'supplier_level', currentDetail.supplier.supplierLevel)].filter(Boolean).join(' · ') || '—' }}</dd></div>
+          <div><dt>所属行业 / 来源</dt><dd>{{ [dictLabel(dicts, 'supplier_industry', currentDetail.supplier.industry), dictLabel(dicts, 'supplier_source', currentDetail.supplier.sourceChannel)].filter(Boolean).join(' · ') || '—' }}</dd></div>
           <div><dt>主营供货品类</dt><dd>{{ currentDetail.supplier.mainCategoryName || '—' }}</dd></div>
-          <div><dt>状态</dt><dd><span class="chip" :class="statusChipClass(currentDetail.supplier.cooperationStatus)">{{ cooperationStatusLabels[currentDetail.supplier.cooperationStatus] }}</span></dd></div>
+          <div><dt>状态</dt><dd><span class="chip" :class="statusChipClass(currentDetail.supplier.cooperationStatus)">{{ label('supplier_status', currentDetail.supplier.cooperationStatus) }}</span></dd></div>
           <div class="full"><dt>注册 / 经营地址</dt><dd>{{ [currentDetail.supplier.registeredAddress, currentDetail.supplier.detailAddress].filter(Boolean).join(' ｜ ') || '—' }}</dd></div>
         </dl>
       </section>
@@ -1063,11 +1059,12 @@ onMounted(() =>
           <div class="form-section-head"><span class="sec-no">3</span><h4>联系人（{{ currentDetail.contacts.length }}）</h4></div>
           <div class="sub-table-wrap">
             <table class="sub-table">
-              <thead><tr><th>姓名</th><th>类型</th><th>手机号</th><th>邮箱</th><th>默认</th></tr></thead>
+              <thead><tr><th>姓名</th><th>类型</th><th>职位</th><th>手机号</th><th>邮箱</th><th>默认</th></tr></thead>
               <tbody>
                 <tr v-for="c in currentDetail.contacts" :key="c.id">
                   <td><strong>{{ c.contactName }}</strong></td>
-                  <td>{{ c.contactType || '—' }}</td>
+                  <td>{{ label('supplier_contact_type', c.contactType) }}</td>
+                  <td>{{ c.position || '—' }}</td>
                   <td>{{ c.phone }}</td>
                   <td>{{ c.email || '—' }}</td>
                   <td>{{ c.isDefault ? '是' : '否' }}</td>
@@ -1083,11 +1080,12 @@ onMounted(() =>
           <div class="form-section-head"><span class="sec-no">4</span><h4>对公银行账户（{{ currentDetail.bankAccounts.length }}）</h4></div>
           <div class="sub-table-wrap">
             <table class="sub-table">
-              <thead><tr><th>账户名称</th><th>开户行</th><th>银行账号</th><th>联行号</th><th>默认</th></tr></thead>
+              <thead><tr><th>账户名称</th><th>开户行</th><th>开户支行</th><th>银行账号</th><th>联行号</th><th>默认</th></tr></thead>
               <tbody>
                 <tr v-for="b in currentDetail.bankAccounts" :key="b.id">
                   <td><strong>{{ b.accountName }}</strong></td>
                   <td>{{ b.bankName }}</td>
+                  <td>{{ b.branchName || '—' }}</td>
                   <td>{{ b.accountNo }}</td>
                   <td>{{ b.cnapsCode || '—' }}</td>
                   <td>{{ b.isDefault ? '是' : '否' }}</td>
@@ -1100,9 +1098,9 @@ onMounted(() =>
       </template>
       <section v-if="detailTab === '合作结算信息'" class="form-section">
         <dl class="detail-kv cols-3">
-          <div><dt>结算与账期</dt><dd>{{ currentDetail.supplier.settlementMode || '—' }}（{{ currentDetail.supplier.settlementDays }} 天）</dd></div>
-          <div><dt>开票与税率</dt><dd>{{ [currentDetail.supplier.invoiceType, currentDetail.supplier.taxRate].filter(Boolean).join(' · ') || '—' }}</dd></div>
-          <div><dt>交付与交期</dt><dd>{{ currentDetail.supplier.deliveryMode || '—' }}{{ currentDetail.supplier.leadTimeDays !== null ? ` · ${currentDetail.supplier.leadTimeDays} 天` : '' }}</dd></div>
+          <div><dt>结算与账期</dt><dd>{{ label('settlement_mode', currentDetail.supplier.settlementMode) }}{{ currentDetail.supplier.settlementMode ? ' · ' + currentDetail.supplier.settlementDays + ' 天' : '' }}</dd></div>
+          <div><dt>开票与税率</dt><dd>{{ [dictLabel(dicts, 'invoice_type', currentDetail.supplier.invoiceType), dictLabel(dicts, 'tax_rate', currentDetail.supplier.taxRate)].filter(Boolean).join(' · ') || '—' }}</dd></div>
+          <div><dt>交付与交期</dt><dd>{{ dictLabel(dicts, 'delivery_mode', currentDetail.supplier.deliveryMode) || '—' }}{{ currentDetail.supplier.leadTimeDays !== null ? ` · ${currentDetail.supplier.leadTimeDays} 天` : '' }}</dd></div>
         </dl>
       </section>
       <template v-if="detailTab === '资质证照'">
@@ -1110,10 +1108,10 @@ onMounted(() =>
           <div class="form-section-head"><span class="sec-no">5</span><h4>资质证照（{{ currentDetail.certificates.length }}）</h4></div>
           <div class="sub-table-wrap">
             <table class="sub-table">
-              <thead><tr><th>资质名称</th><th>证件编号</th><th>有效期</th><th>附件</th></tr></thead>
+              <thead><tr><th>证照类型</th><th>资质名称</th><th>证件编号</th><th>有效期</th><th>附件</th></tr></thead>
               <tbody>
                 <tr v-for="cert in currentDetail.certificates" :key="cert.id">
-                  <td><strong>{{ cert.certName || cert.certType }}</strong></td>
+                  <td>{{ label('supplier_cert_type', cert.certType) }}</td><td><strong>{{ cert.certName || '—' }}</strong></td>
                   <td>{{ cert.certNo || '—' }}</td>
                   <td>{{ cert.expiresOn || '长期' }}</td>
                   <td>

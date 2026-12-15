@@ -21,7 +21,7 @@ export type OrderLabels = ReturnType<typeof orderLabels>
 
 /** 每次进入订单页批量获取一次，筛选、列表、弹窗和打印复用本次数据。 */
 export async function loadOrderLabels() {
-  return orderLabels(await loadDicts(orderDictCodes, true))
+  return orderLabels(await loadDicts(orderDictCodes))
 }
 
 export const invoiceLabels: Readonly<Record<string, string>> = {

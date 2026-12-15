@@ -1,31 +1,52 @@
-import { query, read } from './http.ts'
+import { mutate, query, read } from './http.ts'
 
 export interface DictOption {
   code: string
   label: string
   sortOrder: number
+  enabled: boolean
+  days?: number | null
 }
 
 export type DictMap = Record<string, DictOption[]>
+const path = '/api/admin/v1/system/dicts'
 
-const cache = new Map<string, DictOption[]>()
-
-export async function loadDicts(codes: readonly string[], force = false): Promise<DictMap> {
-  const unique = Array.from(new Set(codes.map((c) => c.trim()).filter(Boolean)))
-  const missing = force ? unique : unique.filter((code) => !cache.has(code))
-  if (missing.length) {
-    const fetched = await read<DictMap>('/api/admin/v1/system/dicts?' + query({ codes: missing.join(',') }))
-    for (const code of missing) {
-      cache.set(code, fetched[code] ?? [])
-    }
-  }
-  const result: DictMap = {}
-  for (const code of unique) {
-    result[code] = cache.get(code) ?? []
-  }
-  return result
+export function loadDicts(codes: readonly string[], history = false) {
+  const unique = [...new Set(codes.map(c => c.trim()).filter(Boolean))]
+  return read<DictMap>(path + '?' + query({ codes: unique.join(','), history: history || undefined }))
 }
 
-export function clearDictCache() {
-  cache.clear()
+export function dictLabel(dicts: DictMap, type: string, code?: string | null) {
+  return dicts[type]?.find(o => o.code === code)?.label ?? code ?? ''
+}
+
+export function choices(dicts: DictMap, type: string, current?: string | null): DictOption[] {
+  const options = dicts[type] ?? []
+  const active = options.filter(o => o.enabled !== false)
+  if (!current || active.some(o => o.code === current)) return active
+  return [...active, { code: current, label: dictLabel(dicts, type, current) + '（历史值）', enabled: false, sortOrder: 0 }]
+}
+
+export function checkChoice(dicts: DictMap, type: string, name: string, code: string, previous?: string | null) {
+  if (code && code !== previous && !choices(dicts, type).some(o => o.code === code)) {
+    throw new Error(name + '不存在或已停用，请重新选择')
+  }
+}
+
+export interface DictGroup {
+  id: string
+  code: string
+  name: string
+  remark: string | null
+  enabled: boolean
+  version: number
+}
+export interface DictItem extends DictOption { id: string; version: number }
+export interface DictView { group: DictGroup; fixed: boolean; codeLimit: number; items: DictItem[] }
+const manage = path + '/manage'
+export const listDictionaries = () => read<DictView[]>(manage)
+export async function saveDictionary(groupId: string | undefined, id: string | undefined, body: object) {
+  const base = groupId ? manage + '/' + encodeURIComponent(groupId) + '/items' : manage
+  const response = await mutate(id ? base + '/' + encodeURIComponent(id) : base, id ? 'PUT' : 'POST', body)
+  return (await response.json() as { id: string }).id
 }

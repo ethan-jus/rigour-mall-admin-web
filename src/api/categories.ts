@@ -90,6 +90,8 @@ export const categorySummary = () => read<CategorySummary>(basePath + '/summary'
 export const getCategory = (id: string) => read<CategoryItem>(basePath + '/' + encodeURIComponent(id))
 
 export async function saveCategory(draft: CategoryDraft, existing?: CategoryItem): Promise<CategoryItem> {
+  if (!draft.name.trim()) throw new Error('请填写品类名称')
+  if (String(draft.sortOrder) !== '' && (!Number.isInteger(draft.sortOrder) || draft.sortOrder < 0 || draft.sortOrder > 9999)) throw new Error('排序须为 0 至 9999 的整数')
   const payload = {
     ...(existing ? { version: existing.version } : { code: draft.code.trim() || undefined }),
     name: draft.name.trim(),

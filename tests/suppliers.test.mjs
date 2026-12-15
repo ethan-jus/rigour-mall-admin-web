@@ -33,6 +33,7 @@ test('supplier api filters, creates with contacts/banks/certs, updates status an
     supplierType: '生产制造商',
     supplierLevel: '核心供应商',
     industry: '体育用品制造',
+    mainCategoryCode: 'CAT001',
     mainCategoryName: '台呢',
     sourceChannel: '平台招商',
     cooperationStatus: 'COOPERATING',

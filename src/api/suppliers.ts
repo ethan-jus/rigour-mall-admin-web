@@ -1,3 +1,4 @@
+import { checkChoice, type DictMap } from './dicts.ts'
 import { mutate, query, read } from './http.ts'
 import type { Page } from './system.ts'
 
@@ -149,19 +150,14 @@ export interface SupplierDraft {
   offers: SupplierOffer[]
 }
 
-export const cooperationStatusLabels: Record<CooperationStatus, string> = {
-  PENDING_REVIEW: '待审核',
-  COOPERATING: '合作中',
-  PAUSED: '暂停合作',
-  TERMINATED: '停止合作',
-}
-
 export const supplierDictCodes = [
   'supplier_type',
   'supplier_level',
   'supplier_industry',
   'supplier_source',
   'supplier_contact_type',
+  'supplier_status',
+  'supplier_cert_type',
   'settlement_mode',
   'invoice_type',
   'tax_rate',
@@ -193,24 +189,75 @@ export const supplierOptions = () => read<SupplierOption[]>(basePath + '/options
 export const getSupplierDetail = (id: string) =>
   read<SupplierDetail>(basePath + '/' + encodeURIComponent(id))
 
+export function unchangedOffer(o: SupplierOffer, detail?: SupplierDetail) {
+  const old = o.id && detail?.offers.find(row => row.id === o.id)
+  return !!old && old.spuId === o.spuId && old.skuId === o.skuId && old.minOrderQty === o.minOrderQty &&
+    Number(old.supplyPrice) === o.supplyPrice && old.quoteUnit === o.quoteUnit && old.supplyCycleDays === o.supplyCycleDays &&
+    (old.validFrom || '') === o.validFrom && (old.validTo || '') === o.validTo &&
+    (old.remark || '') === o.remark && old.enabled === o.enabled
+}
+
 export async function saveSupplier(
   draft: SupplierDraft,
   existing?: SupplierItem,
+  dicts?: DictMap,
+  detail?: SupplierDetail,
 ): Promise<SupplierDetail> {
-  const contacts = draft.contacts.filter(c => c.id || c.contactName.trim() || c.phone.trim() || c.email.trim() || c.position.trim())
+  if (!draft.name.trim()) throw new Error('请填写供应商全称')
+  if (draft.enabled !== (draft.cooperationStatus === 'COOPERATING')) throw new Error('供应商状态与启用状态不一致')
+  if (draft.enabled && !draft.shortName.trim()) throw new Error('正式合作前请填写供应商简称')
+  if ((draft.enabled || draft.creditCode.trim()) && !/^[A-Za-z0-9]{18}$/.test(draft.creditCode.trim()))
+    throw new Error('统一社会信用代码须为 18 位字母或数字')
+  if (draft.legalPhone && (!/^[+0-9() -]{6,24}$/.test(draft.legalPhone) || draft.legalPhone.replace(/[^0-9]/g, '').length < 6))
+    throw new Error('请填写有效的法人联系电话')
+  if (draft.leadTimeDays != null && String(draft.leadTimeDays) !== '' &&
+      (!Number.isInteger(draft.leadTimeDays) || draft.leadTimeDays < 0 || draft.leadTimeDays > 365))
+    throw new Error('预估交期须为 0 至 365 天')
+  if (draft.mainCategoryName && !draft.mainCategoryCode &&
+      (existing?.mainCategoryCode || existing?.mainCategoryName !== draft.mainCategoryName))
+    throw new Error('请从品类档案中选择主营供货品类')
+  if (dicts) {
+    for (const [field, type, label] of [
+      ['supplierType','supplier_type','供应商类型'], ['supplierLevel','supplier_level','供应商等级'],
+      ['industry','supplier_industry','所属行业'], ['sourceChannel','supplier_source','供应商来源'],
+      ['invoiceType','invoice_type','开票类型'], ['taxRate','tax_rate','税率'],
+      ['deliveryMode','delivery_mode','交付方式'], ['settlementMode','settlement_mode','结算方式'],
+    ] as const) checkChoice(dicts, type, label, draft[field], existing?.[field])
+    const mode = dicts.settlement_mode?.find(o => o.code === draft.settlementMode)
+    if ((draft.settlementMode !== (existing?.settlementMode ?? '') || draft.settlementDays !== (existing?.settlementDays ?? 0))
+        && draft.settlementDays !== (mode?.days ?? 0)) throw new Error('账期天数与结算方式不符，请重新选择')
+  }
+  const contacts = draft.contacts
+  if (contacts.filter(c => c.isDefault).length > 1) throw new Error('仅可设置一个默认联系人')
+  if (draft.bankAccounts.filter(b => b.isDefault).length > 1) throw new Error('仅可设置一个默认结算账户')
   contacts.forEach((c, i) => {
-    if (!c.contactName.trim() || !c.phone.trim()) throw new Error(`联系人第 ${i + 1} 行请填全姓名和手机号，或移除该行`)
+    if (!c.contactName.trim() || !/^1[3-9][0-9]{9}$/.test(c.phone.trim())) throw new Error(`联系人第 ${i + 1} 行请填全姓名和有效的 11 位手机号`)
+    if (c.email && !/^[^ @]+@[^ @.]+(?:[.][^ @.]+)+$/.test(c.email)) throw new Error(`联系人第 ${i + 1} 行邮箱格式不正确`)
+    if (dicts) checkChoice(dicts, 'supplier_contact_type', '联系人类型', c.contactType, detail?.contacts.find(old => old.id === c.id)?.contactType)
   })
   draft.bankAccounts.forEach((b, i) => {
-    if (!b.accountName.trim() || !b.bankName.trim() || !b.accountNo.trim())
-      throw new Error(`银行账户第 ${i + 1} 行请填全户名、开户行和账号，或移除该行`)
+    if (!b.accountName.trim() || !b.bankName.trim() || !/^[0-9]{6,64}$/.test(b.accountNo.trim()))
+      throw new Error(`银行账户第 ${i + 1} 行请填写户名、开户行和 6 至 64 位数字账号`)
+    if (b.cnapsCode && !/^[0-9]{12}$/.test(b.cnapsCode)) throw new Error('联行号须为 12 位数字')
   })
+  const today = new Date().toLocaleDateString('sv-SE', { timeZone: 'Asia/Shanghai' })
+  const seen = new Set<string>()
   draft.offers.forEach((o, i) => {
-    if (!o.spuId || !o.supplyPrice || !o.supplyCycleDays || (!o.id && !o.validTo))
-      throw new Error(`可供应商品第 ${i + 1} 行请填写商品、价格、供货周期和到期日`)
+    const key = o.spuId + '/' + (o.skuId ?? '')
+    if (seen.has(key)) throw new Error('同一商品规格不能重复报价')
+    seen.add(key)
+    if (unchangedOffer(o, detail)) return
+    if (!o.spuId || !o.quoteUnit || !(o.supplyPrice >= 0.01) || !/^[0-9]{1,16}(?:[.][0-9]{1,2})?$/.test(String(o.supplyPrice))
+        || !Number.isInteger(o.supplyCycleDays) || o.supplyCycleDays < 1 || o.supplyCycleDays > 365)
+      throw new Error(`可供应商品第 ${i + 1} 行请选择商品，填写有效单价和 1 至 365 天的供货周期`)
+    if (!o.validTo || o.validTo <= today || (o.validFrom && o.validTo < o.validFrom))
+      throw new Error(`可供应商品第 ${i + 1} 行到期日须晚于今天且不早于生效日`)
   })
+  if (draft.enabled && !draft.offers.some(o => o.enabled && (!o.validFrom || o.validFrom <= today) && (!o.validTo || o.validTo >= today)))
+    throw new Error('正式合作前请至少维护一条有效报价，也可以先保存为待审核')
   draft.certificates.forEach((c, i) => {
-    if (!c.certName.trim()) throw new Error(`资质第 ${i + 1} 行请填写名称，或移除该行`)
+    if (!c.certType || !c.certName.trim()) throw new Error(`资质第 ${i + 1} 行请选择类型并填写名称，或移除该行`)
+    if (dicts) checkChoice(dicts, 'supplier_cert_type', '证照类型', c.certType, detail?.certificates.find(old => old.id === c.id)?.certType)
   })
   const payload = {
     ...(existing ? { version: existing.version } : { supplierCode: draft.supplierCode.trim() || undefined }),
@@ -237,7 +284,7 @@ export async function saveSupplier(
     taxRate: draft.taxRate || null,
     deliveryMode: draft.deliveryMode || null,
     leadTimeDays:
-      draft.leadTimeDays === null || Number.isNaN(draft.leadTimeDays)
+      draft.leadTimeDays === null || String(draft.leadTimeDays) === ''
         ? null
         : Math.max(0, Math.trunc(draft.leadTimeDays)),
     ndaSigned: draft.ndaSigned,
@@ -245,6 +292,7 @@ export async function saveSupplier(
     remark: draft.remark.trim() || null,
     contacts: contacts
       .map((c) => ({
+        id: c.id,
         contactName: c.contactName.trim(),
         contactType: c.contactType || null,
         phone: c.phone.trim(),
@@ -263,7 +311,8 @@ export async function saveSupplier(
       })),
     certificates: draft.certificates
       .map((cert) => ({
-        certType: cert.certType || 'LICENSE',
+        id: detail?.certificates.find(c => c.id === cert.id)?.id,
+        certType: cert.certType,
         certName: cert.certName.trim() || null,
         certNo: cert.certNo.trim() || null,
         fileKey: cert.fileKey.trim() || null,
@@ -275,10 +324,10 @@ export async function saveSupplier(
         skuId: o.skuId ?? null,
         spuId: o.spuId,
         supplyPrice: Number.isFinite(o.supplyPrice) ? o.supplyPrice : 0,
-        quoteUnit: o.quoteUnit || '件',
+        quoteUnit: o.quoteUnit,
         minOrderQty: Number.isFinite(o.minOrderQty) && o.minOrderQty > 0 ? Math.trunc(o.minOrderQty) : 1,
         supplyCycleDays:
-          Number.isFinite(o.supplyCycleDays) && o.supplyCycleDays > 0 ? Math.trunc(o.supplyCycleDays) : 7,
+          o.supplyCycleDays,
         validFrom: o.validFrom || null,
         validTo: o.validTo || null,
         remark: o.remark.trim() || null,
@@ -298,6 +347,8 @@ export async function updateSupplierStatus(
   enabled: boolean,
   cooperationStatus?: CooperationStatus,
 ): Promise<SupplierItem> {
+  if (enabled && (!item.shortName?.trim() || !/^[A-Za-z0-9]{18}$/.test(item.creditCode ?? '') || !(item.offerCount > 0)))
+    throw new Error('请先编辑供应商，补齐简称、18 位统一社会信用代码及有效报价，再启用')
   const res = await mutate(basePath + '/' + encodeURIComponent(item.id) + '/status', 'PUT', {
     version: item.version,
     enabled,
