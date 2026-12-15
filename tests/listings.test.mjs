@@ -223,3 +223,24 @@ test('普通 HTTP 下上传 CSV 保留文件内容、独立的重复策略和重
   assert.deepEqual(await importListings(draft, key), result)
   assert.deepEqual(await importListings(draft, key), result)
 })
+
+test('十列覆盖按新增并更新和覆盖提交，并保留部分成功结果与失败行号', async (t) => {
+  const csv = '商品名称,品类,售卖价格,成本价,单位,供应商名称,库存,累计销量,商品状态,发布状态\r\n'
+    + 'TIP-125M,,,,整箱,,,,在售,TRUE\r\nCHALK-12,,,,单个,,,,停售,TRUE'
+  const file = new File([csv], '在售商品.csv', { type: 'text/csv' })
+  const result = {
+    createdCount: 0, updatedCount: 1, skippedCount: 0, failedCount: 1,
+    errors: [{ rowNumber: 3, message: '商品状态与发布状态不一致' }],
+  }
+  t.mock.method(globalThis, 'fetch', async (path, init) => {
+    assert.equal(path, '/api/admin/v1/catalog/listings/imports')
+    assert.equal(init.method, 'POST')
+    assert.equal(init.headers.get('Idempotency-Key'), 'overwrite-ten-columns')
+    assert.equal(init.body.get('importMode'), 'CREATE_OR_UPDATE')
+    assert.equal(init.body.get('duplicateStrategy'), 'OVERWRITE')
+    assert.equal(await init.body.get('file').text(), csv)
+    return Response.json(result)
+  })
+  const draft = { file, importMode: 'CREATE_OR_UPDATE', duplicateStrategy: 'OVERWRITE' }
+  assert.deepEqual(await importListings(draft, 'overwrite-ten-columns'), result)
+})

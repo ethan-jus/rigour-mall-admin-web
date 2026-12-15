@@ -13,6 +13,7 @@ import Pager from '../components/Pager.vue'
 import { hasGlobalPermission as can } from '../router'
 import { useTask } from '../task'
 import OrderDetailDialog from '../views/OrderDetailDialog.vue'
+import { canOpenOrder, type OrderMode } from '../views/orderSales'
 import OrderAccountSettingsDialog from '../views/OrderAccountSettingsDialog.vue'
 import CashDiscountDialog from '../views/CashDiscountDialog.vue'
 
@@ -38,7 +39,7 @@ const displayStatuses = [
 const pageSize = 20
 const filters = ref<OrderFilters>({})
 const activeTab = shallowRef<OrderTab>(allOrders)
-const selectedOrder = ref<{ orderNo: string; mode: 'view' | 'edit' | 'discount' }>()
+const selectedOrder = ref<{ orderNo: string; mode: OrderMode }>()
 const removing = ref<{ orderNo: string; version: number; key: string }>()
 const settings = ref<'cash' | 'account'>()
 const accountRules = ref<AccountRules>()
@@ -99,10 +100,8 @@ function canRun(order: OrderSummary, action: string, permission = 'orders') {
   return can(permission) && order.allowedActions.includes(action)
 }
 
-function openDetail(order: OrderSummary, mode: 'view' | 'edit' | 'discount' = 'view') {
-  const [action, permission] = mode === 'view' ? ['VIEW_ORDER', 'orders']
-    : [mode === 'edit' ? 'EDIT_ORDER' : 'SET_SALES_DISCOUNT', 'orders.priceAdjust']
-  if (!canRun(order, action, permission)) return
+function openDetail(order: OrderSummary, mode: OrderMode = 'view') {
+  if (!canOpenOrder(mode, order.allowedActions, can)) return
   selectedOrder.value = { orderNo: order.orderNo, mode }
 }
 
@@ -129,7 +128,6 @@ function confirmDelete() {
 }
 
 function onPriceSaved() {
-  selectedOrder.value = undefined
   notice.value = '销售折扣已保存。'
   void loadPage()
 }
@@ -307,9 +305,9 @@ onMounted(() => {
                 <td class="op-cell">
                   <div class="order-row-actions">
                     <button v-if="canRun(order, 'VIEW_ORDER')" type="button" class="link-btn" @click="openDetail(order)">查看</button>
-                    <button v-if="canRun(order, 'EDIT_ORDER', 'orders.priceAdjust')" type="button" class="link-btn" @click="openDetail(order, 'edit')">编辑</button>
+                    <button v-if="canOpenOrder('edit', order.allowedActions, can)" type="button" class="link-btn" @click="openDetail(order, 'edit')">编辑</button>
                     <button v-if="canRun(order, 'DELETE_ORDER', 'orders.delete')" type="button" class="link-btn order-danger" @click="startDelete(order)">删除</button>
-                    <button v-if="canRun(order, 'SET_SALES_DISCOUNT', 'orders.priceAdjust')" type="button" class="link-btn" @click="openDetail(order, 'discount')">销售折扣</button>
+                    <button v-if="canOpenOrder('discount', order.allowedActions, can)" type="button" class="link-btn" @click="openDetail(order, 'discount')">销售折扣</button>
                   </div>
                 </td>
               </tr>

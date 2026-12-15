@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
 import { formatCatalogTime } from '../api/catalogTime'
-import { newRequestKey } from '../api/http'
+import { ApiError, newRequestKey } from '../api/http'
 import {
   afterSaleLabels, chipTone, formatOrderAmount, formatOrderDiscount, invoiceLabels, orderStatusLabels, paymentLabels,
   settlementLabels, statusText,
@@ -9,18 +9,22 @@ import {
 import { exportOrders, getOrder, saveOrderPrice, type OrderDetail, type OrderPriceAdjustment } from '../api/orders'
 import { getOrderContract, type OrderContract } from '../api/orderSettings'
 import EditorDialog from '../components/EditorDialog.vue'
-import { hasGlobalPermission as can, staff } from '../router'
+import { hasGlobalPermission as can } from '../router'
 import { useTask } from '../task'
+import OrderSalesPanel from './OrderSalesPanel.vue'
+import { canOpenOrder, canOutputOrder, type OrderMode } from './orderSales'
+import { printOrder } from './orderPrint'
 
-const props = defineProps<{ orderNo: string; mode?: 'view' | 'edit' | 'discount' }>()
+const props = defineProps<{ orderNo: string; mode?: OrderMode }>()
 const emit = defineEmits<{ close: []; saved: [] }>()
 const detail = ref<OrderDetail | null>(null)
 const unviewableImages = ref(new Set<string>())
 const { busy, error, run } = useTask()
 const action = useTask()
 const contractTask = useTask()
-const selectedDiscount = ref('')
-const reason = ref('')
+const mode = ref<OrderMode>(props.mode ?? 'view')
+const salesPanel = ref<InstanceType<typeof OrderSalesPanel>>()
+const stale = ref(false)
 const contractOpen = ref(false)
 const contract = ref<OrderContract>()
 let saveAttempt: { payload: string; key: string } | undefined
@@ -89,16 +93,13 @@ const contractUrl = computed(() => {
 })
 const invoicePreview = computed(() => safeFileUrl(detail.value?.invoice?.previewRef?.url))
 const invoiceDownload = computed(() => safeFileUrl(detail.value?.invoice?.downloadRef?.url))
-const editing = computed(() => props.mode === 'edit' || props.mode === 'discount')
-const discount = computed(() => detail.value?.salesDiscount)
-const canSave = computed(() => can('orders.priceAdjust') && Boolean(detail.value?.order.allowedActions?.some(
-  (entry) => entry === 'EDIT_ORDER' || entry === 'SET_SALES_DISCOUNT',
-)))
-const priceOption = computed(() => selectedDiscount.value === '' ? undefined
-  : discount.value?.options[Number(selectedDiscount.value)])
-const previewPayable = computed(() => selectedDiscount.value === 'restore'
-  ? discount.value?.originalPayableAmount : priceOption.value?.previewPayableAmount ?? detail.value?.amounts.payableAmount)
-const canExport = computed(() => can('orders.export') && detail.value?.order.allowedActions?.includes('EXPORT_ORDER'))
+const editing = computed(() => mode.value !== 'view')
+const actions = computed(() => detail.value?.order.allowedActions ?? [])
+const canExport = computed(() => canOutputOrder(actions.value, can))
+const showSales = computed(() => can('orders.priceAdjust') && !!detail.value?.salesDiscount)
+const writable = computed(() => !stale.value && !!detail.value?.salesDiscount &&
+  (detail.value.salesDiscount.eligible || detail.value.salesDiscount.canRestore) &&
+  canOpenOrder(mode.value === 'edit' ? 'edit' : 'discount', actions.value, can))
 
 function safeFileUrl(value?: string | null) {
   if (!value) return ''
@@ -115,31 +116,50 @@ function joinNames(names?: string[] | null) {
 }
 
 function loadDetail() {
-  return run(async () => { detail.value = await getOrder(props.orderNo) })
-}
-
-function save() {
-  if (!detail.value || !canSave.value || !selectedDiscount.value) return
-  const body: OrderPriceAdjustment = { version: detail.value.order.version, action: 'RESTORE', reason: reason.value.trim() || undefined }
-  if (selectedDiscount.value === 'restore') {
-    if (!discount.value?.canRestore) return
-  } else {
-    const option = priceOption.value
-    if (!discount.value?.eligible || !option) return
-    body.action = 'APPLY'
-    body.ruleId = option.ruleId
-    body.rateBps = option.rateBps
-  }
-  void action.run(async () => {
-    const payload = JSON.stringify(body)
-    if (saveAttempt?.payload !== payload) saveAttempt = { payload, key: newRequestKey() }
-    await saveOrderPrice(props.orderNo, body, saveAttempt.key)
-    emit('saved')
+  action.error.value = ''
+  action.notice.value = ''
+  return run(async () => {
+    detail.value = null
+    const current = await getOrder(props.orderNo)
+    if (current.order.orderNo !== props.orderNo || !canOpenOrder('view', current.order.allowedActions, can)) {
+      throw new Error('订单编号或查看权限发生变化，请返回列表重新选择')
+    }
+    detail.value = current
+    stale.value = false
   })
 }
 
+function configureDiscount() {
+  if (editing.value || !writable.value || action.busy.value) return
+  mode.value = 'discount'
+  void loadDetail()
+}
+
+function save(body: OrderPriceAdjustment) {
+  if (!editing.value || !writable.value || body.version !== detail.value?.order.version) return
+  void action.run(async () => {
+    const payload = JSON.stringify(body)
+    if (saveAttempt?.payload !== payload) saveAttempt = { payload, key: newRequestKey() }
+    try {
+      await saveOrderPrice(props.orderNo, body, saveAttempt.key)
+    } catch (cause) {
+      if (cause instanceof ApiError && [403, 404, 409].includes(cause.status)) stale.value = true
+      throw cause
+    }
+    saveAttempt = undefined
+    emit('saved')
+    await loadDetail()
+  }, body.action === 'RESTORE' ? '已恢复原订单折扣。' : '销售折扣已保存。')
+}
+
+function print() {
+  const current = detail.value
+  if (!canExport.value || !current || stale.value) return
+  void action.run(async () => printOrder(current))
+}
+
 function download() {
-  if (!canExport.value) return
+  if (!canExport.value || stale.value) return
   void action.run(() => exportOrders({}, props.orderNo), '订单明细已导出。')
 }
 
@@ -170,6 +190,10 @@ onMounted(loadDetail)
       <button class="btn btn-sm" type="button" @click="loadDetail">重试</button>
     </div>
     <div v-else-if="detail" class="order-detail">
+      <OrderSalesPanel
+        v-if="mode === 'discount' && showSales" ref="salesPanel" :detail="detail" editing
+        :writable="writable" :pending="action.busy.value" @save="save"
+      />
       <header class="order-detail-header">
         <div>
           <h3>订单号 <strong>{{ detail.order.orderNo }}</strong></h3>
@@ -183,39 +207,10 @@ onMounted(loadDetail)
         <div class="order-detail-chips">
           <span class="chip" :class="chipTone(detail.order.displayStatus)">{{ statusText(orderStatusLabels, detail.order.displayStatus) }}</span>
           <span class="chip" :class="chipTone(detail.order.settlementMode)">{{ statusText(settlementLabels, detail.order.settlementMode) }}</span>
-          <button v-if="canExport" class="btn btn-sm" type="button" :disabled="action.busy.value" @click="download">导出订单</button>
+          <button v-if="canExport" class="btn btn-sm" type="button" :disabled="action.busy.value || stale" @click="print">打印订单</button>
+          <button v-if="canExport" class="btn btn-sm btn-soft" type="button" :disabled="action.busy.value || stale" @click="download">导出明细</button>
         </div>
       </header>
-
-      <section v-if="editing || discount?.canRestore" class="detail-section">
-        <h3>销售设置折扣</h3>
-        <div class="sales-editor">
-          <p>现金订单原价 <b>{{ formatOrderAmount(detail.amounts.goodsAmount) }}</b> · 当前应付 <b>{{ formatOrderAmount(detail.amounts.payableAmount) }}</b></p>
-          <form v-if="editing && canSave" id="order-sales-form" class="sales-fields" @submit.prevent="save">
-            <label class="field">
-              <span>销售确认人</span>
-              <input :value="staff?.name ?? ''" readonly />
-            </label>
-            <label class="field">
-              <span>本单销售折扣</span>
-              <select v-model="selectedDiscount" required :disabled="action.busy.value">
-                <option value="">请选择折扣</option>
-                <option v-if="discount?.canRestore" value="restore">恢复原订单折扣</option>
-                <option v-for="(option, index) in discount?.options ?? []" :key="`${option.ruleId}:${option.rateBps}`" :value="String(index)">
-                  {{ formatOrderDiscount(option.rateBps) }} · {{ option.ruleName }}
-                </option>
-              </select>
-            </label>
-            <div class="sales-preview"><span>预计应付（保存后生效）</span><strong>{{ formatOrderAmount(previewPayable) }}</strong></div>
-            <label class="field sales-reason">
-              <span>调整原因</span>
-              <input v-model="reason" maxlength="255" :disabled="action.busy.value" placeholder="填写业务说明（选填）" />
-            </label>
-          </form>
-          <p v-if="discount?.reason" class="detail-placeholder" role="status">{{ discount.reason }}</p>
-          <p v-if="editing && canSave" class="detail-placeholder">按订单原价计算，销售折扣替换原订单折扣。保存时重新核验交易状态和规则。</p>
-        </div>
-      </section>
 
       <section class="detail-section timeline-section">
         <header class="timeline-heading">
@@ -379,14 +374,20 @@ onMounted(loadDetail)
           <p v-else class="detail-placeholder">暂无售后记录。</p>
         </section>
       </div>
+      <OrderSalesPanel
+        v-if="mode !== 'discount' && showSales" ref="salesPanel" :detail="detail" :editing="editing"
+        :writable="writable" :pending="action.busy.value" @save="save" @configure="configureDiscount"
+      />
     </div>
     <template #footer>
-      <small class="order-detail-id">订单编号 {{ orderNo }}</small>
+      <small v-if="editing" class="order-detail-id">仅保存本单销售设置，不修改订单商品、原价或历史状态。</small>
+      <small v-else class="order-detail-id">订单编号 {{ orderNo }}</small>
       <span v-if="action.error.value" class="sales-error" role="alert">{{ action.error.value }}</span>
       <span v-if="action.notice.value" role="status">{{ action.notice.value }}</span>
       <template v-if="editing">
         <button class="btn" type="button" :disabled="action.busy.value" @click="close">取消</button>
-        <button class="btn btn-primary" form="order-sales-form" type="submit" :disabled="action.busy.value || !canSave || !selectedDiscount">
+        <button v-if="stale && !error" class="btn" type="button" :disabled="busy" @click="loadDetail">刷新订单</button>
+        <button v-if="showSales && writable" class="btn btn-primary" form="order-sales-form" type="submit" :disabled="!salesPanel?.canSubmit">
           {{ action.busy.value ? '正在保存…' : '保存销售设置' }}
         </button>
       </template>
@@ -415,12 +416,6 @@ onMounted(loadDetail)
 
 <style scoped>
 .order-detail { display: grid; gap: 14px; min-width: 0; }
-.sales-editor { display: grid; gap: 10px; padding: 13px; }
-.sales-editor p { margin: 0; }
-.sales-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 10px; }
-.sales-preview { display: grid; align-content: center; gap: 3px; padding: 6px 10px; background: var(--brand-soft); border-radius: 8px; }
-.sales-preview strong { color: var(--brand-ink); }
-.sales-reason { grid-column: 1 / -1; }
 .sales-error { color: var(--danger); }
 .contract-document pre { overflow-wrap: anywhere; white-space: pre-wrap; font: inherit; }
 .order-detail-header {

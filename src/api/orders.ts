@@ -216,14 +216,48 @@ export interface SalesDiscountOption {
   rateBps: number
   /** 当前命中的现金折扣规则编号。 */
   ruleId: string
+  /** 现金折扣规则业务编号。 */
+  ruleCode: string
   /** 授权规则名称。 */
   ruleName: string
+  /** 规则要求的最低折前商品金额，单位为元。 */
+  minOrderAmount: number
   /** 按本规则替换当前优惠后的应付金额，单位为元。 */
   previewPayableAmount: number
 }
 
+/** 已保存的一次订单销售设置变更，时间按最近优先返回。 */
+export interface SalesDiscountHistory {
+  /** 当前操作的员工显示名。 */
+  operator: string | null
+  /** SALES_ADJUST 表示设置销售折扣，SALES_RESTORE 表示恢复原优惠。 */
+  action: 'SALES_ADJUST' | 'SALES_RESTORE'
+  /** 本次设置时间。 */
+  occurredAt: string
+  /** 设置前的成交倍率基点。 */
+  beforeRateBps: number | null
+  /** 设置后的成交倍率基点。 */
+  afterRateBps: number | null
+  /** 设置前的应付金额，单位为元。 */
+  beforePayableAmount: number | null
+  /** 设置后的应付金额，单位为元。 */
+  afterPayableAmount: number
+}
+
 /** 折扣资格由服务端同时核验订单流转状态、匹配规则和员工权限。 */
 export interface OrderSalesDiscount {
+  /** 当前订单的成交折扣基点。 */
+  currentRateBps: number | null
+  /** 已保存销售折扣的授权规则编号，恢复原优惠后为空。 */
+  savedRuleCode: string | null
+  /** 保存当时的规则名称。 */
+  savedRuleName: string | null
+  /** 最近一次设置时的员工显示名。 */
+  savedBy: string | null
+  /** 当前折扣设置时间。 */
+  savedAt: string | null
+  /** 最新五次调整和恢复记录。 */
+  history: SalesDiscountHistory[]
   /** 当前可选用规则重新计算应付。 */
   eligible: boolean
   /** 当前可恢复原始报价。 */

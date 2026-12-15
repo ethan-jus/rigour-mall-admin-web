@@ -5,7 +5,7 @@ import { formatOrderAmount, formatOrderDiscount, orderStatusLabels, statusText }
 import { deleteOrder, getOrder, getOrders, saveOrderPrice } from '../src/api/orders.ts'
 import {
   confirmContractTemplate, daysUntilDue, deleteCashRule, getOrderContract, publishContractTemplate, saveAccountRules,
-  saveCashRule, setCashRuleEnabled, warningTier,
+  saveCashRule, setCashRuleEnabled, validateAccountRule, warningTier,
 } from '../src/api/orderSettings.ts'
 
 test('order reads send the selected payment stage, fulfillment status, filters and size', async (t) => {
@@ -125,4 +125,24 @@ test('account warning assigns boundary days to the stricter tier and uses Beijin
   assert.equal(warningTier(rule, -1).name, '已逾期')
   assert.equal(daysUntilDue('2026-12-15', new Date('2026-12-14T16:01:00Z')), 0)
   assert.equal(daysUntilDue('2026-12-15', new Date('2026-12-14T15:59:00Z')), 1)
+})
+
+test('账期预警与服务端共用 40 字、365 天上限并按实际提交顺序校验', () => {
+  const rule = { code: 'A', days: 365, tiers: [
+    { name: '正'.repeat(40), min: 2, max: 365, color: '#2F80ED' },
+    { name: '关注', min: 1, max: 2, color: '#E9B23C' },
+    { name: '预警', min: 0, max: 1, color: '#E8664C' },
+  ] }
+  assert.doesNotThrow(() => validateAccountRule(rule))
+  assert.throws(() => validateAccountRule({ ...rule, tiers: rule.tiers.toReversed() }), /连续覆盖/)
+  for (const days of [2, 3, 366]) {
+    rule.tiers[0].max = rule.days = days
+    if (days === 3) assert.doesNotThrow(() => validateAccountRule(rule))
+    else assert.throws(() => validateAccountRule(rule), /3 至 365/)
+  }
+  rule.tiers[0].max = rule.days = 365
+  for (const name of ['正'.repeat(41), '  ']) {
+    rule.tiers[0].name = name
+    assert.throws(() => validateAccountRule(rule), /最多 40/)
+  }
 })
