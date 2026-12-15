@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
+import { newRequestKey } from '../src/api/http.ts'
 import { formatOrderAmount, formatOrderDiscount, orderStatusLabels, statusText } from '../src/api/orderDisplay.ts'
 import { deleteOrder, getOrder, getOrders, saveOrderPrice } from '../src/api/orders.ts'
 import {
-  confirmContractTemplate, daysUntilDue, getOrderContract, publishContractTemplate, saveAccountRules,
+  confirmContractTemplate, daysUntilDue, deleteCashRule, getOrderContract, publishContractTemplate, saveAccountRules,
   saveCashRule, setCashRuleEnabled, warningTier,
 } from '../src/api/orderSettings.ts'
 
@@ -58,6 +59,29 @@ test('order mutations send the current version and preserve the provided idempot
     { path: '/api/admin/v1/trade/orders/DD%2F01/price-adjustments', method: 'POST', key: 'adjust-key', body: change },
     { path: '/api/admin/v1/trade/orders/DD%2F01?version=8', method: 'DELETE', key: 'delete-key', body: undefined },
   ])
+})
+
+test('普通 HTTP 未提供 randomUUID 时，调价、删除订单和现金折扣操作仍携带合法幂等键', async (t) => {
+  const getRandomValues = crypto.getRandomValues.bind(crypto)
+  t.mock.getter(globalThis, 'crypto', () => ({ getRandomValues }))
+  const keys = []
+  t.mock.method(globalThis, 'fetch', async (_, init) => {
+    keys.push(init.headers.get('Idempotency-Key'))
+    return init.method === 'DELETE' ? new Response(null, { status: 204 }) : Response.json({})
+  })
+  const change = { action: 'APPLY', ruleId: 'QA-01', rateBps: 9500, version: 7 }
+  const rule = { id: '81', version: 2 }
+  const adjustmentKey = newRequestKey()
+  await saveOrderPrice('DD01', change, adjustmentKey)
+  await saveOrderPrice('DD01', change, adjustmentKey)
+  await deleteOrder('DD01', 8, newRequestKey())
+  await saveCashRule({ ruleCode: 'QA-CASH-01' }, newRequestKey())
+  await setCashRuleEnabled(rule, false, newRequestKey())
+  await deleteCashRule(rule, newRequestKey())
+  assert.equal(keys.length, 6)
+  assert.equal(keys[0], keys[1])
+  assert.equal(new Set(keys).size, 5)
+  for (const key of keys) assert.match(key, /^[0-9a-f]{32}$/)
 })
 
 test('cash rules, account rules and contract publication use their independent endpoints', async (t) => {

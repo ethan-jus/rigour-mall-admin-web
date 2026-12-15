@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue'
 import { formatCatalogTime } from '../api/catalogTime'
+import { newRequestKey } from '../api/http'
 import { formatOrderAmount, formatOrderDiscount } from '../api/orderDisplay'
 import { deleteCashRule, getCashRuleRegions, getCashRules, saveCashRule, setCashRuleEnabled, type CashRegionProvince, type CashRule, type CashRuleDraft, type CashRulePage } from '../api/orderSettings'
 import EditorDialog from '../components/EditorDialog.vue'
@@ -50,7 +51,7 @@ function beijingInput(value: string | null) {
 }
 
 function businessKey(operation: string) {
-  if (previousWrite?.operation !== operation) previousWrite = { operation, key: crypto.randomUUID() }
+  if (previousWrite?.operation !== operation) previousWrite = { operation, key: newRequestKey() }
   return previousWrite.key
 }
 

@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, shallowRef } from 'vue'
 import { formatCatalogTime } from '../api/catalogTime'
+import { newRequestKey } from '../api/http'
 import {
   chipTone, formatOrderAmount, formatOrderDiscount, invoiceLabels, orderStatusLabels, settlementLabels, statusText,
 } from '../api/orderDisplay'
@@ -109,7 +110,7 @@ function startDelete(order: OrderSummary) {
   if (!canRun(order, 'DELETE_ORDER', 'orders.delete')) return
   deleteError.value = ''
   notice.value = ''
-  removing.value = { orderNo: order.orderNo, version: order.version, key: crypto.randomUUID() }
+  removing.value = { orderNo: order.orderNo, version: order.version, key: newRequestKey() }
 }
 
 function closeDelete() {

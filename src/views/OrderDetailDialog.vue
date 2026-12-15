@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
 import { formatCatalogTime } from '../api/catalogTime'
+import { newRequestKey } from '../api/http'
 import {
   afterSaleLabels, chipTone, formatOrderAmount, formatOrderDiscount, invoiceLabels, orderStatusLabels, paymentLabels,
   settlementLabels, statusText,
@@ -131,7 +132,7 @@ function save() {
   }
   void action.run(async () => {
     const payload = JSON.stringify(body)
-    if (saveAttempt?.payload !== payload) saveAttempt = { payload, key: crypto.randomUUID() }
+    if (saveAttempt?.payload !== payload) saveAttempt = { payload, key: newRequestKey() }
     await saveOrderPrice(props.orderNo, body, saveAttempt.key)
     emit('saved')
   })
