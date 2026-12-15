@@ -597,7 +597,7 @@ onMounted(() =>
             </select>
           </div>
           <div class="form-item">
-            <label>换算比例<span v-if="draft.auxUnitName">（1 {{ dictLabel(dicts, 'product_aux_unit', draft.auxUnitName) }} = ? {{ dictLabel(dicts, 'product_unit', draft.unitName) }}）<span class="req">*</span></span></label>
+            <label>换算比例<span v-if="draft.auxUnitName && draft.unitName">（1 {{ dictLabel(dicts, 'product_aux_unit', draft.auxUnitName) }} = ? {{ dictLabel(dicts, 'product_unit', draft.unitName) }}）</span><span v-if="draft.auxUnitName" class="req">*</span></label>
             <input v-model.number="draft.boxRatio" :required="!!draft.auxUnitName" @input="updateBoxRatio" type="number" min="1" max="10000" />
           </div>
         </div>
@@ -616,8 +616,8 @@ onMounted(() =>
           <table class="sub-table">
             <thead>
               <tr>
-                <th>属性名称<span class="req">*</span></th>
-                <th>属性值<span class="req">*</span></th>
+                <th>属性名称<span v-if="draft.attributes.length" class="req">*</span></th>
+                <th>属性值<span v-if="draft.attributes.length" class="req">*</span></th>
                 <th style="width: 120px">是否前台展示</th>
                 <th style="width: 72px">操作</th>
               </tr>
