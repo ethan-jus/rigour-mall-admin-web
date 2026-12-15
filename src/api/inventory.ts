@@ -1,0 +1,319 @@
+import { downloadCsv, downloadFile, mutate, query, read, request } from './http.ts'
+import type { Sku } from './supply.ts'
+import { warehouses } from './warehouses.ts'
+
+export interface Balance {
+  skuId: string
+  availableQty: number
+  reservedQty: number
+  inTransitQty: number
+  safetyStockQty: number
+  version: number
+}
+
+export interface ReceiptLine {
+  skuId: string
+  inputUnit: 'PIECE' | 'BOX'
+  inputQty: number
+  packQty: number
+}
+
+export interface Lot extends ReceiptLine {
+  id: string
+  sourceItemId: string | null
+  sourceType: string
+  sourceNo: string
+  receivedAt: string
+  originalQty: number
+  remainingQty: number
+  version: number
+}
+
+export interface LotSource {
+  sourceNo: string
+  sourceType: string
+  planNo?: string | null
+  deliveryNo?: string | null
+  receiptNo?: string | null
+  transferNo?: string | null
+  sourceLotId?: string | null
+  fromName?: string | null
+  toName?: string | null
+  address?: string | null
+  carrierName?: string | null
+  trackingNo?: string | null
+  dispatchedAt?: string | null
+  receivedAt?: string | null
+  operatorName?: string | null
+  reason?: string | null
+  photoKeys: string[]
+}
+
+export interface Entry {
+  operatorName: string | null
+  skuId: string
+  lotId: string | null
+  bizType: string
+  bizNo: string
+  deltaAvailable: number
+  deltaReserved: number
+  deltaInTransit: number
+  afterAvailable: number
+  afterReserved: number | null
+  afterInTransit: number | null
+  occurredAt: string
+  reason: string | null
+}
+
+interface Count {
+  qualifiedQty: number
+  damagedQty: number
+  rejectedQty: number
+  shortQty: number
+}
+export interface Inspection extends Count {
+  itemId: string
+  reason: string
+}
+export interface TransferItem extends Count {
+  id: string
+  lotId: string
+  skuId: string
+  shippedQty: number
+  packQty: number | null
+}
+
+export interface Dispatch {
+  targetWarehouseId: string
+  carrierName: string
+  trackingNo: string
+  photoKeys: string[]
+  items: { lotId: string; version: number; qty: number }[]
+}
+
+export interface Transfer {
+  id: string
+  transferNo: string
+  fromWarehouseId: string
+  fromName: string
+  toWarehouseId: string
+  toName: string
+  address: string
+  carrierName: string
+  trackingNo: string
+  dispatchedAt: string
+  status: 'IN_TRANSIT' | 'PARTIAL_RECEIVED' | 'RECEIVED'
+  version: number
+  photoKeys: string[]
+  items: TransferItem[]
+  receipts: { receiptNo: string; receivedAt: string; photoKeys: string[]; items: Inspection[] }[]
+}
+
+export interface Inventory {
+  skus: Sku[]
+  balances: Balance[]
+  lots: Lot[]
+  ledger: Entry[]
+  transfers: Transfer[]
+  activities: StockActivity[]
+}
+
+export const activityStatus = {
+  PENDING: '待出库', SHIPPED: '已出库待签收', SIGNED: '已签收',
+  INVOICE: '申请发票', AFTERSALE: '待售后', RETURNED: '已售后',
+} as const
+
+export interface StockActivity {
+  status: keyof typeof activityStatus
+  no: string
+  skuId: string | null
+  qty: number | null
+  trackingNo: string | null
+  occurredAt: string | null
+}
+
+export type StockRow = {
+  status: string
+  skuId: string | null
+  qty: number | null
+  lot?: Lot
+  activity?: StockActivity
+}
+
+export function inventoryRows(data: Inventory): StockRow[] {
+  const lots = data.lots.map((lot) => ({
+    status: lot.remainingQty ? '在库' : '已出清', skuId: lot.skuId, qty: lot.remainingQty, lot,
+  }))
+  const activities = data.activities.map((activity) => ({
+    status: activity.status === 'SHIPPED' ? '待出库' : activityStatus[activity.status],
+    skuId: activity.skuId, qty: activity.qty, activity,
+  }))
+  return [...lots, ...activities]
+}
+
+// 售后、发票与签收可能关联同一件商品。总件数只统计在库实物和已发出的商品。
+export function inventoryTotals(data: Inventory) {
+  const stored = data.balances.reduce((n, b) => n + b.availableQty + b.reservedQty, 0)
+  const sum = (status: StockActivity['status']) =>
+    data.activities.reduce((n, a) => n + (a.status === status ? a.qty ?? 0 : 0), 0)
+  const sold = sum('SIGNED')
+  return { stored, sold, returned: sum('RETURNED'), total: stored + sold + sum('SHIPPED') }
+}
+
+const path = (id: string) => warehouses + '/' + encodeURIComponent(id)
+const transferPath = (id: string) => warehouses + '/transfers/' + encodeURIComponent(id)
+export const getInventory = (id: string) => read<Inventory>(path(id) + '/inventory')
+export const getLotSource = (warehouseId: string, lotId: string) =>
+  read<LotSource>(path(warehouseId) + '/lots/' + encodeURIComponent(lotId) + '/source')
+export const exportInventory = (id: string) => downloadCsv(path(id) + '/export', '库存台账.csv')
+const checklistPath = (warehouseId: string, transfer?: Transfer) => transfer
+  ? transferPath(transfer.id) + '/export?' + query({ warehouseId })
+  : path(warehouseId) + '/checklist/export'
+export const exportPending = (id: string) =>
+  downloadCsv(checklistPath(id), '本仓全部待收核货清单.csv')
+export const exportChecklist = (warehouseId: string, transfer: Transfer) =>
+  downloadCsv(checklistPath(warehouseId, transfer), '核货清单-' + transfer.transferNo + '.csv')
+
+export const downloadReceiptTemplate = (id: string) =>
+  downloadFile(path(id) + '/receipts/template', '入库商品模板.xlsx')
+
+export type ReceiptPreview = Pick<ReceiptLine, 'inputUnit' | 'inputQty'> & { sku: Sku }
+// 仅比较本次预览的行。相同 SKU 不同单位或数量仍可分别入库。
+export function duplicateReceiptRows(rows: ReceiptPreview[]) {
+  const seen = new Set<string>()
+  const duplicates = new Set<number>()
+  rows.forEach(({ sku, inputUnit, inputQty }, i) => {
+    const key = [sku.id, inputUnit, inputQty].join('/')
+    if (seen.has(key)) duplicates.add(i)
+    else seen.add(key)
+  })
+  return duplicates
+}
+
+export async function previewReceipt(id: string, file: File): Promise<ReceiptPreview[]> {
+  if (!/\.(xlsx?|csv)$/i.test(file.name)) throw new Error('请选择 XLSX、XLS 或 CSV 文件')
+  if (!file.size || file.size > 1024 * 1024) throw new Error('文件不能为空或超过 1 MB')
+  const body = new FormData()
+  body.append('file', file)
+  return (await request(path(id) + '/receipts/preview', { method: 'POST', body })).json()
+}
+
+export const receiveStock = (id: string, requestKey: string, items: ReceiptLine[], reason: string) =>
+  mutate(path(id) + '/receipts', 'POST', { requestKey, items, reason })
+
+export const adjustLot = (id: string, requestKey: string, lot: Lot, deltaQty: number, reason: string) =>
+  mutate(path(id) + '/adjustments', 'POST', { requestKey, lotId: lot.id, version: lot.version, deltaQty, reason })
+
+export const sendTransfer = (id: string, requestKey: string, transfer: Dispatch) =>
+  mutate(path(id) + '/transfers', 'POST', { requestKey, ...transfer })
+
+export const inspected = (row: Count) =>
+  Number(row.qualifiedQty) + Number(row.damagedQty) + Number(row.rejectedQty) + Number(row.shortQty)
+export const pending = (row: TransferItem) => row.shippedQty - inspected(row)
+export const pendingTotal = (transfer: Transfer) => transfer.items.reduce((sum, item) => sum + pending(item), 0)
+
+export function pendingLines(transfers: Transfer[], warehouseId: string) {
+  return transfers.filter((t) => t.toWarehouseId === warehouseId)
+    .flatMap((transfer) => transfer.items.filter((item) => pending(item) > 0).map((item) => ({ transfer, item })))
+}
+
+// 按服务端 CsvExport 的全引号格式读取。字段可含换行、逗号和成对双引号。
+function checklistRows(csv: string) {
+  const text = csv.trim()
+  const cell = /"((?:""|[^"])*)"(,|\r?\n|$)/gy
+  const rows: string[][] = []
+  let row: string[] = []
+  while (cell.lastIndex < text.length) {
+    const match = cell.exec(text)
+    if (!match) throw new Error('核货清单格式有误，请重新下载')
+    row.push(match[1].replaceAll('""', '"'))
+    if (match[2] !== ',') {
+      rows.push(row)
+      row = []
+    }
+  }
+  const [header, ...data] = rows
+  if (row.length || header?.[0] !== '调拨单' || header[12] !== '待核' || data.some((r) => r.length !== header.length)) {
+    throw new Error('核货清单格式有误，请重新下载')
+  }
+  if (!data.length) throw new Error('已无待收商品，请刷新列表')
+  return data
+}
+
+export async function printableChecklist(warehouseId: string, transfer?: Transfer) {
+  const csv = await (await request(checklistPath(warehouseId, transfer))).text()
+  const rows = checklistRows(csv)
+  const escape = (text: string) => text.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;')
+  const content = rows.map((row, index) => {
+    const [no, from, to, address, carrier, tracking, lot, code, name, spec, pack, shipped, pendingQty] = row.map(escape)
+    return '<tr><td>' + (index + 1) + '</td><td><b>' + no + '</b><br>' + from + ' → ' + to + '<br>' + address +
+      '<br>' + carrier + ' · ' + tracking + '</td><td><b>' + name + '</b><br>' + code + ' · ' + spec + '<br>来源批次 ' +
+      lot + '</td><td>' + (pack ? pack + ' 件/箱' : '—') + '<br>发出 ' + shipped + ' 件</td><td><b>' + pendingQty +
+      '</b></td><td></td><td></td><td></td><td>□ 完好<br>□ 异常</td><td></td></tr>'
+  }).join('')
+  return '<!doctype html><html lang="zh-CN"><meta charset="utf-8"><title>调拨核货清单</title><style>' +
+    '@page{size:A4 landscape;margin:10mm}body{font:13px/1.6 sans-serif;color:#23324b}table{width:100%;border-collapse:collapse}' +
+    'th,td{border:1px solid #8996aa;padding:5px;font-size:11px;overflow-wrap:anywhere}th{white-space:nowrap;background:#f2f5fa}' +
+    'td{height:72px;min-width:34px}td:nth-child(2),td:nth-child(3){width:22%}td:last-child{width:16%}' +
+    'tr,footer{break-inside:avoid}footer{margin-top:25px}@media print{button{display:none}}</style>' +
+    '<body><button onclick="window.print()">打印 / 保存为 PDF</button><h1>调拨核货清单</h1>' +
+    '<p>' + escape(rows[0][2]) + '　' + (transfer ? '当前单据' : '本仓全部待入库') + ' · ' + rows.length + ' 项　' +
+    stockTime(new Date().toISOString()) + '</p><p>按件核对，差异为实收减待核。打印不办理签收，核对后请在系统中登记。</p>' +
+    '<table><thead><tr><th>序号</th><th>调拨与物流</th><th>商品与批次</th><th>包装参考</th><th>待核</th><th>实收</th>' +
+    '<th>合格</th><th>差异</th><th>包装核对</th><th>差异说明</th></tr></thead><tbody>' + content + '</tbody></table>' +
+    '<footer>核对人 __________________　　核对日期 __________________　　仓库签名 __________________</footer></body></html>'
+}
+
+export function signTransfer(transfer: Transfer, requestKey: string, items: Inspection[], photoKeys: string[]) {
+  if (items.some((item) => [item.qualifiedQty, item.damagedQty, item.rejectedQty, item.shortQty]
+    .some((value) => !Number.isInteger(value) || value < 0))) throw new Error('验收件数必须为非负整数')
+  const lines = items.filter((line) => inspected(line) > 0)
+  if (!lines.length) throw new Error('至少填写一行数量')
+  for (const line of lines) {
+    const original = transfer.items.find((item) => item.id === line.itemId)
+    if (!original || inspected(line) > pending(original)) throw new Error('办理数量不能超过该行待收件数')
+    if (line.shortQty + line.rejectedQty + line.damagedQty > 0 && !line.reason.trim()) {
+      throw new Error('破损、拒收或确认短少时，请填写该行原因')
+    }
+  }
+  return mutate(transferPath(transfer.id) + '/receipts', 'POST', {
+    version: transfer.version, requestKey, items: lines, photoKeys,
+  })
+}
+
+export const receiptQty = (row: ReceiptPreview) => row.inputQty * (row.inputUnit === 'BOX' ? row.sku.packQty : 1)
+export function receiptLines(rows: ReceiptPreview[]): ReceiptLine[] {
+  if (!rows.length || rows.length > 500) throw new Error('每次请填写 1 至 500 行商品')
+  return rows.map(({ sku, inputUnit, inputQty }, i) => {
+    const count = receiptQty(rows[i])
+    if (!Number.isInteger(inputQty) || inputQty < 1 || count < 1 || count > 2147483647 || !Number.isInteger(count)) {
+      throw new Error('请检查第 ' + (i + 1) + ' 行的入库数量和箱规')
+    }
+    return { skuId: sku.id, inputUnit, inputQty, packQty: sku.packQty }
+  })
+}
+
+const formatter = new Intl.DateTimeFormat('sv-SE', {
+  timeZone: 'Asia/Shanghai',
+  dateStyle: 'short',
+  timeStyle: 'short',
+})
+export const stockTime = (stamp: string) => stamp ? formatter.format(new Date(stamp)) : '—'
+export const sourceNames: Record<string, string> = {
+  PURCHASE_SHIP: '备货发货',
+  PURCHASE_IN: '备货验收',
+  MANUAL_IN: '手工入库',
+  ADJUST: '库存更正',
+  TRANSFER_OUT: '调拨转出',
+  TRANSFER_IN: '调拨入库',
+  TRANSFER_TRANSIT: '调拨在途',
+  ORDER_RESERVE: '订单占用',
+  ORDER_DEDUCT: '订单出库',
+  ORDER_RELEASE: '释放占用',
+  AFTERSALE_IN: '售后入库',
+}
+export const transferStatus: Record<Transfer['status'], string> = {
+  IN_TRANSIT: '在途',
+  PARTIAL_RECEIVED: '部分签收',
+  RECEIVED: '已结清',
+}

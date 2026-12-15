@@ -1,0 +1,221 @@
+<script setup lang="ts">
+import { computed, ref } from 'vue'
+import {
+  inspected, pending, pendingTotal, signTransfer, stockTime, transferStatus,
+  type Inspection, type Transfer,
+} from '../api/inventory'
+import { newRequestKey, type Sku } from '../api/supply'
+import type { Warehouse } from '../api/warehouses'
+import { useTask } from '../task'
+import EditorDialog from '../components/EditorDialog.vue'
+import EvidencePhotos from '../components/EvidencePhotos.vue'
+import StockSku from './StockSku.vue'
+import StockChecklist from './StockChecklist.vue'
+import StockLogistics from './StockLogistics.vue'
+
+const props = defineProps<{
+  transfer: Transfer
+  transfers: Transfer[]
+  warehouse: Warehouse
+  skus: Map<string, Sku>
+  itemId?: string
+  sign?: boolean
+}>()
+const emit = defineEmits<{ close: []; saved: [message: string] }>()
+const { run, busy, error } = useTask()
+const logistics = ref(false)
+const mode = ref<'sign' | 'shortage'>()
+const requestKey = newRequestKey()
+const photoKeys = ref<string[]>([])
+const uploading = ref(false)
+const { warehouse, transfer } = props
+const can = (action: string) => warehouse.actions.includes('warehouseDetail.' + action)
+const incoming = transfer.toWarehouseId === warehouse.id && pendingTotal(transfer) > 0
+const rows = ref<Inspection[]>([])
+const products = new Map(transfer.items.map((item) => [item.id, item]))
+const sku = (itemId: string) => props.skus.get(products.get(itemId)!.skuId)
+const remaining = (itemId: string) => pending(products.get(itemId)!)
+const focused = props.itemId ? products.get(props.itemId) : undefined
+const count = computed(() => rows.value.reduce((sum, row) => sum + inspected(row), 0))
+const locked = computed(() => busy.value || uploading.value)
+
+function start(action: 'sign' | 'shortage') {
+  mode.value = action
+  photoKeys.value = []
+  error.value = ''
+  rows.value = transfer.items.filter((item) => pending(item) > 0).map((item) => ({
+    itemId: item.id, qualifiedQty: 0, damagedQty: 0, rejectedQty: 0, shortQty: 0, reason: '',
+  }))
+}
+if (props.sign && incoming && can('sign')) start('sign')
+function cancel() {
+  if (locked.value) return
+  if (props.sign) emit('close')
+  else mode.value = undefined
+}
+function fill() {
+  for (const line of rows.value) {
+    line.qualifiedQty = Math.max(0, remaining(line.itemId) - line.damagedQty - line.rejectedQty)
+  }
+}
+function save() {
+  if (locked.value || !mode.value) return
+  void run(async () => {
+    await signTransfer(transfer, requestKey, rows.value, photoKeys.value)
+    emit('saved', mode.value === 'sign' ? '签收已登记，仅合格数量计入可用库存' : '短少已确认，已核减目标仓在途数量')
+  })
+}
+</script>
+<template>
+  <EditorDialog v-if="!sign" class="transfer supply-dialog" :title="(incoming ? '待入库商品详情' : '调拨详情') + ' · ' + transfer.transferNo"
+    :eyebrow="incoming ? 'INBOUND DETAIL' : 'TRANSFER DETAIL'"
+    @close="!locked && emit('close')">
+    <div class="form-stack">
+      <div class="button-row">
+        <StockSku v-if="focused" :id="focused.skuId" :sku="sku(focused.id)" photo detail />
+        <b v-else>{{ transfer.fromName }} → {{ transfer.toName }}</b>
+        <span class="chip chip-brand">{{ transferStatus[transfer.status] }}</span>
+        <span>本单待收 {{ pendingTotal(transfer) }} 件</span>
+      </div>
+      <h3>商品与数量</h3>
+      <div class="table-wrap">
+        <table class="data-table">
+          <thead>
+            <tr><th>商品 / 规格</th><th>调出批次</th><th>箱规</th><th>转出</th><th>合格</th><th>破损</th><th>拒收</th><th>确认短少</th><th>待收</th></tr>
+          </thead>
+          <tbody>
+            <tr v-for="item in transfer.items" :key="item.id" :class="{ highlight: item.id === itemId }">
+              <td class="wrap-cell">
+                <StockSku :id="item.skuId" :sku="sku(item.id)" photo detail />
+              </td>
+              <td>{{ item.lotId || '—' }}</td>
+              <td>{{ item.packQty ? item.packQty + ' 件/箱' : '—' }}</td>
+              <td>{{ item.shippedQty }}</td>
+              <td>{{ item.qualifiedQty }}</td>
+              <td>{{ item.damagedQty }}</td>
+              <td>{{ item.rejectedQty }}</td>
+              <td>{{ item.shortQty }}</td>
+              <td><b>{{ pending(item) }}</b> 件</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+      <h3>调拨与收货信息</h3>
+      <dl class="facts">
+        <dt>调拨仓库</dt><dd>{{ transfer.fromName }} → {{ transfer.toName }}</dd>
+        <dt>收货地址</dt><dd>{{ transfer.address || '—' }}</dd>
+        <dt>转出时间</dt><dd>{{ stockTime(transfer.dispatchedAt) }}</dd>
+        <dt>承运 / 单号</dt><dd>{{ transfer.carrierName }} · {{ transfer.trackingNo }}
+          <button class="op-btn" @click="logistics = true">物流详情</button>
+        </dd>
+      </dl>
+      <template v-if="can('export')">
+        <h3>线下核货清单</h3>
+        <StockChecklist :warehouse="warehouse" :transfer="transfer" :transfers="transfers" :skus="skus" />
+      </template>
+      <h3>{{ transfer.items.length > 1 ? '批量' : '' }}转出凭证</h3>
+      <EvidencePhotos v-if="transfer.photoKeys?.length" :model-value="transfer.photoKeys" readonly />
+      <span v-else class="muted">未上传转出凭证</span>
+      <h3 v-if="transfer.receipts.length">收货记录</h3>
+      <details v-for="receipt in transfer.receipts" :key="receipt.receiptNo">
+        <summary>{{ stockTime(receipt.receivedAt) }} · {{ receipt.receiptNo }} · {{ receipt.items.length }} 项</summary>
+        <p v-for="item in receipt.items" :key="item.itemId" class="record">
+          {{ sku(item.itemId)?.skuCode || item.itemId }} · 合格 {{ item.qualifiedQty }} 件，破损 {{ item.damagedQty }} 件，
+          拒收 {{ item.rejectedQty }} 件，短少 {{ item.shortQty }} 件
+          <span v-if="item.reason"> · {{ item.reason }}</span>
+        </p>
+        <EvidencePhotos v-if="receipt.photoKeys?.length" :model-value="receipt.photoKeys" readonly />
+      </details>
+      <div class="form-actions">
+        <small v-if="incoming">请先线下核对商品和数量，再办理本单签收。</small>
+        <button class="btn" :disabled="locked" @click="emit('close')">关闭</button>
+        <template v-if="incoming">
+          <button v-if="can('shortage')" class="btn btn-danger" :disabled="locked" @click="start('shortage')">确认短少</button>
+          <button v-if="can('sign')" class="btn btn-primary" :disabled="locked" @click="start('sign')">签收入库</button>
+        </template>
+      </div>
+    </div>
+  </EditorDialog>
+  <StockLogistics v-if="logistics" :no="transfer.transferNo" :from-name="transfer.fromName" :to-name="transfer.toName"
+    :address="transfer.address" :carrier-name="transfer.carrierName" :tracking-no="transfer.trackingNo"
+    :dispatched-at="transfer.dispatchedAt" :receipts="transfer.receipts" @close="logistics = false" />
+  <EditorDialog v-if="mode" class="transfer supply-dialog" :title="(mode === 'sign' ? '调拨签收入库' : '确认短少') + ' · ' + transfer.transferNo"
+    :eyebrow="mode === 'sign' ? 'INBOUND RECEIPT' : 'SHORTAGE CONFIRMATION'"
+    @close="cancel">
+    <form class="form-stack" @submit.prevent="save">
+      <div class="button-row">
+        <b>{{ transfer.fromName }} → {{ transfer.toName }}</b>
+        <span>{{ transfer.carrierName }} · {{ transfer.trackingNo }}</span>
+        <span class="chip chip-warn">待收 {{ pendingTotal(transfer) }} 件</span>
+      </div>
+      <div v-if="mode === 'sign'" class="button-row">
+        <b>本次签收（件）</b>
+        <span>未到的部分保留待收，合格品才入库。</span>
+        <button class="btn btn-sm btn-soft" type="button" :disabled="locked" @click="fill">余量填为合格</button>
+      </div>
+      <p v-else class="error">仅登记已核实的最终短少。确认后会核减在途件数，仍可能送达的商品请保持待收。</p>
+      <div class="table-wrap">
+        <table class="data-table">
+          <thead>
+            <tr>
+              <th>商品 / 批次</th><th>待收</th>
+              <template v-if="mode === 'sign'"><th>合格</th><th>破损</th><th>拒收</th></template>
+              <th v-else>确认短少</th>
+              <th>办理后待收</th><th>差异原因</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr v-for="row in rows" :key="row.itemId" :class="{ highlight: row.itemId === itemId }">
+              <td class="wrap-cell">
+                <StockSku :id="products.get(row.itemId)!.skuId" :sku="sku(row.itemId)" photo />
+                <span class="cell-sub">批次 {{ products.get(row.itemId)?.lotId }}</span>
+              </td>
+              <td>{{ remaining(row.itemId) }}</td>
+              <template v-if="mode === 'sign'">
+                <td v-for="field in (['qualifiedQty', 'damagedQty', 'rejectedQty'] as const)" :key="field">
+                  <label class="field">
+                    <input v-model.number="row[field]" type="number" required min="0" step="1" :max="remaining(row.itemId)"
+                      :aria-label="({ qualifiedQty: '合格件数', damagedQty: '破损件数', rejectedQty: '拒收件数' })[field]" />
+                  </label>
+                </td>
+              </template>
+              <td v-else><label class="field">
+                <input v-model.number="row.shortQty" type="number" min="0" required step="1" :max="remaining(row.itemId)" aria-label="确认短少件数" />
+              </label></td>
+              <td>{{ remaining(row.itemId) - inspected(row) }}</td>
+              <td><label class="field">
+                <input v-model.trim="row.reason" maxlength="500" :required="row.damagedQty + row.rejectedQty + row.shortQty > 0"
+                  aria-label="差异原因" placeholder="有差异时必填" />
+              </label></td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+      <fieldset :disabled="busy">
+        <legend>核货凭证</legend>
+        <EvidencePhotos v-model="photoKeys" @busy="uploading = $event" />
+      </fieldset>
+      <p v-if="error" role="alert" class="error">{{ error }}</p>
+      <div class="form-actions">
+        <button type="button" class="btn" :disabled="locked" @click="cancel">取消</button>
+        <button class="btn btn-primary" :disabled="locked || !count">
+          {{ mode === 'sign' ? '确认签收' : '确认最终短少' }}（{{ count }} 件）
+        </button>
+      </div>
+    </form>
+  </EditorDialog>
+</template>
+<style scoped>
+.transfer { width: min(1020px, 100% - 24px); }
+.form-stack { grid-template-columns: minmax(0, 1fr); }
+.facts { gap: 6px; margin: 0; }
+h3 { font-size: 14px; margin: 6px 0 0; }
+.highlight { background: var(--brand-soft); }
+@media (min-width: 800px) { .facts { grid-template-columns: 88px minmax(0, 1fr) 88px minmax(0, 1fr); } }
+.data-table { min-width: 720px; }
+.button-row button { margin-left: auto; }
+td input[type=number] { width: 82px; }
+td input:not([type]) { width: 150px; }
+summary { cursor: pointer; color: var(--brand-ink); }
+.record { font-size: 12px; overflow-wrap: anywhere; }
+</style>

@@ -1,34 +1,411 @@
 <script setup lang="ts">
-import { onMounted, ref } from 'vue'
+import { computed, onMounted, ref, shallowRef, watch } from 'vue'
 import { useRoute } from 'vue-router'
-import { read } from '../api/http'
-import { system, type Unit } from '../api/system'
+import {
+  activityStatus, downloadReceiptTemplate, exportInventory, getInventory, inventoryRows, inventoryTotals,
+  pending, pendingLines, pendingTotal, sourceNames, stockTime, transferStatus,
+  type Inventory, type Lot, type StockActivity, type Transfer,
+} from '../api/inventory'
+import { listRegions, locationText, warehouseByUnit, type Region, type Warehouse } from '../api/warehouses'
 import { useTask } from '../task'
 import PageTitle from '../components/PageTitle.vue'
-const route = useRoute(),
-  unit = ref<Unit>()
-const { run, error } = useTask()
-function load() {
-  return run(async () => {
-    unit.value = await read<Unit>(system + 'warehouses/' + encodeURIComponent(String(route.meta.resourceId)))
-  })
+import StatStrip from '../components/StatStrip.vue'
+import Pager from '../components/Pager.vue'
+import EditorDialog from '../components/EditorDialog.vue'
+import ProductPhoto from '../components/ProductPhoto.vue'
+import WarehouseFacts from '../views/WarehouseFacts.vue'
+import StockSku from '../views/StockSku.vue'
+import StockReceipt from '../views/StockReceipt.vue'
+import StockLotAction from '../views/StockLotAction.vue'
+import StockLotDetail from '../views/StockLotDetail.vue'
+import StockTransfer from '../views/StockTransfer.vue'
+import StockChecklist from '../views/StockChecklist.vue'
+import StockLogistics from '../views/StockLogistics.vue'
+
+const unitId = String(useRoute().meta.resourceId)
+const { run, error, notice, busy } = useTask()
+const warehouse = shallowRef<Warehouse>()
+const regions = shallowRef(new Map<string, Region>())
+const data = shallowRef<Inventory>({ skus: [], balances: [], ledger: [], lots: [], transfers: [], activities: [] })
+const can = (action: string) => warehouse.value?.actions.includes('warehouseDetail.' + action)
+const pendingRows = computed(() => pendingLines(data.value.transfers, warehouse.value?.id ?? ''))
+const cards = computed(() => {
+  const sums = inventoryTotals(data.value)
+  const inbound = pendingRows.value.reduce((sum, row) => sum + pending(row.item), 0)
+  return [
+    { label: '商品类目总数', value: warehouse.value?.categoryCount, unit: '类', tone: 'violet', icon: '▣', foot: '在库品类' },
+    { label: '商品总数', value: sums.total, unit: '件', tone: 'cyan', icon: '◈', foot: '在库、已发出及已签收' },
+    { label: '在库商品', value: sums.stored, unit: '件', tone: 'green', icon: '↗', foot: '可用及占用库存' },
+    { label: '待入库商品', value: inbound, unit: '件', tone: 'blue', icon: '⇣', foot: '他仓调拨待签收' },
+    { label: '已售商品', value: sums.sold, unit: '件', tone: 'violet', icon: '✓', foot: '签收累计' },
+    { label: '退货商品', value: sums.returned, unit: '件', tone: 'orange', icon: '↺', foot: '售后已回仓' },
+  ]
+})
+
+const views = ['库存明细', '库存汇总', '入库批次', '调拨记录', '库存流水'] as const
+const tabs = ['全部', '待入库', '待出库', '已签收', '申请发票', '待售后', '已售后', '在库'] as const
+const view = ref<(typeof views)[number]>('库存明细')
+const tab = ref<(typeof tabs)[number]>('全部')
+const keyword = ref(''), category = ref(''), skuId = ref(''), supplier = ref(''), phase = ref('')
+const size = 8, page = ref(1)
+const skus = computed(() => new Map(data.value.skus.map((s) => [s.id, s])))
+const sku = (id: string | null) => id ? skus.value.get(id) : undefined
+const categories = computed(() => [...new Set(data.value.skus.map((s) => s.categoryName).filter(Boolean))])
+const suppliers = computed(() => [...new Set(data.value.skus.map((s) => s.supplierName).filter(Boolean))])
+const available = computed(() => new Map(data.value.balances.map((b) => [b.skuId, b.availableQty])))
+function matches(id: string | null, ...other: (string | null | undefined)[]) {
+  const product = sku(id)
+  if (category.value && category.value !== product?.categoryName) return false
+  if (supplier.value && supplier.value !== product?.supplierName) return false
+  if (skuId.value && id !== skuId.value) return false
+  return [product?.productName, product?.productCode, product?.skuCode, product?.specSummary, product?.categoryName, ...other]
+    .join(' ').toLowerCase().includes(keyword.value.toLowerCase())
 }
-onMounted(load)
+const balances = computed(() => data.value.balances.filter((b) => matches(b.skuId)))
+const entries = computed(() => data.value.ledger.filter((e) => matches(e.skuId, e.bizNo, e.lotId, e.operatorName)))
+const transfers = computed(() => data.value.transfers.filter((t) =>
+  t.items.some((i) => matches(i.skuId, i.lotId, t.transferNo, t.trackingNo, t.fromName, t.toName))))
+const incoming = computed(() => pendingRows.value.filter(({ transfer: t, item: i }) =>
+  matches(i.skuId, i.lotId, t.transferNo, t.trackingNo, t.fromName)))
+const rows = computed(() => inventoryRows(data.value).filter(({ skuId, lot, activity: a }) =>
+  matches(skuId, lot?.id, lot?.sourceNo, a?.no, a?.trackingNo)))
+const visible = computed(() => rows.value.filter((r) => r.status !== '已出清'))
+function count(name: typeof tabs[number]) {
+  if (name === '待入库') return incoming.value.length
+  if (name === '全部') return visible.value.length
+  return visible.value.filter((r) => r.status === name).length
+}
+const inboundTab = computed(() => view.value === '库存明细' && tab.value === '待入库')
+const stock = computed(() => {
+  if (view.value === '入库批次') return rows.value.filter((r) => r.lot)
+  return visible.value.filter((r) => (tab.value === '全部' || r.status === tab.value) &&
+    (!phase.value || r.activity?.status === phase.value))
+})
+const total = computed(() => ({
+  库存明细: inboundTab.value ? incoming.value.length : stock.value.length, 入库批次: stock.value.length,
+  库存汇总: balances.value.length, 调拨记录: transfers.value.length, 库存流水: entries.value.length,
+})[view.value])
+const offset = computed(() => (page.value - 1) * size)
+const current = <T,>(list: T[]) => list.slice(offset.value, offset.value + size)
+const movable = (lot: Lot) => lot.remainingQty > 0 && (available.value.get(lot.skuId) ?? 0) > 0
+const selectable = computed(() => current(stock.value).flatMap((r) => r.lot && movable(r.lot) ? [r.lot] : []))
+const showTransfer = computed(() => can('transfer') &&
+  (view.value === '入库批次' || (view.value === '库存明细' && ['全部', '在库'].includes(tab.value))))
+const selected = ref<string[]>([])
+const chosen = computed(() => selectable.value.filter((item) => selected.value.includes(item.id)))
+
+const details = ref(false), checklist = ref(false), logistics = ref(false)
+const receipt = ref<'manual' | 'bulk'>()
+const action = shallowRef<{ adjust: boolean; lots: Lot[] }>()
+const trace = shallowRef<Lot>()
+const activity = shallowRef<StockActivity>()
+const transfer = shallowRef<{ transfer: Transfer; itemId?: string; sign?: boolean }>()
+
+function reset() {
+  keyword.value = category.value = supplier.value = skuId.value = phase.value = ''
+  page.value = 1
+  selected.value = []
+}
+function jumpToLots(id: string) {
+  reset()
+  view.value = '入库批次'
+  skuId.value = id
+}
+watch([view, tab], () => { phase.value = '' })
+watch([keyword, category, supplier, phase, skuId, tab, view], () => { page.value = 1; selected.value = [] })
+watch(page, () => { selected.value = [] })
+function load(message = '') {
+  void run(async () => {
+    try {
+      const row = await warehouseByUnit(unitId)
+      const [inventory, areas] = await Promise.all([
+        getInventory(row.id), regions.value.size ? undefined : listRegions(),
+      ])
+      if (areas) regions.value = new Map(areas.map((area) => [area.code, area]))
+      warehouse.value = row
+      data.value = inventory
+      selected.value = []
+      page.value = Math.max(1, Math.min(page.value, Math.ceil(total.value / size)))
+    } catch (cause) {
+      warehouse.value = undefined
+      if (message) throw new Error(message + '。刷新失败，请重新加载，勿重复提交。')
+      throw cause
+    }
+  }, message)
+}
+function saved(message: string) {
+  if (receipt.value) view.value = '入库批次'
+  if (action.value && !action.value.adjust) view.value = '调拨记录'
+  receipt.value = action.value = trace.value = transfer.value = undefined
+  reset()
+  load(message)
+}
+onMounted(() => load())
 </script>
+
 <template>
-  <PageTitle eyebrow="WAREHOUSE DETAIL" />
-  <section class="panel">
-    <div class="panel-heading"><h2>仓库资料</h2></div>
-    <div class="pad">
-      <p v-if="error" role="alert" class="error">
-        {{ error }} <button class="btn" @click="load">重试</button>
-      </p>
-      <dl v-if="unit" class="facts">
-        <dt>仓库名称</dt>
-        <dd>{{ unit.name }}</dd>
-        <dt>仓库编号</dt>
-        <dd>{{ unit.id }}</dd>
-      </dl>
+  <PageTitle :eyebrow="'WAREHOUSE · ' + (warehouse?.warehouseCode || '')" :title="warehouse && warehouse.name + ' · 库存明细'"
+    :description="warehouse && [locationText(warehouse, regions), warehouse.address].join('　')">
+    <div v-if="warehouse" class="heading-actions">
+      <button class="btn" @click="details = true">仓库资料</button>
+      <button v-if="can('export')" class="btn" :disabled="busy" @click="run(() => exportInventory(warehouse!.id), '库存已导出')">导出库存</button>
     </div>
-  </section>
+  </PageTitle>
+  <p v-if="error" role="alert" class="error">{{ error }} <button class="btn btn-sm" @click="load()">重试</button></p>
+  <p v-if="notice" role="status" class="notice">{{ notice }}</p>
+  <template v-if="warehouse">
+    <StatStrip class="cols-6" :cards="cards" />
+    <section v-if="can('receive')" class="panel supply-operations">
+      <div class="supply-actions">
+        <button class="btn" :disabled="busy" @click="run(() => downloadReceiptTemplate(warehouse!.id))">⇩ 下载入库商品模板</button>
+        <button class="btn btn-soft" :disabled="busy" @click="receipt = 'bulk'">⇧ 批量导入入库商品</button>
+        <button class="btn btn-primary" :disabled="busy" @click="receipt = 'manual'">＋ 新增入库商品</button>
+      </div>
+    </section>
+    <form class="panel toolbar" @submit.prevent="page = 1; load()">
+      <label class="field">
+        <span>商品名称 / 品类</span>
+        <input v-model.trim="keyword" type="search" aria-label="查找商品、批次或单号" placeholder="商品、规格、批次或单号" maxlength="128" />
+      </label>
+      <label class="field">
+        <span>品类</span>
+        <select v-model="category" aria-label="品类">
+          <option value="">全部品类</option><option v-for="name in categories" :key="name">{{ name }}</option>
+        </select>
+      </label>
+      <label class="field">
+        <span>默认供应商</span>
+        <select v-model="supplier" aria-label="默认供应商">
+          <option value="">全部供应商</option><option v-for="name in suppliers" :key="name || ''">{{ name }}</option>
+        </select>
+      </label>
+      <template v-if="view === '库存明细'">
+        <label class="field">
+          <span>商品状态</span>
+          <select v-model="tab" aria-label="商品状态">
+            <option v-for="name in tabs" :key="name" :value="name">{{ name === '全部' ? '全部状态' : name }}</option>
+          </select>
+        </label>
+        <label class="field">
+          <span>出库阶段</span>
+          <select v-model="phase" aria-label="出库阶段" :disabled="!['全部', '待出库'].includes(tab)">
+            <option value="">全部阶段</option><option value="PENDING">待出库</option><option value="SHIPPED">已出库待签收</option>
+          </select>
+        </label>
+      </template>
+      <button type="button" v-if="skuId" class="role-chip is-active" @click="skuId = ''">{{ sku(skuId)?.skuCode || skuId }} ×</button>
+      <button type="submit" class="btn btn-sm btn-primary" :disabled="busy">查询</button>
+      <button type="button" class="btn btn-sm" @click="reset(); tab = '全部'">重置</button>
+    </form>
+    <section class="panel" :aria-busy="busy">
+      <div v-if="view === '库存明细'" class="tabs">
+        <button v-for="name in tabs" :key="name" :class="['tab', { 'is-active': tab === name }]"
+          :aria-pressed="tab === name" @click="tab = name; phase = ''">
+          {{ name }}<span class="tab-count">{{ count(name) }}</span>
+        </button>
+      </div>
+      <div class="panel-heading supply-heading">
+        <h2>{{ warehouse.name }} · {{ view }}清单</h2>
+        <span v-if="warehouse.full" class="chip chip-warn">已满仓</span>
+        <div class="right">
+          <button v-for="name in views" :key="name" :class="['btn btn-sm', { 'btn-soft': view === name }]"
+            :aria-pressed="view === name" @click="view = name; skuId = ''">{{ name }}</button>
+          <span class="count-badge">共 {{ total }} 条</span>
+        </div>
+      </div>
+      <div v-if="showTransfer" class="selection button-row">
+        <span>已选 <b>{{ chosen.length }}</b> 批 · 仅限本页可用库存</span>
+        <button class="btn btn-sm" :disabled="!chosen.length" @click="selected = []">清空选择</button>
+        <button class="btn btn-sm btn-primary" :disabled="busy || !chosen.length"
+          @click="action = { adjust: false, lots: chosen }">批量转出（{{ chosen.length }}）</button>
+      </div>
+      <div v-if="inboundTab && can('export')" class="selection button-row">
+        <span>清单涵盖本仓全部待收调拨行，不受筛选与分页影响。</span>
+        <button class="btn btn-sm btn-soft" :disabled="busy || !pendingRows.length" @click="checklist = true">
+          本仓全部核货清单（{{ pendingRows.length }} 项）
+        </button>
+      </div>
+      <div class="table-wrap">
+        <table v-if="inboundTab" class="data-table">
+          <thead>
+            <tr><th>序号</th><th>效果图</th><th>商品名称 / 编码</th><th>商品类型</th><th>调出仓库</th><th>默认供应商</th>
+              <th>调拨数量 / 待收</th><th>承运 / 单号</th><th>调拨时间 / 单号</th><th>入库状态</th><th class="op-cell">操作</th></tr>
+          </thead>
+          <tbody>
+            <tr v-for="({ transfer: t, item }, i) in current(incoming)" :key="t.id + '-' + item.id">
+              <td class="idx">{{ offset + i + 1 }}</td>
+              <td><ProductPhoto :src="sku(item.skuId)?.imageKey" :name="sku(item.skuId)?.productName || item.skuId" /></td>
+              <td class="wrap-cell"><StockSku :id="item.skuId" :sku="sku(item.skuId)" /></td>
+              <td>{{ sku(item.skuId)?.categoryName || '—' }}</td>
+              <td>{{ t.fromName }}</td><td>{{ sku(item.skuId)?.supplierName || '—' }}</td>
+              <td>{{ item.shippedQty }} 件 / <b>{{ pending(item) }} 件</b><span v-if="item.packQty" class="cell-sub">{{ item.packQty }} 件/箱</span></td>
+              <td>{{ t.carrierName }}<span class="cell-sub">{{ t.trackingNo }}</span></td>
+              <td>{{ stockTime(t.dispatchedAt) }}<span class="cell-sub">{{ t.transferNo }}</span></td>
+              <td><span class="chip chip-warn">{{ t.status === 'IN_TRANSIT' ? '待入库' : transferStatus[t.status] }}</span></td>
+              <td class="op-cell">
+                <button class="op-btn" :disabled="busy" @click="transfer = { transfer: t, itemId: item.id }">查看详情</button>
+                <button v-if="can('sign')" class="op-btn" :disabled="busy" @click="transfer = { transfer: t, itemId: item.id, sign: true }">签收入库</button>
+              </td>
+            </tr>
+          </tbody>
+        </table>
+        <table v-else-if="view === '库存明细' || view === '入库批次'" class="data-table">
+          <thead>
+            <tr>
+              <th v-if="showTransfer">
+                <input type="checkbox" aria-label="选择本页可转出批次" :disabled="!selectable.length"
+                  :checked="chosen.length > 0 && chosen.length === selectable.length"
+                  :indeterminate="chosen.length > 0 && chosen.length < selectable.length"
+                  @change="selected = chosen.length === selectable.length ? [] : selectable.map((i) => i.id)" />
+              </th>
+              <th>序号</th><th>效果图</th><th>商品名称 / 编码</th><th>商品类型</th><th>默认供应商</th><th>当前售价</th>
+              <th>单位方式</th><th>整箱换算</th><th>{{ view === '入库批次' ? '批次余量 / 原入库' : '数量' }}</th>
+              <th>商品状态</th><th>批次 / 业务单号</th><th v-if="view === '入库批次'">入库来源 / 单号</th>
+              <th class="op-cell">操作</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr v-for="({ skuId: id, lot, activity: record, qty, status }, i) in current(stock)" :key="lot?.id || 'biz-' + i">
+              <td v-if="showTransfer">
+                <input v-if="lot" v-model="selected" type="checkbox" :value="lot.id" :disabled="!movable(lot)" :aria-label="'选择批次 ' + lot.id" />
+              </td>
+              <td class="idx">{{ offset + i + 1 }}</td>
+              <td><ProductPhoto v-if="id" :src="sku(id)?.imageKey" :name="sku(id)?.productName || id" /><span v-else>—</span></td>
+              <td class="wrap-cell">
+                <StockSku v-if="id" :id="id" :sku="sku(id)" />
+                <template v-else><b>{{ record?.no }}</b><span class="cell-sub">单据级记录</span></template>
+              </td>
+              <td>{{ sku(id)?.categoryName || '—' }}</td>
+              <td>{{ sku(id)?.supplierName || '—' }}</td>
+              <td>{{ sku(id)?.salePrice == null ? '—' : '¥' + sku(id)?.salePrice }}</td>
+              <td>
+                <span v-if="lot" class="chip" :class="lot.inputUnit === 'BOX' ? 'chip-brand' : 'chip-info'">{{ lot.inputUnit === 'BOX' ? '整箱' : '按件' }}</span>
+                <span v-else>{{ qty == null ? '—' : '按件' }}</span>
+                <span v-if="lot" class="cell-sub">原录 {{ lot.inputQty }} {{ lot.inputUnit === 'BOX' ? '箱' : '件' }}</span>
+              </td>
+              <td>{{ lot?.packQty ? '1 箱 = ' + lot.packQty + ' 件' : '—' }}</td>
+              <td><b>{{ qty == null ? '—' : qty + ' 件' }}</b><span v-if="lot && view === '入库批次'" class="cell-sub">原入库 {{ lot.originalQty }} 件</span></td>
+              <td>
+                <span class="chip" :class="status === '在库' ? 'chip-success' : status === '已出清' ? 'chip-muted' : 'chip-info'">{{ status }}</span>
+                <span v-if="record?.status === 'SHIPPED'" class="cell-sub">已出库待签收</span>
+              </td>
+              <td>{{ lot?.id || record?.no }}<span class="cell-sub">{{ stockTime(lot?.receivedAt || record?.occurredAt || '') }}</span></td>
+              <td v-if="view === '入库批次' && lot">{{ sourceNames[lot.sourceType] || lot.sourceType }}<span class="cell-sub">{{ lot.sourceNo }}</span></td>
+              <td class="op-cell">
+                <template v-if="lot">
+                  <button class="op-btn" :disabled="busy" @click="trace = lot">查看</button>
+                  <button v-if="can('adjust')" class="op-btn" :disabled="busy" @click="action = { adjust: true, lots: [lot] }">更正</button>
+                  <button v-if="can('transfer') && movable(lot)" class="op-btn" :disabled="busy" @click="action = { adjust: false, lots: [lot] }">转出</button>
+                </template>
+                <button v-else-if="record" class="op-btn" :disabled="busy" @click="activity = record">查看</button>
+              </td>
+            </tr>
+          </tbody>
+        </table>
+        <table v-else-if="view === '库存汇总'" class="data-table">
+          <thead>
+            <tr><th>商品 / 规格</th><th>品类</th><th>当前在售价</th><th>在库（件）</th><th>可用</th><th>占用</th><th>在途</th><th>安全库存</th><th class="op-cell">操作</th></tr>
+          </thead>
+          <tbody>
+            <tr v-for="b in current(balances)" :key="b.skuId">
+              <td class="wrap-cell"><StockSku :id="b.skuId" :sku="skus.get(b.skuId)" photo /></td>
+              <td>{{ skus.get(b.skuId)?.categoryName || '—' }}</td>
+              <td>{{ skus.get(b.skuId)?.salePrice == null ? '—' : '¥' + skus.get(b.skuId)?.salePrice }}</td>
+              <td><b>{{ b.availableQty + b.reservedQty }}</b></td>
+              <td>{{ b.availableQty }}</td><td>{{ b.reservedQty }}</td><td>{{ b.inTransitQty }}</td>
+              <td>{{ b.safetyStockQty }} <span v-if="b.availableQty < b.safetyStockQty" class="chip chip-warn">库存偏低</span></td>
+              <td class="op-cell"><button class="op-btn" @click="jumpToLots(b.skuId)">查看批次</button></td>
+            </tr>
+          </tbody>
+        </table>
+        <table v-else-if="view === '库存流水'" class="data-table">
+          <thead>
+            <tr><th>时间 / 类型</th><th>商品 / 规格</th><th>单号 / 批次</th><th>可用变动</th><th>占用变动</th><th>在途变动</th><th>变动后可用 / 占用 / 在途</th><th>经办人 / 说明</th></tr>
+          </thead>
+          <tbody>
+            <tr v-for="(e, i) in current(entries)" :key="i">
+              <td>{{ stockTime(e.occurredAt) }}<span class="cell-sub">{{ sourceNames[e.bizType] || e.bizType }}</span></td>
+              <td class="wrap-cell"><StockSku :id="e.skuId" :sku="skus.get(e.skuId)" /></td>
+              <td>{{ e.bizNo }}<span class="cell-sub">{{ e.lotId || '—' }}</span></td>
+              <td>{{ e.deltaAvailable }}</td><td>{{ e.deltaReserved }}</td><td>{{ e.deltaInTransit }}</td>
+              <td>{{ e.afterAvailable }} / {{ e.afterReserved ?? '—' }} / {{ e.afterInTransit ?? '—' }}</td>
+              <td class="wrap-cell">{{ e.operatorName || '—' }}<span class="cell-sub">{{ e.reason || '—' }}</span></td>
+            </tr>
+          </tbody>
+        </table>
+        <table v-else class="data-table">
+          <thead>
+            <tr><th>调拨单 / 转出时间</th><th>调出仓 → 转入仓</th><th>商品 / 规格</th><th>承运商 / 运单号</th><th>转出件数</th><th>待收件数</th><th>状态</th><th class="op-cell">操作</th></tr>
+          </thead>
+          <tbody>
+            <tr v-for="t in current(transfers)" :key="t.id">
+              <td>{{ t.transferNo }}<span class="cell-sub">{{ stockTime(t.dispatchedAt) }}</span></td>
+              <td>{{ t.fromName }} → {{ t.toName }}</td>
+              <td class="wrap-cell">
+                <template v-if="t.items.length">
+                  <StockSku :id="t.items[0].skuId" :sku="skus.get(t.items[0].skuId)" />
+                  <span v-if="t.items.length > 1">等 {{ t.items.length }} 项</span>
+                </template>
+              </td>
+              <td>{{ t.carrierName }}<span class="cell-sub">{{ t.trackingNo }}</span></td>
+              <td>{{ t.items.reduce((n, i) => n + i.shippedQty, 0) }}</td><td><b>{{ pendingTotal(t) }}</b></td>
+              <td><span :class="['chip', pendingTotal(t) ? 'chip-info' : 'chip-success']">{{ transferStatus[t.status] }}</span></td>
+              <td class="op-cell">
+                <button class="op-btn" :disabled="busy" @click="transfer = { transfer: t }">
+                  {{ t.toWarehouseId === warehouse.id && pendingTotal(t) && (can('sign') || can('shortage')) ? '核货办理' : '查看详情' }}
+                </button>
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+      <p v-if="!total && !busy" class="empty-state">暂无符合条件的{{ view === '库存明细' && tab !== '全部' ? tab : view }}记录</p>
+      <Pager :page="page" :size="size" :total="total" @change="page = $event" />
+    </section>
+    <EditorDialog v-if="details" class="supply-dialog" title="仓库资料" eyebrow="WAREHOUSE" @close="details = false">
+      <WarehouseFacts :row="warehouse" :regions="regions" />
+    </EditorDialog>
+    <EditorDialog v-if="activity" class="supply-dialog" eyebrow="DOCUMENT DETAIL" :title="activityStatus[activity.status] + ' · 单据详情'" @close="activity = undefined">
+      <StockSku v-if="activity.skuId" :id="activity.skuId" :sku="sku(activity.skuId)" photo detail />
+      <dl class="facts">
+        <dt>业务单号</dt><dd>{{ activity.no }}</dd>
+        <dt>所属仓库</dt><dd>{{ warehouse.name }}</dd>
+        <dt>商品数量</dt><dd>{{ activity.qty == null ? '—' : activity.qty + ' 件' }}</dd>
+        <dt>商品状态</dt><dd>{{ activityStatus[activity.status] }}</dd>
+        <dt>记录时间</dt><dd>{{ stockTime(activity.occurredAt || '') }}</dd>
+        <template v-if="activity.trackingNo"><dt>运单号</dt><dd>{{ activity.trackingNo }}
+          <button class="op-btn" @click="logistics = true">物流详情</button>
+        </dd></template>
+      </dl>
+      <div class="form-actions"><button class="btn" @click="activity = undefined">关闭</button></div>
+    </EditorDialog>
+    <StockLogistics v-if="logistics && activity" :no="activity.no" :tracking-no="activity.trackingNo"
+      :from-name="['SHIPPED', 'SIGNED'].includes(activity.status) ? warehouse.name : undefined" @close="logistics = false" />
+    <EditorDialog v-if="checklist" class="supply-dialog checklist" eyebrow="INBOUND CHECKLIST" title="线下核货清单" @close="checklist = false">
+      <StockChecklist :warehouse="warehouse" :skus="skus" :transfers="data.transfers" />
+      <div class="form-actions"><button class="btn" @click="checklist = false">关闭</button></div>
+    </EditorDialog>
+    <StockLotDetail v-if="trace" :warehouse="warehouse" :lot="trace" :data="data" :movable="movable(trace)"
+      @close="trace = undefined" @action="action = { adjust: $event, lots: [trace!] }" @transfer="transfer = { transfer: $event }" />
+    <StockReceipt v-if="receipt" :warehouse-id="warehouse.id" :warehouse-name="warehouse.name"
+      :bulk="receipt === 'bulk'" :lots="data.lots" @close="receipt = undefined" @saved="saved" />
+    <StockLotAction v-if="action" v-bind="action" :warehouse-id="warehouse.id" :warehouse-name="warehouse.name"
+      :balances="data.balances" :skus="skus" @close="action = undefined" @saved="saved" />
+    <StockTransfer v-if="transfer" v-bind="transfer" :warehouse="warehouse" :transfers="data.transfers" :skus="skus"
+      @close="transfer = undefined" @saved="saved" />
+  </template>
+  <p v-else-if="busy" role="status" class="empty-state">正在加载仓库资料和库存…</p>
 </template>
+<style scoped>
+.selection { background: var(--surface-2); padding: 12px 18px; border-bottom: 1px solid var(--line); font-size: 12px; }
+.selection span { margin-right: auto; color: var(--text-2); }
+.toolbar { align-items: end; background: var(--surface); border: 1px solid var(--line); padding: 15px 18px; gap: 12px; }
+.toolbar .field { min-width: 122px; flex: 1 1 134px; }
+.toolbar .field:first-child { flex: 1.5 1 180px; }
+.toolbar .btn { min-height: 36px; }
+.wrap-cell { overflow-wrap: anywhere; }
+.panel-heading, .panel-heading .right { flex-wrap: wrap; }
+.checklist { width: min(990px, 100% - 24px); }
+@media (max-width: 1180px) { .stat-grid.cols-6 { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+@media (max-width: 680px) { .stat-grid.cols-6 { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+</style>
