@@ -1,24 +1,25 @@
 import { formatCatalogTime } from '../api/catalogTime.ts'
-import { formatOrderAmount, formatOrderDiscount, orderStatusLabels, paymentLabels, settlementLabels, statusText } from '../api/orderDisplay.ts'
+import { formatOrderAmount, formatOrderDiscount, statusText, type OrderLabels } from '../api/orderDisplay.ts'
 import type { OrderDetail } from '../api/orders.ts'
 
 /** 只选取已保存的订单字段。签名链接、会话信息、编辑草稿和其它订单都不进入打印页。 */
-export function printFields({ order, buyerAndShipping: buyer, items, amounts }: OrderDetail) {
+export function printFields({ order, buyerAndShipping: buyer, items, amounts }: OrderDetail, labels: OrderLabels) {
   const money = formatOrderAmount
   return {
     title: '销售订单 · ' + order.orderNo,
     facts: [
       ['下单时间', formatCatalogTime(order.createdAt)],
-      ['订单状态', statusText(orderStatusLabels, order.displayStatus)],
-      ['支付方式', statusText(settlementLabels, order.settlementMode)],
-      ['支付状态', statusText(paymentLabels, order.paymentStatus)],
+      ['订单状态', statusText(labels.orderStatus, order.displayStatus)],
+      ['支付方式', statusText(labels.payMode, order.settlementMode)],
+      ['支付状态', statusText(labels.paymentStatus, order.paymentStatus)],
       ['下单用户', buyer?.buyerName], ['俱乐部', buyer?.clubName],
       ['收货人', buyer?.receiverName], ['收货电话', buyer?.receiverPhone], ['收货地址', buyer?.shippingAddress],
     ],
-    headers: ['商品名称', 'SKU 编码 / 规格', '单价', '数量', '折扣', '小计'],
+    headers: ['商品名称', 'SKU 编码 / 规格', '商品状态', '单价', '数量', '折扣', '小计'],
     rows: items.map(item => [
       (item.itemKind === 'GIFT' ? '赠品 · ' : '') + item.productName,
       [item.skuCode, item.skuSpec].filter(Boolean).join(' / '),
+      statusText(labels.itemStatus, item.itemStatus),
       money(item.unitPrice), String(item.quantity) + (item.saleUnitName ?? ''),
       formatOrderDiscount(item.discountRateBps), money(item.subtotal),
     ]),
@@ -30,8 +31,8 @@ export function printFields({ order, buyerAndShipping: buyer, items, amounts }: 
 }
 
 /** 独立空白框架只渲染文本节点，避免页面内容被解析成 HTML 或带上后台导航和列表。 */
-export function printOrder(detail: OrderDetail) {
-  const fields = printFields(detail)
+export function printOrder(detail: OrderDetail, labels: OrderLabels) {
+  const fields = printFields(detail, labels)
   const frame = document.createElement('iframe')
   frame.title = '订单打印预览'
   frame.setAttribute('aria-hidden', 'true')

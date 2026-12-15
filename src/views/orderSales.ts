@@ -26,8 +26,7 @@ export function rateKey(option: SalesDiscountOption) {
 export function salesChoices(detail: OrderDetail) {
   const discount = detail.salesDiscount
   const goods = detail.amounts.goodsAmount
-  const cash = detail.order.settlementMode === 'CASH' && detail.order.paymentStatus === 'UNPAID' &&
-    detail.order.displayStatus === 'PENDING_PAYMENT'
+  const cash = detail.order.settlementMode === 'CASH' && detail.order.paymentStatus === 'UNPAID' && !detail.order.closedAt
   const options = cash && discount?.eligible ? discount.options.filter(option =>
     option.ruleId && option.rateBps >= 9500 && option.rateBps <= 9900 && option.rateBps % 100 === 0 &&
     validAmount(option.previewPayableAmount) && validAmount(goods) &&

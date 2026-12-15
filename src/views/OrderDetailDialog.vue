@@ -3,8 +3,7 @@ import { computed, onMounted, ref } from 'vue'
 import { formatCatalogTime } from '../api/catalogTime'
 import { ApiError, newRequestKey } from '../api/http'
 import {
-  afterSaleLabels, chipTone, formatOrderAmount, formatOrderDiscount, invoiceLabels, orderStatusLabels, paymentLabels,
-  settlementLabels, statusText,
+  afterSaleLabels, chipTone, formatOrderAmount, formatOrderDiscount, invoiceLabels, statusText, type OrderLabels,
 } from '../api/orderDisplay'
 import { exportOrders, getOrder, saveOrderPrice, type OrderDetail, type OrderPriceAdjustment } from '../api/orders'
 import { getOrderContract, type OrderContract } from '../api/orderSettings'
@@ -15,7 +14,7 @@ import OrderSalesPanel from './OrderSalesPanel.vue'
 import { canOpenOrder, canOutputOrder, type OrderMode } from './orderSales'
 import { printOrder } from './orderPrint'
 
-const props = defineProps<{ orderNo: string; mode?: OrderMode }>()
+const props = defineProps<{ orderNo: string; labels: OrderLabels; mode?: OrderMode }>()
 const emit = defineEmits<{ close: []; saved: [] }>()
 const detail = ref<OrderDetail | null>(null)
 const unviewableImages = ref(new Set<string>())
@@ -40,7 +39,6 @@ const contractLabels = { PENDING: '待签署', PENDING_SIGN: '待签署', UNSIGN
 const afterSaleTypes = { RETURN: '退货', EXCHANGE: '换货' }
 const afterSaleStages = { PENDING: '待售后', DONE: '已售后', REJECTED: '已驳回' }
 const afterSaleResults = { RETURN: '已登记退货', EXCHANGE: '已登记换货' }
-const itemStatusLabels = { ...orderStatusLabels, PENDING_AFTER_SALE: '待售后', AFTER_SALE_COMPLETED: '已售后' }
 
 const buyerFacts = computed(() => {
   const buyer = detail.value?.buyerAndShipping
@@ -81,8 +79,8 @@ const paymentFacts = computed(() => {
   const order = detail.value?.order
   const payment = detail.value?.payment
   const facts = [
-    ['支付方式', statusText(settlementLabels, order?.settlementMode)],
-    ['支付状态', statusText(paymentLabels, payment?.paymentStatus ?? order?.paymentStatus)],
+    ['支付方式', statusText(props.labels.payMode, order?.settlementMode)],
+    ['支付状态', statusText(props.labels.paymentStatus, order?.paymentStatus)],
     ['财务确认', statusText(financeLabels, payment?.financialStatus)],
   ]
   if (order?.settlementMode === 'CREDIT') facts.push(['账期到期日', formatCatalogTime(payment?.dueAt)])
@@ -155,7 +153,7 @@ function save(body: OrderPriceAdjustment) {
 function print() {
   const current = detail.value
   if (!canExport.value || !current || stale.value) return
-  void action.run(async () => printOrder(current))
+  void action.run(async () => printOrder(current, props.labels))
 }
 
 function download() {
@@ -205,8 +203,9 @@ onMounted(loadDetail)
           <p v-if="detail.order.closedAt">关单时间 {{ formatCatalogTime(detail.order.closedAt) }}</p>
         </div>
         <div class="order-detail-chips">
-          <span class="chip" :class="chipTone(detail.order.displayStatus)">{{ statusText(orderStatusLabels, detail.order.displayStatus) }}</span>
-          <span class="chip" :class="chipTone(detail.order.settlementMode)">{{ statusText(settlementLabels, detail.order.settlementMode) }}</span>
+          <span class="chip" :class="chipTone(detail.order.displayStatus)">{{ statusText(props.labels.orderStatus, detail.order.displayStatus) }}</span>
+          <span class="chip" :class="chipTone(detail.order.settlementMode)">{{ statusText(props.labels.payMode, detail.order.settlementMode) }}</span>
+          <span class="chip" :class="chipTone(detail.order.paymentStatus)">{{ statusText(props.labels.paymentStatus, detail.order.paymentStatus) }}</span>
           <button v-if="canExport" class="btn btn-sm" type="button" :disabled="action.busy.value || stale" @click="print">打印订单</button>
           <button v-if="canExport" class="btn btn-sm btn-soft" type="button" :disabled="action.busy.value || stale" @click="download">导出明细</button>
         </div>
@@ -249,7 +248,7 @@ onMounted(loadDetail)
             <table class="data-table goods-table">
               <thead>
                 <tr>
-                  <th scope="col">商品图</th><th scope="col">商品名称 / 品类</th><th scope="col">SKU 编码 / 规格</th>
+                  <th scope="col">商品图</th><th scope="col">商品名称 / 品类</th><th scope="col">SKU 编码 / 规格</th><th scope="col">商品状态</th>
                   <th scope="col">单价</th><th scope="col">数量</th><th scope="col">折扣</th>
                   <th scope="col">小计</th><th scope="col">供应商 / 发货仓</th>
                 </tr>
@@ -269,9 +268,9 @@ onMounted(loadDetail)
                     <span v-if="item.itemKind === 'GIFT'" class="chip chip-brand gift-tag">赠品</span>
                     <small class="cell-sub">{{ item.categoryName || '—' }}</small>
                     <span v-if="item.afterSaleStatus" class="chip" :class="chipTone(item.afterSaleStatus)">{{ statusText(afterSaleLabels, item.afterSaleStatus) }}</span>
-                    <span v-else-if="item.itemStatus" class="chip" :class="chipTone(item.itemStatus)">{{ statusText(itemStatusLabels, item.itemStatus) }}</span>
                   </td>
                   <td><b>{{ item.skuCode || '—' }}</b><small class="cell-sub">{{ item.skuSpec || '—' }}</small></td>
+                  <td><span class="chip" :class="chipTone(item.itemStatus)">{{ statusText(props.labels.itemStatus, item.itemStatus) }}</span></td>
                   <td class="money">{{ formatOrderAmount(item.unitPrice) }}</td>
                   <td>{{ item.quantity }} {{ item.saleUnitName ?? '' }}</td>
                   <td>{{ formatOrderDiscount(item.discountRateBps) }}</td>

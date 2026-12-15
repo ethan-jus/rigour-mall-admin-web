@@ -1,14 +1,14 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { newRequestKey } from '../src/api/http.ts'
-import { formatOrderAmount, formatOrderDiscount, orderStatusLabels, statusText } from '../src/api/orderDisplay.ts'
+import { formatOrderAmount, formatOrderDiscount, loadOrderLabels, orderLabels, statusText } from '../src/api/orderDisplay.ts'
 import { deleteOrder, getOrder, getOrders, saveOrderPrice } from '../src/api/orders.ts'
 import {
   confirmContractTemplate, daysUntilDue, deleteCashRule, getOrderContract, publishContractTemplate, saveAccountRules,
   saveCashRule, setCashRuleEnabled, validateAccountRule, warningTier,
 } from '../src/api/orderSettings.ts'
 
-test('order reads send the selected payment stage, fulfillment status, filters and size', async (t) => {
+test('订单页分开查询支付方式、实际支付状态和履约状态，原放行阶段仍可单独传入', async (t) => {
   const summary = { orderNo: 'ORD-test-01', settlementMode: 'CREDIT', paymentStatus: 'UNPAID', displayStatus: 'PENDING_OUTBOUND' }
   const page = { items: [summary], total: 51, page: 2, size: 20 }
   const orderDetails = { order: summary }
@@ -23,27 +23,57 @@ test('order reads send the selected payment stage, fulfillment status, filters a
   const filters = {
     keyword: ' 订单 / 测试 ',
     settlementMode: 'CREDIT',
-    paymentStage: 'RELEASED',
+    paymentStatus: 'UNPAID',
     displayStatus: 'PENDING_OUTBOUND',
     orderDate: '2026-12-15',
   }
   assert.deepEqual(await getOrders(filters, 2, 20), page)
   assert.deepEqual(await getOrders({ keyword: ' ', orderDate: '' }, 1, 20), page)
   assert.deepEqual(await getOrder('ORD /中文'), orderDetails)
+  await getOrders({ paymentStage: 'RELEASED' }, 1, 20)
+  await getOrders({ paymentStatus: 'CANCELED' }, 1, 20)
   assert.equal(seen[0].pathname, '/api/admin/v1/trade/orders')
   assert.deepEqual(Object.fromEntries(seen[0].searchParams), { ...filters, keyword: '订单 / 测试', page: '2', size: '20' })
   assert.deepEqual(Object.fromEntries(seen[1].searchParams), { page: '1', size: '20' })
   assert.equal(seen[2].pathname, '/api/admin/v1/trade/orders/ORD%20%2F%E4%B8%AD%E6%96%87')
+  assert.deepEqual(Object.fromEntries(seen[3].searchParams), { paymentStage: 'RELEASED', page: '1', size: '20' })
+  assert.deepEqual(Object.fromEntries(seen[4].searchParams), { paymentStatus: 'CANCELED', page: '1', size: '20' })
 })
 
-test('order display preserves zero, unknown amounts and the distinction between signing states', () => {
+test('订单四套字典合并读取，履约和明细使用各自标签，缺失值不回退到旧的展示状态', async t => {
+  const options = labels => Object.entries(labels).map(([code, label], sortOrder) => ({ code, label, sortOrder }))
+  const records = {
+    trade_order_status: options({ PENDING_OUTBOUND: '订单待出库', PARTIAL_OUTBOUND: '部分出库', PENDING_SIGN: '订单待签收', COMPLETED: '已完成' }),
+    trade_order_pay_mode: options({ CASH: '现金支付', CREDIT: '账期结算' }),
+    trade_order_payment_status: options({ UNPAID: '待结清', PAID: '已结清', CANCELED: '已取消' }),
+    trade_order_item_status: options({ PENDING_OUTBOUND: '商品待出库', PENDING_SIGN: '商品待签收', SIGNED: '已签收', PENDING_AFTER_SALE: '待售后', AFTER_SALE_COMPLETED: '已售后' }),
+  }
+  const calls = []
+  t.mock.method(globalThis, 'fetch', async (path, init) => {
+    const url = new URL(path, 'http://localhost')
+    calls.push([init.method ?? 'GET', url.pathname, Object.fromEntries(url.searchParams)])
+    return Response.json(records)
+  })
+  const labels = await loadOrderLabels()
+  assert.deepEqual(calls, [['GET', '/api/admin/v1/system/dicts', { codes: Object.keys(records).join(',') }]])
+  assert.deepEqual(Object.keys(labels.orderStatus), ['PENDING_OUTBOUND', 'PARTIAL_OUTBOUND', 'PENDING_SIGN', 'COMPLETED'])
+  assert.equal(statusText(labels.orderStatus, 'PENDING_SIGN'), '订单待签收')
+  assert.equal(statusText(labels.itemStatus, 'PENDING_SIGN'), '商品待签收')
+  assert.equal(statusText(labels.itemStatus, 'AFTER_SALE_COMPLETED'), '已售后')
+  assert.equal(statusText(labels.payMode, 'CREDIT'), '账期结算')
+  assert.equal(statusText(labels.paymentStatus, 'UNPAID'), '待结清')
+  for (const value of [null, 'PENDING_AUTHORIZATION', 'PENDING_PAYMENT', 'CANCELED', 'SIGNED', 'constructor']) {
+    assert.equal(statusText(labels.orderStatus, value), '—')
+  }
+  assert.equal(statusText(orderLabels({}).paymentStatus, 'PAID'), '—')
+})
+
+test('order display preserves zero and unknown amounts', () => {
   assert.equal(formatOrderAmount(null), '—')
   assert.match(formatOrderAmount(0), /0\.00$/)
   assert.equal(formatOrderDiscount(8000), '8 折')
   assert.equal(formatOrderDiscount(10000), '无折扣')
   assert.equal(formatOrderDiscount(null), '—')
-  assert.equal(statusText(orderStatusLabels, 'PENDING_AUTHORIZATION'), '待签约')
-  assert.equal(statusText(orderStatusLabels, 'PENDING_SIGN'), '待签收')
 })
 
 test('order mutations send the current version and preserve the provided idempotency key', async (t) => {
