@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { ApiError, setAccessToken } from '../src/api/http.ts'
+import { productImageUrl } from '../src/api/supply.ts'
 import {
   coverageText, deleteWarehouse, listWarehouses, locationText, saveWarehouse, toggleCoverage, warehouseByUnit,
 } from '../src/api/warehouses.ts'
@@ -13,6 +14,33 @@ import {
 const base = '/api/admin/v1/supply/warehouses'
 const warehouseId = '9007199254740993'
 const unitId = '25'
+
+test('商品图只向商城申请预览地址，不用员工令牌请求 COS', async (t) => {
+  const controller = new AbortController()
+  const calls = []
+  const url = 'https://media.example.test/catalog/listings/%E7%90%83.webp'
+  t.mock.method(globalThis, 'fetch', async (path, init) => {
+    calls.push(path)
+    assert.equal(init.headers.get('Authorization'), 'Bearer warehouse-test')
+    assert.equal(init.signal, controller.signal)
+    assert.equal(init.redirect, 'error')
+    return Response.json({ url })
+  })
+  setAccessToken('warehouse-test')
+  t.after(() => setAccessToken(null))
+  assert.equal(await productImageUrl('catalog/listings/球.webp', controller.signal), url)
+  assert.deepEqual(calls, ['/api/admin/v1/supply/product-image?key=catalog%2Flistings%2F%E7%90%83.webp'])
+})
+
+test('不可用的商品图和无效的预览地址不回退到对象键或本地路径', async (t) => {
+  const fetch = t.mock.method(globalThis, 'fetch', async () => Response.json({}, { status: 404 }))
+  const load = () => productImageUrl('catalog/listings/a.jpg', new AbortController().signal)
+  await assert.rejects(load, e => e instanceof ApiError && e.status === 404)
+  for (const url of [null, '/images/a.jpg', 'http://media.example.test/a.jpg', 'data:image/png;base64,AA==']) {
+    fetch.mock.mockImplementationOnce(async () => Response.json({ url }))
+    await assert.rejects(load, /商品图片不可用/)
+  }
+})
 
 test('配送范围切换整省和多市时，其他省的覆盖保持独立', () => {
   const cities = [{ code: 'A1' }, { code: 'A2' }, { code: 'A3' }]

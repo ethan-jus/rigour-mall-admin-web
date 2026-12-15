@@ -47,7 +47,9 @@ npm run dev
 
 手工入库按名称或编码选规格，默认沿用本仓该规格最近批次的单位。批量入库可下载空白 Excel 模板，按顺序填写 SKU编码、单位（件或箱）、正整数数量。支持 XLSX、XLS 和 UTF-8 CSV，文件不超过 1 MiB，手工和批量入库每单最多 500 行。可点击选择或拖入文件。预览中对 SKU、单位和数量相同的后续行标记重复，可选跳过重复行，保留首行。确认后逐行新增批次，不覆盖已记账库存。错误需修正后整单提交。调拨和备货计划每单最多 100 行。
 
-发货、调拨及验收的凭证图片均选填。商品图依赖后端配置 `MALL_CATALOG_IMAGE_ROOT` 及相应图片文件。采购渠道和成交价在线下处理。到货按计划号汇总，部分到货后仍需验收的计划也计入“含待验商品”。
+库存、选品、备货及到货商品图共用后端在售商品的 COS 公桶配置（`MALL_COS_PUBLIC_*`）。管理端用 `imageKey` 调用同源 `GET /api/admin/v1/supply/product-image?key=…`，从 JSON 响应读取 `url`，浏览器直接预览 JPEG、PNG 或 WebP。员工令牌只发给商城 API。历史单据保留原图键，缺图或预览失败显示占位。该接口由图片流改为 JSON，需与后端配套发布。
+
+发货、调拨及验收的凭证图片均选填，仍按原权限上传和读取。采购渠道和成交价在线下处理。到货按计划号汇总，部分到货后仍需验收的计划也计入“含待验商品”。
 
 页面按钮和操作范围由服务端授权。采购需 `stockPlans.purchase` 及相应页面，导出加 `stockPlans.export`，发货加 `arrivals` 和 `arrivals.ship`。仓管按批验收需 `arrivals.receive`。删除误建仓、审批下载、备货列表导出和到货列表导出分别需要 `warehouses.delete`、`stockPlans.reviewExport`、`stockPlans.listExport`、`arrivals.export`。下载待审单还需 `stockPlans.review`。自定义角色还要分配所属页面。完整授权矩阵和迁移说明见后端仓库的 `docs/architecture/仓库与备货.md`。
 
