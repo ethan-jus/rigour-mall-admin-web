@@ -523,11 +523,11 @@ onMounted(() =>
             </datalist>
           </div>
           <div class="form-item">
-            <label>商品简称</label>
+            <label>商品简称<span v-if="!current" class="req">*</span></label>
             <input v-model.trim="draft.shortName" maxlength="64" placeholder="便于列表、小票与移动端展示" />
           </div>
           <div class="form-item">
-            <label>商品编码（SPU）</label>
+            <label>商品编码（SPU）<span v-if="!current" class="req">*</span></label>
             <input
               v-model.trim="draft.code"
               :disabled="Boolean(current)"
@@ -549,7 +549,7 @@ onMounted(() =>
             <input v-model.trim="draft.brandName" maxlength="80" placeholder="如：瑞盖、安迪、世创" />
           </div>
           <div class="form-item">
-            <label>商品状态</label>
+            <label>商品状态<span v-if="!current" class="req">*</span></label>
             <select v-model="draft.masterStatus" :disabled="!can('products.status')" @change="draft.enabled = draft.masterStatus === 'ACTIVE'">
               <option value="ACTIVE">可售</option>
               <option value="DISCONTINUED">停售</option>
@@ -564,11 +564,11 @@ onMounted(() =>
             </select>
           </div>
           <div class="form-item">
-            <label>商品图片</label>
+            <label>商品图片<span v-if="!current" class="req">*</span></label>
             <FileUpload @uploading="uploading = $event" v-model="draft.imageKey" :disabled="busy" purpose="image" />
           </div>
           <div class="form-item span-2">
-            <label>商品描述</label>
+            <label>商品描述<span v-if="!current" class="req">*</span></label>
             <textarea v-model.trim="draft.description" rows="2" maxlength="1000" placeholder="商品卖点、适用场景与规格说明" />
           </div>
         </div>
@@ -582,20 +582,20 @@ onMounted(() =>
         </div>
         <div class="form-grid cols-3">
           <div class="form-item">
-            <label>主计量单位</label>
+            <label>主计量单位<span v-if="!current" class="req">*</span></label>
             <select v-model="draft.unitName">
               <option v-for="u in unitOptions" :key="u.code" :value="u.code">{{ u.label }}</option>
             </select>
           </div>
           <div class="form-item">
-            <label>辅助计量单位</label>
+            <label>辅助计量单位<span v-if="!current" class="req">*</span></label>
             <select v-model="draft.auxUnitName">
               <option value="">不设置</option>
               <option v-for="u in auxUnitOptions" :key="u.code" :value="u.code">{{ u.label }}</option>
             </select>
           </div>
           <div class="form-item">
-            <label>换算比例（1 {{ draft.auxUnitName || '箱' }} = ? {{ draft.unitName }}）</label>
+            <label>换算比例（1 {{ draft.auxUnitName || '箱' }} = ? {{ draft.unitName }}）<span v-if="!current" class="req">*</span></label>
             <input v-model.number="draft.boxRatio" @input="updateBoxRatio" type="number" min="1" max="9999" />
           </div>
         </div>
@@ -645,7 +645,7 @@ onMounted(() =>
       <section class="form-section">
         <div class="form-section-head">
           <span class="sec-no">4</span>
-          <h4>SKU 规格（可多行添加）<span style="color: var(--danger)">*</span></h4>
+          <h4>SKU 规格（可多行添加）<span v-if="current" style="color: var(--danger)">*</span></h4>
           <small>至少保留 1 条有效 SKU；已有 SKU 编辑时自动保留原编码，不破坏在售与库存引用</small>
           <button type="button" class="btn btn-soft btn-sm" style="margin-left: auto" @click="addSku">
             ＋ 添加 SKU
@@ -655,14 +655,14 @@ onMounted(() =>
           <table class="sub-table">
             <thead>
               <tr>
-                <th style="min-width: 180px">规格组合 *</th>
+                <th style="min-width: 180px">规格组合<span v-if="current"> *</span></th>
                 <th style="min-width: 120px">SKU 编码</th>
                 <th style="width: 105px">成本价（元）</th>
                 <th style="width: 105px">销售价（元）</th>
                 <th>库存</th>
                 <th style="width: 88px">箱装件数</th>
                 <th style="width: 112px">销售方式</th>
-                <th style="width: 82px">起订量</th>
+                <th style="width: 82px">起订量<span v-if="!current" class="req">*</span></th>
                 <th style="min-width: 110px">条码</th>
                 <th style="width: 90px">状态</th>
                 <th style="width: 64px">操作</th>
@@ -714,7 +714,7 @@ onMounted(() =>
         </div>
         <div class="form-grid cols-3">
           <div class="form-item">
-            <label>绑定供应商</label>
+            <label>绑定供应商<span v-if="!current" class="req">*</span></label>
             <select v-model="draft.supplierId">
               <option value="">暂不绑定</option>
               <option v-if="draft.supplierId && !matches.some(s => s.id === draft.supplierId)" :value="draft.supplierId" disabled>
@@ -727,29 +727,29 @@ onMounted(() =>
             <small class="muted">{{ matches.length ? '可选供货商 ' + matches.length + ' 家' : '无匹配时可先建档，再维护供货报价' }}</small>
           </div>
           <div class="form-item">
-            <label>交货周期（天）</label>
+            <label>交货周期（天）<span v-if="!current" class="req">*</span></label>
             <input v-model.number="draft.leadTimeDays" type="number" min="0" max="365" placeholder="如：7" />
           </div>
           <div class="form-item">
-            <label>商品税率</label>
+            <label>商品税率<span v-if="!current" class="req">*</span></label>
             <select v-model="draft.taxRate">
               <option value="">请选择</option>
               <option v-for="r in taxRateOptions" :key="r.code" :value="r.code">{{ r.label }}</option>
             </select>
           </div>
           <div class="form-item">
-            <label>是否需要资质</label>
+            <label>是否需要资质<span v-if="!current" class="req">*</span></label>
             <select v-model="draft.needCert">
               <option :value="true">是</option>
               <option :value="false">否</option>
             </select>
           </div>
           <div class="form-item span-2">
-            <label>商品标签</label>
+            <label>商品标签<span v-if="!current" class="req">*</span></label>
             <input v-model.trim="draft.tags" maxlength="255" placeholder="多个标签用逗号分隔，如：赛事专用,热销" />
           </div>
           <div class="form-item span-2">
-            <label>备注</label>
+            <label>备注<span v-if="!current" class="req">*</span></label>
             <textarea v-model.trim="draft.remark" rows="2" maxlength="500" placeholder="内部备注说明" />
           </div>
         </div>

@@ -344,11 +344,11 @@ onMounted(() => run(() => load()))
             <input v-model.trim="draft.name" required maxlength="80" placeholder="如：赛事级台呢" />
           </div>
           <div class="form-item">
-            <label>品类简称</label>
+            <label>品类简称<span v-if="!current" class="req">*</span></label>
             <input v-model.trim="draft.shortName" maxlength="40" placeholder="如：台呢" />
           </div>
           <div class="form-item">
-            <label>品类别名</label>
+            <label>品类别名<span v-if="!current" class="req">*</span></label>
             <input v-model.trim="draft.alias" maxlength="120" placeholder="同义词 / 俗称，方便搜索" />
           </div>
           <div class="form-item">
@@ -361,7 +361,7 @@ onMounted(() => run(() => load()))
             />
           </div>
           <div class="form-item">
-            <label>品类状态</label>
+            <label>品类状态<span v-if="!current" class="req">*</span></label>
             <select v-model="draft.status" :disabled="!!current?.published && !can('categories.publish')"
               @change="draft.status !== 'ENABLED' && (draft.published = false)">
               <option value="ENABLED">启用</option>
@@ -378,7 +378,7 @@ onMounted(() => run(() => load()))
             </select>
           </div>
           <div class="form-item">
-            <label>默认供应商</label>
+            <label>默认供应商<span v-if="!current" class="req">*</span></label>
             <select v-model="draft.defaultSupplierId">
               <option value="">暂不指定</option>
               <option v-if="draft.defaultSupplierId && !supplierNameMap.has(draft.defaultSupplierId)"
@@ -389,15 +389,15 @@ onMounted(() => run(() => load()))
             </select>
           </div>
           <div class="form-item">
-            <label>排序号</label>
+            <label>排序号<span v-if="!current" class="req">*</span></label>
             <input v-model.number="draft.sortOrder" type="number" min="0" max="9999" placeholder="越小越靠前" />
           </div>
           <div class="form-item span-2">
-            <label>品类图标 / 品类图</label>
+            <label>品类图标 / 品类图<span v-if="!current" class="req">*</span></label>
             <FileUpload @uploading="uploading = $event" v-model="draft.iconKey" :disabled="busy" purpose="image" />
           </div>
           <div class="form-item span-2">
-            <label>品类描述</label>
+            <label>品类描述<span v-if="!current" class="req">*</span></label>
             <textarea v-model.trim="draft.description" rows="3" maxlength="500" placeholder="品类说明、适用范围与选品指引" />
           </div>
         </div>

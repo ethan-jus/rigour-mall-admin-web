@@ -585,58 +585,58 @@ onMounted(() =>
             <input v-model.trim="draft.name" required maxlength="128" placeholder="企业营业执照全称" />
           </div>
           <div class="form-item">
-            <label>供应商简称（合作必填）</label>
+            <label>供应商简称<span v-if="!current" class="req">*</span><span v-else>（合作必填）</span></label>
             <input v-model.trim="draft.shortName" :required="draft.enabled" maxlength="64" placeholder="便于后台列表与选品展示" />
           </div>
           <div class="form-item">
-            <label>统一社会信用代码（合作必填）</label>
+            <label>统一社会信用代码<span v-if="!current" class="req">*</span><span v-else>（合作必填）</span></label>
             <input v-model.trim="draft.creditCode" maxlength="18" pattern="[A-Za-z0-9]{18}" :required="draft.enabled" placeholder="18 位字母或数字" />
           </div>
           <div class="form-item">
-            <label>供应商类型</label>
+            <label>供应商类型<span v-if="!current" class="req">*</span></label>
             <select v-model="draft.supplierType">
               <option value="">请选择</option>
               <option v-for="t in supplierTypes" :key="t.code" :value="t.code">{{ t.label }}</option>
             </select>
           </div>
           <div class="form-item">
-            <label>注册地址</label>
+            <label>注册地址<span v-if="!current" class="req">*</span></label>
             <input v-model.trim="draft.registeredAddress" maxlength="255" placeholder="工商注册地址" />
           </div>
           <div class="form-item">
-            <label>实际经营地址</label>
+            <label>实际经营地址<span v-if="!current" class="req">*</span></label>
             <input v-model.trim="draft.detailAddress" maxlength="255" placeholder="办公或工厂实际地址" />
           </div>
           <div class="form-item">
-            <label>所属行业</label>
+            <label>所属行业<span v-if="!current" class="req">*</span></label>
             <select v-model="draft.industry">
               <option value="">请选择</option>
               <option v-for="ind in supplierIndustries" :key="ind.code" :value="ind.code">{{ ind.label }}</option>
             </select>
           </div>
           <div class="form-item">
-            <label>主营供货品类</label>
+            <label>主营供货品类<span v-if="!current" class="req">*</span></label>
             <select v-model="draft.mainCategoryCode" @change="draft.mainCategoryName = ''">
               <option value="">{{ draft.mainCategoryName && !draft.mainCategoryCode ? draft.mainCategoryName + '（待匹配）' : '请选择主营品类' }}</option>
               <option v-for="c in categories" :key="c.id" :value="c.code">{{ c.name }}（{{ c.code }}）</option>
             </select>
           </div>
           <div class="form-item">
-            <label>供应商来源</label>
+            <label>供应商来源<span v-if="!current" class="req">*</span></label>
             <select v-model="draft.sourceChannel">
               <option value="">请选择</option>
               <option v-for="src in supplierSources" :key="src.code" :value="src.code">{{ src.label }}</option>
             </select>
           </div>
           <div class="form-item">
-            <label>供应商等级</label>
+            <label>供应商等级<span v-if="!current" class="req">*</span></label>
             <select v-model="draft.supplierLevel">
               <option value="">请选择</option>
               <option v-for="lv in supplierLevels" :key="lv.code" :value="lv.code">{{ lv.label }}</option>
             </select>
           </div>
           <div class="form-item">
-            <label>供应商状态</label>
+            <label>供应商状态<span v-if="!current" class="req">*</span></label>
             <select v-model="draft.cooperationStatus" :disabled="!can('suppliers.status')"
               @change="draft.enabled = draft.cooperationStatus === 'COOPERATING'">
               <option value="COOPERATING">合作中</option>
@@ -671,11 +671,11 @@ onMounted(() =>
         </div>
         <div class="form-grid">
           <div class="form-item">
-            <label>法人姓名</label>
+            <label>法人姓名<span v-if="!current" class="req">*</span></label>
             <input v-model.trim="draft.legalPerson" maxlength="80" placeholder="法定代表人姓名" />
           </div>
           <div class="form-item">
-            <label>法人联系电话</label>
+            <label>法人联系电话<span v-if="!current" class="req">*</span></label>
             <input v-model.trim="draft.legalPhone" maxlength="24" placeholder="联系电话" />
           </div>
         </div>
@@ -694,12 +694,12 @@ onMounted(() =>
           <table class="sub-table">
             <thead>
               <tr>
-                <th style="min-width: 180px">商品名称 *</th>
-                <th style="min-width: 110px">商品编码</th>
-                <th style="width: 105px">供货单价(元)</th>
+                <th style="min-width: 180px">商品名称<span class="req">*</span></th>
+                <th style="min-width: 110px">商品编码<span v-if="!current" class="req">*</span></th>
+                <th style="width: 105px">供货单价(元)<span v-if="!current" class="req">*</span></th>
                 <th style="width: 86px">报价单位</th>
-                <th style="width: 86px">供货周期(天)</th>
-                <th style="width: 132px">到期时间</th>
+                <th style="width: 86px">供货周期(天)<span v-if="!current" class="req">*</span></th>
+                <th style="width: 132px">到期时间<span v-if="!current" class="req">*</span></th>
                 <th style="min-width: 110px">备注</th>
                 <th style="width: 88px">供货状态</th>
                 <th style="width: 60px">操作</th>
@@ -836,39 +836,39 @@ onMounted(() =>
         </div>
         <div class="form-grid cols-3">
           <div class="form-item">
-            <label>结算方式</label>
+            <label>结算方式<span v-if="!current" class="req">*</span></label>
             <select v-model="draft.settlementMode">
               <option value="">请选择</option>
               <option v-for="m in settlementModes" :key="m.code" :value="m.code">{{ m.label }}</option>
             </select>
           </div>
           <div class="form-item">
-            <label>账期天数</label>
+            <label>账期天数<span v-if="!current" class="req">*</span></label>
             <input v-model.number="draft.settlementDays" type="number" min="0" max="3650" />
           </div>
           <div class="form-item">
-            <label>开票类型</label>
+            <label>开票类型<span v-if="!current" class="req">*</span></label>
             <select v-model="draft.invoiceType">
               <option value="">请选择</option>
               <option v-for="t in invoiceTypes" :key="t.code" :value="t.code">{{ t.label }}</option>
             </select>
           </div>
           <div class="form-item">
-            <label>税率</label>
+            <label>税率<span v-if="!current" class="req">*</span></label>
             <select v-model="draft.taxRate">
               <option value="">请选择</option>
               <option v-for="r in taxRates" :key="r.code" :value="r.code">{{ r.label }}</option>
             </select>
           </div>
           <div class="form-item">
-            <label>交付方式</label>
+            <label>交付方式<span v-if="!current" class="req">*</span></label>
             <select v-model="draft.deliveryMode">
               <option value="">请选择</option>
               <option v-for="d in deliveryModes" :key="d.code" :value="d.code">{{ d.label }}</option>
             </select>
           </div>
           <div class="form-item">
-            <label>预估交期（天）</label>
+            <label>预估交期（天）<span v-if="!current" class="req">*</span></label>
             <input v-model.number="draft.leadTimeDays" type="number" min="0" max="365" />
           </div>
         </div>
@@ -919,21 +919,21 @@ onMounted(() =>
         </div>
         <div class="form-grid">
           <div class="form-item">
-            <label>是否签署保密协议</label>
+            <label>是否签署保密协议<span v-if="!current" class="req">*</span></label>
             <select v-model="draft.ndaSigned">
               <option :value="true">已签署</option>
               <option :value="false">未签署</option>
             </select>
           </div>
           <div class="form-item">
-            <label>是否签署质量协议</label>
+            <label>是否签署质量协议<span v-if="!current" class="req">*</span></label>
             <select v-model="draft.qaSigned">
               <option :value="true">已签署</option>
               <option :value="false">未签署</option>
             </select>
           </div>
           <div class="form-item span-2">
-            <label>备注</label>
+            <label>备注<span v-if="!current" class="req">*</span></label>
             <textarea v-model.trim="draft.remark" rows="2" maxlength="500" placeholder="可填写合作说明、返点政策等" />
           </div>
         </div>
