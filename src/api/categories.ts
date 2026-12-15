@@ -1,0 +1,106 @@
+import { mutate, query, read } from './http.ts'
+import type { Page } from './system.ts'
+
+export type CategoryStatus = 'DRAFT' | 'ENABLED' | 'DISABLED' | 'ARCHIVED'
+
+export interface CategoryItem {
+  id: string
+  code: string
+  name: string
+  shortName: string | null
+  alias: string | null
+  iconKey: string | null
+  description: string | null
+  parentId: string | null
+  level: number
+  sortOrder: number
+  defaultCreditTermCode: string | null
+  defaultSupplierId: string | null
+  status: CategoryStatus
+  enabled: boolean
+  published: boolean
+  productCount: number
+  version: number
+  createdAt: string
+  updatedAt: string
+}
+
+export interface CategorySummary {
+  total: number
+  published: number
+  unpublished: number
+}
+
+export interface CategoryFilters {
+  keyword?: string
+  status?: '' | CategoryStatus
+  published?: '' | 'true' | 'false'
+}
+
+export interface CategoryDraft {
+  code: string
+  name: string
+  shortName: string
+  alias: string
+  iconKey: string
+  description: string
+  sortOrder: number
+  status: CategoryStatus
+  published: boolean
+}
+
+export const categoryStatusLabels: Record<CategoryStatus, string> = {
+  DRAFT: '草稿',
+  ENABLED: '启用',
+  DISABLED: '停用',
+  ARCHIVED: '归档',
+}
+
+const basePath = '/api/admin/v1/catalog/categories'
+
+export const listCategories = (filters: CategoryFilters, page = 1, size = 20) => {
+  const qs = query({
+    keyword: filters.keyword?.trim() || undefined,
+    status: filters.status || undefined,
+    published: filters.published === '' ? undefined : filters.published === 'true',
+    page,
+    size,
+  })
+  return read<Page<CategoryItem>>(basePath + (qs ? '?' + qs : ''))
+}
+
+export const categorySummary = () => read<CategorySummary>(basePath + '/summary')
+
+export const getCategory = (id: string) => read<CategoryItem>(basePath + '/' + encodeURIComponent(id))
+
+export async function saveCategory(draft: CategoryDraft, existing?: CategoryItem): Promise<CategoryItem> {
+  const payload = {
+    ...(existing ? { version: existing.version } : { code: draft.code.trim() || undefined }),
+    name: draft.name.trim(),
+    shortName: draft.shortName.trim() || null,
+    alias: draft.alias.trim() || null,
+    iconKey: draft.iconKey.trim() || null,
+    description: draft.description.trim() || null,
+    sortOrder: Number.isFinite(draft.sortOrder) ? draft.sortOrder : 0,
+    status: draft.status,
+    published: draft.published,
+  }
+  const res = await mutate(
+    existing ? basePath + '/' + encodeURIComponent(existing.id) : basePath,
+    existing ? 'PUT' : 'POST',
+    payload,
+  )
+  return res.json()
+}
+
+export async function setCategoryPublished(item: CategoryItem, published: boolean): Promise<CategoryItem> {
+  const res = await mutate(basePath + '/' + encodeURIComponent(item.id) + '/publish', 'PUT', {
+    version: item.version,
+    published,
+  })
+  return res.json()
+}
+
+export async function deleteCategory(item: CategoryItem): Promise<void> {
+  await mutate(basePath + '/' + encodeURIComponent(item.id) + '?version=' + item.version, 'DELETE')
+}

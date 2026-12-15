@@ -1,0 +1,214 @@
+import { mutate, query, read } from './http.ts'
+import type { Page } from './system.ts'
+
+export type MasterStatus = 'DRAFT' | 'ACTIVE' | 'DISCONTINUED'
+export type SkuStatus = 'ENABLED' | 'DISABLED'
+
+export interface ProductAttribute {
+  id?: string
+  attrName: string
+  attrValue: string
+  showFront: boolean
+  sortOrder: number
+}
+
+export interface ProductSku {
+  id?: string
+  skuCode: string
+  specSummary: string
+  basePrice: number
+  costPrice: number
+  piecesPerBox: number
+  saleUom: string
+  minSaleQty: number
+  barcode: string
+  status: SkuStatus
+  version?: number
+}
+
+export interface ProductItem {
+  id: string
+  code: string
+  name: string
+  shortName: string | null
+  categoryId: string
+  categoryName: string | null
+  supplierId: string | null
+  brandName: string | null
+  description: string | null
+  imageKey: string | null
+  unitName: string
+  auxUnitName: string | null
+  boxRatio: number
+  taxRate: string | null
+  needCert: boolean
+  leadTimeDays: number | null
+  tags: string | null
+  remark: string | null
+  masterStatus: MasterStatus
+  enabled: boolean
+  skuCount: number
+  minBasePrice: number | null
+  minCostPrice: number | null
+  version: number
+  createdAt: string
+  updatedAt: string
+}
+
+export interface ProductDetail {
+  product: ProductItem
+  attributes: ProductAttribute[]
+  skus: ProductSku[]
+}
+
+export interface ProductSummary {
+  total: number
+  active: number
+  inactive: number
+}
+
+export interface ProductFilters {
+  keyword?: string
+  categoryId?: string
+  masterStatus?: '' | MasterStatus
+  supplierId?: string
+  enabled?: '' | 'true' | 'false'
+}
+
+export interface ProductDraft {
+  code: string
+  name: string
+  shortName: string
+  categoryId: string
+  supplierId: string
+  brandName: string
+  description: string
+  imageKey: string
+  unitName: string
+  auxUnitName: string
+  boxRatio: number
+  taxRate: string
+  needCert: boolean
+  leadTimeDays: number | null
+  tags: string
+  remark: string
+  masterStatus: MasterStatus
+  enabled: boolean
+  attributes: ProductAttribute[]
+  skus: ProductSku[]
+}
+
+export const masterStatusLabels: Record<MasterStatus, string> = {
+  DRAFT: '草稿',
+  ACTIVE: '可售主档',
+  DISCONTINUED: '停售归档',
+}
+
+export const skuStatusLabels: Record<SkuStatus, string> = {
+  ENABLED: '启用',
+  DISABLED: '停用',
+}
+
+export const unitOptions = ['件', '盒', '套', '张', '支', '颗', '副', '箱'] as const
+export const saleUomOptions = ['PIECE', 'BOX'] as const
+export const saleUomLabels: Record<string, string> = {
+  PIECE: '按件销售',
+  BOX: '按箱销售',
+}
+export const productTaxRates = ['13%', '9%', '6%', '免税'] as const
+
+const basePath = '/api/admin/v1/catalog/products'
+
+export const listProducts = (filters: ProductFilters, page = 1, size = 20) => {
+  const qs = query({
+    keyword: filters.keyword?.trim() || undefined,
+    categoryId: filters.categoryId || undefined,
+    masterStatus: filters.masterStatus || undefined,
+    supplierId: filters.supplierId || undefined,
+    enabled: filters.enabled === '' ? undefined : filters.enabled === 'true',
+    page,
+    size,
+  })
+  return read<Page<ProductItem>>(basePath + (qs ? '?' + qs : ''))
+}
+
+export const productSummary = () => read<ProductSummary>(basePath + '/summary')
+
+export const getProductDetail = (id: string) =>
+  read<ProductDetail>(basePath + '/' + encodeURIComponent(id))
+
+export async function saveProduct(
+  draft: ProductDraft,
+  existing?: ProductItem,
+): Promise<ProductDetail> {
+  const payload = {
+    ...(existing ? { version: existing.version } : { code: draft.code.trim() || undefined }),
+    name: draft.name.trim(),
+    shortName: draft.shortName.trim() || null,
+    categoryId: Number(draft.categoryId),
+    supplierId: draft.supplierId ? Number(draft.supplierId) : null,
+    brandName: draft.brandName.trim() || null,
+    description: draft.description.trim() || null,
+    imageKey: draft.imageKey.trim() || null,
+    unitName: draft.unitName.trim() || '件',
+    auxUnitName: draft.auxUnitName.trim() || null,
+    boxRatio: Number.isFinite(draft.boxRatio) && draft.boxRatio > 0 ? Math.trunc(draft.boxRatio) : 1,
+    taxRate: draft.taxRate || null,
+    needCert: draft.needCert,
+    leadTimeDays:
+      draft.leadTimeDays === null || Number.isNaN(draft.leadTimeDays)
+        ? null
+        : Math.max(0, Math.trunc(draft.leadTimeDays)),
+    tags: draft.tags.trim() || null,
+    remark: draft.remark.trim() || null,
+    masterStatus: draft.masterStatus,
+    enabled: draft.enabled,
+    attributes: draft.attributes
+      .filter((a) => a.attrName.trim() && a.attrValue.trim())
+      .map((a, idx) => ({
+        attrName: a.attrName.trim(),
+        attrValue: a.attrValue.trim(),
+        showFront: a.showFront,
+        sortOrder: Number.isFinite(a.sortOrder) ? a.sortOrder : idx,
+      })),
+    skus: draft.skus
+      .filter((s) => s.specSummary.trim())
+      .map((s) => ({
+        ...(s.id ? { id: Number(s.id) } : {}),
+        skuCode: s.skuCode.trim() || null,
+        specSummary: s.specSummary.trim(),
+        basePrice: Number.isFinite(s.basePrice) ? s.basePrice : 0,
+        costPrice: Number.isFinite(s.costPrice) ? s.costPrice : 0,
+        piecesPerBox:
+          Number.isFinite(s.piecesPerBox) && s.piecesPerBox > 0 ? Math.trunc(s.piecesPerBox) : 1,
+        saleUom: s.saleUom || 'PIECE',
+        minSaleQty:
+          Number.isFinite(s.minSaleQty) && s.minSaleQty > 0 ? Math.trunc(s.minSaleQty) : 1,
+        barcode: s.barcode.trim() || null,
+        status: s.status || 'ENABLED',
+      })),
+  }
+  const res = await mutate(
+    existing ? basePath + '/' + encodeURIComponent(existing.id) : basePath,
+    existing ? 'PUT' : 'POST',
+    payload,
+  )
+  return res.json()
+}
+
+export async function updateProductStatus(
+  item: ProductItem,
+  enabled: boolean,
+  masterStatus?: MasterStatus,
+): Promise<ProductItem> {
+  const res = await mutate(basePath + '/' + encodeURIComponent(item.id) + '/status', 'PUT', {
+    version: item.version,
+    enabled,
+    masterStatus: masterStatus ?? item.masterStatus,
+  })
+  return res.json()
+}
+
+export async function deleteProduct(item: ProductItem): Promise<void> {
+  await mutate(basePath + '/' + encodeURIComponent(item.id) + '?version=' + item.version, 'DELETE')
+}
