@@ -36,6 +36,13 @@ export const searchSkus = (keyword: string, page = 1) =>
 export const activeSkus = (ids: string[]) =>
   ids.length ? read<Sku[]>(base + 'skus/active?' + query({ ids: ids.join(',') })) : Promise.resolve<Sku[]>([])
 
+export async function productImageUrl(key: string, signal: AbortSignal): Promise<string> {
+  const response = await request(base + 'product-image?' + query({ key }), { signal, redirect: 'error' })
+  const { url } = await response.json()
+  if (typeof url !== 'string' || !/^https:\/\//i.test(url)) throw new Error('商品图片不可用')
+  return url
+}
+
 export async function uploadPhoto(file: File): Promise<string> {
   const body = new FormData()
   body.append('file', file)

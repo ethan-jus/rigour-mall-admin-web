@@ -1,25 +1,27 @@
 <script setup lang="ts">
 import { ref, watch } from 'vue'
-import { query, request } from '../api/http'
+import { productImageUrl } from '../api/supply'
 import EditorDialog from './EditorDialog.vue'
 
 const props = defineProps<{ src?: string | null; name: string }>()
 const url = ref('')
 const show = ref(false)
 const failed = ref(false)
+
+function onImageError(event: Event) {
+  // 表格复用行时，已移除的旧图片仍可能收到延迟的错误事件。
+  if ((event.currentTarget as HTMLImageElement).isConnected) failed.value = true
+}
+
 watch(() => props.src, async (key, _, cleanup) => {
   failed.value = show.value = false
   url.value = ''
   if (!key) return
   const controller = new AbortController()
-  cleanup(() => {
-    controller.abort()
-    if (url.value) URL.revokeObjectURL(url.value)
-  })
+  cleanup(() => controller.abort())
   try {
-    const response = await request('/api/admin/v1/supply/product-image?' + query({ key }), { signal: controller.signal })
-    const file = await response.blob()
-    if (!controller.signal.aborted) url.value = URL.createObjectURL(file)
+    const link = await productImageUrl(key, controller.signal)
+    if (!controller.signal.aborted) url.value = link
   } catch {
     if (!controller.signal.aborted) failed.value = true
   }
@@ -27,11 +29,11 @@ watch(() => props.src, async (key, _, cleanup) => {
 </script>
 <template>
   <button v-if="url && !failed" class="product-thumb" type="button" :aria-label="'预览商品图 ' + name" @click="show = true">
-    <img :src="url" :alt="name" @error="failed = true" />
+    <img :src="url" :alt="name" loading="lazy" referrerpolicy="no-referrer" @error="onImageError" />
   </button>
   <span v-else class="product-thumb missing">{{ failed ? '图片不可用' : src ? '加载中' : '暂无商品图' }}</span>
-  <EditorDialog v-if="show" class="preview" :title="'商品图片 · ' + name" @close="show = false">
-    <img :src="url" :alt="name" />
+  <EditorDialog v-if="show && !failed" class="preview" :title="'商品图片 · ' + name" @close="show = false">
+    <img :src="url" :alt="name" referrerpolicy="no-referrer" @error="onImageError" />
   </EditorDialog>
 </template>
 <style scoped>
