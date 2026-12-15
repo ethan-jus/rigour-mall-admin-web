@@ -398,7 +398,8 @@ onMounted(() => run(() => load()))
   </section>
 
   <EditorDialog
-    :open="dialogMode === 'edit'"
+    v-if="dialogMode === 'edit'"
+    size="lg"
     :title="current ? '编辑供应商档案' : '新增供应商档案'"
     @close="closeDialog"
   >
@@ -578,7 +579,7 @@ onMounted(() => run(() => load()))
     </form>
   </EditorDialog>
 
-  <EditorDialog :open="dialogMode === 'view' && Boolean(currentDetail)" title="供应商档案详情" @close="closeDialog">
+  <EditorDialog v-if="dialogMode === 'view' && Boolean(currentDetail)" size="lg" title="供应商档案详情" @close="closeDialog">
     <template v-if="currentDetail">
       <dl class="detail-grid">
         <div><dt>供应商全称</dt><dd>{{ currentDetail.supplier.name }}</dd></div>
@@ -611,7 +612,7 @@ onMounted(() => run(() => load()))
     </div>
   </EditorDialog>
 
-  <EditorDialog :open="dialogMode === 'delete' && Boolean(current)" title="确认删除供应商" @close="closeDialog">
+  <EditorDialog v-if="dialogMode === 'delete' && Boolean(current)" size="sm" title="确认删除供应商" @close="closeDialog">
     <p v-if="current">确认逻辑删除供应商「<strong>{{ current.name }}</strong>」（<code>{{ current.supplierCode }}</code>）吗？</p>
     <p v-if="error" class="error" role="alert">{{ error }}</p>
     <div class="form-actions">

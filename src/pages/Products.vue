@@ -423,7 +423,8 @@ onMounted(() =>
   </section>
 
   <EditorDialog
-    :open="dialogMode === 'edit'"
+    v-if="dialogMode === 'edit'"
+    size="lg"
     :title="current ? '编辑商品主档' : '新增商品主档'"
     @close="closeDialog"
   >
@@ -588,7 +589,7 @@ onMounted(() =>
     </form>
   </EditorDialog>
 
-  <EditorDialog :open="dialogMode === 'view' && Boolean(currentDetail)" title="商品主档详情" @close="closeDialog">
+  <EditorDialog v-if="dialogMode === 'view' && Boolean(currentDetail)" size="lg" title="商品主档详情" @close="closeDialog">
     <template v-if="currentDetail">
       <dl class="detail-grid">
         <div><dt>商品名称</dt><dd>{{ currentDetail.product.name }}</dd></div>
@@ -640,7 +641,7 @@ onMounted(() =>
     </div>
   </EditorDialog>
 
-  <EditorDialog :open="dialogMode === 'delete' && Boolean(current)" title="确认删除商品主档" @close="closeDialog">
+  <EditorDialog v-if="dialogMode === 'delete' && Boolean(current)" size="sm" title="确认删除商品主档" @close="closeDialog">
     <p v-if="current">确认逻辑删除商品「<strong>{{ current.name }}</strong>」（<code>{{ current.code }}</code>）吗？若存在在售商品引用将被拦截。</p>
     <p v-if="error" class="error" role="alert">{{ error }}</p>
     <div class="form-actions">

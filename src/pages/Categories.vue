@@ -276,7 +276,8 @@ onMounted(() => run(() => load()))
   </section>
 
   <EditorDialog
-    :open="dialogMode === 'edit'"
+    v-if="dialogMode === 'edit'"
+    size="lg"
     :title="current ? '编辑品类' : '新增品类'"
     @close="closeDialog"
   >
@@ -340,7 +341,7 @@ onMounted(() => run(() => load()))
     </form>
   </EditorDialog>
 
-  <EditorDialog :open="dialogMode === 'view' && Boolean(current)" title="品类详情" @close="closeDialog">
+  <EditorDialog v-if="dialogMode === 'view' && Boolean(current)" size="lg" title="品类详情" @close="closeDialog">
     <dl v-if="current" class="detail-grid">
       <div><dt>品类名称</dt><dd>{{ current.name }}</dd></div>
       <div><dt>品类编码</dt><dd><code>{{ current.code }}</code></dd></div>
@@ -359,7 +360,7 @@ onMounted(() => run(() => load()))
     </div>
   </EditorDialog>
 
-  <EditorDialog :open="dialogMode === 'delete' && Boolean(current)" title="确认删除品类" @close="closeDialog">
+  <EditorDialog v-if="dialogMode === 'delete' && Boolean(current)" size="sm" title="确认删除品类" @close="closeDialog">
     <p v-if="current">确认逻辑删除品类「<strong>{{ current.name }}</strong>」（<code>{{ current.code }}</code>）吗？删除后将不再显示在列表中。</p>
     <p v-if="error" class="error" role="alert">{{ error }}</p>
     <div class="form-actions">
