@@ -145,8 +145,14 @@ function download() {
 
 function openContract() {
   if (!can('orders') || detail.value?.order.settlementMode !== 'CREDIT') return
+  contract.value = undefined
   contractOpen.value = true
-  void contractTask.run(async () => { contract.value = await getOrderContract(props.orderNo) })
+  void contractTask.run(async () => {
+    const current = await getOrderContract(props.orderNo)
+    if (current.orderNo !== props.orderNo || !contractOpen.value) return
+    contract.value = current
+    if (detail.value) detail.value.contractFile = current.contractFile
+  })
 }
 
 function close() {
@@ -398,6 +404,8 @@ onMounted(loadDetail)
       <h3>{{ contract.title }}</h3>
       <p>{{ contract.contractNo }} · {{ contractLabels[contract.status as keyof typeof contractLabels] ?? contract.status }}</p>
       <p>订单 {{ contract.orderNo }} · {{ contract.creditDays ?? '—' }} 天 · 到期 {{ contract.dueDate || '—' }} · {{ formatOrderAmount(contract.amount) }}</p>
+      <a v-if="safeFileUrl(contract.contractFile?.url)" :href="safeFileUrl(contract.contractFile?.url)"
+        class="btn" target="_blank" rel="noopener noreferrer">电子合同文件</a>
       <h4>下单时的合同模板正文 · 第 {{ contract.versionNo }} 版</h4>
       <pre>{{ contract.content }}</pre>
     </article>

@@ -203,7 +203,7 @@ interface OrderAfterSale {
 }
 
 /** 后端返回的已授权文件引用。未配置下载时 URL 为空。 */
-interface OrderFileReference {
+export interface OrderFileReference {
   /** 业务记录关联的对象存储键。 */
   file_key: string
   /** 已授权的可用链接，无法生成时为空。 */

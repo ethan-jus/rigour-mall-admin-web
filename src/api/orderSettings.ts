@@ -1,3 +1,4 @@
+import type { OrderFileReference } from './orders.ts'
 import { query, read, request } from './http.ts'
 
 const adminPath = '/api/admin/v1'
@@ -178,6 +179,8 @@ export interface ContractTemplate {
 
 /** 真实账期订单关联的电子合同。 */
 export interface OrderContract {
+  /** 按本次合同查询授权生成的私有文件引用，未签署时为空。 */
+  contractFile?: OrderFileReference | null
   /** 订单业务编号。 */
   orderNo: string
   /** 电子合同业务编号。 */
