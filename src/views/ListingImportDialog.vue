@@ -135,10 +135,17 @@ function close() {
           </select>
         </label>
       </div>
-      <p v-if="duplicateStrategy === 'OVERWRITE'" class="import-version-note">
-        同一文件中重复的 SKU 保留最后一条有效数据。{{ importMode === 'CREATE_ONLY'
-          ? '仅新增时跳过已有商品。'
-          : '十列模板跳过已有商品。更新已有商品请使用包含 SKU 编码和当前版本的原 Excel 模板。' }}
+      <p v-if="importMode === 'CREATE_OR_UPDATE' && duplicateStrategy === 'OVERWRITE'" class="import-version-note">
+        按商品名称匹配，多规格请填 SKU 编码。重复 SKU 取最后一条有效记录。新增商品待发布。
+        十列模板仅更新单位方式（单个或整箱）和状态，留空保留原值，图文、箱规和价格不变。
+        {{ can('onSale.status') ? '发布前请补齐图片和描述。' : '当前账号无权变更商品状态。' }}
+        原 SKU 模板覆盖须填写当前版本。
+      </p>
+      <p v-else-if="duplicateStrategy === 'OVERWRITE'" class="import-version-note">
+        仅新增时跳过已有商品，同一文件中重复的 SKU 取最后一条有效记录。
+      </p>
+      <p v-else-if="importMode === 'CREATE_OR_UPDATE'" class="import-version-note">
+        已有商品将跳过。如需更新，请将重复数据处理改为「覆盖」。
       </p>
       <p v-if="error" class="error" role="alert">{{ error }}</p>
     </form>

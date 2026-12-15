@@ -3,9 +3,9 @@ import { computed, onMounted, ref, shallowRef } from 'vue'
 import { formatCatalogTime } from '../api/catalogTime'
 import { newRequestKey } from '../api/http'
 import {
-  chipTone, formatOrderAmount, formatOrderDiscount, invoiceLabels, orderStatusLabels, settlementLabels, statusText,
+  chipTone, formatOrderAmount, formatOrderDiscount, invoiceLabels, loadOrderLabels, orderLabels, statusText,
 } from '../api/orderDisplay'
-import { deleteOrder, exportOrders, getOrders, type OrderFilters, type OrderPage, type OrderSummary, type PaymentStage, type SettlementMode } from '../api/orders'
+import { deleteOrder, exportOrders, getOrders, type OrderFilters, type OrderPage, type OrderSummary, type OrderPaymentStatus, type SettlementMode } from '../api/orders'
 import { daysUntilDue, getAccountRules, warningTier, type AccountRules } from '../api/orderSettings'
 import EditorDialog from '../components/EditorDialog.vue'
 import PageTitle from '../components/PageTitle.vue'
@@ -13,32 +13,44 @@ import Pager from '../components/Pager.vue'
 import { hasGlobalPermission as can } from '../router'
 import { useTask } from '../task'
 import OrderDetailDialog from '../views/OrderDetailDialog.vue'
+import { canOpenOrder, type OrderMode } from '../views/orderSales'
 import OrderAccountSettingsDialog from '../views/OrderAccountSettingsDialog.vue'
 import CashDiscountDialog from '../views/CashDiscountDialog.vue'
 
 interface OrderTab {
-  label: string
+  /** 当前页签限定的支付方式。 */
   mode?: SettlementMode
-  stage?: PaymentStage
+  /** 实际支付状态，与履约状态和放行阶段无关。 */
+  paymentStatus?: OrderPaymentStatus
+  /** 后端按当前授权范围汇总的订单数。 */
   total: keyof OrderPage['stats']
 }
 
-const allOrders: OrderTab = { label: '全部订单', total: 'orderCount' }
-const tabs: OrderTab[] = [
-  allOrders,
-  { label: '待支付 · 现金支付', mode: 'CASH', stage: 'WAITING', total: 'waitingCashOrderCount' },
-  { label: '待支付 · 账期支付', mode: 'CREDIT', stage: 'WAITING', total: 'waitingCreditOrderCount' },
-  { label: '已支付 · 现金支付', mode: 'CASH', stage: 'RELEASED', total: 'releasedCashOrderCount' },
-  { label: '已支付 · 账期支付', mode: 'CREDIT', stage: 'RELEASED', total: 'releasedCreditOrderCount' },
+const allOrders: OrderTab = { total: 'orderCount' }
+const groups: OrderTab[] = [
+  { mode: 'CASH', paymentStatus: 'UNPAID', total: 'waitingCashOrderCount' },
+  { mode: 'CREDIT', paymentStatus: 'UNPAID', total: 'waitingCreditOrderCount' },
+  { mode: 'CASH', paymentStatus: 'PAID', total: 'releasedCashOrderCount' },
+  { mode: 'CREDIT', paymentStatus: 'PAID', total: 'releasedCreditOrderCount' },
 ]
-const displayStatuses = [
-  'PENDING_PAYMENT', 'PENDING_AUTHORIZATION', 'PENDING_OUTBOUND', 'PARTIAL_OUTBOUND',
-  'PENDING_SIGN', 'COMPLETED', 'CANCELED', 'CLOSED',
-]
+const labels = shallowRef(orderLabels({}))
+const dictTask = useTask()
+const tabs = computed(() => [allOrders, ...groups.filter(tab =>
+  tab.mode && tab.paymentStatus && labels.value.payMode[tab.mode] && labels.value.paymentStatus[tab.paymentStatus],
+)])
+function loadLabels() {
+  void dictTask.run(async () => {
+    labels.value = await loadOrderLabels()
+    if (Object.values(labels.value).some(group => !Object.keys(group).length)) {
+      throw new Error('订单字典不完整，请检查系统字典配置。')
+    }
+  })
+}
+
 const pageSize = 20
 const filters = ref<OrderFilters>({})
 const activeTab = shallowRef<OrderTab>(allOrders)
-const selectedOrder = ref<{ orderNo: string; mode: 'view' | 'edit' | 'discount' }>()
+const selectedOrder = ref<{ orderNo: string; mode: OrderMode }>()
 const removing = ref<{ orderNo: string; version: number; key: string }>()
 const settings = ref<'cash' | 'account'>()
 const accountRules = ref<AccountRules>()
@@ -53,11 +65,12 @@ let lastRequest: { page: number; filters: OrderFilters } = { page: 1, filters: {
 
 const cards = computed(() => {
   const stats = overview.value
+  const { paymentStatus, payMode } = labels.value
   return [
-    { label: '订单总数', value: stats?.orderCount, unit: '单', tone: 'violet', icon: '▧', foot: '含待支付' },
+    { label: '订单总数', value: stats?.orderCount, unit: '单', tone: 'violet', icon: '▧', foot: paymentStatus.UNPAID ? '含' + paymentStatus.UNPAID : '' },
     { label: '订单总金额', value: stats && formatOrderAmount(stats.totalPayableAmount), unit: '', tone: 'cyan', icon: '¥', foot: '折后应付' },
-    { label: '待支付订单', value: stats?.pendingPaymentOrderCount, unit: '单', tone: 'orange', icon: '○', foot: '现金 / 账期' },
-    { label: '已支付订单', value: stats?.paidOrderCount, unit: '单', tone: 'green', icon: '✓', foot: '进入履约链路' },
+    { label: paymentStatus.UNPAID ? paymentStatus.UNPAID + '订单' : '—', value: stats?.pendingPaymentOrderCount, unit: '单', tone: 'orange', icon: '○', foot: Object.values(payMode).join(' / ') },
+    { label: paymentStatus.PAID ? paymentStatus.PAID + '订单' : '—', value: stats?.paidOrderCount, unit: '单', tone: 'green', icon: '✓', foot: '按实际结清统计' },
   ]
 })
 
@@ -75,23 +88,20 @@ function loadPage(page = lastRequest.page, query = lastRequest.filters) {
 
 function applyFilters() {
   if (loading.value) return
-  const mode = filters.value.settlementMode
-  const stage = activeTab.value.stage
-  if (stage && mode !== activeTab.value.mode) {
-    activeTab.value = tabs.find((tab) => tab.stage === stage && tab.mode === mode) ?? allOrders
-  }
-  void loadPage(1, { ...filters.value, keyword: filters.value.keyword?.trim(), paymentStage: activeTab.value.stage })
+  const { settlementMode, paymentStatus } = filters.value
+  activeTab.value = tabs.value.find(tab => tab.mode === settlementMode && tab.paymentStatus === paymentStatus) ?? allOrders
+  void loadPage(1, { ...filters.value, keyword: filters.value.keyword?.trim() })
 }
 
 function selectTab(tab: OrderTab) {
-  if (loading.value || activeTab.value === tab) return
-  activeTab.value = tab
+  if (loading.value) return
   filters.value.settlementMode = tab.mode
+  filters.value.paymentStatus = tab.paymentStatus
   applyFilters()
 }
 
 function resetFilters() {
-  filters.value = { settlementMode: activeTab.value.mode }
+  filters.value = { settlementMode: activeTab.value.mode, paymentStatus: activeTab.value.paymentStatus }
   applyFilters()
 }
 
@@ -99,10 +109,8 @@ function canRun(order: OrderSummary, action: string, permission = 'orders') {
   return can(permission) && order.allowedActions.includes(action)
 }
 
-function openDetail(order: OrderSummary, mode: 'view' | 'edit' | 'discount' = 'view') {
-  const [action, permission] = mode === 'view' ? ['VIEW_ORDER', 'orders']
-    : [mode === 'edit' ? 'EDIT_ORDER' : 'SET_SALES_DISCOUNT', 'orders.priceAdjust']
-  if (!canRun(order, action, permission)) return
+function openDetail(order: OrderSummary, mode: OrderMode = 'view') {
+  if (!canOpenOrder(mode, order.allowedActions, can)) return
   selectedOrder.value = { orderNo: order.orderNo, mode }
 }
 
@@ -129,7 +137,6 @@ function confirmDelete() {
 }
 
 function onPriceSaved() {
-  selectedOrder.value = undefined
   notice.value = '销售折扣已保存。'
   void loadPage()
 }
@@ -141,7 +148,7 @@ function downloadList() {
 }
 
 function creditWarning(order: OrderSummary) {
-  if (order.settlementMode !== 'CREDIT' || !order.dueDate || ['CANCELED', 'CLOSED'].includes(order.displayStatus)) return null
+  if (order.settlementMode !== 'CREDIT' || !order.dueDate || order.paymentStatus === 'CANCELED') return null
   if (order.paymentStatus === 'PAID') return { label: '已结清' }
   const remaining = daysUntilDue(order.dueDate)
   if (!Number.isFinite(remaining)) return null
@@ -157,6 +164,7 @@ function creditWarning(order: OrderSummary) {
 
 onMounted(() => {
   if (!can('orders')) return
+  loadLabels()
   void loadPage()
   void accountTask.run(async () => { accountRules.value = await getAccountRules() })
 })
@@ -164,10 +172,10 @@ onMounted(() => {
 
 <template>
   <div class="orders-page">
-    <PageTitle eyebrow="MODULE 11 · ORDER CENTER" description="统一查询小程序订单，按支付方式、支付阶段和履约状态查看订单。" />
+    <PageTitle eyebrow="MODULE 11 · ORDER CENTER" description="统一查询小程序订单，按支付方式、支付状态和履约状态查看订单。" />
 
     <div class="stat-grid">
-      <article v-for="card in cards" :key="card.label" :class="['stat-card', 'tone-' + card.tone]">
+      <article v-for="card in cards" :key="card.tone" :class="['stat-card', 'tone-' + card.tone]">
         <div class="stat-head">
           <span class="stat-label">{{ card.label }}</span><span class="stat-icon" aria-hidden="true">{{ card.icon }}</span>
         </div>
@@ -176,8 +184,8 @@ onMounted(() => {
       </article>
     </div>
 
-    <p v-if="can('orders.priceAdjust')" class="order-sales-hint">
-      符合当前有效规则的待支付现金订单会显示「销售折扣」按钮，可设置 9.5–9.9 折。订单需满足金额、地区及交易状态条件。
+    <p v-if="can('orders.priceAdjust') && labels.paymentStatus.UNPAID && labels.payMode.CASH" class="order-sales-hint">
+      支付方式为「{{ labels.payMode.CASH }}」、支付状态为「{{ labels.paymentStatus.UNPAID }}」且符合金额和地区等条件的订单会显示「销售折扣」按钮，可设置 9.5–9.9 折。
     </p>
     <section v-if="can('orders.export') || can('orders.cashRules') || can('orders.accountRules') || can('orders.contractTemplates')"
       class="panel order-toolbar" aria-label="订单操作">
@@ -194,6 +202,9 @@ onMounted(() => {
     <p v-if="exportNotice || notice" class="order-action-notice" role="status">{{ notice || exportNotice }}</p>
 
     <section class="panel">
+      <p v-if="dictTask.error.value" class="order-action-error" role="alert">
+        {{ dictTask.error.value }} <button class="btn btn-sm" type="button" @click="loadLabels">重新加载订单字典</button>
+      </p>
       <form class="filter-panel filter-row" aria-label="筛选订单" @submit.prevent="applyFilters">
         <label class="field">
           <span>订单号 / 俱乐部 / 用户</span>
@@ -203,15 +214,21 @@ onMounted(() => {
           <span>支付方式</span>
           <select v-model="filters.settlementMode">
             <option :value="undefined">全部方式</option>
-            <option value="CASH">现金支付</option>
-            <option value="CREDIT">账期支付</option>
+            <option v-for="(label, code) in labels.payMode" :key="code" :value="code">{{ label }}</option>
+          </select>
+        </label>
+        <label class="field">
+          <span>支付状态</span>
+          <select v-model="filters.paymentStatus">
+            <option :value="undefined">全部支付状态</option>
+            <option v-for="(label, code) in labels.paymentStatus" :key="code" :value="code">{{ label }}</option>
           </select>
         </label>
         <label class="field">
           <span>订单状态</span>
           <select v-model="filters.displayStatus">
             <option :value="undefined">全部状态</option>
-            <option v-for="status in displayStatuses" :key="status" :value="status">{{ orderStatusLabels[status] }}</option>
+            <option v-for="(label, code) in labels.orderStatus" :key="code" :value="code">{{ label }}</option>
           </select>
         </label>
         <label class="field">
@@ -228,10 +245,11 @@ onMounted(() => {
     <section class="panel" :aria-busy="loading" aria-labelledby="order-list-title">
       <nav class="tabs" aria-label="订单支付分组">
         <button
-          v-for="tab in tabs" :key="tab.label" type="button" class="tab" :class="{ 'is-active': activeTab === tab }"
+          v-for="tab in tabs" :key="tab.total" type="button" class="tab" :class="{ 'is-active': activeTab === tab }"
           :aria-pressed="activeTab === tab" :disabled="loading" @click="selectTab(tab)"
         >
-          {{ tab.label }}
+          <template v-if="tab.paymentStatus && tab.mode">{{ labels.paymentStatus[tab.paymentStatus] }} · {{ labels.payMode[tab.mode] }}</template>
+          <template v-else>全部订单</template>
           <span v-if="overview?.[tab.total] != null" class="tab-count">{{ overview[tab.total] }}</span>
         </button>
       </nav>
@@ -254,7 +272,8 @@ onMounted(() => {
               <tr>
                 <th scope="col">序号</th><th scope="col">订单编号</th><th scope="col">下单俱乐部</th>
                 <th scope="col">下单用户</th><th scope="col">商品明细</th><th scope="col">订单金额</th>
-                <th scope="col">支付方式</th><th scope="col" :title="accountTask.error.value">账期预警</th><th scope="col">折扣</th><th scope="col">应付金额</th>
+                <th scope="col">支付方式</th><th scope="col">支付状态</th>
+                <th scope="col" :title="accountTask.error.value">账期预警</th><th scope="col">折扣</th><th scope="col">应付金额</th>
                 <th scope="col">发货仓</th><th scope="col">订单状态</th><th scope="col">发票</th>
                 <th scope="col" class="op-cell">操作</th>
               </tr>
@@ -273,7 +292,8 @@ onMounted(() => {
                   <button v-if="canRun(order, 'VIEW_ORDER')" type="button" class="link-btn" @click="openDetail(order)">完整明细</button>
                 </td>
                 <td class="money">{{ formatOrderAmount(order.goodsAmount) }}</td>
-                <td><span class="chip" :class="chipTone(order.settlementMode)">{{ statusText(settlementLabels, order.settlementMode) }}</span></td>
+                <td><span class="chip" :class="chipTone(order.settlementMode)">{{ statusText(labels.payMode, order.settlementMode) }}</span></td>
+                <td><span class="chip" :class="chipTone(order.paymentStatus)">{{ statusText(labels.paymentStatus, order.paymentStatus) }}</span></td>
                 <td class="order-warning-cell">
                   <small v-if="order.settlementMode === 'CREDIT' && (order.termCode || order.creditDays)" class="order-cell-note">
                     {{ [order.termCode, order.creditDays ? `${order.creditDays} 天` : null].filter(Boolean).join(' · ') }}
@@ -299,7 +319,7 @@ onMounted(() => {
                   >{{ warehouse }}</span>
                   <span v-if="!order.warehouseNames.length" class="chip chip-muted">待分仓</span>
                 </td>
-                <td><span class="chip" :class="chipTone(order.displayStatus)">{{ statusText(orderStatusLabels, order.displayStatus) }}</span></td>
+                <td><span class="chip" :class="chipTone(order.displayStatus)">{{ statusText(labels.orderStatus, order.displayStatus) }}</span></td>
                 <td>
                   <span v-if="order.invoiceStatus" class="chip" :class="chipTone(order.invoiceStatus)">{{ statusText(invoiceLabels, order.invoiceStatus) }}</span>
                   <template v-else>—</template>
@@ -307,9 +327,9 @@ onMounted(() => {
                 <td class="op-cell">
                   <div class="order-row-actions">
                     <button v-if="canRun(order, 'VIEW_ORDER')" type="button" class="link-btn" @click="openDetail(order)">查看</button>
-                    <button v-if="canRun(order, 'EDIT_ORDER', 'orders.priceAdjust')" type="button" class="link-btn" @click="openDetail(order, 'edit')">编辑</button>
+                    <button v-if="canOpenOrder('edit', order.allowedActions, can)" type="button" class="link-btn" @click="openDetail(order, 'edit')">编辑</button>
                     <button v-if="canRun(order, 'DELETE_ORDER', 'orders.delete')" type="button" class="link-btn order-danger" @click="startDelete(order)">删除</button>
-                    <button v-if="canRun(order, 'SET_SALES_DISCOUNT', 'orders.priceAdjust')" type="button" class="link-btn" @click="openDetail(order, 'discount')">销售折扣</button>
+                    <button v-if="canOpenOrder('discount', order.allowedActions, can)" type="button" class="link-btn" @click="openDetail(order, 'discount')">销售折扣</button>
                   </div>
                 </td>
               </tr>
@@ -322,7 +342,7 @@ onMounted(() => {
     </section>
 
     <OrderDetailDialog
-      v-if="selectedOrder" :key="selectedOrder.orderNo" :order-no="selectedOrder.orderNo" :mode="selectedOrder.mode"
+      v-if="selectedOrder" :key="selectedOrder.orderNo" :order-no="selectedOrder.orderNo" :mode="selectedOrder.mode" :labels="labels"
       @close="selectedOrder = undefined" @saved="onPriceSaved"
     />
     <CashDiscountDialog v-if="settings === 'cash' && can('orders.cashRules')" @close="settings = undefined" @changed="loadPage()" />

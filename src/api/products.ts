@@ -1,4 +1,5 @@
 import { mutate, query, read } from './http.ts'
+import type { SaleUnitMode } from './listings.ts'
 import type { Page } from './system.ts'
 
 export type MasterStatus = 'DRAFT' | 'ACTIVE' | 'DISCONTINUED'
@@ -57,6 +58,55 @@ export interface ProductItem {
   creatorName: string | null
   updaterName: string | null
   supplierName: string | null
+}
+
+/** 可售商品主档中已启用的规格，是否已添加按 SKU 独立判断。 */
+export interface SaleableSku {
+  /** 规格业务编码，新增时与商品编码一起提交。 */
+  skuCode: string
+  /** 规格说明。 */
+  spec: string
+  /** 每个基础单位的售价，单位为元。 */
+  baseSalePrice: number
+  /** 每箱包含的基础单位数量。 */
+  defaultPackQty: number
+  /** 最低购买的基础单位数量。 */
+  minSaleQty: number
+  /** 默认售卖方式，SINGLE 为单个，CASE 为整箱。 */
+  saleUnitMode: SaleUnitMode
+  /** 此规格是否已有未删除的在售商品记录。 */
+  alreadyListed: boolean
+}
+
+/** 新增在售商品时一次读取的商品主档，不含库存、成本或销量。 */
+export interface SaleableProduct {
+  /** 商品业务编码。 */
+  productCode: string
+  /** 商品名称。 */
+  productName: string
+  /** 所属品类编码。 */
+  categoryCode: string
+  /** 所属品类名称。 */
+  categoryName: string
+  /** 品类是否允许选品，未启用时只用于提示。 */
+  categoryEnabled: boolean
+  /** 主供货方编码，未关联时为空。 */
+  supplierCode: string | null
+  /** 主供货方名称，未关联时为空。 */
+  supplierName: string | null
+  /** 基础计量单位。 */
+  baseUnit: string
+  /** 商品主档的默认展示描述。 */
+  description: string | null
+  /** 可复用的商城公图，历史图片无法识别时为空。 */
+  image: {
+    /** 保存时使用的公桶对象键。 */
+    file_key: string
+    /** 主图的公开访问地址。 */
+    url: string
+  } | null
+  /** 当前商品下的全部启用规格。 */
+  skus: SaleableSku[]
 }
 
 export interface SimpleProductOption {
@@ -146,6 +196,9 @@ export const listProducts = (filters: ProductFilters, page = 1, size = 20) => {
 }
 
 export const productSummary = () => read<ProductSummary>(basePath + '/summary')
+
+/** 每次打开新增弹窗读取一次全量可售商品，不分页，搜索和切换无需重新请求。 */
+export const getSaleableProducts = () => read<SaleableProduct[]>(basePath + '/saleable-options')
 
 export const simpleProductOptions = () => read<SimpleProductOption[]>(basePath + '/simple-options')
 

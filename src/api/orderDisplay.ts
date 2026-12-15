@@ -1,18 +1,29 @@
-/** 列表和详情共用的订单状态文案。 */
-export const orderStatusLabels: Readonly<Record<string, string>> = {
-  PENDING_PAYMENT: '待支付',
-  PENDING_AUTHORIZATION: '待签约',
-  PENDING_OUTBOUND: '待出库',
-  PARTIAL_OUTBOUND: '部分出库',
-  PENDING_SIGN: '待签收',
-  SIGNED: '已签收',
-  COMPLETED: '已完成',
-  CANCELED: '已取消',
-  CLOSED: '已关闭',
+import { loadDicts, type DictMap } from './dicts.ts'
+
+/** 订单、支付方式、支付状态、明细使用四份独立字典，同名编码不跨域取值。 */
+const orderDictCodes = [
+  'trade_order_status', 'trade_order_pay_mode', 'trade_order_payment_status', 'trade_order_item_status',
+] as const
+
+/** 从服务端给出的有效选项构建按编码查找的展示文案，保留选项顺序。 */
+export function orderLabels(dicts: DictMap) {
+  const labels = (code: typeof orderDictCodes[number]) =>
+    Object.fromEntries((dicts[code] ?? []).map(option => [option.code, option.label]))
+  return {
+    orderStatus: labels('trade_order_status'),
+    payMode: labels('trade_order_pay_mode'),
+    paymentStatus: labels('trade_order_payment_status'),
+    itemStatus: labels('trade_order_item_status'),
+  }
 }
 
-export const settlementLabels: Readonly<Record<string, string>> = { CASH: '现金支付', CREDIT: '账期支付' }
-export const paymentLabels: Readonly<Record<string, string>> = { UNPAID: '待支付', PAID: '已支付', CANCELED: '已取消' }
+export type OrderLabels = ReturnType<typeof orderLabels>
+
+/** 每次进入订单页批量获取一次，筛选、列表、弹窗和打印复用本次数据。 */
+export async function loadOrderLabels() {
+  return orderLabels(await loadDicts(orderDictCodes, true))
+}
+
 export const invoiceLabels: Readonly<Record<string, string>> = {
   NOT_APPLIED: '未申请', PENDING: '开票中', ISSUED: '已开票', BLOCKED: '暂缓开票',
 }
@@ -21,10 +32,11 @@ export const afterSaleLabels: Readonly<Record<string, string>> = {
 }
 
 const tones: Readonly<Record<string, string>> = {
-  CASH: 'cyan', CREDIT: 'brand', PENDING_PAYMENT: 'warn', PENDING_AUTHORIZATION: 'warn', UNPAID: 'warn', PENDING_OUTBOUND: 'warn',
+  CASH: 'cyan', CREDIT: 'brand', UNPAID: 'warn', PENDING_OUTBOUND: 'warn',
   PARTIAL_OUTBOUND: 'info', PENDING_SIGN: 'info', PENDING: 'warn', BLOCKED: 'warn', PROCESSING: 'info',
   PENDING_REVIEW: 'warn', PAID: 'success', SIGNED: 'success', COMPLETED: 'success', ISSUED: 'success',
-  RETURNED: 'success', EXCHANGED: 'success', CANCELED: 'muted', CLOSED: 'muted', REJECTED: 'danger',
+  PENDING_AFTER_SALE: 'warn', AFTER_SALE_COMPLETED: 'success',
+  RETURNED: 'success', EXCHANGED: 'success', CANCELED: 'muted', REJECTED: 'danger',
 }
 const currency = new Intl.NumberFormat('zh-CN', { style: 'currency', currency: 'CNY' })
 const decimal = new Intl.NumberFormat('zh-CN', { minimumFractionDigits: 0, maximumFractionDigits: 3 })
@@ -34,7 +46,7 @@ export function chipTone(status?: string | null) {
 }
 
 export function statusText(labels: Readonly<Record<string, string>>, status?: string | null) {
-  return status ? labels[status] ?? '—' : '—'
+  return status && Object.hasOwn(labels, status) ? labels[status] || '—' : '—'
 }
 
 export function formatOrderAmount(amount?: number | null) {

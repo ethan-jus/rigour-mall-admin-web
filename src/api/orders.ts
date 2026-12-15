@@ -4,11 +4,17 @@ import type { Page } from './system.ts'
 /** 商城后台查询订单的支付方式。 */
 export type SettlementMode = 'CASH' | 'CREDIT'
 
-/** 支付或账期授权阶段，用于订单列表页签。 */
+/** 历史支付或账期放行阶段，仅兼容旧调用方。 */
 export type PaymentStage = 'WAITING' | 'RELEASED'
 
 /** 实际支付状态，与财务收款和履约状态独立。 */
 export type OrderPaymentStatus = 'UNPAID' | 'PAID' | 'CANCELED'
+
+/** 订单履约进度依次为待出库、部分出库、待签收、已完成。 */
+export type OrderDisplayStatus = 'PENDING_OUTBOUND' | 'PARTIAL_OUTBOUND' | 'PENDING_SIGN' | 'COMPLETED'
+
+/** 明细独立状态依次为待出库、待签收、已签收、待售后、已售后。 */
+export type OrderItemStatus = 'PENDING_OUTBOUND' | 'PENDING_SIGN' | 'SIGNED' | 'PENDING_AFTER_SALE' | 'AFTER_SALE_COMPLETED'
 
 /** 订单列表的原型筛选项。空值由调用方省略。 */
 export interface OrderFilters {
@@ -16,11 +22,13 @@ export interface OrderFilters {
   keyword?: string
   /** 现金或账期。 */
   settlementMode?: SettlementMode
-  /** 当前后台展示状态。 */
-  displayStatus?: string
+  /** 实际支付状态，独立于账期放行阶段。 */
+  paymentStatus?: OrderPaymentStatus
+  /** 订单履约状态，仅接受订单状态字典中的四种编码。 */
+  displayStatus?: OrderDisplayStatus
   /** 北京时间自然日，格式为 YYYY-MM-DD。 */
   orderDate?: string
-  /** 页签选定的支付或授权阶段。 */
+  /** 仅供旧调用方按支付或授权阶段查询，后台新页面使用 paymentStatus。 */
   paymentStage?: PaymentStage
 }
 
@@ -30,17 +38,17 @@ interface OrderStats {
   orderCount: number
   /** 折后应付金额，单位为人民币元。 */
   totalPayableAmount: number
-  /** 待现金支付或待账期授权的订单数。 */
+  /** 实际待支付订单数，不含已取消。 */
   pendingPaymentOrderCount: number
-  /** 已现金支付或已完成账期授权的订单数。 */
+  /** 实际已支付订单数，账期放行不代表支付。 */
   paidOrderCount: number
   /** 待支付的现金订单数。 */
   waitingCashOrderCount?: number
-  /** 待授权的账期订单数。 */
+  /** 待支付的账期订单数。 */
   waitingCreditOrderCount?: number
-  /** 已支付放行的现金订单数。 */
+  /** 已支付的现金订单数。 */
   releasedCashOrderCount?: number
-  /** 已授权放行的账期订单数。 */
+  /** 已支付的账期订单数。 */
   releasedCreditOrderCount?: number
 }
 
@@ -86,8 +94,8 @@ export interface OrderSummary {
   payableAmount: number | null
   /** 实际履约任务关联的发货仓名称。 */
   warehouseNames: string[]
-  /** 综合交易进度的后台展示状态。 */
-  displayStatus: string
+  /** 订单履约状态，尚未放行或已取消时为空。 */
+  displayStatus: OrderDisplayStatus | null
   /** 订单已有开票记录对应的展示状态。 */
   invoiceStatus?: string | null
   /** 待支付或授权、已放行。关闭或取消订单可为空。 */
@@ -150,8 +158,8 @@ interface OrderItem {
   warehouseNames: string[]
   /** 实购商品 SALE 或随单赠品 GIFT。 */
   itemKind?: string | null
-  /** 商品明细的履约或签收展示状态。 */
-  itemStatus?: string | null
+  /** 商品明细的履约或售后状态，无对应状态时为空。 */
+  itemStatus?: OrderItemStatus | null
   /** 该商品行相关的售后状态。 */
   afterSaleStatus?: string | null
 }
@@ -216,14 +224,48 @@ export interface SalesDiscountOption {
   rateBps: number
   /** 当前命中的现金折扣规则编号。 */
   ruleId: string
+  /** 现金折扣规则业务编号。 */
+  ruleCode: string
   /** 授权规则名称。 */
   ruleName: string
+  /** 规则要求的最低折前商品金额，单位为元。 */
+  minOrderAmount: number
   /** 按本规则替换当前优惠后的应付金额，单位为元。 */
   previewPayableAmount: number
 }
 
+/** 已保存的一次订单销售设置变更，时间按最近优先返回。 */
+export interface SalesDiscountHistory {
+  /** 当前操作的员工显示名。 */
+  operator: string | null
+  /** SALES_ADJUST 表示设置销售折扣，SALES_RESTORE 表示恢复原优惠。 */
+  action: 'SALES_ADJUST' | 'SALES_RESTORE'
+  /** 本次设置时间。 */
+  occurredAt: string
+  /** 设置前的成交倍率基点。 */
+  beforeRateBps: number | null
+  /** 设置后的成交倍率基点。 */
+  afterRateBps: number | null
+  /** 设置前的应付金额，单位为元。 */
+  beforePayableAmount: number | null
+  /** 设置后的应付金额，单位为元。 */
+  afterPayableAmount: number
+}
+
 /** 折扣资格由服务端同时核验订单流转状态、匹配规则和员工权限。 */
 export interface OrderSalesDiscount {
+  /** 当前订单的成交折扣基点。 */
+  currentRateBps: number | null
+  /** 已保存销售折扣的授权规则编号，恢复原优惠后为空。 */
+  savedRuleCode: string | null
+  /** 保存当时的规则名称。 */
+  savedRuleName: string | null
+  /** 最近一次设置时的员工显示名。 */
+  savedBy: string | null
+  /** 当前折扣设置时间。 */
+  savedAt: string | null
+  /** 最新五次调整和恢复记录。 */
+  history: SalesDiscountHistory[]
   /** 当前可选用规则重新计算应付。 */
   eligible: boolean
   /** 当前可恢复原始报价。 */
@@ -284,8 +326,8 @@ export interface OrderDetail {
     sourceName?: string | null
     /** 个人采购或俱乐部采购的显示名称。 */
     orderTypeName?: string | null
-    /** 订单当前后台展示状态。 */
-    displayStatus: string
+    /** 订单履约状态，尚未放行或已取消时为空。 */
+    displayStatus: OrderDisplayStatus | null
     /** 下单选择的现金或账期方式。 */
     settlementMode: SettlementMode
     /** 实际支付状态，与履约阶段分开。 */

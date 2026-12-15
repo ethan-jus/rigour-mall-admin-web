@@ -2,7 +2,7 @@
 import { computed, onMounted, ref } from 'vue'
 import { formatCatalogTime } from '../api/catalogTime'
 import {
-  confirmContractTemplate, getAccountRules, getContractTemplates, publishContractTemplate,
+  accountLimits, validateAccountRule, confirmContractTemplate, getAccountRules, getContractTemplates, publishContractTemplate,
   saveAccountRules, warningTier, type AccountRules, type ContractTemplate,
 } from '../api/orderSettings'
 import EditorDialog from '../components/EditorDialog.vue'
@@ -73,15 +73,7 @@ function saveRules() {
   const draft = rules.value
   if (!draft || !can('orders.accountRules')) return
   void ruleTask.run(async () => {
-    for (const rule of draft.rules) {
-      const tiers = [...rule.tiers].sort((left, right) => left.min - right.min)
-      if (tiers.length !== 3 || tiers[0]?.min !== 0 || tiers.at(-1)?.max !== rule.days
-          || tiers.some((tier, index) => !tier.name.trim() || tier.min >= tier.max
-            || (index > 0 && tiers[index - 1]?.max !== tier.min))
-          || new Set(tiers.map(tier => tier.color.toUpperCase())).size !== 3) {
-        throw new Error(`规则 ${rule.code} 的三档必须无缝覆盖 0 到 ${rule.days} 天，名称不能为空，颜色各不相同。`)
-      }
-    }
+    draft.rules.forEach(validateAccountRule)
     const saved = await saveAccountRules(draft)
     rules.value = saved
     emit('saved', saved)
@@ -145,12 +137,12 @@ onMounted(loadRules)
         <section class="boundary"><b>区间边界规则</b><p>R 为剩余账期天数，采用左开右闭区间，边界值归入风险较高档。最低档包含 0 天，负数显示已逾期。</p></section>
         <fieldset v-for="rule in rules.rules" :key="rule.code" :disabled="ruleTask.busy.value || !can('orders.accountRules')">
           <legend>规则 {{ rule.code }} · {{ categories[rule.code] }} · {{ rule.days }} 天</legend>
-          <div class="account-terms"><label class="field"><span>账期天数</span><input v-model.number="rule.days" type="number" min="3" max="365" required /></label><p>{{ rule.code === 'A' ? '含台呢或鹰眼设备的混单按较短账期。' : '快消品按该档账期。' }}</p></div>
+          <div class="account-terms"><label class="field"><span>账期天数</span><input v-model.number="rule.days" type="number" :min="accountLimits.minDays" :max="accountLimits.maxDays" required /></label><p>{{ rule.code === 'A' ? '含台呢或鹰眼设备的混单按较短账期。' : '快消品按该档账期。' }}</p></div>
           <div v-for="(tier, index) in rule.tiers" :key="index" class="tier-fields">
             <span>第 {{ index + 1 }} 档</span>
-            <label class="field"><span>档位名称</span><input v-model="tier.name" maxlength="50" required /></label>
-            <label class="field"><span>剩余天数下界</span><input v-model.number="tier.min" type="number" min="0" max="365" required /></label>
-            <label class="field"><span>剩余天数上界</span><input v-model.number="tier.max" type="number" min="1" max="365" required /></label>
+            <label class="field"><span>档位名称</span><input v-model="tier.name" :maxlength="accountLimits.nameLength" required /></label>
+            <label class="field"><span>剩余天数下界</span><input v-model.number="tier.min" type="number" min="0" :max="rule.days" required /></label>
+            <label class="field"><span>剩余天数上界</span><input v-model.number="tier.max" type="number" min="1" :max="rule.days" required /></label>
             <label class="field"><span>预警颜色</span><input v-model="tier.color" type="color" /></label>
             <small>{{ tier.min === 0 ? '0 ≤' : `${tier.min} <` }} R ≤ {{ tier.max }}</small>
           </div>

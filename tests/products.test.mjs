@@ -2,10 +2,12 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import {
   deleteProduct,
+  getSaleableProducts,
   listProducts,
   saveProduct,
   updateProductStatus,
 } from '../src/api/products.ts'
+import { listingChoices } from '../src/views/listingSelection.ts'
 
 test('product api filters, creates with attributes/skus, updates preserving sku id, toggles status and deletes with version', async (t) => {
   const calls = []
@@ -146,4 +148,70 @@ test('product api filters, creates with attributes/skus, updates preserving sku 
   })
   await listProducts({ categoryId: '126236643139534850' }, 1, 50)
   assert.equal(omitCalls[0], '/api/admin/v1/catalog/products?categoryId=126236643139534850&page=1&size=50')
+})
+
+test('saleable products use a single unpaged read and filter by master or SKU without more requests', async t => {
+  const data = Array.from({ length: 28 }, (_, index) => ({
+    productCode: 'SP' + (1001 + index), productName: '竞技台呢 ' + (index + 1),
+    categoryCode: 'C01', categoryName: '台呢', categoryEnabled: true, baseUnit: '卷',
+    supplierCode: 'S01', supplierName: '锦程纺织', description: '俱乐部赛事用台呢',
+    image: { file_key: 'catalog/cloth.png', url: 'https://example.test/catalog/cloth.png' },
+    skus: [{ skuCode: 'SKU' + (101 + index), spec: '赛事绿', baseSalePrice: 1280,
+      defaultPackQty: 6, minSaleQty: 1, saleUnitMode: 'CASE', alreadyListed: false }],
+  }))
+  data[0].skus.unshift({ ...data[0].skus[0], skuCode: 'SKU100', spec: '蓝色', alreadyListed: true })
+  const calls = []
+  t.mock.method(globalThis, 'fetch', async (path, init) => {
+    calls.push([init.method ?? 'GET', path, init.body])
+    return Response.json(data)
+  })
+  const products = await getSaleableProducts()
+  assert.deepEqual(products, data)
+  assert.equal(listingChoices(products, '').choices.length, 28)
+  const match = listingChoices(products, '  竞技台呢 1 ').match
+  assert.equal(match.skuCode, 'SKU101')
+  assert.equal(match.saleUnitMode, 'CASE')
+  assert.equal(match.defaultPackQty, 6)
+  assert.equal(match.baseSalePrice, 1280)
+  assert.equal(match.supplierName, '锦程纺织')
+  assert.deepEqual(match.image, data[0].image)
+  assert.equal(match.description, data[0].description)
+  assert.equal(listingChoices(products, 'sp1028').match.skuCode, 'SKU128')
+  assert.equal(listingChoices(products, 'sku128').match.productCode, 'SP1028')
+  assert.equal(listingChoices(products, '竞技台呢').match, null)
+  assert.match(listingChoices(products, 'sku100').message, /全部添加/)
+  products[0].skus.push({ ...products[0].skus[0], skuCode: 'SKU1' })
+  const occupied = listingChoices(products, 'SKU1')
+  assert.equal(occupied.match, null)
+  assert.equal(occupied.choices.length, 28)
+  assert.match(occupied.message, /全部添加/)
+  assert.deepEqual(calls, [['GET', '/api/admin/v1/catalog/products/saleable-options', undefined]])
+})
+
+test('disabled categories, missing specifications and occupied listings cannot bind a wrong SKU', () => {
+  const master = {
+    productName: '斯诺克巧粉', productCode: 'SP1001', categoryEnabled: true, image: null,
+    description: null, supplierCode: null, supplierName: null,
+    skus: ['蓝', '绿'].map((spec, i) => ({ skuCode: 'CF0' + i, spec, alreadyListed: false })),
+  }
+  const multi = listingChoices([master], master.productName)
+  assert.equal(multi.match, null)
+  assert.equal(multi.choices.length, 2)
+  assert.match(multi.message, /多个匹配规格/)
+  const green = listingChoices([master], 'CF01').match
+  assert.equal(green.spec, '绿')
+  assert.equal(green.image, null)
+  assert.equal(green.description, null)
+  for (const [product, query, reason] of [
+    [{ ...master, categoryEnabled: false }, 'CF01', /品类未启用/],
+    [{ ...master, skus: [] }, master.productCode, /暂无有效规格/],
+    [{ ...master, skus: master.skus.map(s => ({ ...s, alreadyListed: true })) }, master.productName, /全部添加/],
+    [master, '木质球杆', /未找到匹配/],
+  ]) {
+    const result = listingChoices([product], query)
+    assert.deepEqual(result.choices, [])
+    assert.equal(result.match, null)
+    assert.match(result.message, reason)
+  }
+  assert.match(listingChoices([], '').message, /暂无可售商品/)
 })

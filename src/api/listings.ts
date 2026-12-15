@@ -190,7 +190,7 @@ export type ListingDuplicateStrategy = 'SKIP' | 'OVERWRITE'
 
 /** 用户选定的批量导入文件及处理策略。 */
 export interface ListingImportDraft {
-  /** 从在售商品模板录入的 Excel 工作簿。 */
+  /** 按在售商品模板填写的 Excel 或 CSV 文件。 */
   file: File
   /** 已存在的货架是否可参与更新。 */
   importMode: ListingImportMode
@@ -198,9 +198,9 @@ export interface ListingImportDraft {
   duplicateStrategy: ListingDuplicateStrategy
 }
 
-/** 一行 Excel 在本次处理中的失败信息。 */
+/** 一行导入数据的失败信息。 */
 export interface ListingImportError {
-  /** Excel 中可直接定位的实际行号。 */
+  /** 原文件中可直接定位的实际行号。 */
   rowNumber: number
   /** 该行校验失败或无法保存的业务原因。 */
   message: string
@@ -212,11 +212,11 @@ export interface ListingImportResult {
   createdCount: number
   /** 本次实际更新的货架行数。 */
   updatedCount: number
-  /** 按重复策略跳过的行数。 */
+  /** 按重复策略或因未产生实际变更而跳过的行数。 */
   skippedCount: number
   /** 未通过校验或未保存的行数。 */
   failedCount: number
-  /** 按 Excel 行号定位的失败明细。 */
+  /** 按原文件行号定位的失败明细。 */
   errors: ListingImportError[]
 }
 
@@ -298,7 +298,7 @@ export async function downloadListingTemplate() {
   saveDownload(await response.blob(), filename)
 }
 
-/** 上传一份 Excel 工作簿并取得逐行处理结果。 */
+/** 上传 Excel 或 CSV 并取得逐行处理结果，只有新增并更新与覆盖同时选中才更新已有货架。 */
 export async function importListings(draft: ListingImportDraft, key: string): Promise<ListingImportResult> {
   const body = new FormData()
   body.append('file', draft.file)

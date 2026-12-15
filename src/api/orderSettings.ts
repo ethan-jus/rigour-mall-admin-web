@@ -137,6 +137,27 @@ export interface AccountRules {
   rules: AccountRule[]
 }
 
+/** 与账期配置写入接口和预警档位名称列的容量保持一致。 */
+export const accountLimits = { minDays: 3, maxDays: 365, nameLength: 40 } as const
+
+/** 按服务端接收的档位顺序校验，不通过重新排序掩盖提交顺序错误。 */
+export function validateAccountRule({ code, tiers, days }: AccountRule) {
+  const { minDays, maxDays, nameLength } = accountLimits
+  if (!Number.isInteger(days) || days < minDays || days > maxDays) {
+    throw new Error(`规则 ${code} 的账期须为 ${minDays} 至 ${maxDays} 个自然日。`)
+  }
+  if (tiers.some(tier => !tier.name.trim() || tier.name.length > nameLength)) {
+    throw new Error(`规则 ${code} 的预警档位名称必填，最多 ${nameLength} 个字符。`)
+  }
+  if (tiers.length !== 3 || tiers[0]?.max !== days || tiers.at(-1)?.min !== 0
+      || tiers.some((tier, index) => !Number.isInteger(tier.min) || !Number.isInteger(tier.max)
+        || tier.min >= tier.max || (index > 0 && tiers[index - 1]?.min !== tier.max)
+        || !/^#[0-9a-f]{6}$/i.test(tier.color))
+      || new Set(tiers.map(tier => tier.color.toUpperCase())).size !== 3) {
+    throw new Error(`规则 ${code} 的三档必须从高到低连续覆盖 0 到 ${days} 天，颜色各不相同。`)
+  }
+}
+
 export function getAccountRules() {
   return read<AccountRules>(accountRulesPath)
 }
