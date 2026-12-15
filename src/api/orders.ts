@@ -1,4 +1,4 @@
-import { query, read } from './http.ts'
+import { downloadFile, query, read, request } from './http.ts'
 import type { Page } from './system.ts'
 
 /** 商城后台查询订单的支付方式。 */
@@ -34,172 +34,385 @@ interface OrderStats {
   pendingPaymentOrderCount: number
   /** 已现金支付或已完成账期授权的订单数。 */
   paidOrderCount: number
+  /** 待支付的现金订单数。 */
+  waitingCashOrderCount?: number
+  /** 待授权的账期订单数。 */
+  waitingCreditOrderCount?: number
+  /** 已支付放行的现金订单数。 */
+  releasedCashOrderCount?: number
+  /** 已授权放行的账期订单数。 */
+  releasedCreditOrderCount?: number
 }
 
 export interface OrderPage extends Page<OrderSummary> {
+  /** 与订单分页使用同一筛选口径的聚合统计。 */
   stats: OrderStats
 }
 
 /** 订单列表中展示的受权成交快照。 */
 export interface OrderSummary {
+  /** 订单业务编号，以字符串交互。 */
   orderNo: string
+  /** 当前订单版本，删除及改价使用该值校验并发变更。 */
+  version: number
   /** 下单时点，RFC 3339 UTC。 */
   createdAt: string
+  /** 当前俱乐部名称，个人采购为空。 */
   clubName?: string | null
+  /** 采购会员当前显示名称。 */
   buyerName?: string | null
+  /** 订单首个实购 SKU 和其余实购商品的汇总。 */
   goods: {
+    /** 首个实购 SKU 的成交商品名称。 */
     productName?: string | null
+    /** 订单实购商品基础件数合计。 */
     quantity: number
+    /** 首个实购 SKU 的品类名称。 */
     categoryName?: string | null
+    /** 不同实购明细的行数。 */
     lineCount: number
   }
+  /** 折前商品金额，单位为人民币元。 */
   goodsAmount: number | null
+  /** 下单选择的现金或账期方式。 */
   settlementMode: SettlementMode
+  /** 订单已支付、待支付或已取消的状态。 */
   paymentStatus: OrderPaymentStatus
   /** 成交倍率的基点。例如 8000 表示 8 折。 */
   discountRateBps: number | null
+  /** 当前订单折扣来源。 */
   discountSource?: string | null
+  /** 折后应付金额，单位为人民币元。 */
   payableAmount: number | null
+  /** 实际履约任务关联的发货仓名称。 */
   warehouseNames: string[]
+  /** 综合交易进度的后台展示状态。 */
   displayStatus: string
+  /** 订单已有开票记录对应的展示状态。 */
   invoiceStatus?: string | null
   /** 待支付或授权、已放行。关闭或取消订单可为空。 */
   paymentStage?: PaymentStage | null
+  /** 成交时锁定的账期档位。 */
+  termCode?: string | null
+  /** 成交时锁定的账期天数。 */
+  creditDays?: number | null
+  /** 账款或合同上的实际到期业务日期，北京时间 YYYY-MM-DD。 */
+  dueDate?: string | null
   /** 当前账号对单笔订单可执行的操作，以服务端判断为准。 */
   allowedActions: string[]
 }
 
 /** 后台订单状态或操作时间线上经过授权的单个节点。 */
 interface OrderNode {
+  /** 状态节点或业务操作名称。 */
   title: string
+  /** 节点展示用状态编码。 */
   status: string
+  /** 实际业务时间，使用 UTC。 */
   occurredAt?: string | null
+  /** 业务记录提供的节点摘要。 */
   summary?: string | null
+  /** 有记录时显示操作人员名称。 */
   actorName?: string | null
 }
 
 /** 详情内按原型展示的订单 SKU 行。 */
 interface OrderItem {
+  /** 订单实购行或赠品明细 ID，以字符串交互。 */
   orderItemId: string
+  /** 可追溯到该明细的图片。 */
   image?: OrderFileReference | null
+  /** 下单时冻结的商品名称。 */
   productName: string
+  /** 可追溯的商品品类名称。 */
   categoryName?: string | null
+  /** 成交商品主档业务编码。 */
   productCode?: string | null
+  /** 成交 SKU 业务编码。 */
   skuCode?: string | null
+  /** 成交时记录的规格。 */
   skuSpec?: string | null
+  /** 交易快照中的每基础单位价格，单位为人民币元。 */
   unitPrice: number | null
+  /** 实购或计划赠送的基础单位数量。 */
   quantity: number
+  /** 当前可追溯的商品计量单位名称。 */
   saleUnitName?: string | null
+  /** 适用的折扣基点，9500 表示 9.5 折。 */
   discountRateBps?: number | null
+  /** 该行分摊的优惠金额，单位为人民币元。 */
   discountAmount: number | null
+  /** 该行实际应付小计，单位为人民币元。 */
   subtotal: number | null
+  /** 可追溯的供应商名称。 */
   supplierNames: string[]
+  /** 实际发运该行商品的仓库名称。 */
   warehouseNames: string[]
+  /** 实购商品 SALE 或随单赠品 GIFT。 */
   itemKind?: string | null
+  /** 商品明细的履约或签收展示状态。 */
   itemStatus?: string | null
+  /** 该商品行相关的售后状态。 */
   afterSaleStatus?: string | null
 }
 
 interface OrderDeliveryLeg {
+  /** 订单履约节点的配送或运输类型。 */
   legType: string
+  /** 有事实记录时提供起点名称。 */
   fromName?: string | null
+  /** 有事实记录时提供终点名称。 */
   toName?: string | null
+  /** 该配送段的状态名称。 */
   statusName?: string | null
+  /** 配送方式编码。 */
   deliveryMethod?: string | null
+  /** 承运方名称。 */
   carrierName?: string | null
+  /** 配送段对应的运单号码。 */
   trackingNo?: string | null
+  /** 记录的发货时点，使用 UTC。 */
   outboundAt?: string | null
+  /** 有物流送达事实时提供的时点。 */
   arrivedAt?: string | null
+  /** 该批次有效签收的实际时点。 */
   signedAt?: string | null
+  /** 配送批次业务编号。 */
   shipmentNo?: string | null
 }
 
 interface OrderAfterSale {
+  /** 售后业务编号。 */
   afterSaleNo: string
+  /** 申请退换的商品名称。 */
   goods?: string | null
+  /** 原售后申请的商品件数。 */
   qty?: number | null
+  /** 原售后申请类型。 */
   requestedType?: string | null
+  /** 售后单当前主状态。 */
   status: string
+  /** 有记录时展示处理阶段。 */
   stage?: string | null
+  /** 有记录时展示处理结果。 */
   result?: string | null
   /** 已保存的售后退回运单号。 */
   logistics?: string | null
+  /** 可追溯到的关联任务编号。 */
   taskNo?: string | null
 }
 
 /** 后端返回的已授权文件引用。未配置下载时 URL 为空。 */
-interface OrderFileReference {
+export interface OrderFileReference {
+  /** 业务记录关联的对象存储键。 */
   file_key: string
+  /** 已授权的可用链接，无法生成时为空。 */
   url: string | null
 }
 
-/** 单笔订单的只读详情。各模块只展示服务端已经返回的业务事实。 */
+/** 按当前订单和现金规则算出的一个可选销售折扣。 */
+export interface SalesDiscountOption {
+  /** 折扣基点，9500 表示 9.5 折。 */
+  rateBps: number
+  /** 当前命中的现金折扣规则编号。 */
+  ruleId: string
+  /** 授权规则名称。 */
+  ruleName: string
+  /** 按本规则替换当前优惠后的应付金额，单位为元。 */
+  previewPayableAmount: number
+}
+
+/** 折扣资格由服务端同时核验订单流转状态、匹配规则和员工权限。 */
+export interface OrderSalesDiscount {
+  /** 当前可选用规则重新计算应付。 */
+  eligible: boolean
+  /** 当前可恢复原始报价。 */
+  canRestore: boolean
+  /** 该订单暂时不能设置折扣的提示。 */
+  reason?: string | null
+  /** 当前有效且符合订单的候选。 */
+  options: SalesDiscountOption[]
+  /** 恢复初始报价后的应付预览，接口未提供时为空。 */
+  originalPayableAmount?: number | null
+}
+
+/** 保存一笔订单的销售特权折扣设置。 */
+export interface OrderPriceAdjustment {
+  /** 编辑时读取的订单版本。 */
+  version: number
+  /** 应用规则或恢复最初成交报价。 */
+  action: 'APPLY' | 'RESTORE'
+  /** 应用折扣时选定的有效规则编号。 */
+  ruleId?: string
+  /** 应用折扣时选定的折扣基点。 */
+  rateBps?: number
+  /** 写入订单改价历史的业务说明。 */
+  reason?: string
+}
+
+/** 保存销售折扣后的价格版本与稳定业务回执。 */
+export interface OrderPriceAdjustmentResult {
+  /** 本次调整记录的业务 ID。 */
+  adjustmentId: string
+  /** 当前已生效价格版本。 */
+  pricingVersion: number
+  /** 更新后的应付金额，单位为元。 */
+  payableAmount: number
+  /** 更新后的优惠金额，单位为元。 */
+  discountAmount: number
+  /** 提交后新的订单版本。 */
+  version: number
+  /** 生效折扣基点，无折扣或缺少历史值时为空。 */
+  discountRateBps: number | null
+  /** 当前折扣来源，由服务端认定。 */
+  discountSource: string
+}
+
+/** 单笔订单的授权详情及目前可执行操作。 */
 export interface OrderDetail {
+  /** 订单基础信息、展示状态及操作权限。 */
   order: {
+    /** 订单业务编号，以字符串交互。 */
     orderNo: string
+    /** 用于保存销售设置的当前订单版本。 */
+    version: number
+    /** 本次读取时授权且满足状态约束的单笔操作。 */
+    allowedActions: string[]
+    /** 下单时点，使用 UTC。 */
     createdAt: string
+    /** 有来源事实时展示的渠道名称。 */
     sourceName?: string | null
+    /** 个人采购或俱乐部采购的显示名称。 */
     orderTypeName?: string | null
+    /** 订单当前后台展示状态。 */
     displayStatus: string
+    /** 下单选择的现金或账期方式。 */
     settlementMode: SettlementMode
+    /** 实际支付状态，与履约阶段分开。 */
     paymentStatus: OrderPaymentStatus
+    /** 实际取消或关闭时点，使用 UTC。 */
     closedAt?: string | null
   }
+  /** 订单流程与服务节点。 */
   statusNodes: {
+    /** 当前交易进度的节点名称。 */
     currentNodeName?: string | null
+    /** 下单、放行、配送和签收等实际交易节点。 */
     orderSteps: OrderNode[]
+    /** 售后、财务、发票等实际业务节点。 */
     serviceSteps: OrderNode[]
   }
+  /** 下单人与成交时的收货信息。 */
   buyerAndShipping: {
+    /** 采购会员的显示名。 */
     buyerName?: string | null
+    /** 可查时返回脱敏后的下单手机号。 */
     buyerPhone?: string | null
+    /** 俱乐部名称，个人采购为空。 */
     clubName?: string | null
+    /** 该订单冻结的收货人。 */
     receiverName?: string | null
+    /** 该订单冻结的收货号码，以脱敏形式返回。 */
     receiverPhone?: string | null
+    /** 有对应记录时显示的会员或采购主体等级。 */
     buyerLevelName?: string | null
+    /** 当前采购用户的订单数。 */
     buyerOrderCount?: number | null
+    /** 有记录时提供注册来源。 */
     registrationSource?: string | null
+    /** 该订单冻结的详细收货地址。 */
     shippingAddress?: string | null
   }
+  /** 成交实购物品与随单赠品。 */
   items: OrderItem[]
+  /** 订单交易金额与真实款项，单位为人民币元。 */
   amounts: {
+    /** 订单商品折前原额。 */
     goodsAmount: number | null
+    /** 本单实际优惠金额。 */
     discountAmount: number | null
+    /** 独立运费，历史无记录时为空。 */
     freightAmount: number | null
+    /** 已核销金额或已证实的现金款项。 */
     receivedAmount?: number | null
+    /** 当前订单应付金额。 */
     payableAmount: number | null
+    /** 有数据支撑的剩余待收金额。 */
     outstandingAmount?: number | null
   }
+  /** 当前订单销售折扣资格和可用选项。 */
+  salesDiscount?: OrderSalesDiscount | null
+  /** 财务已经登记的应收账款，无关联记录时为空。 */
+  receivable?: {
+    /** 财务应收业务编号。 */
+    receivableNo: string
+    /** 当前记录的业务状态编码。 */
+    status: string
+    /** 初始应收金额，单位为人民币元。 */
+    receivableAmount: number
+    /** 已核销金额或已证实的现金款项。 */
+    receivedAmount: number
+    /** 有数据支撑的剩余待收金额。 */
+    outstandingAmount: number
+    /** 应收日期或付款期限，以 UTC 时点传递。 */
+    dueAt?: string | null
+  } | null
+  /** 当前可追溯的仓配和签收事实。 */
   logistics?: {
+    /** 有对应记录时展示的物流路径名称。 */
     routeName?: string | null
+    /** 有对应记录时展示的业务流转单号。 */
     flowNo?: string | null
+    /** 签收展示状态。 */
     signStatus?: string | null
+    /** 实际签收时点。 */
     signedAt?: string | null
+    /** 有对应记录时展示的签收凭证编号。 */
     signatureNo?: string | null
+    /** 实际配送批次与其物流、签收节点。 */
     legs: OrderDeliveryLeg[]
+    /** 有对应记录时展示的履约任务编号。 */
     taskNo?: string | null
+    /** 实际履约任务关联的仓库名称。 */
     warehouseNames: string[]
+    /** 有对应记录时展示的经办人。 */
     handlerName?: string | null
+    /** 有对应规则时展示自动签收等待小时数。 */
     autoSignHours?: number | null
   } | null
+  /** 支付、财务确认及退款展示事实。 */
   payment?: {
+    /** 实际支付状态，与履约阶段分开。 */
     paymentStatus: OrderPaymentStatus
+    /** 读取到的财务确认状态。 */
     financialStatus?: string | null
+    /** 应收日期或付款期限，以 UTC 时点传递。 */
     dueAt?: string | null
+    /** 已有关联退款的处理状态。 */
     refundStatus?: string | null
+    /** 关联退款业务编号。 */
     refundNo?: string | null
   } | null
   /** 授权读取的账期合同文件。 */
   contractFile?: OrderFileReference | null
+  /** 发票申请和开具展示事实。 */
   invoice?: {
+    /** 当前记录的业务状态编码。 */
     status: string
+    /** 已有开票申请的申请时点。 */
     appliedAt?: string | null
+    /** 对应票据的开具时点。 */
     issuedAt?: string | null
+    /** 授权读取的发票预览引用。 */
     previewRef?: OrderFileReference | null
+    /** 授权读取的发票下载引用。 */
     downloadRef?: OrderFileReference | null
+    /** 有明确依据时提供原因。 */
     blockedReason?: string | null
   } | null
+  /** 订单已有的售后业务记录。 */
   afterSales: OrderAfterSale[]
+  /** 真实订单状态或操作历史。 */
   logs: OrderNode[]
 }
 
@@ -211,4 +424,25 @@ export function getOrders(filters: OrderFilters, page: number, size: number) {
 
 export function getOrder(orderNo: string) {
   return read<OrderDetail>(`${ordersPath}/${encodeURIComponent(orderNo)}`)
+}
+
+export function exportOrders(filters: OrderFilters = {}, orderNo?: string) {
+  const params = query({ ...filters, keyword: filters.keyword?.trim(), orderNo })
+  return downloadFile(`${ordersPath}/export${params ? `?${params}` : ''}`, orderNo ? `订单明细-${orderNo}.xlsx` : '订单列表.xlsx')
+}
+
+export async function saveOrderPrice(orderNo: string, body: OrderPriceAdjustment, key: string) {
+  const response = await request(`${ordersPath}/${encodeURIComponent(orderNo)}/price-adjustments`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'Idempotency-Key': key },
+    body: JSON.stringify(body),
+  })
+  return response.json() as Promise<OrderPriceAdjustmentResult>
+}
+
+export function deleteOrder(orderNo: string, version: number, key: string) {
+  return request(`${ordersPath}/${encodeURIComponent(orderNo)}?${query({ version })}`, {
+    method: 'DELETE',
+    headers: { 'Idempotency-Key': key },
+  })
 }

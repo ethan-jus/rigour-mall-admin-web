@@ -1,19 +1,29 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
 import { formatCatalogTime } from '../api/catalogTime'
+import { newRequestKey } from '../api/http'
 import {
   afterSaleLabels, chipTone, formatOrderAmount, formatOrderDiscount, invoiceLabels, orderStatusLabels, paymentLabels,
   settlementLabels, statusText,
 } from '../api/orderDisplay'
-import { getOrder, type OrderDetail } from '../api/orders'
+import { exportOrders, getOrder, saveOrderPrice, type OrderDetail, type OrderPriceAdjustment } from '../api/orders'
+import { getOrderContract, type OrderContract } from '../api/orderSettings'
 import EditorDialog from '../components/EditorDialog.vue'
+import { hasGlobalPermission as can, staff } from '../router'
 import { useTask } from '../task'
 
-const props = defineProps<{ orderNo: string }>()
-const emit = defineEmits<{ close: [] }>()
+const props = defineProps<{ orderNo: string; mode?: 'view' | 'edit' | 'discount' }>()
+const emit = defineEmits<{ close: []; saved: [] }>()
 const detail = ref<OrderDetail | null>(null)
 const unviewableImages = ref(new Set<string>())
 const { busy, error, run } = useTask()
+const action = useTask()
+const contractTask = useTask()
+const selectedDiscount = ref('')
+const reason = ref('')
+const contractOpen = ref(false)
+const contract = ref<OrderContract>()
+let saveAttempt: { payload: string; key: string } | undefined
 
 const nodeLabels = { DONE: '已完成', CURRENT: '当前节点', WAITING: '待处理', PROCESSING: '处理中', BLOCKED: '暂缓', REJECTED: '已驳回' }
 const nodeTones: Readonly<Record<string, string>> = { DONE: 'done', CURRENT: 'current', PROCESSING: 'processing', BLOCKED: 'processing', REJECTED: 'rejected' }
@@ -22,6 +32,7 @@ const signLabels = { WAITING: '待签收', PART_SIGNED: '部分签收', SIGNED: 
 const deliveryLabels = { EXPRESS: '快递配送', SELF: '自送' }
 const legLabels = { WAREHOUSE_TRANSFER: '仓间调拨', CUSTOMER_DELIVERY: '客户配送' }
 const financeLabels = { NOT_CONFIRMED: '待财务确认', CONFIRMED: '已财务确认' }
+const contractLabels = { PENDING: '待签署', PENDING_SIGN: '待签署', UNSIGNED: '待签署', SIGNED: '已签署', CANCELED: '已取消', CANCELLED: '已取消' }
 const afterSaleTypes = { RETURN: '退货', EXCHANGE: '换货' }
 const afterSaleStages = { PENDING: '待售后', DONE: '已售后', REJECTED: '已驳回' }
 const afterSaleResults = { RETURN: '已登记退货', EXCHANGE: '已登记换货' }
@@ -44,13 +55,14 @@ const orderTimeline = computed(() => {
 })
 const moneyRows = computed(() => {
   const amount = detail.value?.amounts
+  const receivable = detail.value?.receivable
   return [
     { label: '商品总额', value: amount?.goodsAmount },
     { label: '优惠金额', value: amount?.discountAmount },
     { label: '运费', value: amount?.freightAmount },
-    { label: '已收金额', value: amount?.receivedAmount },
+    { label: '已收金额', value: receivable?.receivedAmount ?? amount?.receivedAmount },
     { label: '应付金额', value: amount?.payableAmount, primary: true },
-    { label: '未收金额', value: amount?.outstandingAmount },
+    { label: '未收金额', value: receivable?.outstandingAmount ?? amount?.outstandingAmount },
   ]
 })
 const logisticsFacts = computed(() => {
@@ -77,6 +89,16 @@ const contractUrl = computed(() => {
 })
 const invoicePreview = computed(() => safeFileUrl(detail.value?.invoice?.previewRef?.url))
 const invoiceDownload = computed(() => safeFileUrl(detail.value?.invoice?.downloadRef?.url))
+const editing = computed(() => props.mode === 'edit' || props.mode === 'discount')
+const discount = computed(() => detail.value?.salesDiscount)
+const canSave = computed(() => can('orders.priceAdjust') && Boolean(detail.value?.order.allowedActions?.some(
+  (entry) => entry === 'EDIT_ORDER' || entry === 'SET_SALES_DISCOUNT',
+)))
+const priceOption = computed(() => selectedDiscount.value === '' ? undefined
+  : discount.value?.options[Number(selectedDiscount.value)])
+const previewPayable = computed(() => selectedDiscount.value === 'restore'
+  ? discount.value?.originalPayableAmount : priceOption.value?.previewPayableAmount ?? detail.value?.amounts.payableAmount)
+const canExport = computed(() => can('orders.export') && detail.value?.order.allowedActions?.includes('EXPORT_ORDER'))
 
 function safeFileUrl(value?: string | null) {
   if (!value) return ''
@@ -96,11 +118,52 @@ function loadDetail() {
   return run(async () => { detail.value = await getOrder(props.orderNo) })
 }
 
+function save() {
+  if (!detail.value || !canSave.value || !selectedDiscount.value) return
+  const body: OrderPriceAdjustment = { version: detail.value.order.version, action: 'RESTORE', reason: reason.value.trim() || undefined }
+  if (selectedDiscount.value === 'restore') {
+    if (!discount.value?.canRestore) return
+  } else {
+    const option = priceOption.value
+    if (!discount.value?.eligible || !option) return
+    body.action = 'APPLY'
+    body.ruleId = option.ruleId
+    body.rateBps = option.rateBps
+  }
+  void action.run(async () => {
+    const payload = JSON.stringify(body)
+    if (saveAttempt?.payload !== payload) saveAttempt = { payload, key: newRequestKey() }
+    await saveOrderPrice(props.orderNo, body, saveAttempt.key)
+    emit('saved')
+  })
+}
+
+function download() {
+  if (!canExport.value) return
+  void action.run(() => exportOrders({}, props.orderNo), '订单明细已导出。')
+}
+
+function openContract() {
+  if (!can('orders') || detail.value?.order.settlementMode !== 'CREDIT') return
+  contract.value = undefined
+  contractOpen.value = true
+  void contractTask.run(async () => {
+    const current = await getOrderContract(props.orderNo)
+    if (current.orderNo !== props.orderNo || !contractOpen.value) return
+    contract.value = current
+    if (detail.value) detail.value.contractFile = current.contractFile
+  })
+}
+
+function close() {
+  if (!action.busy.value) emit('close')
+}
+
 onMounted(loadDetail)
 </script>
 
 <template>
-  <EditorDialog :title="`订单详情 · ${orderNo}`" eyebrow="ORDER DETAIL · 电商后台视图" size="xl" @close="emit('close')">
+  <EditorDialog :title="`${editing ? '编辑订单' : '订单详情'} · ${orderNo}`" eyebrow="ORDER DETAIL · 电商后台视图" size="xl" @close="close">
     <p v-if="busy" class="empty-state" role="status">正在加载订单详情…</p>
     <div v-else-if="error" class="order-detail-error" role="alert">
       <p>{{ error }}</p>
@@ -120,8 +183,39 @@ onMounted(loadDetail)
         <div class="order-detail-chips">
           <span class="chip" :class="chipTone(detail.order.displayStatus)">{{ statusText(orderStatusLabels, detail.order.displayStatus) }}</span>
           <span class="chip" :class="chipTone(detail.order.settlementMode)">{{ statusText(settlementLabels, detail.order.settlementMode) }}</span>
+          <button v-if="canExport" class="btn btn-sm" type="button" :disabled="action.busy.value" @click="download">导出订单</button>
         </div>
       </header>
+
+      <section v-if="editing || discount?.canRestore" class="detail-section">
+        <h3>销售设置折扣</h3>
+        <div class="sales-editor">
+          <p>现金订单原价 <b>{{ formatOrderAmount(detail.amounts.goodsAmount) }}</b> · 当前应付 <b>{{ formatOrderAmount(detail.amounts.payableAmount) }}</b></p>
+          <form v-if="editing && canSave" id="order-sales-form" class="sales-fields" @submit.prevent="save">
+            <label class="field">
+              <span>销售确认人</span>
+              <input :value="staff?.name ?? ''" readonly />
+            </label>
+            <label class="field">
+              <span>本单销售折扣</span>
+              <select v-model="selectedDiscount" required :disabled="action.busy.value">
+                <option value="">请选择折扣</option>
+                <option v-if="discount?.canRestore" value="restore">恢复原订单折扣</option>
+                <option v-for="(option, index) in discount?.options ?? []" :key="`${option.ruleId}:${option.rateBps}`" :value="String(index)">
+                  {{ formatOrderDiscount(option.rateBps) }} · {{ option.ruleName }}
+                </option>
+              </select>
+            </label>
+            <div class="sales-preview"><span>预计应付（保存后生效）</span><strong>{{ formatOrderAmount(previewPayable) }}</strong></div>
+            <label class="field sales-reason">
+              <span>调整原因</span>
+              <input v-model="reason" maxlength="255" :disabled="action.busy.value" placeholder="填写业务说明（选填）" />
+            </label>
+          </form>
+          <p v-if="discount?.reason" class="detail-placeholder" role="status">{{ discount.reason }}</p>
+          <p v-if="editing && canSave" class="detail-placeholder">按订单原价计算，销售折扣替换原订单折扣。保存时重新核验交易状态和规则。</p>
+        </div>
+      </section>
 
       <section class="detail-section timeline-section">
         <header class="timeline-heading">
@@ -288,14 +382,47 @@ onMounted(loadDetail)
     </div>
     <template #footer>
       <small class="order-detail-id">订单编号 {{ orderNo }}</small>
-      <a v-if="contractUrl" :href="contractUrl" class="btn" target="_blank" rel="noopener noreferrer">查看电子合同</a>
-      <button class="btn btn-primary" type="button" @click="emit('close')">关闭</button>
+      <span v-if="action.error.value" class="sales-error" role="alert">{{ action.error.value }}</span>
+      <span v-if="action.notice.value" role="status">{{ action.notice.value }}</span>
+      <template v-if="editing">
+        <button class="btn" type="button" :disabled="action.busy.value" @click="close">取消</button>
+        <button class="btn btn-primary" form="order-sales-form" type="submit" :disabled="action.busy.value || !canSave || !selectedDiscount">
+          {{ action.busy.value ? '正在保存…' : '保存销售设置' }}
+        </button>
+      </template>
+      <template v-else>
+        <a v-if="contractUrl" :href="contractUrl" class="btn" target="_blank" rel="noopener noreferrer">电子合同文件</a>
+        <button v-if="can('orders') && detail?.order.settlementMode === 'CREDIT'" class="btn" type="button" @click="openContract">电子合同</button>
+        <button class="btn btn-primary" type="button" :disabled="action.busy.value" @click="close">关闭</button>
+      </template>
     </template>
+  </EditorDialog>
+  <EditorDialog v-if="contractOpen" title="电子合同" eyebrow="ORDER CONTRACT" size="lg" @close="contractOpen = false">
+    <p v-if="contractTask.busy.value" role="status">正在读取电子合同…</p>
+    <p v-else-if="contractTask.error.value" class="sales-error" role="alert">{{ contractTask.error.value }}</p>
+    <article v-else-if="contract" class="contract-document">
+      <h3>{{ contract.title }}</h3>
+      <p>{{ contract.contractNo }} · {{ contractLabels[contract.status as keyof typeof contractLabels] ?? contract.status }}</p>
+      <p>订单 {{ contract.orderNo }} · {{ contract.creditDays ?? '—' }} 天 · 到期 {{ contract.dueDate || '—' }} · {{ formatOrderAmount(contract.amount) }}</p>
+      <a v-if="safeFileUrl(contract.contractFile?.url)" :href="safeFileUrl(contract.contractFile?.url)"
+        class="btn" target="_blank" rel="noopener noreferrer">电子合同文件</a>
+      <h4>下单时的合同模板正文 · 第 {{ contract.versionNo }} 版</h4>
+      <pre>{{ contract.content }}</pre>
+    </article>
+    <template #footer><button class="btn" type="button" @click="contractOpen = false">关闭</button></template>
   </EditorDialog>
 </template>
 
 <style scoped>
 .order-detail { display: grid; gap: 14px; min-width: 0; }
+.sales-editor { display: grid; gap: 10px; padding: 13px; }
+.sales-editor p { margin: 0; }
+.sales-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 10px; }
+.sales-preview { display: grid; align-content: center; gap: 3px; padding: 6px 10px; background: var(--brand-soft); border-radius: 8px; }
+.sales-preview strong { color: var(--brand-ink); }
+.sales-reason { grid-column: 1 / -1; }
+.sales-error { color: var(--danger); }
+.contract-document pre { overflow-wrap: anywhere; white-space: pre-wrap; font: inherit; }
 .order-detail-header {
   display: flex;
   justify-content: space-between;

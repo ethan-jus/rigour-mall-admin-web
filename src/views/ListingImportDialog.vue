@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { ref, useId } from 'vue'
-import { saveDownload } from '../api/http'
+import { newRequestKey, saveDownload } from '../api/http'
 import {
   downloadListingTemplate,
   importListings,
@@ -10,6 +10,7 @@ import {
   type ListingImportResult,
 } from '../api/listings'
 import EditorDialog from '../components/EditorDialog.vue'
+import { hasGlobalPermission as can } from '../router'
 import { useTask } from '../task'
 
 const props = defineProps<{ canEdit: boolean }>()
@@ -17,59 +18,57 @@ const emit = defineEmits<{ close: []; imported: [] }>()
 
 const maxFileBytes = 8 * 1024 * 1024
 const formId = useId()
-const uploadId = useId()
+const picker = ref<HTMLInputElement>()
 const file = ref<File | null>(null)
 const dragging = ref(false)
 const importMode = ref<ListingImportMode>('CREATE_ONLY')
 const duplicateStrategy = ref<ListingDuplicateStrategy>('SKIP')
 const result = ref<ListingImportResult | null>(null)
-const { busy, error, notice, run } = useTask()
+const { busy, error, run } = useTask()
 let attempt: { draft: ListingImportDraft; key: string } | undefined
 
 function resetResult() {
   attempt = undefined
   result.value = null
   error.value = ''
-  notice.value = ''
 }
 
 function selectFile(event: Event) {
   const input = event.target as HTMLInputElement
   const files = Array.from(input.files ?? [])
   input.value = ''
-  useWorkbook(files)
+  selectImportFile(files)
 }
 
 function dropFile(event: DragEvent) {
   dragging.value = false
-  if (!busy.value) useWorkbook(Array.from(event.dataTransfer?.files ?? []))
+  if (!busy.value) selectImportFile(Array.from(event.dataTransfer?.files ?? []))
 }
 
-function useWorkbook(files: File[]) {
+function selectImportFile(files: File[]) {
   if (!files.length) return
   resetResult()
   file.value = null
   if (files.length !== 1) {
-    error.value = '每次只能导入一份 Excel 工作簿。'
+    error.value = '每次只能导入一个文件。'
     return
   }
   const workbook = files[0]
   if (!workbook) return
-  if (!/\.xlsx?$/i.test(workbook.name) || workbook.size < 1 || workbook.size > maxFileBytes) {
-    error.value = '请选择不超过 8 MiB 且有内容的 .xls 或 .xlsx 文件。'
+  if (!/\.(xlsx?|csv)$/i.test(workbook.name) || workbook.size < 1 || workbook.size > maxFileBytes) {
+    error.value = '请选择不超过 8 MiB 且有内容的 .xlsx、.xls 或 .csv 文件。'
     return
   }
   file.value = workbook
 }
 
-function changeMode() {
-  resetResult()
-  if (importMode.value === 'CREATE_ONLY') duplicateStrategy.value = 'SKIP'
-}
-
 function submit() {
   const workbook = file.value
-  if (!workbook || result.value || busy.value) return
+  if (!can('onSale.import') || !can('onSale.create') || result.value || busy.value) return
+  if (!workbook) {
+    error.value ||= '请先选择或拖拽要导入的文件。'
+    return
+  }
   void run(async () => {
     const draft = {
       file: workbook,
@@ -79,11 +78,15 @@ function submit() {
     const previous = attempt?.draft
     if (!attempt || previous?.file !== draft.file || previous.importMode !== draft.importMode
       || previous.duplicateStrategy !== draft.duplicateStrategy) {
-      attempt = { draft, key: crypto.randomUUID() }
+      attempt = { draft, key: newRequestKey() }
     }
     result.value = await importListings(draft, attempt.key)
     emit('imported')
   })
+}
+
+function downloadTemplate() {
+  if (can('onSale.import') && can('onSale.create')) void run(downloadListingTemplate)
 }
 
 function downloadErrors() {
@@ -92,7 +95,7 @@ function downloadErrors() {
     const safeMessage = /^[\s=+\-@]/.test(message) ? "'" + message : message
     return `${rowNumber},"${safeMessage.replaceAll('"', '""')}"`
   })
-  saveDownload(new Blob(['\ufeffExcel 行号,失败原因\r\n', rows.join('\r\n')], { type: 'text/csv;charset=utf-8' }), '在售商品导入失败明细.csv')
+  saveDownload(new Blob(['\ufeff文件行号,失败原因\r\n', rows.join('\r\n')], { type: 'text/csv;charset=utf-8' }), '在售商品导入失败明细.csv')
 }
 
 function close() {
@@ -101,44 +104,43 @@ function close() {
 </script>
 
 <template>
-  <EditorDialog title="批量导入 · 在售商品" eyebrow="BATCH IMPORT" size="sm" @close="close">
+  <EditorDialog class="listing-import" title="批量导入 · 在售商品" eyebrow="BATCH IMPORT" size="sm" @close="close">
     <form :id="formId" class="import-form" @submit.prevent="submit">
       <p class="import-note">
-        <span aria-hidden="true">⇧</span>
-        <span>
-          请先<button type="button" class="link-btn" :disabled="busy" @click="run(downloadListingTemplate, '模板已下载。')">下载模板</button>。
-          「商品名称」列填准确名称。同名或有多种规格时请填 SKU 编码。新模板导入为待发布，状态可留空。
-          支持 .xls、.xlsx，单次最多 500 行、8 MiB。
-        </span>
+        <span class="note-ico" aria-hidden="true">⇧</span>
+        <span>请先<button type="button" :disabled="busy" @click="downloadTemplate">下载模板</button>并按字段填写，支持 .xlsx / .xls / .csv，单次最多导入 500 行。</span>
       </p>
-      <label
-        class="import-workbook" :class="{ 'is-dragging': dragging, 'is-disabled': busy }" :for="uploadId"
-        @dragover.prevent="dragging = !busy" @dragleave="dragging = false" @drop.prevent="dropFile"
+      <input ref="picker" type="file" hidden accept=".xlsx,.xls,.csv" :disabled="busy" aria-label="选择在售商品导入文件" @change="selectFile" />
+      <button
+        type="button" class="import-workbook" :class="{ 'is-dragging': dragging }" :disabled="busy"
+        @click="picker?.click()" @dragover.prevent="dragging = !busy" @dragleave="dragging = false" @drop.prevent="dropFile"
       >
-        <input :id="uploadId" type="file" accept=".xls,.xlsx" :disabled="busy" aria-label="选择在售商品导入文件" @change="selectFile" />
         <span class="import-plus" aria-hidden="true">＋</span>
         <span>{{ file?.name ?? '点击选择或拖拽文件到此处' }}</span>
-        <small>.xls、.xlsx</small>
-      </label>
+        <small>.xlsx / .xls / .csv</small>
+      </button>
       <div class="form-grid">
         <label class="field">
           <span>导入方式</span>
-          <select v-model="importMode" :disabled="busy" @change="changeMode">
+          <select v-model="importMode" :disabled="busy" @change="resetResult">
             <option value="CREATE_ONLY">仅新增</option>
             <option v-if="props.canEdit" value="CREATE_OR_UPDATE">新增并更新已有数据</option>
           </select>
         </label>
         <label class="field">
           <span>重复数据处理</span>
-          <select v-model="duplicateStrategy" :disabled="busy || importMode === 'CREATE_ONLY'" @change="resetResult">
+          <select v-model="duplicateStrategy" :disabled="busy" @change="resetResult">
             <option value="SKIP">跳过</option>
             <option v-if="props.canEdit" value="OVERWRITE">覆盖</option>
           </select>
         </label>
       </div>
-      <p v-if="duplicateStrategy === 'OVERWRITE'" class="import-version-note">覆盖已有货架请使用原模板，填写 SKU 编码和当前版本。</p>
+      <p v-if="duplicateStrategy === 'OVERWRITE'" class="import-version-note">
+        同一文件中重复的 SKU 保留最后一条有效数据。{{ importMode === 'CREATE_ONLY'
+          ? '仅新增时跳过已有商品。'
+          : '十列模板跳过已有商品。更新已有商品请使用包含 SKU 编码和当前版本的原 Excel 模板。' }}
+      </p>
       <p v-if="error" class="error" role="alert">{{ error }}</p>
-      <p v-if="notice" class="notice" role="status">{{ notice }}</p>
     </form>
 
     <section v-if="result" class="import-result" aria-labelledby="listing-import-result">
@@ -150,7 +152,7 @@ function close() {
       <template v-if="result.errors.length">
         <div class="import-results-table">
           <table class="data-table">
-            <thead><tr><th scope="col">Excel 行号</th><th scope="col">失败原因</th></tr></thead>
+            <thead><tr><th scope="col">文件行号</th><th scope="col">失败原因</th></tr></thead>
             <tbody>
               <tr v-for="failure in result.errors" :key="failure.rowNumber">
                 <td>{{ failure.rowNumber }}</td><td>{{ failure.message }}</td>
@@ -164,7 +166,7 @@ function close() {
     <template #footer>
       <div class="import-actions">
         <button type="button" class="btn" :disabled="busy" @click="close">{{ result ? '关闭' : '取消' }}</button>
-        <button type="submit" :form="formId" class="btn btn-primary" :disabled="busy || !file || !!result">
+        <button type="submit" :form="formId" class="btn btn-primary" :disabled="busy || !!result">
           {{ busy ? '处理中…' : '开始导入' }}
         </button>
       </div>
@@ -173,17 +175,60 @@ function close() {
 </template>
 
 <style scoped>
+.listing-import:focus { outline: none; }
+.listing-import :deep(.reference-dialog-heading) { padding-top: 18px; font-size: 16px; }
 .import-form { display: grid; gap: 14px; }
-.import-note { display: flex; align-items: flex-start; gap: 8px; margin: 0; padding: 10px 12px; border-radius: 8px; background: var(--brand-soft); color: var(--brand-ink); line-height: 1.6; }
-.import-note .link-btn { font: inherit; font-weight: 700; text-decoration: underline; }
-.import-workbook { position: relative; display: grid; place-items: center; gap: 4px; min-height: 86px; padding: 6px 12px; border: 1px dashed var(--line-strong); border-radius: 10px; background: var(--surface-2); color: var(--text-3); font-size: 11.5px; text-align: center; overflow-wrap: anywhere; cursor: pointer; }
-.import-workbook input { position: absolute; inset: 0; width: 100%; opacity: 0; cursor: pointer; }
-.import-workbook.is-dragging, .import-workbook:focus-within { outline: 2px solid var(--brand); outline-offset: 2px; }
-.import-workbook.is-disabled, .import-workbook input:disabled { cursor: not-allowed; }
-.import-plus { color: var(--brand); font-size: 20px; line-height: 1; }
-.import-workbook small, .import-version-note { color: var(--text-3); font-size: 11px; }
-.import-version-note { margin: 0; }
+.import-note {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  margin: 0 0 2px;
+  padding: 11px 13px;
+  border: 1px solid var(--line-strong);
+  border-radius: 10px;
+  background: var(--brand-soft);
+  color: var(--text-2);
+  font-size: 11.5px;
+  line-height: 1.7;
+}
+.note-ico {
+  display: grid;
+  place-items: center;
+  flex: 0 0 18px;
+  height: 18px;
+  border-radius: 6px;
+  background: var(--brand-grad);
+  color: #fff;
+  font-size: 10px;
+  font-weight: 800;
+}
+.import-note button { padding: 0; border: 0; color: inherit; background: none; }
+.import-note button:hover, .import-note button:focus-visible { text-decoration: underline; color: var(--brand-ink); }
+.import-workbook {
+  display: grid;
+  place-items: center;
+  gap: 4px;
+  min-height: 86px;
+  padding: 0;
+  border: 1px dashed var(--line-strong);
+  border-radius: 10px;
+  background: var(--surface-2);
+  color: var(--text-3);
+  font-size: 11.5px;
+  overflow-wrap: anywhere;
+}
+.import-workbook.is-dragging, .import-workbook:hover { color: var(--brand); border-color: var(--brand); }
+.import-workbook span, .import-workbook small { pointer-events: none; }
+.import-plus { font-size: 20px; line-height: 1; }
+.import-workbook small { font-size: 10px; }
+.import-version-note { margin: 0; color: var(--text-2); font-size: 11px; }
 .import-form .field { min-width: 0; }
+.import-form .field > span { font-size: 11.5px; }
+.import-form .field select { height: 35px; padding-inline: 11px; }
+.import-form .error { margin: 0; }
+@media (max-width: 400px) {
+  .import-form .form-grid { grid-template-columns: 1fr; }
+}
 .import-actions { display: flex; justify-content: flex-end; gap: 9px; width: 100%; }
 .import-result { margin-top: 16px; border-top: 1px solid var(--line); }
 .import-results-table { max-height: 236px; margin-block: 8px; overflow: auto; }

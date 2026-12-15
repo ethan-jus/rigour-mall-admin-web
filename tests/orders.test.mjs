@@ -1,7 +1,12 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
+import { newRequestKey } from '../src/api/http.ts'
 import { formatOrderAmount, formatOrderDiscount, orderStatusLabels, statusText } from '../src/api/orderDisplay.ts'
-import { getOrder, getOrders } from '../src/api/orders.ts'
+import { deleteOrder, getOrder, getOrders, saveOrderPrice } from '../src/api/orders.ts'
+import {
+  confirmContractTemplate, daysUntilDue, deleteCashRule, getOrderContract, publishContractTemplate, saveAccountRules,
+  saveCashRule, setCashRuleEnabled, warningTier,
+} from '../src/api/orderSettings.ts'
 
 test('order reads send the selected payment stage, fulfillment status, filters and size', async (t) => {
   const summary = { orderNo: 'ORD-test-01', settlementMode: 'CREDIT', paymentStatus: 'UNPAID', displayStatus: 'PENDING_OUTBOUND' }
@@ -39,4 +44,85 @@ test('order display preserves zero, unknown amounts and the distinction between 
   assert.equal(formatOrderDiscount(null), '—')
   assert.equal(statusText(orderStatusLabels, 'PENDING_AUTHORIZATION'), '待签约')
   assert.equal(statusText(orderStatusLabels, 'PENDING_SIGN'), '待签收')
+})
+
+test('order mutations send the current version and preserve the provided idempotency key', async (t) => {
+  const seen = []
+  t.mock.method(globalThis, 'fetch', async (path, init) => {
+    seen.push({ path, method: init.method, key: init.headers.get('Idempotency-Key'), body: init.body && JSON.parse(init.body) })
+    return init.method === 'DELETE' ? new Response(null, { status: 204 }) : Response.json({ version: 8 })
+  })
+  const change = { action: 'APPLY', ruleId: 'QA-01', rateBps: 9500, version: 7 }
+  assert.deepEqual(await saveOrderPrice('DD/01', change, 'adjust-key'), { version: 8 })
+  assert.equal((await deleteOrder('DD/01', 8, 'delete-key')).status, 204)
+  assert.deepEqual(seen, [
+    { path: '/api/admin/v1/trade/orders/DD%2F01/price-adjustments', method: 'POST', key: 'adjust-key', body: change },
+    { path: '/api/admin/v1/trade/orders/DD%2F01?version=8', method: 'DELETE', key: 'delete-key', body: undefined },
+  ])
+})
+
+test('普通 HTTP 未提供 randomUUID 时，调价、删除订单和现金折扣操作仍携带合法幂等键', async (t) => {
+  const getRandomValues = crypto.getRandomValues.bind(crypto)
+  t.mock.getter(globalThis, 'crypto', () => ({ getRandomValues }))
+  const keys = []
+  t.mock.method(globalThis, 'fetch', async (_, init) => {
+    keys.push(init.headers.get('Idempotency-Key'))
+    return init.method === 'DELETE' ? new Response(null, { status: 204 }) : Response.json({})
+  })
+  const change = { action: 'APPLY', ruleId: 'QA-01', rateBps: 9500, version: 7 }
+  const rule = { id: '81', version: 2 }
+  const adjustmentKey = newRequestKey()
+  await saveOrderPrice('DD01', change, adjustmentKey)
+  await saveOrderPrice('DD01', change, adjustmentKey)
+  await deleteOrder('DD01', 8, newRequestKey())
+  await saveCashRule({ ruleCode: 'QA-CASH-01' }, newRequestKey())
+  await setCashRuleEnabled(rule, false, newRequestKey())
+  await deleteCashRule(rule, newRequestKey())
+  assert.equal(keys.length, 6)
+  assert.equal(keys[0], keys[1])
+  assert.equal(new Set(keys).size, 5)
+  for (const key of keys) assert.match(key, /^[0-9a-f]{32}$/)
+})
+
+test('cash rules, account rules and contract publication use their independent endpoints', async (t) => {
+  const seen = []
+  t.mock.method(globalThis, 'fetch', async (path, init) => {
+    seen.push([path, init.method, init.headers.get('Idempotency-Key'), init.body && JSON.parse(init.body)])
+    return Response.json({})
+  })
+  const cash = { ruleCode: 'QA-CASH-01', provinceCodes: ['410000'], validTo: null, salesMinRateBps: 9500 }
+  const rule = { ...cash, id: '81', version: 2 }
+  const settings = { version: 3, cashDiscount: 8, accountLimit: 50000, remindDays: 0, rules: [] }
+  const template = { templateCode: 'CT-03', version: 4 }
+  await saveCashRule(cash, 'cash-create')
+  await saveCashRule(cash, 'cash-update', rule)
+  await setCashRuleEnabled(rule, true, 'cash-status')
+  await saveAccountRules(settings)
+  await confirmContractTemplate(template, '真实合同正文')
+  await publishContractTemplate({ ...template, version: 5 }, { versionId: '1234567890123456789' })
+  await getOrderContract('DD-08')
+  assert.deepEqual(seen, [
+    ['/api/admin/v1/trade/order-cash-discount-rules', 'POST', 'cash-create', cash],
+    ['/api/admin/v1/trade/order-cash-discount-rules/81', 'PUT', 'cash-update', { ...cash, version: 2 }],
+    ['/api/admin/v1/trade/order-cash-discount-rules/81/status', 'PATCH', 'cash-status', { version: 2, enabled: true }],
+    ['/api/admin/v1/credit/account-rules', 'PUT', null, settings],
+    ['/api/admin/v1/contract/templates/CT-03/versions', 'POST', null, { version: 4, content: '真实合同正文' }],
+    ['/api/admin/v1/contract/templates/CT-03/versions/1234567890123456789/publication', 'POST', null, { version: 5 }],
+    ['/api/admin/v1/trade/orders/DD-08/contract', undefined, null, undefined],
+  ])
+})
+
+test('account warning assigns boundary days to the stricter tier and uses Beijing dates', () => {
+  const rule = { days: 30, tiers: [
+    { name: '正常', min: 20, max: 30 },
+    { name: '关注', min: 10, max: 20 },
+    { name: '高风险', min: 0, max: 10 },
+  ] }
+  assert.equal(warningTier(rule, 35).name, '正常')
+  assert.equal(warningTier(rule, 20).name, '关注')
+  assert.equal(warningTier(rule, 10).name, '高风险')
+  assert.equal(warningTier(rule, 0).name, '高风险')
+  assert.equal(warningTier(rule, -1).name, '已逾期')
+  assert.equal(daysUntilDue('2026-12-15', new Date('2026-12-14T16:01:00Z')), 0)
+  assert.equal(daysUntilDue('2026-12-15', new Date('2026-12-14T15:59:00Z')), 1)
 })

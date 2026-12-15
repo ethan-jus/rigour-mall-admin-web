@@ -8,6 +8,7 @@ import State from './views/RouteState.vue'
 const views = import.meta.glob('./pages/*.vue')
 export const staff = shallowRef<Session | null>(null)
 export const can = (code: string) => !!staff.value?.permissions[code]
+export const hasGlobalPermission = (code: string) => staff.value?.permissions[code] === 'ALL'
 export const linkFor = (code: string) =>
   staff.value?.menus.find((m) => m.permissionCode === code && m.path)?.path
 export const router = createRouter({

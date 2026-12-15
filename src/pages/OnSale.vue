@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, defineAsyncComponent, onMounted, ref } from 'vue'
+import { newRequestKey } from '../api/http'
 import {
   changeListingStatus,
   createListing,
@@ -32,7 +33,7 @@ import {
 import EditorDialog from '../components/EditorDialog.vue'
 import ListingImagePreview from '../components/ListingImagePreview.vue'
 import PageTitle from '../components/PageTitle.vue'
-import { can, linkFor } from '../router'
+import { hasGlobalPermission as can, linkFor } from '../router'
 import { useTask } from '../task'
 import ListingDetail from '../views/ListingDetail.vue'
 import ListingEditor from '../views/ListingEditor.vue'
@@ -76,6 +77,7 @@ const detail = ref<Listing | null>(null)
 const editorUploading = ref(false)
 const showImport = ref(false)
 const showPromotions = ref(false)
+const canImport = computed(() => can('onSale.import') && can('onSale.create'))
 const cataloguePanel = ref<HTMLElement>()
 let appliedFilters = { ...emptyFilters }
 let attempt: { payload: string; key: string } | undefined
@@ -156,11 +158,13 @@ function loadSuppliers() {
 }
 
 function downloadExport() {
+  if (!can('onSale.export')) return
   exportedCount.value = null
   void runDownload(async () => { exportedCount.value = await exportListings() })
 }
 
 function downloadTemplate() {
+  if (!canImport.value) return
   exportedCount.value = null
   void runDownload(downloadListingTemplate, '在售商品模板已下载。')
 }
@@ -199,20 +203,20 @@ function closeDialog() {
 function keyFor(payload: unknown) {
   const serialized = JSON.stringify(payload)
   if (attempt?.payload === serialized) return attempt.key
-  const key = crypto.randomUUID()
+  const key = newRequestKey()
   attempt = { payload: serialized, key }
   return key
 }
 
 function save(draft: ListingDraft) {
   const current = dialog.value
-  if (current?.kind === 'create') {
+  if (current?.kind === 'create' && can('onSale.create')) {
     void runDialog(async () => {
       await createListing(draft, keyFor(draft))
       dialog.value = null
       void loadPage(1)
     }, draft.status === 'ON_SALE' ? '在售商品已保存并发布。' : '商品草稿已保存。')
-  } else if (current?.kind === 'edit' && detail.value) {
+  } else if (current?.kind === 'edit' && can('onSale.edit') && detail.value) {
     const listing = detail.value
     void runDialog(async () => {
       await updateListing(listing, draft, keyFor(draft))
@@ -224,7 +228,7 @@ function save(draft: ListingDraft) {
 
 function changeStatus() {
   const current = dialog.value
-  if (current?.kind !== 'status') return
+  if (current?.kind !== 'status' || !can('onSale.status')) return
   const { row, operation } = current
   void runDialog(async () => {
     await changeListingStatus(row, operation.target, keyFor(operation.target))
@@ -235,7 +239,7 @@ function changeStatus() {
 
 function removeDraft() {
   const current = dialog.value
-  if (current?.kind !== 'delete') return
+  if (current?.kind !== 'delete' || !can('onSale.delete') || !current.row.allowedActions.includes('DELETE')) return
   void runDialog(async () => {
     await deleteListing(current.row, keyFor(current.row.version))
     dialog.value = null
@@ -257,6 +261,7 @@ function publishAction(row: Listing) {
 }
 
 function changePublication(row: Listing) {
+  if (!can('onSale.status')) return
   const operation = publishAction(row)
   if (operation) openDialog({ kind: 'status', row, operation })
 }
@@ -269,7 +274,7 @@ onMounted(() => {
 </script>
 
 <template>
-  <PromotionManager v-if="showPromotions" @back="showPromotions = false" />
+  <PromotionManager v-if="showPromotions && can('onSale.promotions')" @back="showPromotions = false" />
     <PageTitle />
     <div class="stat-grid">
       <component
@@ -287,12 +292,12 @@ onMounted(() => {
       <div class="toolbar listing-toolbar">
         <span class="toolbar-title">OPERATIONS · 操作区</span>
         <span class="spacer" aria-hidden="true"></span>
-        <button v-if="can('onSale')" type="button" class="btn btn-soft" @click="showPromotions = true">促销规则设置</button>
+        <button v-if="can('onSale.promotions')" type="button" class="btn btn-soft" @click="showPromotions = true">促销规则设置</button>
         <button
-          v-if="can('onSale.create')" type="button" class="btn" :disabled="downloadBusy"
+          v-if="canImport" type="button" class="btn" :disabled="downloadBusy"
           @click="downloadTemplate"
         >在售商品模板下载</button>
-        <button v-if="can('onSale.create')" type="button" class="btn" @click="showImport = true">批量导入在售商品</button>
+        <button v-if="canImport" type="button" class="btn" @click="showImport = true">批量导入在售商品</button>
         <button v-if="can('onSale.create')" type="button" class="btn btn-primary" @click="openDialog({ kind: 'create' })">
           新增在售商品
         </button>
@@ -357,7 +362,7 @@ onMounted(() => {
         <div><span class="eyebrow">DATA LIST</span><h2>在售商品清单</h2></div>
         <div class="right">
           <span class="count-badge">共 {{ table?.total ?? '—' }} 条</span>
-          <button v-if="can('onSale')" class="btn btn-sm" type="button" :disabled="downloadBusy" @click="downloadExport">导出列表</button>
+          <button v-if="can('onSale.export')" class="btn btn-sm" type="button" :disabled="downloadBusy" @click="downloadExport">导出列表</button>
         </div>
       </div>
       <div v-if="table?.items.length" class="table-wrap">
@@ -446,7 +451,7 @@ onMounted(() => {
       </nav>
     </section>
 
-    <ListingImportDialog v-if="showImport" :can-edit="can('onSale.edit')" @close="showImport = false" @imported="loadPage()" />
+    <ListingImportDialog v-if="showImport && canImport" :can-edit="can('onSale.edit')" @close="showImport = false" @imported="loadPage()" />
     <EditorDialog
       v-if="dialog" :size="dialog.kind === 'delete' || dialog.kind === 'status' ? 'sm' : 'lg'"
       :title="dialogTitle" :eyebrow="dialogEyebrow"
