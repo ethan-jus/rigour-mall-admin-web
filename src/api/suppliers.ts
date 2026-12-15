@@ -1,0 +1,245 @@
+import { mutate, query, read } from './http.ts'
+import type { Page } from './system.ts'
+
+export type CooperationStatus = 'PENDING_REVIEW' | 'COOPERATING' | 'PAUSED' | 'TERMINATED'
+
+export interface SupplierContact {
+  id?: string
+  contactName: string
+  contactType: string
+  phone: string
+  email: string
+  position: string
+  isDefault: boolean
+}
+
+export interface SupplierBankAccount {
+  id?: string
+  accountName: string
+  bankName: string
+  accountNo: string
+  branchName: string
+  cnapsCode: string
+  isDefault: boolean
+}
+
+export interface SupplierCertificate {
+  id?: string
+  certType: string
+  certName: string
+  certNo: string
+  fileKey: string
+  expiresOn: string
+}
+
+export interface SupplierItem {
+  id: string
+  supplierCode: string
+  name: string
+  shortName: string | null
+  supplierType: string | null
+  supplierLevel: string | null
+  industry: string | null
+  mainCategoryName: string | null
+  sourceChannel: string | null
+  cooperationStatus: CooperationStatus
+  enabled: boolean
+  creditCode: string | null
+  registeredAddress: string | null
+  provinceCode: string | null
+  cityCode: string | null
+  detailAddress: string | null
+  legalPerson: string | null
+  legalPhone: string | null
+  settlementMode: string | null
+  settlementDays: number
+  invoiceType: string | null
+  taxRate: string | null
+  deliveryMode: string | null
+  leadTimeDays: number | null
+  ndaSigned: boolean
+  qaSigned: boolean
+  remark: string | null
+  offerCount: number
+  version: number
+  createdAt: string
+  updatedAt: string
+}
+
+export interface SupplierDetail {
+  supplier: SupplierItem
+  contacts: SupplierContact[]
+  bankAccounts: SupplierBankAccount[]
+  certificates: SupplierCertificate[]
+}
+
+export interface SupplierSummary {
+  total: number
+  cooperating: number
+  stopped: number
+}
+
+export interface SupplierOption {
+  id: string
+  supplierCode: string
+  name: string
+  shortName: string | null
+}
+
+export interface SupplierFilters {
+  keyword?: string
+  supplierType?: string
+  cooperationStatus?: '' | CooperationStatus
+  supplierLevel?: string
+  enabled?: '' | 'true' | 'false'
+}
+
+export interface SupplierDraft {
+  supplierCode: string
+  name: string
+  shortName: string
+  supplierType: string
+  supplierLevel: string
+  industry: string
+  mainCategoryName: string
+  sourceChannel: string
+  cooperationStatus: CooperationStatus
+  enabled: boolean
+  creditCode: string
+  registeredAddress: string
+  detailAddress: string
+  legalPerson: string
+  legalPhone: string
+  settlementMode: string
+  settlementDays: number
+  invoiceType: string
+  taxRate: string
+  deliveryMode: string
+  leadTimeDays: number | null
+  ndaSigned: boolean
+  qaSigned: boolean
+  remark: string
+  contacts: SupplierContact[]
+  bankAccounts: SupplierBankAccount[]
+  certificates: SupplierCertificate[]
+}
+
+export const cooperationStatusLabels: Record<CooperationStatus, string> = {
+  PENDING_REVIEW: '待审核',
+  COOPERATING: '合作中',
+  PAUSED: '暂停合作',
+  TERMINATED: '停止合作',
+}
+
+export const supplierTypes = ['生产制造商', '品牌代理商', '贸易经销商', 'OEM 代工厂'] as const
+export const supplierLevels = ['战略供应商', '核心供应商', '普通供应商', '备选供应商'] as const
+export const settlementModes = ['月结 30 天', '款到发货', '月结 60 天', '货到付款'] as const
+export const invoiceTypes = ['增值税专用发票', '增值税普通发票'] as const
+export const taxRates = ['13%', '9%', '6%', '免税'] as const
+export const deliveryModes = ['供应商送货', '自提', '第三方物流'] as const
+
+const basePath = '/api/admin/v1/supply/suppliers'
+
+export const listSuppliers = (filters: SupplierFilters, page = 1, size = 20) => {
+  const qs = query({
+    keyword: filters.keyword?.trim() || undefined,
+    supplierType: filters.supplierType || undefined,
+    cooperationStatus: filters.cooperationStatus || undefined,
+    supplierLevel: filters.supplierLevel || undefined,
+    enabled: filters.enabled === '' ? undefined : filters.enabled === 'true',
+    page,
+    size,
+  })
+  return read<Page<SupplierItem>>(basePath + (qs ? '?' + qs : ''))
+}
+
+export const supplierSummary = () => read<SupplierSummary>(basePath + '/summary')
+
+export const supplierOptions = () => read<SupplierOption[]>(basePath + '/options')
+
+export const getSupplierDetail = (id: string) =>
+  read<SupplierDetail>(basePath + '/' + encodeURIComponent(id))
+
+export async function saveSupplier(
+  draft: SupplierDraft,
+  existing?: SupplierItem,
+): Promise<SupplierDetail> {
+  const payload = {
+    ...(existing ? { version: existing.version } : { supplierCode: draft.supplierCode.trim() || undefined }),
+    name: draft.name.trim(),
+    shortName: draft.shortName.trim() || null,
+    supplierType: draft.supplierType || null,
+    supplierLevel: draft.supplierLevel || null,
+    industry: draft.industry.trim() || null,
+    mainCategoryName: draft.mainCategoryName.trim() || null,
+    sourceChannel: draft.sourceChannel.trim() || null,
+    cooperationStatus: draft.cooperationStatus,
+    enabled: draft.enabled,
+    creditCode: draft.creditCode.trim() || null,
+    registeredAddress: draft.registeredAddress.trim() || null,
+    detailAddress: draft.detailAddress.trim() || null,
+    legalPerson: draft.legalPerson.trim() || null,
+    legalPhone: draft.legalPhone.trim() || null,
+    settlementMode: draft.settlementMode || null,
+    settlementDays: Number.isFinite(draft.settlementDays) ? draft.settlementDays : 0,
+    invoiceType: draft.invoiceType || null,
+    taxRate: draft.taxRate || null,
+    deliveryMode: draft.deliveryMode || null,
+    leadTimeDays: draft.leadTimeDays === null || Number.isNaN(draft.leadTimeDays) ? null : draft.leadTimeDays,
+    ndaSigned: draft.ndaSigned,
+    qaSigned: draft.qaSigned,
+    remark: draft.remark.trim() || null,
+    contacts: draft.contacts
+      .filter((c) => c.contactName.trim() && c.phone.trim())
+      .map((c) => ({
+        contactName: c.contactName.trim(),
+        contactType: c.contactType || null,
+        phone: c.phone.trim(),
+        email: c.email.trim() || null,
+        position: c.position.trim() || null,
+        isDefault: c.isDefault,
+      })),
+    bankAccounts: draft.bankAccounts
+      .filter((b) => b.accountName.trim() && b.bankName.trim() && b.accountNo.trim())
+      .map((b) => ({
+        accountName: b.accountName.trim(),
+        bankName: b.bankName.trim(),
+        accountNo: b.accountNo.trim(),
+        branchName: b.branchName.trim() || null,
+        cnapsCode: b.cnapsCode.trim() || null,
+        isDefault: b.isDefault,
+      })),
+    certificates: draft.certificates
+      .filter((cert) => cert.certName.trim() || cert.certNo.trim())
+      .map((cert) => ({
+        certType: cert.certType || 'LICENSE',
+        certName: cert.certName.trim() || null,
+        certNo: cert.certNo.trim() || null,
+        fileKey: cert.fileKey.trim() || null,
+        expiresOn: cert.expiresOn || null,
+      })),
+  }
+  const res = await mutate(
+    existing ? basePath + '/' + encodeURIComponent(existing.id) : basePath,
+    existing ? 'PUT' : 'POST',
+    payload,
+  )
+  return res.json()
+}
+
+export async function updateSupplierStatus(
+  item: SupplierItem,
+  enabled: boolean,
+  cooperationStatus?: CooperationStatus,
+): Promise<SupplierItem> {
+  const res = await mutate(basePath + '/' + encodeURIComponent(item.id) + '/status', 'PUT', {
+    version: item.version,
+    enabled,
+    cooperationStatus: cooperationStatus ?? item.cooperationStatus,
+  })
+  return res.json()
+}
+
+export async function deleteSupplier(item: SupplierItem): Promise<void> {
+  await mutate(basePath + '/' + encodeURIComponent(item.id) + '?version=' + item.version, 'DELETE')
+}
