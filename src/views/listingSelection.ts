@@ -1,0 +1,51 @@
+import type { SaleableProduct, SaleableSku } from '../api/products.ts'
+
+/** 一项只绑定一个可添加的规格，选择时使用业务编码，不依赖名称唯一。 */
+export type ListingChoice = Omit<SaleableProduct, 'skus'> & SaleableSku & {
+  /** 输入框展示的名称、规格和 SKU 编码。 */
+  value: string
+}
+
+/** 按商品或单个规格过滤，已添加的规格不影响同商品下的其他规格。 */
+export function listingChoices(products: SaleableProduct[], keyword: string) {
+  const query = keyword.trim().toLowerCase()
+  const choices: ListingChoice[] = []
+  const unavailable = new Set<string>()
+  const exact: ListingChoice[] = []
+  let exactReason = ''
+  for (const product of products) {
+    const name = product.productName.toLowerCase()
+    const code = product.productCode.toLowerCase()
+    const exactMaster = query === name || query === code
+    const matches = !query || name.includes(query) || code.includes(query)
+    const skus = matches ? product.skus : product.skus.filter(sku => sku.skuCode.toLowerCase().includes(query))
+    if (!matches && !skus.length) continue
+    if (!product.categoryEnabled || !skus.length) {
+      const reason = !product.categoryEnabled ? '所属品类未启用' : '暂无有效规格'
+      unavailable.add(reason)
+      if (exactMaster || skus.some(sku => sku.skuCode.toLowerCase() === query)) exactReason = reason
+      continue
+    }
+    const { skus: _, ...master } = product
+    for (const sku of skus) {
+      const exactSku = sku.skuCode.toLowerCase() === query
+      if (sku.alreadyListed) {
+        unavailable.add('匹配的规格已全部添加')
+        if (exactSku || exactMaster) exactReason = '该商品的匹配规格已全部添加'
+        continue
+      }
+      const value = [master.productName, sku.spec, sku.skuCode].filter(Boolean).join(' · ')
+      const choice = { ...master, ...sku, value }
+      choices.push(choice)
+      if (exactSku || exactMaster) exact.push(choice)
+    }
+  }
+  // 完整编码也可能是其他编码的前缀，保留其他候选但准确提示本次输入不可选的原因。
+  const reason = [...unavailable].join('，') || (query ? '未找到匹配的可售商品或规格' : '暂无可售商品')
+  const message = exact.length ? '' : exactReason || (choices.length ? '' : reason)
+  return {
+    choices,
+    match: exact.length === 1 ? exact[0] : null,
+    message: exact.length > 1 ? '有多个匹配规格，请选择具体规格。' : message ? message + '。' : '',
+  }
+}

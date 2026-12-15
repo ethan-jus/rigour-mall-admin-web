@@ -5,16 +5,16 @@ import 'element-plus/theme-chalk/el-autocomplete.css'
 import 'element-plus/theme-chalk/el-popper.css'
 import {
   canKeepEmptyListingImages,
-  getProductOptions,
   listingCasePackQty,
   uploadListingImages,
   type Listing,
   type ListingDraft,
   type ListingImageReference,
   type ListingStatus,
-  type ProductOption,
   type SaleUnitMode,
 } from '../api/listings'
+import { getSaleableProducts, type SaleableProduct } from '../api/products'
+import { listingChoices, type ListingChoice } from './listingSelection'
 import { listingProductName, listingStatusLabels } from '../api/listingExport'
 import ListingImagePreview from '../components/ListingImagePreview.vue'
 import { hasGlobalPermission as can } from '../router'
@@ -25,13 +25,11 @@ const emit = defineEmits<{ save: [draft: ListingDraft]; uploading: [active: bool
 const productInputId = useId()
 const fileInputId = useId()
 const imageCountId = useId()
-const optionSize = 20
 const imageLimit = 10
 const imageSizeLimit = 8 * 1024 * 1024
 const casePackLimit = 2_147_483_647
 const imageTypes = ['image/jpeg', 'image/png', 'image/webp']
 const priceFormat = new Intl.NumberFormat('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 4 })
-type ListingChoice = ProductOption & { value: string }
 type EditorPhoto = ListingImageReference & { fileName?: string }
 
 const keyword = ref('')
@@ -45,8 +43,9 @@ const images = ref<EditorPhoto[]>([...(props.listing?.images ?? [])])
 const imageRequired = computed(() => !canKeepEmptyListingImages(props.listing, status.value))
 const validationError = ref('')
 const validationMessage = ref<HTMLElement | null>(null)
-const optionsError = ref('')
-const noMatches = ref(false)
+const { busy: loadingProducts, error: optionsError, run: loadOptions } = useTask()
+const matchMessage = ref('')
+const disableFields = computed(() => props.busy || !product.value)
 const { busy: uploading, error: uploadError, notice: uploadNotice, run: runUpload } = useTask()
 watch(uploading, (active) => emit('uploading', active), { flush: 'sync' })
 
@@ -61,61 +60,66 @@ const statusChoices = computed(() => {
   const order: ListingStatus[] = ['PENDING', 'ON_SALE', 'OFF_SHELF']
   return order.filter((value) => allowed.has(value))
 })
-const drafts = new Map<string, { casePackQty: number | null; description: string; images: EditorPhoto[] }>()
+const drafts = new Map<string, {
+  saleUnitMode: SaleUnitMode
+  casePackQty: number | null
+  status: ListingStatus
+  description: string
+  images: EditorPhoto[]
+}>()
+let products: SaleableProduct[] = []
 let candidateChoices = new Map<string, ListingChoice>()
-let searchSequence = 0
 
-function choiceLabel(option: ProductOption) {
-  const name = option.spec ? option.productName + ' · ' + option.spec : option.productName
-  return name + ' · ' + option.skuCode
+// 弹窗关闭即卸载，每次新增只读一次，编辑已有货架直接使用详情。
+if (!props.listing) loadProducts()
+
+function loadProducts() {
+  void loadOptions(async () => {
+    products = await getSaleableProducts()
+    searchProducts(keyword.value)
+  })
 }
 
-async function searchProducts(query: string) {
-  const sequence = ++searchSequence
+function searchProducts(query: string) {
   const recorded = selectedProduct.value
   if (recorded?.value === query) return [recorded]
-  optionsError.value = ''
-  noMatches.value = false
-  try {
-    const response = await getProductOptions(query.trim(), 1, optionSize)
-    if (sequence !== searchSequence) return
-    noMatches.value = response.items.length === 0
-    const options = response.items.map((option) => ({ ...option, value: choiceLabel(option) }))
-    candidateChoices = new Map(options.map((option) => [option.skuCode, option]))
-    return options
-  } catch (cause) {
-    if (sequence !== searchSequence) return
-    optionsError.value = cause instanceof Error ? cause.message : '商品库查询失败，请重试。'
-    return []
-  }
+  const { choices, message, match } = listingChoices(products, query)
+  matchMessage.value = message
+  candidateChoices = new Map(choices.map(option => [option.skuCode, option]))
+  if (match && query === keyword.value) selectProduct(match.skuCode)
+  return choices
 }
 
 function changeSearch(value: string | number) {
-  searchSequence += 1
   validationError.value = ''
-  optionsError.value = ''
-  noMatches.value = false
+  matchMessage.value = ''
   const recorded = selectedProduct.value
   if (!recorded || String(value) === recorded.value) return
-  drafts.set(recorded.skuCode, { casePackQty: casePackQty.value, description: description.value, images: [...images.value] })
+  drafts.set(recorded.skuCode, {
+    saleUnitMode: saleUnitMode.value, casePackQty: casePackQty.value, status: status.value,
+    description: description.value, images: [...images.value],
+  })
   selectedProduct.value = null
+  saleUnitMode.value = 'SINGLE'
   casePackQty.value = null
+  status.value = 'PENDING'
   description.value = ''
   images.value = []
   uploadError.value = ''
   uploadNotice.value = ''
 }
 
-function selectProduct(selection: Record<string, unknown>) {
-  const option = typeof selection.skuCode === 'string' ? candidateChoices.get(selection.skuCode) : undefined
+function selectProduct(skuCode: unknown) {
+  const option = typeof skuCode === 'string' ? candidateChoices.get(skuCode) : undefined
   if (!option || selectedProduct.value?.skuCode === option.skuCode) return
   const draft = drafts.get(option.skuCode)
   selectedProduct.value = option
-  casePackQty.value = draft ? draft.casePackQty : option.defaultPackQty ?? 1
-  if (draft) {
-    description.value = draft.description
-    images.value = [...draft.images]
-  }
+  saleUnitMode.value = draft?.saleUnitMode ?? option.saleUnitMode
+  casePackQty.value = draft ? draft.casePackQty : option.defaultPackQty
+  status.value = draft?.status ?? 'PENDING'
+  description.value = draft?.description ?? option.description ?? ''
+  const image = option.image
+  images.value = draft ? [...draft.images] : image?.file_key && image.url ? [image] : []
   uploadError.value = ''
   uploadNotice.value = ''
 }
@@ -124,7 +128,7 @@ function selectImages(event: Event) {
   const input = event.target as HTMLInputElement
   const files = Array.from(input.files ?? [])
   input.value = ''
-  if (!files.length || props.busy || uploading.value) return
+  if (!files.length || disableFields.value || uploading.value) return
 
   validationError.value = ''
   void runUpload(async () => {
@@ -207,7 +211,7 @@ function save() {
     <p v-if="validationError" ref="validationMessage" class="sale-error" tabindex="-1" role="alert">{{ validationError }}</p>
     <section class="sale-section">
       <h3>选择商品并完善信息</h3>
-      <p class="sale-note">通过商品名称搜索选择规格，选择后自动带出品类、售价、供应商和单位。</p>
+      <p class="sale-note">按商品名称、商品编码或 SKU 编码选择规格，自动带出品类、售价、供应商、单位、描述和效果图。</p>
       <div class="sale-grid">
         <label class="sale-field sale-wide" :for="productInputId">
           <span>商品名称<b class="sale-required">*</b></span>
@@ -218,24 +222,28 @@ function save() {
             v-model="keyword"
             :fetch-suggestions="searchProducts"
             :teleported="false"
-            :disabled="busy || uploading"
-            :maxlength="100"
+            :disabled="busy || uploading || loadingProducts || !!optionsError"
+            :debounce="0"
             aria-label="商品名称"
             aria-required="true"
             fit-input-width
-            highlight-first-item
             placeholder="输入商品名称、商品编码或 SKU 编码搜索选择"
             @input="changeSearch"
             @clear="changeSearch('')"
-            @select="selectProduct"
+            @select="selectProduct($event.skuCode)"
           />
         </label>
-        <p v-if="optionsError" class="sale-match sale-error sale-wide" role="alert">{{ optionsError }}</p>
-        <p v-else class="sale-match sale-wide" :class="{ 'is-matched': product, 'is-empty': noMatches }" role="status">
+        <p v-if="optionsError" class="sale-match sale-error sale-wide" role="alert">
+          {{ optionsError }} <button type="button" class="btn btn-sm" @click="loadProducts">重新加载</button>
+        </p>
+        <p v-else-if="loadingProducts" class="sale-match sale-wide" role="status">正在加载可售商品…</p>
+        <p v-else class="sale-match sale-wide" :class="{ 'is-matched': product, 'is-empty': matchMessage }" role="status">
           <template v-if="product">
             {{ listing ? '已绑定' : '已选择' }} {{ product.productName }} · {{ product.skuCode }}，相关信息已自动带出。
+            <template v-if="!listing && !description.trim()">请填写商品描述。</template>
+            <template v-if="!listing && !images.length">请上传效果图。</template>
           </template>
-          <template v-else-if="noMatches">未找到可选规格，请调整搜索内容。</template>
+          <template v-else-if="matchMessage">{{ matchMessage }}</template>
           <template v-else>请选择商品库中的商品及规格。</template>
         </p>
         <label class="sale-field">
@@ -248,11 +256,11 @@ function save() {
         </label>
         <label class="sale-field">
           <span>供应商名称<em>自动带出</em></span>
-          <input :value="product ? product.supplierName || '—' : ''" readonly />
+          <input :value="product ? product.supplierName || (product.supplierCode ? '关联供应商不可用' : '未配置供应商') : ''" readonly />
         </label>
         <label class="sale-field">
           <span>单位方式<b class="sale-required">*</b></span>
-          <select v-model="saleUnitMode" required :disabled="busy">
+          <select v-model="saleUnitMode" required :disabled="disableFields">
             <option value="SINGLE">单个</option>
             <option value="CASE">整箱</option>
           </select>
@@ -260,12 +268,12 @@ function save() {
         <label class="sale-field">
           <span>整箱数量<b class="sale-required">*</b></span>
           <input
-            v-model.number="casePackQty" type="number" min="1" :max="casePackLimit" step="1" required :disabled="busy"
+            v-model.number="casePackQty" type="number" min="1" :max="casePackLimit" step="1" required :disabled="disableFields"
           />
         </label>
         <label class="sale-field">
           <span>商品状态<b class="sale-required">*</b></span>
-          <select v-model="status" required :disabled="busy || statusChoices.length < 2">
+          <select v-model="status" required :disabled="disableFields || statusChoices.length < 2">
             <option v-for="value in statusChoices" :key="value" :value="value">{{ listingStatusLabels[value] }}</option>
           </select>
         </label>
@@ -277,7 +285,7 @@ function save() {
         </p>
         <label class="sale-field sale-wide">
           <span>商品描述<b class="sale-required">*</b></span>
-          <textarea v-model="description" rows="4" maxlength="6000" placeholder="填写商品描述" required :disabled="busy" />
+          <textarea v-model="description" rows="4" maxlength="6000" placeholder="填写商品描述" required :disabled="disableFields" />
         </label>
       </div>
     </section>
@@ -285,10 +293,10 @@ function save() {
     <section class="sale-section" :aria-busy="uploading">
       <h3>效果图 <b v-if="imageRequired" class="sale-required">*</b></h3>
       <p class="sale-note">{{ imageRequired ? '至少 1 张，最多 ' + imageLimit + ' 张。第一张作为列表主图。' : '当前操作可保留空图集，发布前须添加至少 1 张效果图。' }}</p>
-      <label class="sale-image-drop" :for="fileInputId" :class="{ 'is-disabled': busy || uploading || images.length >= imageLimit }">
+      <label class="sale-image-drop" :for="fileInputId" :class="{ 'is-disabled': disableFields || uploading || images.length >= imageLimit }">
         <input
           :id="fileInputId" type="file" :accept="imageTypes.join(',')" multiple :aria-describedby="imageCountId"
-          :disabled="busy || uploading || images.length >= imageLimit"
+          :disabled="disableFields || uploading || images.length >= imageLimit"
           @change="selectImages"
         />
         <strong>{{ uploading ? '正在上传效果图…' : images.length >= imageLimit ? '已达到 10 张上限' : '＋ 上传效果图' }}</strong>
