@@ -3,6 +3,7 @@ import { computed, ref } from 'vue'
 import { masterWorkbook, type FilterValues } from '../api/workbook'
 import { hasGlobalPermission } from '../router'
 import { useTask } from '../task'
+import { toast } from '../toast'
 
 const props = defineProps<{
   module: string
@@ -17,14 +18,15 @@ const props = defineProps<{
 }>()
 const emit = defineEmits<{ imported: [] }>()
 const input = ref<HTMLInputElement>()
-const { run, busy, error } = useTask()
-const notice = ref('')
+const { run, busy } = useTask()
 const book = computed(() => masterWorkbook(props.module, props.title))
 const allowed = (action: string) => hasGlobalPermission(props.module) && hasGlobalPermission(props.module + '.' + action)
 
 function download(template: boolean) {
-  notice.value = ''
-  void run(() => template ? book.value.template() : book.value.export(props.filters))
+  void run(
+    () => template ? book.value.template() : book.value.export(props.filters),
+    props.title + (template ? '模板已下载' : '列表已导出'),
+  )
 }
 
 function upload() {
@@ -33,11 +35,10 @@ function upload() {
   input.value.value = ''
   if (!window.confirm('将按「' + file.name + '」批量新增' + props.title + '，保存为' + props.state +
     '。' + (props.hint ?? '') + '最多 500 行、2 MB，任一行有误将整批取消。确认导入？')) return
-  notice.value = ''
   void run(async () => {
     const created = await book.value.import(file)
     emit('imported')
-    notice.value = '已新增 ' + created + ' 条' + props.title + '，状态为' + props.state + '。'
+    toast('已新增 ' + created + ' 条' + props.title + '，状态为' + props.state + '。')
   })
 }
 </script>
@@ -52,6 +53,4 @@ function upload() {
     {{ exportLabel || '导出当前筛选' }}
   </button>
   <span v-if="busy" role="status">处理中…</span>
-  <span v-else-if="error" class="error" role="alert">{{ error }}</span>
-  <span v-else-if="notice" role="status">{{ notice }}</span>
 </template>

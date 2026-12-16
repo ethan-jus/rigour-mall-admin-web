@@ -11,7 +11,7 @@ const { title, selected, limit = 100, searchTerm = '' } = defineProps<{
   title: string; selected: string[]; limit?: number; searchTerm?: string
 }>()
 const emit = defineEmits<{ close: []; add: [sku: Sku] }>()
-const { busy, error, run } = useTask()
+const { busy, run } = useTask()
 const keyword = ref(searchTerm)
 const products = ref<Page<Sku>>()
 function search(page = 1) {
@@ -26,7 +26,6 @@ onMounted(() => search())
       <label class="field"><input v-model.trim="keyword" maxlength="128" aria-label="搜索商品" placeholder="商品名称或编码" /></label>
       <button class="btn btn-primary" :disabled="busy">查询</button>
     </form>
-    <p v-if="error" role="alert" class="error">{{ error }}</p>
     <div v-if="products" class="table-wrap">
       <table class="data-table">
         <thead><tr><th>商品图</th><th>商品 / 品类</th><th>商品编码 / 规格</th><th>件 / 箱</th><th>操作</th></tr></thead>

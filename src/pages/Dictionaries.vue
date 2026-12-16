@@ -6,7 +6,7 @@ import { useTask } from '../task'
 import PageTitle from '../components/PageTitle.vue'
 import EditorDialog from '../components/EditorDialog.vue'
 
-const { busy, error, notice, run } = useTask()
+const { busy, run } = useTask()
 const groups = ref<DictView[]>([])
 const selected = ref('supplier_type')
 const search = ref('')
@@ -26,13 +26,11 @@ const codeLimit = computed(() => itemMode.value ? active.value?.codeLimit : 64)
 function select(code: string) {
   selected.value = code
   keyword.value = status.value = ''
-  notice.value = error.value = ''
 }
 async function load() {
   groups.value = await listDictionaries()
 }
 function open(kind: '字典' | '字典项', record?: DictItem | DictView['group']) {
-  error.value = notice.value = ''
   dialog.value = kind
   const item = record && 'label' in record ? record : undefined
   Object.assign(form, {
@@ -46,7 +44,6 @@ function open(kind: '字典' | '字典项', record?: DictItem | DictView['group'
 function close() {
   if (busy.value) return
   dialog.value = ''
-  error.value = ''
 }
 function save() {
   void run(async () => {
@@ -84,8 +81,6 @@ onMounted(() => run(load))
       <button v-if="can('dictionaries.create')" class="btn btn-primary" :disabled="busy" @click="open('字典')">＋ 新增字典</button>
     </div>
   </PageTitle>
-  <p v-if="error && !dialog" class="error" role="alert">{{ error }}</p>
-  <p v-if="notice" class="notice" role="status">{{ notice }}</p>
   <div class="dictionary-layout">
     <aside class="panel">
       <div class="panel-heading"><h2>字典目录</h2><span class="muted">{{ filtered.length }} 个</span></div>
@@ -151,7 +146,6 @@ onMounted(() => run(load))
       <div v-if="!itemMode" class="form-item span-2"><label for="dict-remark">备注</label>
         <textarea id="dict-remark" v-model.trim="form.remark" maxlength="255"></textarea></div>
     </form>
-    <p v-if="error" class="error" role="alert">{{ error }}</p>
     <template #footer>
       <button class="btn" :disabled="busy" @click="close">取消</button>
       <button class="btn btn-primary" :disabled="busy" form="dictionary-edit" type="submit">保存</button>

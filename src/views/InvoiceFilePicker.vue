@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { ref, watch } from 'vue'
+import { useToastError } from '../toast'
 import { saveDownload } from '../api/http'
 import { checkInvoiceFile, invoiceAccept } from './invoiceFile'
 import InvoicePreview from './InvoicePreview.vue'
@@ -8,7 +9,7 @@ const props = defineProps<{ imagesOnly: boolean; disabled: boolean }>()
 const file = defineModel<File>()
 const checking = ref(false)
 const preview = ref(false)
-const error = ref('')
+const error = useToastError()
 const thumbnail = ref('')
 const picker = ref<HTMLInputElement>()
 
@@ -56,8 +57,7 @@ async function select(event: Event) {
       <template v-else-if="file">{{ imagesOnly ? '已选择 1 张 ' : '已选择 ' }}{{ file.name }}</template>
       <template v-else>{{ imagesOnly ? '尚未选择图片 · 每次上传 1 张' : '每次选择 1 个发票文件' }}</template>
     </p>
-    <p v-if="error" role="alert">{{ error }}</p>
-    <div v-else-if="file" class="chosen">
+    <div v-if="file" class="chosen">
       <button class="file-card" type="button" aria-label="预览原件" @click="preview = true">
         <span v-if="file.type === 'application/pdf'" class="pdf-icon">PDF</span>
         <img v-else :src="thumbnail" :alt="file.name" />
@@ -77,7 +77,6 @@ async function select(event: Event) {
 label { display: flex; flex-direction: column; gap: 12px; padding: 18px; border: 1px dashed var(--line-strong); background: var(--surface-2); border-radius: 12px; color: var(--brand-ink); cursor: pointer; }
 input { max-width: 100%; font-size: 13px; }
 small, p { margin: 0; color: var(--text-3); font-size: 12px; line-height: 1.9; }
-[role='alert'] { padding: 12px 15px; background: var(--danger-soft); color: var(--danger); border-radius: 9px; font-size: 13px; }
 .empty { padding: 20px; border: 1px dashed var(--line); border-radius: 10px; color: var(--text-3); font-size: 13px; line-height: 1.8; }
 .chosen { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; }
 .op-btn { justify-self: end; }

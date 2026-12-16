@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
+import { useToastError } from '../toast'
 import { ApiError, saveDownload } from '../api/http'
 import { chipTone, safeFileUrl, statusText, type OrderLabels } from '../api/orderDisplay'
 import { getOrderContract, type OrderContract } from '../api/orderSettings'
@@ -20,7 +21,7 @@ const { busy, error, run } = useTask()
 const modalOpen = ref(!props.embedded)
 const sealFailed = ref(false)
 const printDocument = ref('')
-const outputError = ref('')
+const outputError = useToastError()
 const facts = computed(() => contract.value ? contractFacts(contract.value, props.labels) : [])
 const originalUrl = computed(() => contract.value?.status === 'SIGNED' ? safeFileUrl(contract.value.contractFile?.url) : '')
 const sealUrl = computed(() => !sealFailed.value && safeFileUrl(contract.value?.sealUrl))
@@ -95,7 +96,7 @@ onMounted(load)
       <span v-if="contract" class="chip" :class="chipTone(contract.status)">{{ signatureStatus }}</span>
     </header>
     <p v-if="busy" role="status">正在读取账期合同…</p>
-    <p v-else-if="error" class="contract-error" role="alert">{{ error }} <button type="button" class="btn btn-sm" @click="load">重试</button></p>
+    <p v-else-if="error" class="contract-error" role="alert"><button type="button" class="btn btn-sm" @click="load">重试</button></p>
     <template v-else-if="contract">
       <dl class="contract-facts">
         <div v-for="[label, value] in facts.slice(0, 4)" :key="label"><dt>{{ label }}</dt><dd>{{ value }}</dd></div>
@@ -114,14 +115,13 @@ onMounted(load)
           <button type="button" class="btn" :disabled="!contract.content?.trim() || !!printDocument" @click="output('print')">打印 / 另存 PDF</button>
         </template>
       </div>
-      <p v-if="outputError && !modalOpen" class="contract-error" role="alert">{{ outputError }}</p>
     </template>
   </section>
 
   <EditorDialog v-if="modalOpen" :title="contract ? '账期采购合同 · ' + contract.contractNo : '电子合同'"
     eyebrow="ORDER CONTRACT · 订单独立留存" :description="'关联订单　' + orderNo" size="xl" @close="close">
     <p v-if="busy" role="status">正在读取电子合同…</p>
-    <p v-else-if="error" class="contract-error" role="alert">{{ error }} <button type="button" class="btn btn-sm" @click="load">重试</button></p>
+    <p v-else-if="error" class="contract-error" role="alert"><button type="button" class="btn btn-sm" @click="load">重试</button></p>
     <template v-else-if="contract">
       <div class="contract-notice">
         <b>订单合同留存副本</b>
@@ -146,7 +146,6 @@ onMounted(load)
       </article>
     </template>
     <template #footer>
-      <span v-if="outputError" class="contract-error" role="alert">{{ outputError }}</span>
       <button class="btn" type="button" @click="close">{{ embedded ? '返回订单' : '关闭' }}</button>
       <template v-if="allowExport && contract">
         <button type="button" class="btn" :disabled="!contract.content?.trim()" @click="output('download')">下载合同 HTML</button>

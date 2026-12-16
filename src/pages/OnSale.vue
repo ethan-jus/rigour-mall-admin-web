@@ -34,6 +34,7 @@ import ListingImagePreview from '../components/ListingImagePreview.vue'
 import PageTitle from '../components/PageTitle.vue'
 import { hasGlobalPermission as can, linkFor } from '../router'
 import { useTask } from '../task'
+import { toast } from '../toast'
 import ListingDetail from '../views/ListingDetail.vue'
 import ListingEditor from '../views/ListingEditor.vue'
 
@@ -86,9 +87,8 @@ const { busy: loading, error: listError, run: runList } = useTask()
 const { busy: dictLoading, error: dictError, run: runDicts } = useTask()
 const { busy: categoryLoading, error: categoryError, run: runCategories } = useTask()
 const { busy: supplierLoading, error: supplierError, run: runSuppliers } = useTask()
-const { busy: dialogBusy, error: dialogError, notice, run: runDialog } = useTask()
-const { busy: downloadBusy, error: downloadError, notice: downloadNotice, run: runDownload } = useTask()
-const exportedCount = ref<number | null>(null)
+const { busy: dialogBusy, error: dialogError, run: runDialog } = useTask()
+const { busy: downloadBusy, run: runDownload } = useTask()
 
 const currency = new Intl.NumberFormat('zh-CN', { style: 'currency', currency: 'CNY' })
 const cards = computed(() => {
@@ -169,13 +169,14 @@ function loadSuppliers() {
 
 function downloadExport() {
   if (!can('onSale.export')) return
-  exportedCount.value = null
-  void runDownload(async () => { exportedCount.value = await exportListings() })
+  void runDownload(async () => {
+    const count = await exportListings()
+    toast(`已导出在售商品清单，共 ${count} 条。`)
+  })
 }
 
 function downloadTemplate() {
   if (!canImport.value) return
-  exportedCount.value = null
   void runDownload(downloadListingTemplate, '在售商品模板已下载。')
 }
 
@@ -200,8 +201,6 @@ function openDialog(next: Dialog) {
   detail.value = null
   editorUploading.value = false
   attempt = undefined
-  dialogError.value = ''
-  notice.value = ''
   dialog.value = next
   if (next.kind === 'detail' || next.kind === 'edit') loadDetail()
 }
@@ -322,7 +321,8 @@ onMounted(() => {
         </label>
         <label class="field">
           <span>品类</span>
-          <select v-model="filters.categoryCode" :disabled="categoryLoading || !!categoryError">
+          <button v-if="categoryError" type="button" class="btn" @click="loadCategories">重新加载品类</button>
+          <select v-else v-model="filters.categoryCode" :disabled="categoryLoading">
             <option value="">全部品类</option>
             <option v-for="category in categories" :value="category.categoryCode" :key="category.categoryCode">
               {{ category.categoryName }}
@@ -331,7 +331,8 @@ onMounted(() => {
         </label>
         <label class="field">
           <span>商品状态</span>
-          <select v-model="filters.status" :disabled="dictLoading || !Object.keys(labels.status).length">
+          <button v-if="dictError" type="button" class="btn" @click="loadLabels">重新加载字典</button>
+          <select v-else v-model="filters.status" :disabled="dictLoading || !Object.keys(labels.status).length">
             <option value="">全部状态</option>
             <option v-for="(label, status) in labels.status" :key="status" :value="status">
               {{ label }}
@@ -340,7 +341,8 @@ onMounted(() => {
         </label>
         <label class="field">
           <span>供应商</span>
-          <select v-model="filters.supplierCode" :disabled="supplierLoading || !!supplierError">
+          <button v-if="supplierError" type="button" class="btn" @click="loadSuppliers">重新加载供应商</button>
+          <select v-else v-model="filters.supplierCode" :disabled="supplierLoading">
             <option value="">全部供应商</option>
             <option v-for="supplier in suppliers" :key="supplier.supplierCode" :value="supplier.supplierCode">
               {{ supplier.supplierName }}
@@ -348,28 +350,11 @@ onMounted(() => {
           </select>
         </label>
         <div class="filter-actions">
-          <button class="btn btn-primary" :disabled="loading">查询</button>
+          <button class="btn btn-primary" :disabled="loading">{{ listError ? '重新查询' : '查询' }}</button>
           <button type="button" class="btn" :disabled="loading" @click="resetFilters">重置</button>
         </div>
       </form>
     </section>
-
-    <p v-if="dictError" class="error" role="alert">
-      在售商品或促销字典加载失败。{{ dictError }} <button class="btn btn-sm" @click="loadLabels">重试</button>
-    </p>
-    <p v-if="categoryError" class="error" role="alert">
-      品类加载失败。{{ categoryError }} <button class="btn btn-sm" @click="loadCategories">重试</button>
-    </p>
-    <p v-if="supplierError" class="error" role="alert">
-      供应商加载失败。{{ supplierError }} <button class="btn btn-sm" @click="loadSuppliers">重试</button>
-    </p>
-    <p v-if="listError" class="error" role="alert">
-      {{ listError }} <button class="btn btn-sm" @click="search">重新查询</button>
-    </p>
-    <p v-if="notice" class="notice" role="status">{{ notice }}</p>
-    <p v-if="downloadError" class="error" role="alert">{{ downloadError }}</p>
-    <p v-if="downloadNotice" class="notice" role="status">{{ downloadNotice }}</p>
-    <p v-else-if="exportedCount !== null" class="notice" role="status">已导出在售商品清单，共 {{ exportedCount }} 条。</p>
 
     <section ref="cataloguePanel" class="panel" :aria-busy="loading">
       <div class="panel-heading">
@@ -471,7 +456,6 @@ onMounted(() => {
       :title="dialogTitle" :eyebrow="dialogEyebrow"
       @close="closeDialog"
     >
-      <p v-if="dialogError" class="error" role="alert">{{ dialogError }}</p>
       <ListingEditor
         v-if="dialog.kind === 'create' || (dialog.kind === 'edit' && detail)"
         :listing="dialog.kind === 'create' ? null : detail"

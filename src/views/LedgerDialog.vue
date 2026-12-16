@@ -6,6 +6,7 @@ import { getLedgerDetail, ledgerDicts, ledgerWriter, statusGroup, type LedgerDet
 import { formatOrderAmount as money, loadOrderLabels, type OrderLabels } from '../api/orderDisplay'
 import EditorDialog from '../components/EditorDialog.vue'
 import { hasGlobalPermission as can } from '../router'
+import { validateRequired } from '../fieldValidation'
 import { useTask } from '../task'
 import { canCollect, ledgerForm, validateConfirmation, type LedgerForm } from './ledgerForm'
 import InvoiceDialog from './InvoiceDialog.vue'
@@ -32,6 +33,8 @@ const detail = shallowRef<LedgerDetail>()
 const labels = shallowRef<DictMap>({})
 const order = shallowRef<{ no: string; labels: OrderLabels }>()
 const invoice = ref<'view' | 'upload'>()
+const fields = ref<HTMLFieldSetElement>()
+const voucherMissing = ref(false)
 const form = ref<LedgerForm>()
 const blocked = ref(false)
 const uploading = ref(false)
@@ -84,12 +87,13 @@ function load() {
 
 function confirm() {
   if (blocked.value || !allowed.value || !editing) return
+  voucherMissing.value = supplement && !form.value?.fileKeys.length
+  if (voucherMissing.value || (fields.value && !validateRequired(fields.value))) return
   void action.run(async () => {
     const row = account.value
     const draft = form.value
     if (!row || !draft) return
     if (supplement) {
-      if (!draft.fileKeys.length) throw new Error('请至少上传一张付款凭证')
       await writer.supplement(no, row.version, draft.fileKeys)
     } else {
       await writer.confirm(kind, no, validateConfirmation(row, draft))
@@ -120,7 +124,7 @@ onMounted(load)
 <template>
   <EditorDialog :title="title + ' · ' + no" :eyebrow="eyebrow" size="xl" @close="close">
     <p v-if="busy" role="status">正在加载账款…</p>
-    <p v-else-if="error" role="alert" class="error">{{ error }} <button type="button" class="link-btn" @click="load">重试</button></p>
+    <p v-else-if="error" role="alert" class="error"><button type="button" class="link-btn" @click="load">重试</button></p>
     <div v-else-if="account && can(kind)" class="ledger-detail">
       <p v-if="supplement" class="inline-note">已结清账款仅补传付款凭证，原付款金额与时间保持不变。</p>
       <p v-if="receive?.payMode === 'CASH' && receive.status === 'OPEN'" class="inline-note">现金订单由系统按微信到账流水自动核销，无需手动确认。</p>
@@ -129,18 +133,21 @@ onMounted(load)
         <div v-for="[label, value] in rows" :key="label || ''"><dt>{{ label }}</dt><dd>{{ value || '—' }}</dd></div>
       </dl>
       <section v-if="form && allowed" class="entry">
-        <div v-if="!supplement" class="form-grid">
+        <fieldset v-if="!supplement" ref="fields" class="form-grid">
           <label class="field"><span>本次{{ verb }}金额（元） *</span>
-            <input type="number" min="0.01" :max="account.unpaidAmount" step="0.01" :readonly="incoming" :disabled="action.busy.value"
+            <input required type="number" min="0.01" :max="account.unpaidAmount" step="0.01" :readonly="incoming" :disabled="action.busy.value"
               :value="form.amount" @input="form.amount = ($event.target as HTMLInputElement).value" />
             <small v-if="receive?.payMode === 'CREDIT'">账期订单须一次全额收款</small>
           </label>
           <label class="field"><span>交易流水号 *</span>
-            <input v-model="form.transactionNo" maxlength="128" :readonly="!!receive?.transactionNo" :disabled="action.busy.value" placeholder="请输入交易流水号" />
+            <input required v-model="form.transactionNo" maxlength="128" :readonly="!!receive?.transactionNo" :disabled="action.busy.value" placeholder="请输入交易流水号" />
           </label>
-        </div>
+        </fieldset>
         <h3>上传{{ verb }}凭证 <small>{{ supplement ? '至少 1 张' : '选填' }} · 最多 10 张</small></h3>
-        <VoucherImages v-model="form.fileKeys" :kind="kind" :no="no" :disabled="action.busy.value" @uploading="uploading = $event" @blocked="blocked = $event" />
+        <div>
+          <VoucherImages v-model="form.fileKeys" :kind="kind" :no="no" :disabled="action.busy.value" @uploading="uploading = $event" @blocked="blocked = $event" />
+          <small v-if="voucherMissing && !form.fileKeys.length" class="field-feedback" role="alert">请至少上传一张付款凭证</small>
+        </div>
       </section>
       <section v-for="group in history" :key="group.name">
         <h3>{{ group.name }} <small>共 {{ group.entries.length }} 笔</small></h3>
@@ -176,7 +183,6 @@ onMounted(load)
       </section>
     </div>
     <template #footer>
-      <span v-if="action.error.value" role="alert" class="error">{{ action.error.value }}</span>
       <button type="button" class="btn" :disabled="uploading || action.busy.value" @click="close">{{ editing ? '取消' : '关闭' }}</button>
       <button v-if="receive && can('orders')" type="button" class="btn" :disabled="blocked || action.busy.value" @click="showOrder">订单详情</button>
       <button v-if="editing && allowed" class="btn btn-primary" type="button"
@@ -191,6 +197,7 @@ onMounted(load)
 </template>
 
 <style scoped>
+fieldset { border: 0; margin: 0; padding: 0; min-width: 0; }
 .ledger-detail { display: grid; gap: 18px; font-size: 13px; }
 .facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr)); gap: 16px; margin: 0; }
 .facts dt, .head span, small { color: var(--text-3); font-weight: 400; }

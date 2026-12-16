@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, ref } from 'vue'
+import { useToastError } from '../toast'
 import { formatCatalogTime } from '../api/catalogTime'
 import { ApiError, newRequestKey } from '../api/http'
 import {
@@ -96,7 +97,7 @@ const canExport = computed(() => canOutputOrder(actions.value, can))
 const previewOpen = ref(false)
 const printable = computed(() => previewOpen.value && canExport.value && !stale.value && detail.value
   ? printFields(detail.value, props.labels) : null)
-const printError = ref('')
+const printError = useToastError()
 const showSales = computed(() => can('orders.priceAdjust') && !!detail.value?.salesDiscount)
 const writable = computed(() => !stale.value && !!detail.value?.salesDiscount &&
   (detail.value.salesDiscount.eligible || detail.value.salesDiscount.canRestore) &&
@@ -107,8 +108,6 @@ function joinNames(names?: string[] | null) {
 }
 
 function loadDetail() {
-  action.error.value = ''
-  action.notice.value = ''
   return run(async () => {
     detail.value = null
     const current = await getOrder(props.orderNo)
@@ -172,7 +171,6 @@ onMounted(loadDetail)
   <EditorDialog :title="`${editing ? '编辑订单' : '订单详情'} · ${orderNo}`" eyebrow="ORDER DETAIL · 电商后台视图" size="xl" @close="close">
     <p v-if="busy" class="empty-state" role="status">正在加载订单详情…</p>
     <div v-else-if="error" class="order-detail-error" role="alert">
-      <p>{{ error }}</p>
       <button class="btn btn-sm" type="button" @click="loadDetail">重试</button>
     </div>
     <div v-else-if="detail" class="order-detail">
@@ -404,8 +402,6 @@ onMounted(loadDetail)
     <template #footer>
       <small v-if="editing" class="order-detail-id">仅保存本单销售设置，不修改订单商品、原价或历史状态。</small>
       <small v-else class="order-detail-id">订单编号 {{ orderNo }}</small>
-      <span v-if="action.error.value" class="sales-error" role="alert">{{ action.error.value }}</span>
-      <span v-if="action.notice.value" role="status">{{ action.notice.value }}</span>
       <template v-if="editing">
         <button class="btn" type="button" :disabled="action.busy.value" @click="close">取消</button>
         <button v-if="stale && !error" class="btn" type="button" :disabled="busy" @click="loadDetail">刷新订单</button>
@@ -423,7 +419,6 @@ onMounted(loadDetail)
     <EditorDialog title="订单打印预览" size="lg" @close="previewOpen = false">
       <OrderPrintSheet :fields="printable" />
       <template #footer>
-        <span v-if="printError" class="sales-error" role="alert">{{ printError }}</span>
         <button class="btn" type="button" @click="previewOpen = false">返回订单</button>
         <button class="btn btn-primary" type="button" @click="print">打印 / 另存为 PDF</button>
       </template>
@@ -436,7 +431,6 @@ onMounted(loadDetail)
 
 <style scoped>
 .order-detail { display: grid; gap: 14px; min-width: 0; }
-.sales-error { color: var(--danger); }
 .order-detail-header {
   display: flex;
   justify-content: space-between;

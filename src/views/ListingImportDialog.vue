@@ -68,7 +68,7 @@ function submit() {
   const workbook = file.value
   if (!can('onSale.import') || !can('onSale.create') || result.value || busy.value) return
   if (!workbook) {
-    error.value ||= '请先选择或拖拽要导入的文件。'
+    error.value = '请先选择或拖拽要导入的文件。'
     return
   }
   if (!options.value.modes.some(([code]) => code === importMode.value)
@@ -93,7 +93,7 @@ function submit() {
 }
 
 function downloadTemplate() {
-  if (can('onSale.import') && can('onSale.create')) void run(downloadListingTemplate)
+  if (can('onSale.import') && can('onSale.create')) void run(downloadListingTemplate, '在售商品模板已下载。')
 }
 
 function downloadErrors() {
@@ -152,7 +152,6 @@ function close() {
       <p v-else-if="importMode === 'CREATE_OR_UPDATE'" class="import-version-note">
         已有商品将跳过。<template v-if="labels.duplicate.OVERWRITE">如需更新，请将重复数据处理改为「{{ labels.duplicate.OVERWRITE }}」。</template>
       </p>
-      <p v-if="error" class="error" role="alert">{{ error }}</p>
     </form>
 
     <section v-if="result" class="import-result" aria-labelledby="listing-import-result">
@@ -237,7 +236,6 @@ function close() {
 .import-form .field { min-width: 0; }
 .import-form .field > span { font-size: 11.5px; }
 .import-form .field select { height: 35px; padding-inline: 11px; }
-.import-form .error { margin: 0; }
 @media (max-width: 400px) {
   .import-form .form-grid { grid-template-columns: 1fr; }
 }

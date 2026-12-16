@@ -26,7 +26,7 @@ import Pager from '../components/Pager.vue'
 import MemberRecords from '../components/MemberRecords.vue'
 import EditorDialog from '../components/EditorDialog.vue'
 
-const { run, error, notice, busy } = useTask()
+const { run, busy } = useTask()
 
 const emptyFilters: UserFilters = {
   keyword: '',
@@ -127,7 +127,6 @@ function openEdit(item: UserItem) {
       status: u.status,
       remark: u.remark || '',
     })
-    error.value = ''
     dialogMode.value = 'edit'
   })
 }
@@ -137,7 +136,6 @@ function closeDialog() {
   dialogMode.value = 'closed'
   current.value = undefined
   currentDetail.value = undefined
-  error.value = ''
 }
 
 function confirmFreeze(item: UserItem) {
@@ -233,8 +231,6 @@ onMounted(() =>
     </div>
   </form>
 
-  <p v-if="error && dialogMode === 'closed'" class="error" role="alert">{{ error }}</p>
-  <p v-if="notice" class="notice" role="status">{{ notice }}</p>
 
   <section class="panel" :aria-busy="busy">
     <div class="panel-heading supply-heading">
@@ -394,7 +390,6 @@ onMounted(() =>
           <textarea v-model.trim="draft.remark" rows="3" maxlength="500" placeholder="可填写客服跟进说明或身份备注" />
         </div>
       </section>
-      <p v-if="error" class="error" role="alert">{{ error }}</p>
     </form>
 
     <template #footer>

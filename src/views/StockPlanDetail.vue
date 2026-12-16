@@ -13,9 +13,10 @@ import StockQuantity from './StockQuantity.vue'
 import StockReceiptHistory from './StockReceiptHistory.vue'
 import { batchDetails, modeTitles, progress, purchaseRows, saveIfCurrent, statuses, timestamp, type BatchDetails, type PlanMode } from './stockPlan'
 
-const { detail, arrivals, mode, notice } = defineProps<{ detail: PlanDetail; arrivals: boolean; mode: PlanMode; notice: string }>()
+const { detail, arrivals, mode } = defineProps<{ detail: PlanDetail; arrivals: boolean; mode: PlanMode }>()
 const emit = defineEmits<{ close: []; saved: [message: string]; invalidate: [message: string]; open: [row: Plan, mode: PlanMode | 'edit'] }>()
-const { busy, error, run } = useTask()
+const { busy, run } = useTask()
+const missingComment = ref(false)
 const { plan } = detail
 const approved = plan.status === 'APPROVED'
 const reviewing = mode === 'review' && plan.actions.includes('stockPlans.review')
@@ -55,15 +56,16 @@ const reviews = (purchasing || batchList ? [] : detail.reviews).map(review => ({
   snapshot: review.snapshotJson ? JSON.parse(review.snapshotJson) as Pick<PlanDetail, 'plan' | 'items'> : null,
 }))
 function review(decision: Decision) {
+  missingComment.value = decision === 'REJECTED' && !comment.value.trim()
+  if (missingComment.value) return
   void run(async () => {
-    if (decision === 'REJECTED' && !comment.value.trim()) throw new Error('驳回计划时请填写审批意见')
     const change = reviewPlan(plan, requestKey, decision, comment.value)
     if (!await saveIfCurrent(change, message => emit('invalidate', message))) return
     emit('saved', decision === 'APPROVED' ? '备货计划已批准' : '备货计划已驳回，申请人可修改后重提')
   })
 }
 function download(selection?: { itemId?: string; categoryName?: string }) {
-  void run(() => exportPlan(plan, selection))
+  void run(() => exportPlan(plan, selection), '备货计划已导出')
 }
 </script>
 
@@ -72,7 +74,6 @@ function download(selection?: { itemId?: string; categoryName?: string }) {
     class="supply-dialog plan-detail" :eyebrow="eyebrow[mode]" :title="title + ' · ' + plan.planNo"
     @close="!busy && emit('close')"
   >
-    <p v-if="notice" class="notice" role="status">{{ notice }}</p>
     <dl class="overview">
       <div><dt>计划编号</dt><dd>{{ plan.planNo }}</dd></div>
       <div><dt>计划月份</dt><dd>{{ plan.planMonth }}</dd></div>
@@ -192,9 +193,9 @@ function download(selection?: { itemId?: string; categoryName?: string }) {
         </div>
       </details>
     </div>
-    <p v-if="error" class="error" role="alert">{{ error }}</p>
     <label v-if="reviewing" class="field">
-      <span>审批意见（驳回时必填）</span><textarea v-model.trim="comment" rows="3" placeholder="填写审批意见" maxlength="500" @input="error = ''" />
+      <span>审批意见（驳回时必填）</span><textarea v-model.trim="comment" rows="3" placeholder="填写审批意见" maxlength="500" :aria-invalid="missingComment" @input="missingComment = false" />
+      <small v-if="missingComment" role="alert" class="field-feedback">驳回时请填写审批意见</small>
     </label>
     <div class="form-actions">
       <small v-if="reviewing" class="muted">审批针对本次提交的整张计划</small>

@@ -12,7 +12,7 @@ import OrderDetailDialog from '../views/OrderDetailDialog.vue'
 import Pager from './Pager.vue'
 
 const props = defineProps<{ detail: UserDetail | ClubDetail; tab: 'browse' | 'paid' | 'account' | 'after' | 'invoice' }>()
-const { run, busy, error } = useTask()
+const { run, busy } = useTask()
 const page = ref(1)
 const records = shallowRef(props.detail)
 const orderNo = ref('')
@@ -97,10 +97,7 @@ function view(no: string, target: 'order' | 'contract' = 'order') {
 </script>
 
 <template>
-  <p v-if="error" role="alert" class="error">{{ error }}</p>
-  <p v-if="dictionary.error.value" role="alert" class="error">
-    {{ dictionary.error.value }} <button type="button" class="link-btn" @click="loadTabLabels">重新加载字典</button>
-  </p>
+  <button v-if="dictionary.error.value" type="button" class="link-btn" @click="loadTabLabels">重新加载字典</button>
   <p v-if="tab === 'account'">
     账期订单 {{ account.accountOrderCount }} 单 · 电子合同 {{ account.contractCount }} 份 · 账期未付 {{ formatOrderAmount(account.accountUnpaidAmount) }}
   </p>

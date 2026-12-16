@@ -5,7 +5,7 @@ import { can, reconcile } from '../router'
 import { useTask } from '../task'
 import PageTitle from '../components/PageTitle.vue'
 import EditorDialog from '../components/EditorDialog.vue'
-const { busy, error, notice, run } = useTask()
+const { busy, error, run } = useTask()
 const catalog = ref<Catalog>({ menus: [], capabilities: [] }),
   folded = ref<string[]>([]),
   search = ref('')
@@ -49,7 +49,6 @@ function open(mode: '新建' | '编辑' | '删除', m?: Menu, parent?: string) {
   selected.value = m
   dialog.value = mode
   error.value = ''
-  notice.value = ''
   Object.assign(form, {
     kind: m?.permissionCode ? 'page' : 'group',
     parentId: m?.parentId || parent || '',
@@ -111,8 +110,6 @@ function submit() {
         ><span>名称 / 路径 / 操作</span><input v-model.trim="search" placeholder="筛选菜单"
       /></label>
     </div>
-    <p v-if="error && !dialog" class="error" role="alert">{{ error }}</p>
-    <p v-if="notice" class="notice" role="status">{{ notice }}</p>
     <div class="table-wrap">
       <table class="data-table">
         <thead>
@@ -174,7 +171,7 @@ function submit() {
     <p v-if="!flat.length && !busy && !error" class="empty-state">暂无匹配菜单</p>
   </section>
   <EditorDialog v-if="dialog" :title="dialog + '菜单'" @close="dialog = null"
-    ><p v-if="error" class="error" role="alert">{{ error }}</p>
+    >
     <form class="form-stack" @submit.prevent="submit">
       <p v-if="dialog === '删除'">确认删除「{{ selected?.title }}」？</p>
       <template v-else>

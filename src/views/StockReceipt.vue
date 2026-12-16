@@ -87,7 +87,7 @@ function save() {
             @change="selectFile" />
         </label>
         <div class="button-row">
-          <button type="button" class="btn btn-soft" :disabled="busy" @click="run(() => downloadReceiptTemplate(warehouseId))">
+          <button type="button" class="btn btn-soft" :disabled="busy" @click="run(() => downloadReceiptTemplate(warehouseId), '入库商品模板已下载')">
             下载入库商品模板
           </button>
           <span>仅新增批次，保留已有库存记录</span>
@@ -175,7 +175,6 @@ function save() {
       <label v-if="!bulk || rows.length" class="field">
         <span>入库说明</span><textarea v-model.trim="reason" maxlength="500" placeholder="如盘点补录、期初库存" :disabled="busy" />
       </label>
-      <p v-if="error" role="alert" class="error">{{ error }}</p>
       <form id="stock-receipt" class="form-actions" @submit.prevent="save">
         <button type="button" class="btn" :disabled="busy" @click="emit('close')">取消</button>
         <button class="btn btn-primary" :disabled="busy || !rows.length">确认入库</button>

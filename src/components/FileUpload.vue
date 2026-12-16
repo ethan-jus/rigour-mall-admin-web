@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { onBeforeUnmount, ref, watch } from 'vue'
+import { useToastError } from '../toast'
 import { attachmentTypes, imageTypes, resolvePublicImageUrl, uploadPublicImage, uploadSupplierCert } from '../api/media'
 
 const props = defineProps<{
@@ -15,7 +16,7 @@ const emit = defineEmits<{
 
 const input = ref<HTMLInputElement>()
 const preview = ref('')
-const error = ref('')
+const error = useToastError()
 const busy = ref(false)
 let disposed = false
 onBeforeUnmount(() => { disposed = true })
@@ -77,7 +78,6 @@ async function selectFile(event: Event) {
       </button>
       <button type="button" class="btn btn-sm btn-danger" :disabled="disabled || busy" @click="emit('update:modelValue', '')">移除</button>
     </div>
-    <p v-if="error" class="upload-error" role="alert">{{ error }}</p>
   </div>
 </template>
 
@@ -89,5 +89,4 @@ async function selectFile(event: Event) {
 .upload-box .plus { font-size: 20px; line-height: 1; }
 .file-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
 .file-actions img { display: block; }
-.upload-error { color: var(--danger); margin: 5px 0 0; font-size: 12px; white-space: normal; }
 </style>

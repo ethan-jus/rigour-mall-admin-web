@@ -4,6 +4,14 @@ export interface RoleRef {
   code: string
   name: string
 }
+const roleOrder = ['SUPER_ADMIN', 'OPERATIONS', 'FINANCE', 'WAREHOUSE', 'SALES', 'SUPPORT']
+export function orderedRoles<T extends RoleRef>(roles: T[]) {
+  const rank = (role: T) => {
+    const index = roleOrder.indexOf(role.code)
+    return index === -1 ? roleOrder.length : index
+  }
+  return [...roles].sort((a, b) => rank(a) - rank(b))
+}
 export interface Unit {
   id: string
   name: string
@@ -14,6 +22,7 @@ export interface Grant {
   scope: Scope
 }
 export interface Role extends RoleRef {
+  description?: string | null
   builtin: boolean
   enabled: boolean
   version: number
@@ -73,9 +82,17 @@ export interface Account {
   lastLogin: string | null
   actions: string[]
 }
+export interface AccountForm {
+  name: string
+  username: string
+  phone: string
+  password?: string
+  enabled: boolean
+  roles: string[]
+}
 export interface Options {
   roles: RoleRef[]
-  filterRoles: RoleRef[]
+  filterRoles: (RoleRef & { accountCount?: number })[]
   units: Unit[]
 }
 export interface Audit {

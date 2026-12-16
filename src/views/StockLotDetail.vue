@@ -40,7 +40,7 @@ onMounted(load)
       </dl>
       <h3>来源单据及收货信息</h3>
       <p v-if="busy" role="status" class="muted">正在加载来源单据…</p>
-      <p v-if="error" role="alert" class="error">{{ error }} <button class="btn btn-sm" @click="load">重试</button></p>
+      <button v-if="error" class="btn btn-sm" @click="load">重试</button>
       <dl v-if="source" class="facts">
         <template v-if="source.planNo"><dt>备货计划</dt><dd>{{ source.planNo }}</dd></template>
         <template v-if="source.deliveryNo"><dt>发货单</dt><dd>{{ source.deliveryNo }}</dd></template>

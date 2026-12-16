@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { computed, nextTick, ref, useId, watch } from 'vue'
+import { computed, ref, useId, watch } from 'vue'
+import { toast } from '../toast'
 import { ElAutocomplete } from 'element-plus'
 import 'element-plus/theme-chalk/el-autocomplete.css'
 import 'element-plus/theme-chalk/el-popper.css'
@@ -24,6 +25,7 @@ import { useTask } from '../task'
 
 const props = defineProps<{ listing: Listing | null; busy: boolean; labels: ListingLabels }>()
 const emit = defineEmits<{ save: [draft: ListingDraft]; uploading: [active: boolean] }>()
+const attempted = ref(false)
 const productInputId = useId()
 const fileInputId = useId()
 const imageCountId = useId()
@@ -41,13 +43,11 @@ const status = ref<ListingStatus>(props.listing?.status ?? 'PENDING')
 const description = ref(props.listing?.description ?? '')
 const images = ref<EditorPhoto[]>([...(props.listing?.images ?? [])])
 const imageRequired = computed(() => !canKeepEmptyListingImages(props.listing, status.value))
-const validationError = ref('')
-const validationMessage = ref<HTMLElement | null>(null)
 const { busy: loadingProducts, error: optionsError, run: loadOptions } = useTask()
 const matchMessage = ref('')
 const unitLabel = computed(() => productUnitLabel(props.labels.productUnit, product.value?.baseUnit) || '—')
 const disableFields = computed(() => props.busy || !product.value)
-const { busy: uploading, error: uploadError, notice: uploadNotice, run: runUpload } = useTask()
+const { busy: uploading, run: runUpload } = useTask()
 watch(uploading, (active) => emit('uploading', active), { flush: 'sync' })
 
 const statusChoices = computed(() => listingStatusOptions(props.labels, props.listing, can('onSale.status')))
@@ -83,7 +83,6 @@ function searchProducts(query: string) {
 }
 
 function changeSearch(value: string | number) {
-  validationError.value = ''
   matchMessage.value = ''
   const recorded = selectedProduct.value
   if (!recorded || String(value) === recorded.value) return
@@ -97,8 +96,6 @@ function changeSearch(value: string | number) {
   status.value = 'PENDING'
   description.value = ''
   images.value = []
-  uploadError.value = ''
-  uploadNotice.value = ''
 }
 
 function selectProduct(skuCode: unknown) {
@@ -112,8 +109,6 @@ function selectProduct(skuCode: unknown) {
   description.value = draft?.description ?? option.description ?? ''
   const image = option.image
   images.value = draft ? [...draft.images] : image?.file_key && image.url ? [image] : []
-  uploadError.value = ''
-  uploadNotice.value = ''
 }
 
 function selectImages(event: Event) {
@@ -122,7 +117,6 @@ function selectImages(event: Event) {
   input.value = ''
   if (!files.length || disableFields.value || uploading.value) return
 
-  validationError.value = ''
   void runUpload(async () => {
     if (images.value.length + files.length > imageLimit) {
       throw new Error('最多保留 ' + imageLimit + ' 张图片，请减少本次选择。')
@@ -146,44 +140,33 @@ function setMainImage(index: number) {
 
 function removeImage(index: number) {
   images.value.splice(index, 1)
-  uploadError.value = ''
-  uploadNotice.value = ''
-}
-
-async function showValidation(message: string) {
-  validationError.value = message
-  await nextTick()
-  validationMessage.value?.focus()
 }
 
 function save() {
   if (props.busy || uploading.value) return
-  validationError.value = ''
+  attempted.value = true
   const chosen = product.value
-  if (!chosen) {
-    void showValidation('请从商品库搜索并选择商品名称及规格。')
-    return
-  }
+  if (!chosen || (imageRequired.value && !images.value.length)) return
   if (!validStatus.value || !props.labels.unit[saleUnitMode.value]) {
-    void showValidation('请选择有效的商品状态和单位方式。')
+    toast('请选择有效的商品状态和单位方式。', 'error')
     return
   }
   const quantity = casePackQty.value
   if (quantity == null || !Number.isInteger(quantity) || quantity < 1) {
-    void showValidation('整箱数量须为大于 0 的整数。')
+    toast('整箱数量须为大于 0 的整数。', 'error')
     return
   }
   if (quantity > casePackLimit) {
-    void showValidation('整箱数量不能超过 2147483647。')
+    toast('整箱数量不能超过 2147483647。', 'error')
     return
   }
   const trimmedDescription = description.value.trim()
   if (!trimmedDescription) {
-    void showValidation('请填写商品描述。')
+    toast('请填写商品描述。', 'error')
     return
   }
-  if ((imageRequired.value && !images.value.length) || images.value.length > imageLimit) {
-    void showValidation('请保留 1 至 ' + imageLimit + ' 张效果图。')
+  if (images.value.length > imageLimit) {
+    toast('请保留 1 至 ' + imageLimit + ' 张效果图。', 'error')
     return
   }
   emit('save', {
@@ -199,8 +182,7 @@ function save() {
 </script>
 
 <template>
-  <form id="listing-edit-form" class="sale-editor" novalidate @submit.prevent="save">
-    <p v-if="validationError" ref="validationMessage" class="sale-error" tabindex="-1" role="alert">{{ validationError }}</p>
+  <form id="listing-edit-form" class="sale-editor" @invalid.capture="attempted = true" @submit.prevent="save">
     <section class="sale-section">
       <h3>选择商品并完善信息</h3>
       <p class="sale-note">按商品名称、商品编码或 SKU 编码选择规格，自动带出品类、售价、供应商、单位、描述和效果图。</p>
@@ -225,11 +207,11 @@ function save() {
             @select="selectProduct($event.skuCode)"
           />
         </label>
-        <p v-if="optionsError" class="sale-match sale-error sale-wide" role="alert">
-          {{ optionsError }} <button type="button" class="btn btn-sm" @click="loadProducts">重新加载</button>
+        <p v-if="optionsError" class="sale-match sale-wide">
+          <button type="button" class="btn btn-sm" @click="loadProducts">重新加载</button>
         </p>
         <p v-else-if="loadingProducts" class="sale-match sale-wide" role="status">正在加载可售商品…</p>
-        <p v-else class="sale-match sale-wide" :class="{ 'is-matched': product, 'is-empty': matchMessage }" role="status">
+        <p v-else class="sale-match sale-wide" :class="{ 'is-matched': product, 'is-empty': matchMessage, 'is-missing': attempted && !product }" role="status">
           <template v-if="product">
             {{ listing ? '已绑定' : '已选择' }} {{ product.productName }} · {{ product.skuCode }}，相关信息已自动带出。
             <template v-if="!listing && !description.trim()">请填写商品描述。</template>
@@ -293,11 +275,9 @@ function save() {
         <strong>{{ uploading ? '正在上传效果图…' : images.length >= imageLimit ? '已达到 10 张上限' : '＋ 上传效果图' }}</strong>
         <span>支持单张或多张追加，每张不超过 8 MiB。</span>
       </label>
-      <p :id="imageCountId" class="sale-photo-count" role="status">
+      <p :id="imageCountId" class="sale-photo-count" :class="{ 'is-missing': attempted && imageRequired && !images.length }" role="status">
         已添加 {{ images.length }} / {{ imageLimit }} 张 · {{ images.length ? '第一张为主图' : imageRequired ? '请至少添加 1 张' : '发布前请添加图片' }}
       </p>
-      <p v-if="uploadError" class="sale-error" role="alert">{{ uploadError }}</p>
-      <p v-else-if="uploadNotice" class="sale-note" role="status">{{ uploadNotice }}</p>
       <ol v-if="images.length" class="sale-photo-grid" aria-label="效果图展示顺序">
         <li v-for="(image, index) in images" :key="image.file_key" class="sale-photo-card">
           <div class="sale-photo-preview">
@@ -350,7 +330,6 @@ function save() {
 .sale-match, .sale-unit-note { margin: 0; color: var(--text-3); font-size: 13px; line-height: 1.7; }
 .sale-match.is-matched { color: var(--success); }
 .sale-match.is-empty { color: var(--warn); }
-.sale-error { margin: 0 0 16px; padding: 12px 14px; border: 1px solid var(--danger); border-radius: 8px; background: var(--danger-soft); color: var(--danger); }
 .sale-image-drop {
   position: relative; display: grid; place-content: center; justify-items: center; gap: 8px;
   min-height: 100px; padding: 18px; border: 1px dashed var(--line-strong); border-radius: 10px;
@@ -365,6 +344,7 @@ function save() {
 .sale-image-drop span { color: var(--text-2); font-size: 13px; }
 .sale-photo-count { color: var(--text-3); font-size: 12px; }
 .sale-photo-count { margin: 9px 0; }
+.sale-match.is-missing, .sale-photo-count.is-missing { color: var(--danger); }
 .sale-photo-grid { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 12px; margin: 0; padding: 0; list-style: none; }
 .sale-photo-card { display: grid; gap: 5px; min-width: 0; padding: 8px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); }
 .sale-photo-preview { min-width: 0; height: 100px; }
