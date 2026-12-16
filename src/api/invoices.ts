@@ -100,6 +100,10 @@ export interface InvoiceFile {
   versionNo: number
   /** 原始文件名。 */
   fileName: string
+  /** 该版本原件上的发票号码，未登记时为空。 */
+  invoiceNo: string | null
+  /** 该版本的票面开具时间，未登记时为空。 */
+  issuedAt: string | null
   /** 本次读取的私桶临时链接，不持久化。 */
   url: string | null
   /** 原件登记时间。 */
@@ -161,7 +165,8 @@ export function invoiceWriter() {
       const form = new FormData()
       form.set('file', file)
       for (const [name, value] of Object.entries(data ?? {})) {
-        if (value != null && value !== '') form.set(name, String(value))
+        // 换件时空串表示主动清空票面字段，省略才会沿用旧值。
+        if (value != null) form.set(name, String(value))
       }
       body = form
     } else if (data) {
@@ -177,7 +182,8 @@ export function invoiceWriter() {
     remove: (no: string, version: number) => send(invoicePath(no) + '?' + query({ version }), 'DELETE'),
     issue: (no: string, version: number, file: File, invoiceNo: string, issuedAt: string) =>
       send(invoicePath(no) + '/issue', 'POST', { version, invoiceNo: invoiceNo.trim(), issuedAt }, file),
-    replace: (no: string, version: number, file: File) => send(invoicePath(no) + '/file', 'POST', { version }, file),
+    replace: (no: string, version: number, file: File, invoiceNo: string, issuedAt: string) =>
+      send(invoicePath(no) + '/file', 'POST', { version, invoiceNo: invoiceNo.trim(), issuedAt }, file),
     supplier: (no: string, version: number, file: File, invoiceNo: string, issuedAt: string) =>
       send(base + '/supplier/' + encodeURIComponent(no), 'POST', { version, invoiceNo: invoiceNo.trim(), issuedAt }, file),
   }

@@ -72,7 +72,7 @@ test('发票查询翻页与导出沿用同一组筛选条件，导出不限制�
   assert.equal(calls, 2)
 })
 
-test('上传遇到弱网按原键重试，换文件生成新键，替换原件不改开票信息，供应商账款带版本上传', async t => {
+test('弱网按原键重试，替换原件可修改或清空票面资料，供应商账款带版本上传', async t => {
   const writer = invoiceWriter()
   const calls = []
   t.mock.method(globalThis, 'fetch', async (url, { headers, method, body }) => {
@@ -87,8 +87,10 @@ test('上传遇到弱网按原键重试，换文件生成新键，替换原件�
   await assert.rejects(issue(initial), /网络超时/)
   assert.equal((await issue(initial)).requestNo, 'FP01')
   await issue(pdf())
-  await writer.replace('FP01', 4, pdf())
+  const replacement = pdf()
+  await writer.replace('FP01', 4, replacement, ' 票号/123 ', '2026-12-16')
   await writer.supplier('PAY/02', 7, new File(['img'], '原件.png'), '', '')
+  await writer.replace('FP01', 4, replacement, '', '')
   assert.ok(calls[0].key)
   assert.equal(calls[0].key, calls[1].key)
   assert.notEqual(calls[1].key, calls[2].key)
@@ -97,9 +99,13 @@ test('上传遇到弱网按原键重试，换文件生成新键，替换原件�
   assert.equal(calls[1].body.get('issuedAt'), '2026-12-15')
   assert.equal(calls[1].body.get('version'), '3')
   assert.match(calls[3].url, /FP01\/file$/)
-  assert.deepEqual([...calls[3].body.keys()].sort(), ['file', 'version'])
+  assert.equal(calls[3].body.get('invoiceNo'), '票号/123')
+  assert.equal(calls[3].body.get('issuedAt'), '2026-12-16')
   assert.match(calls[4].url, /supplier\/PAY%2F02$/)
-  assert.deepEqual([...calls[4].body.keys()].sort(), ['file', 'version'])
+  for (const call of calls.slice(4)) {
+    assert.equal(call.body.get('invoiceNo'), '')
+    assert.equal(call.body.get('issuedAt'), '')
+  }
   assert.equal(calls[4].body.get('version'), '7')
 })
 

@@ -4,7 +4,7 @@ import { createServer } from 'vite'
 import { createSSRApp } from 'vue'
 import { renderToString } from 'vue/server-renderer'
 
-test('批量收款、账期、合同与发票对话框按各自权限渲染，供应商换件不允许改动已开票资料', async t => {
+test('财务对话框按各自权限渲染，供应商换件回填实际票面信息，WebKit 预览 PDF 首页', async t => {
   const vite = await createServer({
     server: { middlewareMode: true, hmr: false, watch: null },
     optimizeDeps: { noDiscovery: true },
@@ -48,9 +48,28 @@ test('批量收款、账期、合同与发票对话框按各自权限渲染，�
   assert.match(upload, /开票日期（选填）/)
   assert.match(upload, /选择 1 张发票图片/)
   assert.doesNotMatch(upload, /application\/pdf/)
-  const replace = await render('InvoiceDialog', { mode: 'upload', payable: { ...payable, invoiceStatus: 'ISSUED' } }, codes)
+  const replace = await render('InvoiceDialog', { mode: 'upload', payable: {
+    ...payable, invoiceStatus: 'ISSUED', invoiceNo: '原件/001', invoiceIssuedAt: '2026-12-14T16:00:00Z',
+  } }, codes)
   assert.match(replace, /替换供应商发票原件/)
-  assert.doesNotMatch(replace, /发票号码（选填）|开票日期（选填）/)
+  assert.match(replace, /发票号码（选填）/)
+  assert.match(replace, /开票日期（选填）/)
+  assert.match(replace, /maxlength="100"/)
+  assert.match(replace, /value="原件\/001"/)
+  assert.match(replace, /value="2026-12-15"/)
+  assert.match(replace, /未填写时不自动生成/)
   const noUpload = await render('InvoiceDialog', { mode: 'upload', payable }, ['payables'])
   assert.doesNotMatch(noUpload, /保存上传发票|选择 1 张发票图片/)
+  const pdf = { file: new Blob(['%PDF']), name: '测试.pdf', pdf: true }
+  t.mock.method(URL, 'createObjectURL', () => 'blob:test')
+  assert.match(await render('InvoicePreview', pdf, []), /<iframe /)
+  t.mock.getter(globalThis, 'navigator', () => ({ vendor: 'Apple Computer, Inc.' }))
+  const preview = await render('InvoicePreview', pdf, [])
+  assert.doesNotMatch(preview, /<iframe /)
+  assert.match(preview, /仅预览 PDF 首页/)
+  assert.match(preview, /<img /)
+  assert.match(preview, /下载原件/)
+  const image = await render('InvoicePreview', { ...pdf, name: '测试.png', pdf: false }, [])
+  assert.match(image, /<img /)
+  assert.doesNotMatch(image, /仅预览 PDF 首页/)
 })

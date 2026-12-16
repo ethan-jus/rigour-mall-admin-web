@@ -71,6 +71,8 @@ export interface Payable extends Account {
   invoiceRequestNo: string | null
   /** 已上传的供应商发票号码。 */
   invoiceNo: string | null
+  /** 供应商票面开具时间，未登记时为空。 */
+  invoiceIssuedAt: string | null
   /** 已结清账款能否单独补传凭证。 */
   canSupplement: boolean
 }
