@@ -42,7 +42,7 @@ onMounted(() => run(async () => {
     const sku = skus.find(s => s.id === item.skuId)
     return {
       sku, skuId: item.skuId, originalName: item.productName, unitMode: item.unitMode, inputQty: item.inputQty,
-      packQty: sku?.packQty ?? item.packQty, oldPackQty: item.packQty, expectedOn: item.expectedOn,
+      packQty: sku?.packQty ?? item.packQty, oldPackQty: item.packQty, expectedOn: item.expectedOn ?? '',
       receivingWarehouseId: item.receivingWarehouseId === plan?.warehouseId ? '' : item.receivingWarehouseId,
     }
   })

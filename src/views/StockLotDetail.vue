@@ -27,14 +27,14 @@ onMounted(load)
     <div class="form-stack">
       <div class="button-row">
         <StockSku :id="lot.skuId" :sku="sku" photo detail />
-        <span class="chip" :class="lot.remainingQty ? 'chip-success' : 'chip-muted'">{{ lot.remainingQty ? '在库' : '已出清' }}</span>
+        <span class="chip" :class="lot.remainingQty ? 'chip-success' : 'chip-muted'">{{ lot.remainingQty ? '在库' : '暂无可用' }}</span>
       </div>
       <h3>商品与数量</h3>
       <dl class="facts">
         <dt>库存批次</dt><dd>{{ lot.id }}</dd>
         <dt>当前仓库</dt><dd>{{ warehouse.name }}</dd>
         <dt>原始登记</dt><dd>{{ lot.inputQty }} {{ lot.inputUnit === 'BOX' ? '箱' : '件' }} · 每箱 {{ lot.packQty }} 件</dd>
-        <dt>批次余量</dt><dd><b>{{ lot.remainingQty }} 件</b> / 原入库 {{ lot.originalQty }} 件</dd>
+        <dt>批次可用</dt><dd><b>{{ lot.remainingQty }} 件</b> / 原入库 {{ lot.originalQty }} 件</dd>
         <dt>入库时间</dt><dd>{{ stockTime(lot.receivedAt) }}</dd>
         <dt>入库来源</dt><dd>{{ sourceNames[lot.sourceType] || lot.sourceType }} · {{ lot.sourceNo }}</dd>
       </dl>
@@ -75,7 +75,9 @@ onMounted(load)
         <div v-for="(entry, i) in history" :key="i" class="timeline-item done">
           <span class="timeline-dot"></span>
           <div class="timeline-copy">
-            <strong>{{ sourceNames[entry.bizType] || entry.bizType }} · 可用变动 {{ entry.deltaAvailable }} 件</strong>
+            <strong>{{ sourceNames[entry.bizType] || entry.bizType }} · 可用变动 {{ entry.deltaAvailable }} 件
+              <template v-if="entry.deltaReserved"> · 预占变动 {{ entry.deltaReserved }} 件</template>
+            </strong>
             <small>{{ stockTime(entry.occurredAt) }} · {{ entry.bizNo }} · {{ entry.operatorName || '—' }}</small>
             <small v-if="entry.reason">{{ entry.reason }}</small>
           </div>

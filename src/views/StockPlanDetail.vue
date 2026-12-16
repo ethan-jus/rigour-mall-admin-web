@@ -11,7 +11,10 @@ import StockBatchForm from './StockBatchForm.vue'
 import StockProduct from './StockProduct.vue'
 import StockQuantity from './StockQuantity.vue'
 import StockReceiptHistory from './StockReceiptHistory.vue'
-import { batchDetails, modeTitles, progress, purchaseRows, saveIfCurrent, statuses, timestamp, type BatchDetails, type PlanMode } from './stockPlan'
+import {
+  batchDetails, modeTitles, orderSource, progress, purchaseRows, saveIfCurrent, shortageLabel,
+  statuses, timestamp, type BatchDetails, type PlanMode,
+} from './stockPlan'
 
 const { detail, arrivals, mode } = defineProps<{ detail: PlanDetail; arrivals: boolean; mode: PlanMode }>()
 const emit = defineEmits<{ close: []; saved: [message: string]; invalidate: [message: string]; open: [row: Plan, mode: PlanMode | 'edit'] }>()
@@ -61,7 +64,8 @@ function review(decision: Decision) {
   void run(async () => {
     const change = reviewPlan(plan, requestKey, decision, comment.value)
     if (!await saveIfCurrent(change, message => emit('invalidate', message))) return
-    emit('saved', decision === 'APPROVED' ? '备货计划已批准' : '备货计划已驳回，申请人可修改后重提')
+    const rejected = plan.sourceOrderNo ? '加急计划已驳回' : '备货计划已驳回，申请人可修改后重提'
+    emit('saved', decision === 'APPROVED' ? '备货计划已批准' : rejected)
   })
 }
 function download(selection?: { itemId?: string; categoryName?: string }) {
@@ -76,6 +80,10 @@ function download(selection?: { itemId?: string; categoryName?: string }) {
   >
     <dl class="overview">
       <div><dt>计划编号</dt><dd>{{ plan.planNo }}</dd></div>
+      <div v-if="plan.sourceOrderNo">
+        <dt><span class="chip" :class="plan.sourceCancelled ? 'chip-muted' : 'chip-danger'">订单加急</span></dt>
+        <dd>{{ orderSource(plan) }}<span class="cell-sub">{{ shortageLabel(plan) }}</span></dd>
+      </div>
       <div><dt>计划月份</dt><dd>{{ plan.planMonth }}</dd></div>
       <div><dt>申请人</dt><dd>{{ plan.applicantName }} · {{ timestamp(plan.submittedAt) }}</dd></div>
       <div><dt>审批状态</dt><dd>{{ statuses[plan.status] }}{{ plan.revision ? ' · 第 ' + plan.revision + ' 版' : '' }}</dd></div>
@@ -86,9 +94,17 @@ function download(selection?: { itemId?: string; categoryName?: string }) {
       <div v-if="approved"><dt>到货状态</dt><dd><template v-if="!partialScope">{{ progress[plan.progress] }} · </template>合格 {{ totals.qualifiedQty }} / {{ totals.approvedQty }} 件</dd></div>
       <div v-if="plan.remark"><dt>备注</dt><dd>{{ plan.remark }}</dd></div>
     </dl>
+    <p v-if="plan.sourceCancelled && approved" class="inline-note">
+      原订单已撤销。本计划已批准，仍可按原计划登记采购发货和验收，合格件不再补占原订单。
+    </p>
+    <p v-else-if="plan.sourceOrderNo && !plan.sourceCancelled" class="inline-note">
+      合格入库或调拨收货都可能补齐订单。可继续发货件数受当前缺口和待验件数限制，采购进度按本计划的实际发货与验收记录计算。
+    </p>
     <div class="toolbar">
-      <span v-if="batchList">可按批分次验收。仅合格数量入库，拒收数量可重新发货。</span>
-      <span v-else-if="purchasing">仅显示采购授权范围内的明细及批次。同品类、同收货仓的商品可合并发货，拒收件可补发。</span>
+      <span v-if="batchList">可按批分次验收。仅合格件入库，拒收后按剩余可发件数补发。</span>
+      <span v-else-if="purchasing">仅显示采购授权范围内的明细及批次。同品类、同收货仓的商品可合并发货，拒收后按剩余可发件数补发。</span>
+      <span v-else-if="plan.sourceCancelled">原订单已撤销，本计划保留原审批和到货记录。</span>
+      <span v-else-if="plan.sourceOrderNo">加急计划按原订单行的缺货件数自动提交，批准后才可登记采购发货。</span>
       <span v-else>明细按品类分组，按申请时的箱规换算件数。各商品的实际收货仓和地址以明细为准。</span>
       <span class="spacer" />
       <button v-if="exporting" class="btn btn-soft btn-sm" :disabled="busy" @click="download()">下载总Excel</button>
@@ -117,7 +133,7 @@ function download(selection?: { itemId?: string; categoryName?: string }) {
                   {{ row.inputQty }} {{ row.unitMode === 'BOX' ? '箱' : '件' }}
                   <span class="cell-sub">{{ row.packQty }} 件 / 箱</span>
                 </td>
-                <td><StockQuantity :qty="row.requestedQty" :pack="row.packQty" /></td><td>{{ row.expectedOn }}</td>
+                <td><StockQuantity :qty="row.requestedQty" :pack="row.packQty" /></td><td>{{ row.expectedOn || '—' }}</td>
                 <td class="wrap-cell">{{ row.receivingWarehouseName }}<span class="cell-sub">{{ row.receivingAddress }}</span></td>
                 <template v-if="approved">
                   <td><StockQuantity :qty="row.shippedQty" :pack="row.packQty" /></td>

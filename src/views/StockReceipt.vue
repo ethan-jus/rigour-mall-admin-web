@@ -174,6 +174,7 @@ function save() {
       </template>
       <label v-if="!bulk || rows.length" class="field">
         <span>入库说明</span><textarea v-model.trim="reason" maxlength="500" placeholder="如盘点补录、期初库存" :disabled="busy" />
+        <small>入库后优先补占本仓订单缺口，余量计入可用库存。</small>
       </label>
       <form id="stock-receipt" class="form-actions" @submit.prevent="save">
         <button type="button" class="btn" :disabled="busy" @click="emit('close')">取消</button>
