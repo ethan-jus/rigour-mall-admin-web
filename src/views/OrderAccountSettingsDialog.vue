@@ -40,10 +40,14 @@ function title(mode: TermOption) {
   return baseTerm(mode.termCode) ? props.labels.creditRuleType[mode.termCode!] || mode.name : mode.name
 }
 
+function templateFor(mode: TermOption) {
+  return contracts.value?.templates?.find(entry => entry.templateCode === mode.templateCode)
+}
+
 function templateState(mode: TermOption) {
   if (mode.termCode === 'CASH') return '无需合同'
   if (!mode.templateCode) return '保存后生成合同模板'
-  const item = contracts.value?.templates?.find(entry => entry.templateCode === mode.templateCode)
+  const item = templateFor(mode)
   if (!item) return mode.templateCode
   return item.active ? '合同已生效 · V' + item.active.versionNo : item.candidate ? '已确认 · 待生效' : '待配置合同'
 }
@@ -120,12 +124,12 @@ onMounted(load)
 <template>
   <EditorDialog title="账期规则和合同模块配置" eyebrow="ACCOUNT RULES · CONTRACT CONFIGURATION" size="xl"
     description="线上支付与账期最长30天，内部风控单独维护。合同正文与电子章确认保存后再生效。" @close="close">
-    <nav class="tabs" aria-label="支付、合同与内部风控配置">
-      <button v-if="can('orders.accountRules')" class="tab" :class="{ 'is-active': tab === 'rules' }" @click="tab = 'rules'">支付与账期</button>
-      <button v-if="can('orders.contractTemplates')" class="tab" :class="{ 'is-active': tab === 'contracts' }" @click="tab = 'contracts'">合同模块</button>
-      <button v-if="can('orders.accountRules')" class="tab" :class="{ 'is-active': tab === 'risk' }" @click="tab = 'risk'">内部风控</button>
+    <nav class="policy-tabs" aria-label="支付、合同与内部风控配置">
+      <button v-if="can('orders.accountRules')" class="btn policy-tab" :class="{ 'is-active': tab === 'rules' }" @click="tab = 'rules'">支付与账期</button>
+      <button v-if="can('orders.contractTemplates')" class="btn policy-tab" :class="{ 'is-active': tab === 'contracts' }" @click="tab = 'contracts'">合同模块</button>
+      <button v-if="can('orders.accountRules')" class="btn policy-tab" :class="{ 'is-active': tab === 'risk' }" @click="tab = 'risk'">内部风控</button>
     </nav>
-    <OrderTemplateSettings v-if="can('orders.contractTemplates')" v-show="tab === 'contracts'" ref="contracts" :labels="labels" />
+    <OrderTemplateSettings v-if="can('orders.contractTemplates')" v-show="tab === 'contracts'" ref="contracts" :labels="labels" :terms="saved?.modes" />
     <template v-if="tab !== 'contracts' && can('orders.accountRules')">
       <p v-if="busy && !saved" role="status">正在加载配置…</p>
       <fieldset v-if="saved && tab === 'rules'" class="policy" :disabled="locked">
@@ -176,8 +180,9 @@ onMounted(load)
             <p>{{ mode.termCode === 'CASH' ? '下单即时付款，不产生延期应付账期。' : mode.termCode === 'COD' ? '收货后付款，默认7天，可设置1至30天。' : '信用账期档位，可删除，线上账期最长30天。' }}</p>
             <label><input v-model="mode.enabled" type="checkbox" :disabled="!!pending" @change="!modes[preferred]?.enabled && (preferred = modes.findIndex(m => m.enabled))" />在小程序提供此选项</label>
             <label><input v-model="preferred" type="radio" :value="i" name="ptDefault" :disabled="!!pending || !mode.enabled" />设为默认选项</label>
-            <div class="contract-state">{{ templateState(mode) }}
-              <button v-if="mode.templateCode && can('orders.contractTemplates')" class="link-btn" @click="openTemplate(mode.templateCode)">配置合同</button>
+            <div class="contract-state">
+              <small :class="{ pending: mode.termCode !== 'CASH' && !templateFor(mode)?.active }">{{ templateState(mode) }}</small>
+              <button v-if="mode.templateCode && can('orders.contractTemplates')" class="btn btn-sm btn-soft" @click="openTemplate(mode.templateCode)">配置合同</button>
             </div>
           </article>
         </div>
@@ -230,14 +235,16 @@ onMounted(load)
 </template>
 
 <style scoped>
-.tabs { margin-bottom: 18px; flex-wrap: wrap; }
+.policy-tabs { display: flex; gap: 8px; padding: 5px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface-2); margin-bottom: 22px; width: max-content; max-width: 100%; }
+.policy-tab { flex: 1; min-width: 130px; background: transparent; color: var(--text-2); border-color: transparent; }
+.policy-tab.is-active { color: #fff; background: var(--brand); box-shadow: 0 4px 14px color-mix(in srgb, var(--brand) 24%, transparent); }
 .policy { min-width: 0; border: 0; padding: 0; margin: 0; color: var(--text); font-size: 13px; }
 h3, h4, p { margin: 0; }
 h3 { font-size: 17px; }
 h4 { font-size: 15px; line-height: 1.6; overflow-wrap: anywhere; }
 p, small, .status, .hint, .contract-state { color: var(--text-3); line-height: 1.85; font-size: 12px; }
-header, .toolbar, .reference, .options, .options > div, .contract-state, label { display: flex; align-items: center; gap: 8px; }
-header, .toolbar, .contract-state { justify-content: space-between; }
+header, .toolbar, .reference, .options, .options > div, label { display: flex; align-items: center; gap: 8px; }
+header, .toolbar { justify-content: space-between; }
 header > :last-child { flex-shrink: 0; }
 .intro, .draft, .preview, article { padding: 18px; border: 1px solid var(--line); border-radius: 13px; background: var(--surface-2); }
 .intro { align-items: flex-start; }
@@ -250,7 +257,10 @@ article.enabled { background: var(--surface-2); border-color: var(--line-strong)
 article p { font-size: 11px; min-height: 42px; }
 .days { display: flex; align-items: baseline; gap: 7px; min-height: 40px; color: var(--brand-ink); font-size: 29px; font-weight: 750; }
 .days input { width: 78px; height: 42px; padding: 7px; font-size: 22px; color: inherit; }
-.contract-state { border-top: 1px dashed var(--line); padding-top: 9px; flex-wrap: wrap; }
+.contract-state { border-top: 1px solid var(--line); padding-top: 12px; display: grid; gap: 8px; justify-items: start; min-height: 58px; overflow-wrap: anywhere; }
+.contract-state .pending { color: var(--orange, #b76200); }
+.days input, .draft input, .draft select, .basis select { color: var(--text-1); border: 1px solid var(--line-strong); background: var(--surface); border-radius: 8px; min-width: 0; }
+.draft input, .draft select, .basis select { height: 36px; padding: 0 10px; width: 100%; }
 .draft { border-color: var(--brand); }
 .draft button { margin: 10px 8px 0 0; }
 .pair { grid-template-columns: repeat(2,minmax(0,1fr)); }
@@ -267,5 +277,5 @@ input[type="checkbox"], input[type="radio"] { width: 15px; height: 15px; margin:
 .danger, [role="alert"] { color: var(--danger); }
 [role="status"] { color: var(--success); }
 @media (max-width:1200px) { .cards { grid-template-columns: repeat(2,minmax(0,1fr)); } .legal { grid-column: 1/-1; } }
-@media (max-width:650px) { .cards, .pair { grid-template-columns: 1fr; } .tab { padding-inline: 6px; } .intro, .toolbar { flex-wrap: wrap; } .hint { display: none; } }
+@media (max-width:650px) { .cards, .pair { grid-template-columns: 1fr; } .policy-tab { min-width: 0; padding-inline: 3px; font-size: 11px; white-space: normal; } .policy-tabs { width: 100%; gap: 2px; } .intro, .toolbar { flex-wrap: wrap; } .hint { display: none; } }
 </style>
