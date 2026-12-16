@@ -1,0 +1,257 @@
+<script setup lang="ts">
+import { computed, onMounted, ref, shallowRef } from 'vue'
+import { ApiError } from '../api/http'
+import { acceptTask, listFulfillmentTasks, shipTask, stockTime, type FulfillmentTask } from '../api/inventory'
+import { listCarriers, newRequestKey } from '../api/supply'
+import type { Page } from '../api/system'
+import type { Warehouse } from '../api/warehouses'
+import EditorDialog from '../components/EditorDialog.vue'
+import EvidencePhotos from '../components/EvidencePhotos.vue'
+import Pager from '../components/Pager.vue'
+import { useTask } from '../task'
+import { acceptanceBody, acceptanceDraft, canRegister } from './customerAcceptance'
+import { timestamp } from './stockPlan'
+
+const { warehouse, initial, inventoryBusy } = defineProps<{ warehouse: Warehouse; initial: string; inventoryBusy: boolean }>()
+const emit = defineEmits<{ close: []; refresh: [message?: string] }>()
+const { busy, run } = useTask()
+const keyword = ref(initial)
+const data = shallowRef<Page<FulfillmentTask>>()
+const selected = shallowRef<FulfillmentTask>()
+const draft = ref<ReturnType<typeof acceptanceDraft>>()
+const uploading = ref(false)
+const mayAccept = computed(() => warehouse.actions.includes('warehouseDetail.accept'))
+const locked = computed(() => busy.value || uploading.value || inventoryBusy)
+const carriers = ref<string[]>([])
+const carrierName = ref('')
+const trackingNo = ref('')
+const uncertain = ref(false)
+const stages = { WAITING_STOCK: '等待备货', READY_TO_SHIP: '已备齐', SHIPPED: '已出库' }
+let applied = initial
+let requestKey = ''
+
+function preciseTime(value: string | null) {
+  return timestamp(value) + (value?.match(/\.\d+/)?.[0] ?? '')
+}
+async function load(page: number) {
+  data.value = undefined
+  data.value = await listFulfillmentTasks(warehouse.id, page, applied)
+}
+function search() {
+  void run(() => {
+    applied = keyword.value
+    return load(1)
+  })
+}
+onMounted(search)
+
+function open(task: FulfillmentTask) {
+  selected.value = task
+  draft.value = mayAccept.value && canRegister(task) ? acceptanceDraft(task) : undefined
+  carrierName.value = trackingNo.value = ''
+  uncertain.value = false
+  if (draft.value || task.canShip) requestKey = newRequestKey()
+  if (task.canShip && !carriers.value.length) void run(async () => {
+    try {
+      carriers.value = await listCarriers()
+    } catch {
+      throw new Error('承运商列表加载失败，可手动填写')
+    }
+  })
+}
+
+async function refresh(message = '') {
+  selected.value = undefined
+  try {
+    await load(data.value?.page ?? 1)
+  } catch (cause) {
+    emit('refresh')
+    if (message) throw new Error(message + '。任务刷新失败，请刷新列表核对，勿重复提交。')
+    throw cause
+  }
+  // 父页面刷新库存后统一提示，避免两个弹窗重复反馈。
+  emit('refresh', message)
+}
+function closeDetail() {
+  if (busy.value || uploading.value) return
+  if (uncertain.value) void run(() => refresh())
+  else selected.value = undefined
+}
+
+function submit(task: FulfillmentTask) {
+  if (locked.value || (!task.canShip && !(draft.value && mayAccept.value))) return
+  void run(async () => {
+    const acceptance = draft.value && acceptanceBody(task, draft.value, requestKey)
+    let message
+    try {
+      if (acceptance) {
+        const saved = await acceptTask(warehouse.id, task.taskNo, acceptance)
+        message = '已登记客户签收，登记单号 ' + saved.acceptanceNo
+      } else {
+        const shipment = await shipTask(warehouse.id, task, requestKey, carrierName.value, trackingNo.value)
+        message = '已出库，配送批次 ' + shipment.shipmentNo
+      }
+    } catch (cause) {
+      if (cause instanceof ApiError && [403, 404, 409].includes(cause.status)) {
+        await refresh()
+      } else if (!(cause instanceof ApiError) || cause.status >= 500) {
+        // 响应丢失时可能已提交。保留原参数和请求键，只允许原样重试或刷新核对。
+        uncertain.value = true
+        throw new Error((acceptance ? '签收登记' : '出库') + '结果未确认，请原样重试或返回列表核对配送批次。')
+      }
+      throw cause
+    }
+    await refresh(message)
+  })
+}
+</script>
+
+<template>
+  <EditorDialog size="xl" eyebrow="WAREHOUSE · ORDER SHIPMENT" :title="warehouse.name + ' · 订单出库与签收'"
+    description="仅显示本仓任务。本仓商品和赠品备齐即可出库，无需等待其他仓。" @close="!busy && emit('close')">
+    <form class="toolbar" @submit.prevent="search">
+      <label class="field">
+        <input v-model.trim="keyword" type="search" aria-label="订单号或任务号" maxlength="128" placeholder="订单号 / 任务号" />
+      </label>
+      <button class="btn btn-primary" :disabled="busy">查询</button>
+      <button class="btn" type="button" :disabled="busy" @click="keyword = ''; search()">重置</button>
+      <span class="spacer" />
+      <button class="btn" type="button" :disabled="busy" @click="run(() => load(data?.page ?? 1))">刷新</button>
+    </form>
+    <div v-if="data" class="table-wrap">
+      <table class="data-table">
+        <thead><tr>
+          <th>订单号 / 任务号</th><th>本仓商品</th><th>需求 / 预占（件）</th><th>缺货 / 实发（件）</th>
+          <th>本仓进度</th><th>配送批次 / 物流</th><th class="op-cell">操作</th>
+        </tr></thead>
+        <tbody>
+          <tr v-for="task in data.items" :key="task.taskNo">
+            <td><b>{{ task.orderNo }}</b><span class="cell-sub">{{ task.taskNo }}</span></td>
+            <td class="wrap-cell">
+              {{ task.lines[0]?.productName || task.lines[0]?.skuCode }}
+              <span class="cell-sub">共 {{ task.lines.length }} 行</span>
+            </td>
+            <td>{{ task.lines.reduce((n, l) => n + l.quantity, 0) }} / {{ task.lines.reduce((n, l) => n + l.reservedQty, 0) }}</td>
+            <td>{{ task.lines.reduce((n, l) => n + l.shortageQty, 0) }} / {{ task.lines.reduce((n, l) => n + l.shippedQty, 0) }}</td>
+            <td class="wrap-cell">
+              <span :class="['chip', { WAITING_STOCK: 'chip-warn', READY_TO_SHIP: 'chip-brand', SHIPPED: 'chip-success' }[task.stage]]">
+                {{ stages[task.stage] }}
+              </span>
+              <span v-if="task.blockedReason" class="cell-sub">{{ task.blockedReason }}</span>
+              <span v-if="task.acceptanceNo" class="cell-sub">已登记签收 · {{ task.acceptanceNo }}</span>
+              <span v-else-if="task.acceptanceBlockedReason" class="cell-sub">{{ task.acceptanceBlockedReason }}</span>
+            </td>
+            <td class="wrap-cell">
+              {{ task.shipmentNo || '—' }}
+              <span v-if="task.trackingNo" class="cell-sub">{{ task.carrierName }} · {{ task.trackingNo }}</span>
+              <span v-if="task.shippedAt" class="cell-sub">{{ stockTime(task.shippedAt) }}</span>
+            </td>
+            <td class="op-cell">
+              <button v-if="task.canShip" class="btn btn-sm btn-primary" :disabled="busy || inventoryBusy" @click="open(task)">办理出库</button>
+              <button v-else-if="mayAccept && canRegister(task)" class="btn btn-sm btn-primary" :disabled="locked" @click="open(task)">登记签收</button>
+              <button v-else class="op-btn" :disabled="busy" @click="open(task)">查看明细</button>
+            </td>
+          </tr>
+        </tbody>
+      </table>
+      <p v-if="!data.items.length" class="empty-state">暂无符合条件的本仓任务。缺少订单行的历史任务，请返回「出库跟踪」查看记录。</p>
+    </div>
+    <p v-else-if="busy" class="empty-state" role="status">正在加载出库任务…</p>
+    <Pager v-if="data" v-bind="data" @change="page => run(() => load(page))" />
+  </EditorDialog>
+  <EditorDialog v-if="selected" :size="draft || selected.acceptanceNo ? 'xl' : 'lg'" :title="warehouse.name + ' · ' + selected.orderNo"
+    :description="'任务号 ' + selected.taskNo + ' · ' + stages[selected.stage] + ' · 数量单位为件'" @close="closeDetail">
+    <div class="table-wrap">
+      <table class="data-table line-table">
+        <thead><tr>
+          <th>商品 / SKU</th><th>订单行</th><th>需求</th><th>预占</th><th>缺货</th><th>实发</th><th>加急备货单号</th>
+          <template v-if="draft || selected.acceptanceNo"><th>客户实签</th><th>客户拒收</th></template>
+        </tr></thead>
+        <tbody>
+          <tr v-for="(line, index) in selected.lines" :key="line.itemKind + ':' + line.lineId">
+            <td class="wrap-cell">{{ line.productName }}<span class="cell-sub">{{ line.skuCode }}</span></td>
+            <td>{{ line.itemKind === 'GIFT' ? '赠品' : '实购' }}<span class="cell-sub">{{ line.lineId }}</span></td>
+            <td>{{ line.quantity }}</td><td>{{ line.reservedQty }}</td>
+            <td><b :class="{ shortage: line.shortageQty }">{{ line.shortageQty }}</b></td>
+            <td>{{ line.shippedQty }}</td><td>{{ line.urgentPlanNo || '—' }}</td>
+            <template v-if="draft">
+              <td v-for="field in (['acceptedQty', 'rejectedQty'] as const)" :key="field">
+                <label class="field">
+                  <input v-model.number="draft.quantities[index][field]" type="number" form="customer-acceptance" required
+                    min="0" :max="line.shippedQty" step="1" :disabled="locked || uncertain"
+                    :aria-label="'第 ' + (index + 1) + ' 行' + (field === 'acceptedQty' ? '实签件数' : '拒收件数')" />
+                </label>
+              </td>
+            </template>
+            <template v-else-if="selected.acceptanceNo">
+              <td>{{ line.acceptedQty ?? '—' }}</td><td>{{ line.rejectedQty ?? '—' }}</td>
+            </template>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+    <p v-if="selected.blockedReason" class="inline-note">{{ selected.blockedReason }}</p>
+    <dl v-if="selected.shipmentNo" class="facts">
+      <dt>配送批次</dt><dd>{{ selected.shipmentNo }}</dd>
+      <dt>出库时间</dt><dd>{{ preciseTime(selected.shippedAt) }}</dd>
+      <dt>物流信息</dt><dd>{{ selected.carrierName }} · {{ selected.trackingNo }}</dd>
+      <template v-if="selected.acceptanceNo">
+        <dt>签收登记单号</dt><dd>{{ selected.acceptanceNo }}</dd>
+        <dt>签收时间</dt><dd>{{ preciseTime(selected.acceptedAt) }}</dd>
+        <template v-if="mayAccept && selected.proofKeys?.length">
+          <dt>签收凭证</dt><dd><EvidencePhotos :model-value="selected.proofKeys" readonly /></dd>
+        </template>
+      </template>
+    </dl>
+    <p v-if="!selected.acceptanceNo && selected.acceptanceBlockedReason" class="inline-note">{{ selected.acceptanceBlockedReason }}</p>
+    <form v-if="draft" id="customer-acceptance" @submit.prevent="submit(selected)">
+      <p class="inline-note">
+        请对照客户签收单或有效物流回单逐行填写，没有的数量填 0。每行实签和拒收合计须等于实发，短少未核清时请暂缓登记。每个配送批次只能确认一次。
+      </p>
+      <div class="form-grid">
+        <label class="field">
+          <span>实际签收时间（北京时间）*</span>
+          <input v-model="draft.localTime" type="datetime-local" required step="0.001" :disabled="locked || uncertain" />
+        </label>
+        <fieldset :disabled="busy || uncertain">
+          <legend>客户签收单或有效物流回单 *</legend>
+          <EvidencePhotos v-model="draft.proofKeys" required :readonly="uncertain" @busy="uploading = $event" />
+        </fieldset>
+      </div>
+    </form>
+    <form v-if="selected.canShip" id="customer-shipment" @submit.prevent="submit(selected)">
+      <p class="inline-note">请核对实际发货。确认后，本仓任务下的全部商品和赠品按预占件数一次出库。</p>
+      <div class="form-grid">
+        <label class="field">
+          <span>承运商 *</span>
+          <input v-model.trim="carrierName" required maxlength="100" list="task-carriers"
+            placeholder="选择或输入承运商" :disabled="busy || uncertain" />
+          <datalist id="task-carriers"><option v-for="name in carriers" :key="name" :value="name" /></datalist>
+        </label>
+        <label class="field">
+          <span>运单号 *</span>
+          <input v-model.trim="trackingNo" required maxlength="64" placeholder="填写本批运单号" :disabled="busy || uncertain" />
+        </label>
+      </div>
+    </form>
+    <template #footer>
+      <button class="btn" :disabled="busy || uploading" @click="closeDetail">返回列表</button>
+      <button v-if="draft && mayAccept" class="btn btn-primary" form="customer-acceptance"
+        :disabled="locked">{{ uncertain ? '原样重试' : '确认登记签收' }}</button>
+      <button v-if="selected.canShip" class="btn btn-primary" form="customer-shipment"
+        :disabled="locked">{{ uncertain ? '原样重试' : '确认出库' }}</button>
+    </template>
+  </EditorDialog>
+</template>
+
+<style scoped>
+.toolbar { border-radius: 10px; margin-bottom: 14px; }
+.data-table .wrap-cell { overflow-wrap: anywhere; min-width: 125px; max-width: 170px; }
+.line-table { min-width: 710px; }
+.line-table input { width: 106px; }
+.form-grid { align-items: start; }
+.field :deep(.field-feedback) { color: var(--danger); }
+fieldset { min-width: 0; padding-bottom: 18px; border: 1px solid var(--line); border-radius: 9px; }
+@media (max-width: 780px) { .form-grid { grid-template-columns: 1fr; } }
+.shortage { color: var(--danger); }
+</style>

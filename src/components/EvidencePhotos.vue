@@ -3,7 +3,7 @@ import { onUnmounted, ref, watch } from 'vue'
 import { useToastError } from '../toast'
 import { photoUrl, uploadPhoto } from '../api/supply'
 
-const props = defineProps<{ modelValue?: string[] | null; readonly?: boolean }>()
+const props = defineProps<{ modelValue?: string[] | null; readonly?: boolean; required?: boolean }>()
 const emit = defineEmits<{ 'update:modelValue': [string[]]; busy: [boolean] }>()
 const images = ref<Record<string, string>>({})
 const busy = ref(false)
@@ -62,9 +62,9 @@ async function select(event: Event) {
 <template>
   <div class="evidence">
     <template v-if="!readonly">
-      <input type="file" multiple accept="image/jpeg,image/png" aria-label="上传凭证照片"
+      <input type="file" multiple accept="image/jpeg,image/png" aria-label="上传凭证照片" :required="required && !modelValue?.length"
         :disabled="busy || (modelValue?.length ?? 0) >= 10" @change="select">
-      <small>{{ busy ? '上传中…' : '选填，最多 10 张 JPG / PNG，每张不超过 1 MB' }}</small>
+      <small>{{ busy ? '上传中…' : (required ? '必填，1 至 10 张' : '选填，最多 10 张') + ' JPG / PNG，每张不超过 1 MB' }}</small>
     </template>
     <span v-for="(key, index) of modelValue" :key="key">
       <a v-if="images[key]" :href="images[key]" target="_blank" rel="noopener noreferrer">

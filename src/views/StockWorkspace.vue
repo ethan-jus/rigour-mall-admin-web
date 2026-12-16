@@ -13,7 +13,9 @@ import Pager from '../components/Pager.vue'
 import StatStrip from '../components/StatStrip.vue'
 import StockPlanEditor from './StockPlanEditor.vue'
 import StockPlanDetail from './StockPlanDetail.vue'
-import { completion, detailView, progress, saveIfCurrent, statuses, timestamp, today, type PlanMode } from './stockPlan'
+import {
+  completion, detailView, orderSource, progress, saveIfCurrent, shortageLabel, statuses, timestamp, today, type PlanMode,
+} from './stockPlan'
 
 const { view } = defineProps<{ view: PlanView }>()
 const arrivals = view === 'arrivals'
@@ -41,8 +43,8 @@ const cards = computed(() => {
       icon: '↗', foot: '合格件数 ÷ 批准件数' },
   ] : [
     plans,
-    { label: '本月计划', value: metrics?.monthCount, unit: '条', tone: 'cyan',
-      icon: '▤', foot: month + ' 月度计划' },
+    { label: '本月普通计划', value: metrics?.monthCount, unit: '条', tone: 'cyan',
+      icon: '▤', foot: month + ' · 不含订单加急' },
     { label: '待审批', value: metrics?.pendingCount, unit: '条', tone: 'orange',
       icon: '○', foot: '已提交的待审计划' },
     { label: '计划商品总量', value: metrics?.requestedQty, unit: '件', tone: 'green', icon: '▣',
@@ -115,8 +117,8 @@ onMounted(() => search())
   <PageTitle
     :eyebrow="arrivals ? 'MODULE 09 · ARRIVAL TRACKING' : 'MODULE 08 · STOCK PLAN'"
     :description="arrivals
-      ? '按发货批次验收，合格件计入收货仓库存，拒收件可补发。'
-      : '按月提交备货需求，审批通过后可导出计划并按商品分批登记发货。'"
+      ? '按发货批次验收。合格件优先补占订单缺口，拒收后按剩余可发件数补发。'
+      : '普通备货按月提报，订单缺货自动提交加急计划。审批通过后可登记采购发货。'"
   />
   <StatStrip :cards="cards" />
   <section v-if="!arrivals && (canExport || can('stockPlans.submit'))" class="panel supply-operations">
@@ -131,7 +133,7 @@ onMounted(() => search())
     <form class="filter-panel filter-row" @submit.prevent="search()">
       <label class="field"><span>计划月份</span><input v-model="filters.planMonth" type="month" min="1000-01" max="9999-12" /></label>
       <label class="field"><span>关键词</span>
-        <input v-model.trim="filters.keyword" maxlength="128" :placeholder="arrivals ? '商品名称 / 计划编号' : '商品 / 申请人 / 计划编号'" />
+        <input v-model.trim="filters.keyword" maxlength="128" placeholder="订单号 / 计划编号 / 商品" />
       </label>
       <label class="field"><span>收货仓库</span>
         <select v-model="filters.warehouseId">
@@ -188,8 +190,14 @@ onMounted(() => search())
         <tbody>
           <tr v-for="(r, index) in data.items" :key="r.id">
             <td class="idx">{{ (data.page - 1) * data.size + index + 1 }}</td>
-            <td>
-              <b>{{ r.planNo }}</b><span class="cell-sub">{{ r.planMonth }} 月度计划</span>
+            <td class="plan-ref">
+              <b>{{ r.planNo }}</b>
+              <template v-if="r.sourceOrderNo">
+                <div><span class="chip" :class="r.sourceCancelled || r.sourceShortageQty === 0 ? 'chip-muted' : 'chip-danger'">订单加急</span></div>
+                <span class="cell-sub">{{ orderSource(r) }}</span>
+                <b>{{ shortageLabel(r) }}</b>
+              </template>
+              <span v-else class="cell-sub">{{ r.planMonth }} 月度计划</span>
               <span v-if="arrivals && r.deliveryNo" class="cell-sub" title="最近发货批次">{{ r.deliveryNo }}</span>
             </td>
             <td class="wrap-cell">
@@ -217,13 +225,13 @@ onMounted(() => search())
               <td>{{ r.applicantName }}<span class="cell-sub">{{ timestamp(r.submittedAt) }}</span></td>
             </template>
             <td>
-              {{ r.expectedFrom }}<span v-if="r.expectedTo !== r.expectedFrom" class="cell-sub">至 {{ r.expectedTo }}</span>
+              {{ r.expectedFrom || '—' }}<span v-if="r.expectedTo && r.expectedTo !== r.expectedFrom" class="cell-sub">至 {{ r.expectedTo }}</span>
               <span v-if="arrivals" class="cell-sub" title="按最近一次验收时间展示">实际 {{ timestamp(r.inspectedAt).slice(0, 10) }}</span>
             </td>
             <td class="tracking">{{ r.trackingNo || '—' }}<span v-if="r.trackingNo" class="cell-sub">{{ r.carrierName }}</span></td>
             <td>
               <div v-if="!arrivals">
-                <span :class="['chip', { APPROVED: 'chip-success', REJECTED: 'chip-danger', DRAFT: 'chip-muted', PENDING_REVIEW: 'chip-warn' }[r.status]]">
+                <span :class="['chip', { APPROVED: 'chip-success', REJECTED: 'chip-danger', DRAFT: 'chip-muted', PENDING_REVIEW: 'chip-warn', CLOSED: 'chip-muted' }[r.status]]">
                   {{ statuses[r.status] }}
                 </span>
               </div>
@@ -268,6 +276,7 @@ onMounted(() => search())
 
 <style scoped>
 .data-table th, .data-table td { padding-inline: 8px; }
+.plan-ref .cell-sub { max-width: 158px; white-space: normal; overflow-wrap: anywhere; }
 .data-table .wrap-cell { min-width: 108px; max-width: 154px; overflow-wrap: anywhere; }
 .data-table .tracking { max-width: 112px; white-space: normal; overflow-wrap: anywhere; }
 .data-table .bar-cell { min-width: 92px; }

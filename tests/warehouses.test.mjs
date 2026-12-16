@@ -7,13 +7,81 @@ import {
 } from '../src/api/warehouses.ts'
 import {
   adjustLot, downloadReceiptTemplate, duplicateReceiptRows, exportChecklist, exportPending, getInventory, getLotSource, inventoryRows,
-  inventoryTotals, needsVerification, pendingLines, pendingTotal, previewReceipt, printableChecklist, receiptLines, receiptQty,
-  receiveStock, sendTransfer, signTransfer,
+  inventoryTotals, listFulfillmentTasks, needsVerification, pendingLines, pendingTotal, previewReceipt, printableChecklist,
+  receiptLines, receiptQty, receiveStock, sendTransfer, shipTask, signTransfer,
 } from '../src/api/inventory.ts'
 
 const base = '/api/admin/v1/supply/warehouses'
 const warehouseId = '9007199254740993'
 const unitId = '25'
+
+test('出库任务按业务仓查询，同号实购与赠品按行保留，预占和出库不重复计入商品总数', async t => {
+  const lines = [
+    { itemKind: 'SALE', lineId: '9007199254740995', quantity: 100, reservedQty: 60, shortageQty: 40, urgentPlanNo: 'JJ1' },
+    { itemKind: 'GIFT', lineId: '9007199254740995', quantity: 1, reservedQty: 1, shortageQty: 0 },
+  ]
+  t.mock.method(globalThis, 'fetch', async (url, init) => {
+    assert.equal(init.headers.get('Authorization'), 'Bearer warehouse-test')
+    assert.equal(url, base + '/' + warehouseId + '/fulfillment-tasks?page=2&size=20&keyword=DD%261')
+    return Response.json({ items: [{ taskNo: 'T1', stage: 'WAITING_STOCK', lines }], total: 21, page: 2, size: 20 })
+  })
+  setAccessToken('warehouse-test')
+  t.after(() => setAccessToken(null))
+  const result = await listFulfillmentTasks(warehouseId, 2, 'DD&1')
+  assert.deepEqual(result.items[0].lines, lines)
+  const reserved = { balances: [{ availableQty: 0, reservedQty: 61 }], activities: [{ status: 'PENDING', qty: 61 }] }
+  assert.deepEqual(inventoryTotals(reserved), { stored: 61, sold: 0, returned: 0, total: 61 })
+  const shipped = { balances: [{ availableQty: 0, reservedQty: 0 }], activities: [{ status: 'SHIPPED', qty: 101 }] }
+  assert.deepEqual(inventoryTotals(shipped), { stored: 0, sold: 0, returned: 0, total: 101 })
+})
+
+test('同一订单分仓办理，甲仓缺赠品时乙仓已备齐可先发', async t => {
+  const orderNo = 'DD100'
+  const pending = { taskNo: 'T1', orderNo, version: 3, stage: 'WAITING_STOCK', canShip: false,
+    lines: [{ itemKind: 'GIFT', lineId: '11', quantity: 1, reservedQty: 0, shortageQty: 1 }] }
+  const ready = { taskNo: 'T2', orderNo, version: 7, stage: 'READY_TO_SHIP', canShip: true,
+    lines: [{ itemKind: 'SALE', lineId: '11', quantity: 2, reservedQty: 2, shortageQty: 0 }] }
+  const writes = []
+  t.mock.method(globalThis, 'fetch', async (url, init) => {
+    if (init.method === 'POST') {
+      writes.push([url, JSON.parse(init.body)])
+      return Response.json({ shipmentNo: 'PS02' }, { status: 201 })
+    }
+    return Response.json({ items: [url.includes('/101/') ? pending : ready], total: 1, page: 1, size: 20 })
+  })
+  const a = await listFulfillmentTasks('101', 1, orderNo)
+  const b = await listFulfillmentTasks('102', 1, orderNo)
+  await assert.rejects(shipTask('101', a.items[0], 'k1', '快递', 'A'), /不可出库/)
+  await shipTask('102', b.items[0], 'k2', '快递', 'B')
+  assert.deepEqual(writes, [[base + '/102/fulfillment-tasks/T2/shipments',
+    { requestKey: 'k2', version: 7, carrierName: '快递', trackingNo: 'B' }]])
+})
+
+test('客户出库仅提交当前任务的版本和物流，网络失败可原样重试，冲突不自动重发', async t => {
+  const task = { taskNo: 'T/1', orderNo: 'DD1', stage: 'READY_TO_SHIP', canShip: true, version: 8, lines: [] }
+  const calls = []
+  t.mock.method(globalThis, 'fetch', async (url, init) => {
+    assert.equal(url, base + '/' + warehouseId + '/fulfillment-tasks/T%2F1/shipments')
+    assert.equal(init.method, 'POST')
+    calls.push(JSON.parse(init.body))
+    if (calls.length === 1) throw new TypeError('网络中断')
+    if (calls.length === 2) return Response.json({ shipmentNo: 'PS1' }, { status: 201 })
+    return Response.json({ code: 'VERSION_CONFLICT' }, { status: 409 })
+  })
+  const send = row => shipTask(warehouseId, row, 'k', ' 快递 ', ' 123 ')
+  await assert.rejects(send({ ...task, canShip: false }), /不可出库/)
+  await assert.rejects(send({ ...task, stage: 'SHIPPED' }), /不可出库/)
+  await assert.rejects(send({ ...task, stage: 'WAITING_STOCK' }), /不可出库/)
+  await assert.rejects(shipTask(warehouseId, task, 'k', ' ', '123'), /承运商/)
+  await assert.rejects(shipTask(warehouseId, task, 'k', '快递', ' '), /运单号/)
+  assert.equal(calls.length, 0)
+  await assert.rejects(send(task), /网络中断/)
+  assert.deepEqual(await send(task), { shipmentNo: 'PS1' })
+  assert.deepEqual(calls[0], { version: 8, requestKey: 'k', carrierName: '快递', trackingNo: '123' })
+  assert.deepEqual(calls[1], calls[0])
+  await assert.rejects(send(task), e => e instanceof ApiError && e.status === 409 && e.code === 'VERSION_CONFLICT')
+  assert.equal(calls.length, 3)
+})
 
 test('商品图只向商城申请预览地址，不用员工令牌请求 COS', async (t) => {
   const controller = new AbortController()

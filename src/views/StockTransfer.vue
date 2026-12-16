@@ -61,7 +61,7 @@ function save() {
   if (locked.value || !mode.value) return
   void run(async () => {
     await signTransfer(transfer, requestKey, rows.value, photoKeys.value)
-    emit('saved', mode.value === 'sign' ? '签收已登记，仅合格数量计入可用库存' : '短少已确认，已核减目标仓在途数量')
+    emit('saved', mode.value === 'sign' ? '签收已登记，合格件优先补占本仓订单缺口，余量计入可用库存' : '短少已确认，已核减目标仓在途数量')
   })
 }
 </script>
@@ -149,7 +149,7 @@ function save() {
       </div>
       <div v-if="mode === 'sign'" class="button-row">
         <b>本次签收（件）</b>
-        <span>未到的部分保留待收，合格品才入库。</span>
+        <span>未到的部分保留待收。仅合格件入库，优先补占本仓订单缺口。</span>
         <button class="btn btn-sm btn-soft" type="button" :disabled="locked" @click="fill">余量填为合格</button>
       </div>
       <p v-else class="error">仅登记已核实的最终短少。确认后会核减在途件数，仍可能送达的商品请保持待收。</p>

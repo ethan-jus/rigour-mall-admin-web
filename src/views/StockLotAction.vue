@@ -37,7 +37,7 @@ const total = computed(() => rows.reduce((sum, line) => sum + Number(line.qty), 
 const invalid = computed(() => {
   if (props.adjust) {
     if (!total.value) return '请填写变化件数，增加填正数，减少填负数。'
-    if (total.value < -rows[0].limit) return '减少数量不能超过批次余量或该规格可用库存。'
+    if (total.value < -rows[0].limit) return '减少数量不能超过批次或该规格的可用库存。'
     return ''
   }
   const left = new Map(available)
@@ -83,15 +83,16 @@ function save() {
         <strong>{{ warehouseName }}</strong>
         <span v-if="rows.length > 1" class="chip chip-brand">共 {{ rows.length }} 批</span>
         <template v-else>
-          <span class="chip" :class="lot.remainingQty ? 'chip-success' : 'chip-muted'">{{ lot.remainingQty ? '在库' : '已出清' }}</span>
+          <span class="chip" :class="lot.remainingQty ? 'chip-success' : 'chip-muted'">{{ lot.remainingQty ? '在库' : '暂无可用' }}</span>
           <span>{{ stockTime(lot.receivedAt) }} 入库 · {{ lot.inputQty }} {{ lot.inputUnit === 'BOX' ? '箱' : '件' }}</span>
         </template>
       </div>
       <div class="table-wrap">
         <table class="data-table">
           <thead>
-            <tr><th>商品 / 规格</th><th>来源批次</th><th>批次余量</th><th>该规格可用</th>
-              <th>{{ adjust ? '更正件数' : '转出件数' }} *</th><th>操作后余量</th>
+            <tr><th>商品 / 规格</th><th>来源批次</th><th>批次可用</th><th>该规格可用</th>
+              <th>{{ adjust ? '更正件数' : '转出件数' }} *</th>
+              <th>{{ adjust && total > 0 ? '补占前可用' : '操作后可用' }}</th>
             </tr>
           </thead>
           <tbody>
@@ -116,6 +117,7 @@ function save() {
           </tbody>
         </table>
       </div>
+      <p v-if="adjust && total > 0" class="inline-note">新增库存优先补占本仓订单缺口，实际可用件数以刷新后的库存为准。</p>
       <label v-if="adjust" class="field">
         <span>更正原因 *</span>
         <textarea v-model.trim="reason" required maxlength="500" placeholder="请写明盘点依据和实际差异" :disabled="busy" />

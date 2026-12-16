@@ -41,16 +41,21 @@ export interface Plan extends Quantities {
   id: string
   planNo: string
   planMonth: string
+  sourceOrderNo: string | null
+  sourceItemKind: 'SALE' | 'GIFT' | null
+  sourceLineId: string | null
+  sourceShortageQty: number | null
+  sourceCancelled: boolean
   warehouseId: string | null
   warehouseName: string | null
   deliveryAddress: string | null
   remark: string | null
-  applicantId: string
+  applicantId: string | null
   applicantName: string
   submittedAt: string | null
   revision: number
   version: number
-  status: 'DRAFT' | 'PENDING_REVIEW' | Decision
+  status: 'DRAFT' | 'PENDING_REVIEW' | 'CLOSED' | Decision
   progress: 'WAITING' | 'SHIPPED' | 'PARTIAL' | 'COMPLETED'
   productName: string
   itemCount: number
@@ -63,12 +68,13 @@ export interface Plan extends Quantities {
   carrierName: string | null
   trackingNo: string | null
   inspectedAt: string | null
-  expectedFrom: string
-  expectedTo: string
+  expectedFrom: string | null
+  expectedTo: string | null
   actions: string[]
 }
-export interface PlanItem extends PlanLine, Quantities {
+export interface PlanItem extends Omit<PlanLine, 'expectedOn'>, Quantities {
   id: string
+  expectedOn: string | null
   imageKey?: string | null
   productCode: string
   productName: string

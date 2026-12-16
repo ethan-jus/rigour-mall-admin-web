@@ -1,5 +1,6 @@
 import { downloadCsv, downloadFile, mutate, query, read, request } from './http.ts'
 import type { Sku } from './supply.ts'
+import type { Page } from './system.ts'
 import { warehouses } from './warehouses.ts'
 
 export interface Balance {
@@ -170,6 +171,72 @@ export function inventoryTotals(data: Inventory) {
 const path = (id: string) => warehouses + '/' + encodeURIComponent(id)
 const transferPath = (id: string) => warehouses + '/transfers/' + encodeURIComponent(id)
 export const getInventory = (id: string) => read<Inventory>(path(id) + '/inventory')
+
+export interface FulfillmentTask {
+  taskNo: string
+  orderNo: string
+  version: number
+  stage: 'WAITING_STOCK' | 'READY_TO_SHIP' | 'SHIPPED'
+  canShip: boolean
+  blockedReason: string | null
+  canAccept: boolean
+  acceptanceBlockedReason: string | null
+  acceptanceNo: string | null
+  acceptedAt: string | null
+  proofKeys: string[]
+  shipmentNo: string | null
+  carrierName: string | null
+  trackingNo: string | null
+  shippedAt: string | null
+  lines: {
+    itemKind: 'SALE' | 'GIFT'
+    lineId: string
+    skuCode: string
+    productName: string
+    quantity: number
+    reservedQty: number
+    shortageQty: number
+    shippedQty: number
+    acceptedQty: number | null
+    rejectedQty: number | null
+    urgentPlanNo: string | null
+  }[]
+}
+
+const taskPath = (id: string) => path(id) + '/fulfillment-tasks'
+export const listFulfillmentTasks = (id: string, page: number, keyword: string) =>
+  read<Page<FulfillmentTask>>(taskPath(id) + '?' + query({ page, size: 20, keyword }))
+
+// 任务按仓整批出库，订单、明细、数量、操作人均由服务端核定。
+export async function shipTask(
+  id: string, task: FulfillmentTask, requestKey: string, carrierName: string, trackingNo: string,
+): Promise<{ shipmentNo: string }> {
+  if (!task.canShip || task.stage !== 'READY_TO_SHIP') throw new Error('任务不可出库，请刷新后核对')
+  if (!carrierName.trim() || !trackingNo.trim()) throw new Error('请填写承运商和运单号')
+  const response = await mutate(taskPath(id) + '/' + encodeURIComponent(task.taskNo) + '/shipments', 'POST', {
+    requestKey, version: task.version, carrierName: carrierName.trim(), trackingNo: trackingNo.trim(),
+  })
+  const result = await response.json()
+  if (typeof result?.shipmentNo !== 'string' || !result.shipmentNo.trim()) throw new Error('出库响应缺少配送批次号')
+  return result
+}
+
+export interface CustomerAcceptance {
+  requestKey: string
+  version: number
+  shipmentNo: string
+  acceptedAt: string
+  proofKeys: string[]
+  lines: { itemKind: 'SALE' | 'GIFT'; lineId: string; acceptedQty: number; rejectedQty: number }[]
+}
+
+export async function acceptTask(id: string, taskNo: string, body: CustomerAcceptance): Promise<{ acceptanceNo: string }> {
+  const response = await mutate(taskPath(id) + '/' + encodeURIComponent(taskNo) + '/acceptances', 'POST', body)
+  const result = await response.json()
+  if (typeof result?.acceptanceNo !== 'string' || !result.acceptanceNo.trim()) throw new Error('签收响应缺少登记单号')
+  return result
+}
+
 export const getLotSource = (warehouseId: string, lotId: string) =>
   read<LotSource>(path(warehouseId) + '/lots/' + encodeURIComponent(lotId) + '/source')
 export const exportInventory = (id: string) => downloadCsv(path(id) + '/export', '库存台账.csv')

@@ -6,8 +6,26 @@ import {
 } from '../src/api/stockPlans.ts'
 import { newRequestKey } from '../src/api/supply.ts'
 import {
-  batchDetails, boxSummary, checkShipment, completion, detailView, pieces, purchaseRows, receiptLines, receiptRows, saveIfCurrent, shipmentOptions, timestamp,
+  batchDetails, boxSummary, checkShipment, completion, detailView, orderSource, pieces, purchaseRows, receiptLines, receiptRows,
+  saveIfCurrent, shipmentOptions, shortageLabel, timestamp,
 } from '../src/views/stockPlan.ts'
+
+test('备货和到货按订单号查询，加急来源保留类型和长整型行号，普通月度计划没有订单来源', async t => {
+  const reference = { sourceOrderNo: 'DD001', sourceItemKind: 'SALE', sourceLineId: '9007199254740993' }
+  assert.equal(orderSource({ planMonth: '2026-12' }), '')
+  assert.equal(orderSource(reference), 'DD001 · 实购行 9007199254740993')
+  assert.equal(shortageLabel({ sourceShortageQty: null }), '')
+  assert.equal(shortageLabel({ ...reference, approvedQty: 40, qualifiedQty: 10, sourceShortageQty: 9 }), '订单行还缺 9 件')
+  assert.equal(shortageLabel({ ...reference, approvedQty: 40, qualifiedQty: 10, sourceShortageQty: 0 }), '订单行已补齐')
+  t.mock.method(globalThis, 'fetch', async url => {
+    assert.match(url, /^\/api\/admin\/v1\/(stock-plans|arrivals)\?keyword=DD001$/)
+    return Response.json({ items: [{ ...reference, sourceItemKind: 'GIFT' }] })
+  })
+  for (const view of ['stock-plans', 'arrivals']) {
+    const result = await listPlans(view, { keyword: 'DD001' })
+    assert.equal(orderSource(result.items[0]), 'DD001 · 赠品行 9007199254740993')
+  }
+})
 
 test('按申请箱规换算，按件不再乘箱规，拒绝小数和超出数据库范围的数量', () => {
   const box = { unitMode: 'BOX', inputQty: 2, packQty: 12 }

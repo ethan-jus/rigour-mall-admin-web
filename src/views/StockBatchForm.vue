@@ -10,7 +10,9 @@ import EvidencePhotos from '../components/EvidencePhotos.vue'
 import StockProduct from './StockProduct.vue'
 import StockQuantity from './StockQuantity.vue'
 import StockReceiptHistory from './StockReceiptHistory.vue'
-import { boxSummary, checkShipment, receiptLines, receiptRows, saveIfCurrent, shipmentOptions, today, type BatchDetails } from './stockPlan'
+import {
+  boxSummary, checkShipment, orderSource, receiptLines, receiptRows, saveIfCurrent, shipmentOptions, shortageLabel, today, type BatchDetails,
+} from './stockPlan'
 
 const { detail, operation } = defineProps<{ detail: PlanDetail; operation: { ship: PlanItem } | { receive: BatchDetails } }>()
 const emit = defineEmits<{ close: []; cancel: []; saved: [message: string]; invalidate: [message: string] }>()
@@ -63,6 +65,10 @@ function submit() {
     :title="item ? '登记采购发货 · ' + item.productName : '本批到货验收 · ' + delivery?.deliveryNo"
     @close="!busy && !uploading && emit('close')">
     <form class="form-stack" @input="error = ''" @submit.prevent="submit">
+      <div v-if="detail.plan.sourceOrderNo" class="button-row">
+        <span class="chip" :class="detail.plan.sourceCancelled ? 'chip-muted' : 'chip-danger'">订单加急</span>{{ orderSource(detail.plan) }}
+        <b>{{ shortageLabel(detail.plan) }}</b>
+      </div>
       <template v-if="item">
         <StockProduct :item="item" />
         <dl class="facts">
@@ -73,7 +79,7 @@ function submit() {
           <dt>批准数量</dt><dd>{{ item.approvedQty }} 件</dd>
           <dt>本次最多发货</dt><dd><b>{{ item.remainingQty }} 件</b></dd>
           <dt>箱装换算</dt><dd>1 箱 = {{ item.packQty }} 件</dd>
-          <dt>期望到货日</dt><dd>{{ item.expectedOn }}</dd>
+          <dt>期望到货日</dt><dd>{{ item.expectedOn || '—' }}</dd>
         </dl>
         <div class="form-grid">
           <label class="field">
@@ -130,7 +136,7 @@ function submit() {
         </dl>
         <EvidencePhotos v-if="delivery.photoKeys?.length" :model-value="delivery.photoKeys" readonly />
         <small v-else class="muted">本批暂无发货照片</small>
-        <div class="inline-note">默认本批待验商品全部合格。分次验收请调整本次合格件数，拒收件可补发。只有合格件计入库存。</div>
+        <div class="inline-note">默认本批待验商品全部合格。分次验收请调整本次合格件数。仅合格件入库，优先补占收货仓的订单缺口，余量计入可用库存。</div>
         <div class="table-wrap">
           <table class="data-table">
             <thead>
