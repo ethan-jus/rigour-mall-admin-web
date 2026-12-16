@@ -54,3 +54,19 @@ test('用户资料不提交已核验手机号和未变更的账号状态，自�
 test('注册日期倒置时阻止请求', () => {
   assert.throws(() => listUsers({ regStart: '2026-12-02', regEnd: '2026-12-01' }), /开始时间/)
 })
+
+test('未绑定手机号且无备注时允许保存资料，冻结与恢复均只走状态接口', async t => {
+  const fetch = t.mock.method(globalThis, 'fetch', async () => Response.json({}))
+  const user = { id: '123', verifiedPhone: null, status: 'ACTIVE', version: 1 }
+  await updateUser({ displayName: '甲', primaryClubId: '', status: 'ACTIVE', remark: ' ' }, user)
+  const [url, init] = fetch.mock.calls[0].arguments
+  assert.equal(url, '/api/admin/v1/identity/users/123')
+  assert.deepEqual(JSON.parse(init.body), { version: 1, displayName: '甲', primaryClubId: null, remark: null })
+  for (const [version, status] of [[2, 'FROZEN'], [3, 'ACTIVE']]) {
+    await updateUserStatus({ ...user, version }, status)
+    const [path, request] = fetch.mock.calls.at(-1).arguments
+    assert.equal(path, url + '/status')
+    assert.equal(request.method, 'PUT')
+    assert.deepEqual(JSON.parse(request.body), { version, status })
+  }
+})

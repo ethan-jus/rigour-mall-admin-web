@@ -67,3 +67,36 @@ test('档案保存前拦截不完整采购角色和重复手机号', async () =>
   await assert.rejects(saveClub({ ...row, managers: [{ memberName: '', memberPhone: '13900000001' }] }), /店长/)
   await assert.rejects(saveClub({ ...row, managers: [{ memberName: '店长', memberPhone: row.ownerPhone }] }), /重复/)
 })
+
+const club = {
+  name: '测试门店', clubCode: '', coordCode: '', status: 'ENABLED', levelCode: '',
+  ownerName: '负责人', ownerPhone: '13900000000', managers: [],
+  provinceCode: '410000', cityCode: '410300', districtCode: '410311', detailAddress: '测试路 1 号',
+  invoiceTitle: '', taxNo: '', remark: '', licenseFileKey: '', licenseFileName: '', photos: [],
+}
+
+test('新增和编辑均在请求前拦截空负责人、缺失区划、空白地址和超量照片', async t => {
+  const fetch = t.mock.method(globalThis, 'fetch', async () => Response.json({}))
+  for (const existing of [undefined, { id: '9', version: 1 }]) {
+    await assert.rejects(saveClub({ ...club, ownerName: '', ownerPhone: '' }, existing), /负责人/)
+    await assert.rejects(saveClub({ ...club, ownerPhone: '123' }, existing), /负责人/)
+    for (const key of ['provinceCode', 'cityCode', 'districtCode']) {
+      await assert.rejects(saveClub({ ...club, [key]: ' ' }, existing), /省.*市.*区/)
+    }
+    await assert.rejects(saveClub({ ...club, detailAddress: '   ' }, existing), /详细地址/)
+    await assert.rejects(saveClub({ ...club, photos: Array(6).fill({ fileKey: 'x', fileName: '图' }) }, existing), /5 张/)
+  }
+  assert.equal(fetch.mock.callCount(), 0)
+})
+
+test('新建时空白店长行不产生采购身份，允许默认等级和无附件，编辑不能清空已有行冒充移除', async t => {
+  const managers = [{ memberName: '', memberPhone: '' }]
+  const fetch = t.mock.method(globalThis, 'fetch', async () => Response.json({}))
+  await saveClub({ ...club, managers })
+  const body = JSON.parse(fetch.mock.calls[0].arguments[1].body)
+  assert.equal(body.levelCode, 'NORMAL')
+  assert.deepEqual(body.managers, [])
+  assert.deepEqual(body.attachments, [])
+  await assert.rejects(saveClub({ ...club, managers }, { id: '9', version: 1 }), /店长/)
+  assert.equal(fetch.mock.callCount(), 1)
+})

@@ -1,6 +1,10 @@
 import { shallowRef } from 'vue'
-import { createRouter, createWebHistory, type RouteRecordRaw } from 'vue-router'
-import { ApiError, clearAccessToken, getAccessToken, read } from './api/http'
+import {
+  createRouter, createWebHistory, START_LOCATION, isNavigationFailure, NavigationFailureType,
+  type RouteLocationNormalized, type RouteRecordRaw,
+} from 'vue-router'
+import { ApiError, clearAccessToken, getAccessToken, request } from './api/http'
+import { shouldReloadMenu } from './menu-navigation'
 import { type Session } from './api/system'
 import Login from './views/LoginView.vue'
 import State from './views/RouteState.vue'
@@ -41,7 +45,9 @@ export function refreshSession() {
       return
     }
     try {
-      const s = await read<Session>('/api/admin/v1/auth/me')
+      // 所有菜单共享本次权限查询，连接挂起时须释放 loading，让下一次导航可以重试。
+      const response = await request('/api/admin/v1/auth/me', { signal: AbortSignal.timeout(10_000) })
+      const s: Session = await response.json()
       const routes = s.menus.filter((m) => m.path && m.viewKey)
       const next = JSON.stringify(routes)
       if (signature !== next) {
@@ -74,7 +80,9 @@ export function refreshSession() {
 export function home() {
   return linkFor('overview') || staff.value?.menus.find((m) => m.path)?.path || '/403'
 }
+export const pendingRoute = shallowRef<RouteLocationNormalized>()
 router.beforeEach(async (to) => {
+  pendingRoute.value = to
   if (to.name === 'connection') return true
   if (!initialized || to.name !== 'login') {
     try {
@@ -88,7 +96,23 @@ router.beforeEach(async (to) => {
   if (router.resolve(to.fullPath).name !== to.name) return to.fullPath
   return true
 })
-router.afterEach((to) => {
+router.onError((error, to, from) => {
+  // 快速切换菜单时，过期的加载失败不能把用户带回上一次点击的页面。
+  if (pendingRoute.value !== to) return
+  pendingRoute.value = undefined
+  if (typeof to.name === 'string' && to.name.startsWith('menu:') && navigator.onLine &&
+      shouldReloadMenu(error, to.fullPath, window.location.href, from === START_LOCATION)) {
+    window.location.assign(to.fullPath)
+    return
+  }
+  console.error('页面加载失败', error)
+  if (to.name !== 'connection') void router.replace({ name: 'connection', query: { next: to.fullPath } })
+})
+router.afterEach((to, _from, failure) => {
+  if (pendingRoute.value === to || isNavigationFailure(failure, NavigationFailureType.duplicated)) {
+    pendingRoute.value = undefined
+  }
+  if (failure) return
   document.title = (to.meta.title || (to.name === 'login' ? '登录' : '运营管理台')) + ' · 瑞盖体育商城'
 })
 export async function reconcile() {

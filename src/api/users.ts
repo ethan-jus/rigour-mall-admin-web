@@ -1,5 +1,6 @@
 import type { InvoiceStatus } from './orders.ts'
-import { mutate, query, read, request } from './http.ts'
+import { downloadList } from './workbook.ts'
+import { mutate, query, read } from './http.ts'
 import type { Page } from './system.ts'
 
 export type UserStatus = 'ACTIVE' | 'FROZEN'
@@ -155,23 +156,10 @@ export async function updateUserStatus(item: UserItem, status: UserStatus): Prom
   return res.json()
 }
 
-export async function exportUsersCsv(filters: UserFilters): Promise<void> {
+export async function exportUsers(filters: UserFilters, format: 'csv' | 'xlsx') {
   checkDates(filters)
-  const qs = query({
-    keyword: filters.keyword?.trim() || undefined,
-    clubId: filters.clubId || undefined,
-    status: filters.status || undefined,
-    regStart: filters.regStart || undefined,
-    regEnd: filters.regEnd || undefined,
+  return downloadList(basePath + '/export', '用户列表.' + format, {
+    ...filters,
+    format: format === 'xlsx' ? format : undefined,
   })
-  const res = await request(basePath + '/export' + (qs ? '?' + qs : ''))
-  const blob = await res.blob()
-  const url = URL.createObjectURL(blob)
-  const link = document.createElement('a')
-  link.href = url
-  link.download = '用户列表.csv'
-  document.body.appendChild(link)
-  link.click()
-  link.remove()
-  URL.revokeObjectURL(url)
 }
