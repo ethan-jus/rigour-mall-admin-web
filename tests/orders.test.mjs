@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { newRequestKey } from '../src/api/http.ts'
-import { formatOrderAmount, formatOrderDiscount, loadOrderLabels, orderLabels, statusText } from '../src/api/orderDisplay.ts'
+import { formatOrderAmount, formatOrderDiscount, invoiceStatusCode, loadOrderLabels, orderLabels, shippingWarehouses, statusText } from '../src/api/orderDisplay.ts'
 import { deleteOrder, getOrder, getOrders, saveOrderPrice } from '../src/api/orders.ts'
 import {
   confirmContractTemplate, daysUntilDue, deleteCashRule, getOrderContract, publishContractTemplate, saveAccountRules,
@@ -40,12 +40,18 @@ test('订单页分开查询支付方式、实际支付状态和履约状态，�
   assert.deepEqual(Object.fromEntries(seen[4].searchParams), { paymentStatus: 'CANCELED', page: '1', size: '20' })
 })
 
-test('订单四套字典合并读取，履约和明细使用各自标签，缺失值不回退到旧的展示状态', async t => {
+test('订单、账期和发票字典合并读取，履约和明细使用各自标签，缺失值不回退到旧的展示状态', async t => {
   const options = labels => Object.entries(labels).map(([code, label], sortOrder) => ({ code, label, sortOrder }))
   const records = {
-    finance_invoice_status: options({ PENDING: '等待财务开票', ISSUED: '已出票' }),
+    finance_invoice_status: options({ NOT_APPLIED: '尚未申请', PENDING: '等待财务开票', ISSUED: '已出票' }),
     finance_invoice_business_type: options({ MERCHANT_ORDER: '订单销项' }),
     finance_invoice_type: options({ VAT_NORMAL: '普票', VAT_SPECIAL: '专票' }),
+    trade_credit_rule_type: options({ A: '台呢设备', B: '快消' }),
+    trade_credit_due_status: options({ NOT_DUE: '账期内', OVERDUE: '超过到期日', SETTLED: '账款已结清' }),
+    trade_credit_reminder: [
+      { code: '3', label: '提前三天' }, { code: '7', label: '提前一周', enabled: false }, { code: '0', label: '关闭提醒' },
+    ],
+    trade_contract_template_status: options({ DRAFT: '等待发布', ACTIVE: '执行中', RETIRED: '已退役' }),
     trade_order_contract_status: options({ PENDING: '等待签约' }),
     trade_order_status: options({ PENDING_OUTBOUND: '订单待出库', PARTIAL_OUTBOUND: '部分出库', PENDING_SIGN: '订单待签收', COMPLETED: '已完成' }),
     trade_order_pay_mode: options({ CASH: '现金支付', CREDIT: '账期结算' }),
@@ -62,15 +68,25 @@ test('订单四套字典合并读取，履约和明细使用各自标签，缺�
   assert.equal(calls.length, 1)
   assert.deepEqual(calls[0].slice(0, 2), ['GET', '/api/admin/v1/system/dicts'])
   const requested = calls[0][2].codes.split(',')
-  assert.equal(new Set(requested).size, 26)
+  assert.equal(requested.length, 30)
+  assert.equal(new Set(requested).size, 30)
   for (const code of [...Object.keys(records), 'trade_cash_rule_status', 'trade_cash_region_mode', 'trade_order_price_action']) {
     assert.ok(requested.includes(code))
   }
   assert.equal(statusText(labels.invoiceStatus, 'PENDING'), '等待财务开票')
+  assert.equal(statusText(labels.creditRuleType, 'A'), '台呢设备')
+  assert.equal(statusText(labels.creditDueStatus, 'SETTLED'), '账款已结清')
+  assert.equal(statusText(labels.templateStatus, 'DRAFT'), '等待发布')
+  assert.equal(statusText(labels.templateStatus, 'ACTIVE'), '执行中')
+  assert.deepEqual(labels.reminders.map(item => [Number(item.code), item.label]), [[3, '提前三天'], [0, '关闭提醒']])
   assert.equal(statusText(labels.contractStatus, 'PENDING'), '等待签约')
   assert.equal(statusText(labels.invoiceBusiness, 'MERCHANT_ORDER'), '订单销项')
   assert.equal(statusText(labels.invoiceType, 'VAT_SPECIAL'), '专票')
-  for (const code of [null, 'NOT_APPLIED', 'BLOCKED']) assert.equal(statusText(labels.invoiceStatus, code), '—')
+  for (const code of [null, undefined, 'NOT_APPLIED']) {
+    assert.equal(statusText(labels.invoiceStatus, invoiceStatusCode(code)), '尚未申请')
+  }
+  assert.equal(statusText(labels.invoiceStatus, invoiceStatusCode('ISSUED')), '已出票')
+  assert.equal(statusText(labels.invoiceStatus, invoiceStatusCode('BLOCKED')), '—')
   assert.deepEqual(Object.keys(labels.orderStatus), ['PENDING_OUTBOUND', 'PARTIAL_OUTBOUND', 'PENDING_SIGN', 'COMPLETED'])
   assert.equal(statusText(labels.orderStatus, 'PENDING_SIGN'), '订单待签收')
   assert.equal(statusText(labels.itemStatus, 'PENDING_SIGN'), '商品待签收')
@@ -81,14 +97,17 @@ test('订单四套字典合并读取，履约和明细使用各自标签，缺�
     assert.equal(statusText(labels.orderStatus, value), '—')
   }
   assert.equal(statusText(orderLabels({}).paymentStatus, 'PAID'), '—')
+  assert.equal(statusText(undefined, 'OVERDUE'), '—')
 })
 
 test('order display preserves zero and unknown amounts', () => {
   assert.equal(formatOrderAmount(null), '—')
   assert.match(formatOrderAmount(0), /0\.00$/)
-  assert.equal(formatOrderDiscount(8000), '8 折')
-  assert.equal(formatOrderDiscount(10000), '无折扣')
-  assert.equal(formatOrderDiscount(null), '—')
+  const labels = { NONE: '原价销售' }
+  assert.equal(formatOrderDiscount(8000, labels), '8 折')
+  assert.equal(formatOrderDiscount(10000, labels), '原价销售')
+  assert.equal(formatOrderDiscount(10000, {}), '—')
+  assert.equal(formatOrderDiscount(null, labels), '—')
 })
 
 test('order mutations send the current version and preserve the provided idempotency key', async (t) => {
@@ -163,11 +182,12 @@ test('account warning assigns boundary days to the stricter tier and uses Beijin
     { name: '关注', min: 10, max: 20 },
     { name: '高风险', min: 0, max: 10 },
   ] }
-  assert.equal(warningTier(rule, 35).name, '正常')
-  assert.equal(warningTier(rule, 20).name, '关注')
-  assert.equal(warningTier(rule, 10).name, '高风险')
-  assert.equal(warningTier(rule, 0).name, '高风险')
-  assert.equal(warningTier(rule, -1).name, '已逾期')
+  const due = { OVERDUE: '超过到期日' }
+  assert.equal(warningTier(rule, 35, due).name, '正常')
+  assert.equal(warningTier(rule, 20, due).name, '关注')
+  assert.equal(warningTier(rule, 10, due).name, '高风险')
+  assert.equal(warningTier(rule, 0, due).name, '高风险')
+  assert.equal(warningTier(rule, -1, due).name, '超过到期日')
   assert.equal(daysUntilDue('2026-12-15', new Date('2026-12-14T16:01:00Z')), 0)
   assert.equal(daysUntilDue('2026-12-15', new Date('2026-12-14T15:59:00Z')), 1)
 })
@@ -190,4 +210,9 @@ test('账期预警与服务端共用 40 字、365 天上限并按实际提交顺
     rule.tiers[0].name = name
     assert.throws(() => validateAccountRule(rule), /最多 40/)
   }
+})
+
+test('发货仓展示后端返回的多仓顺序，无仓历史单统一显示短横线', () => {
+  for (const value of [null, undefined, [], ['  ']]) assert.deepEqual(shippingWarehouses(value), ['-'])
+  assert.deepEqual(shippingWarehouses(['洛阳仓', '', '总部仓']), ['洛阳仓', '总部仓'])
 })

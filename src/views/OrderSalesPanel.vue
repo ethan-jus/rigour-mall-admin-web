@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 import { formatCatalogTime } from '../api/catalogTime'
-import { formatOrderAmount as money, formatOrderDiscount as rate, statusText, type OrderLabels } from '../api/orderDisplay'
+import { formatOrderAmount as money, formatOrderDiscount, statusText, type OrderLabels } from '../api/orderDisplay'
 import type { OrderDetail, OrderPriceAdjustment } from '../api/orders'
 import { staff } from '../router'
 import { rateKey, salesChange, salesChoices, salesRateText } from './orderSales'
@@ -28,6 +28,10 @@ const change = computed(() => salesChange(props.detail, selection.value, reason.
 const enabled = computed(() => props.writable && !props.pending)
 const canSubmit = computed(() => props.editing && enabled.value && !!change.value.body)
 
+function rate(value?: number | null) {
+  return formatOrderDiscount(value, props.labels.discountSource)
+}
+
 function save() {
   if (canSubmit.value && change.value.body) emit('save', change.value.body)
 }
@@ -39,7 +43,7 @@ defineExpose({ canSubmit })
   <section class="sales-panel" aria-label="销售设置折扣">
     <h3>销售设置折扣</h3>
     <div class="sales-meta">
-      <span>{{ detail.order.settlementMode === 'CASH' ? '现金订单原价' : '订单原价' }} <b>{{ money(detail.amounts.goodsAmount) }}</b></span>
+      <span>{{ statusText(labels.payMode, detail.order.settlementMode) }} · 订单原价 <b>{{ money(detail.amounts.goodsAmount) }}</b></span>
       <span>当前应付 <b>{{ money(detail.amounts.payableAmount) }}</b></span>
       <span v-if="choices.options.length">可选折扣 <b>{{ salesRateText(choices.options) }}</b></span>
     </div>

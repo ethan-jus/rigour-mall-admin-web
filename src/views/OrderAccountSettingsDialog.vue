@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
+import { statusText, type OrderLabels } from '../api/orderDisplay'
 import { formatCatalogTime } from '../api/catalogTime'
 import {
   accountLimits, validateAccountRule, confirmContractTemplate, getAccountRules, getContractTemplates, publishContractTemplate,
@@ -9,6 +10,7 @@ import EditorDialog from '../components/EditorDialog.vue'
 import { hasGlobalPermission as can } from '../router'
 import { useTask } from '../task'
 
+const props = defineProps<{ labels: OrderLabels }>()
 const emit = defineEmits<{ close: []; saved: [rules: AccountRules] }>()
 const tab = ref<'rules' | 'contracts'>('rules')
 const ruleTask = useTask()
@@ -17,7 +19,6 @@ const rules = ref<AccountRules>()
 const templateList = ref<ContractTemplate[]>()
 const templateCode = ref('')
 const texts = ref<Record<string, string>>({})
-const categories = { A: '台呢 / 鹰眼设备', B: '快消品（方便面 / 水）' }
 const template = computed(() => templateList.value?.find(item => item.templateCode === templateCode.value))
 const savedText = computed(() => template.value?.candidate?.content ?? template.value?.active?.content ?? '')
 const content = computed({
@@ -25,9 +26,19 @@ const content = computed({
   set: (value: string) => { texts.value[templateCode.value] = value },
 })
 const dirty = computed(() => content.value !== savedText.value)
-const previewDays = computed(() => {
-  const boundaries = rules.value?.rules.flatMap(rule => rule.tiers.flatMap(tier => [tier.min, tier.max])) ?? []
-  return [...new Set([-1, 0, ...boundaries])].filter(day => Number.isSafeInteger(day)).sort((a, b) => b - a)
+const previewStatus = computed(() => {
+  if (dirty.value) return '草稿预览 · 尚未确认'
+  const version = template.value?.candidate ?? template.value?.active
+  return version ? statusText(props.labels.templateStatus, version.status) : '编辑预览'
+})
+const previewRows = computed(() => {
+  const active = rules.value?.rules ?? []
+  const boundaries = active.flatMap(rule => rule.tiers.flatMap(tier => [tier.min, tier.max]))
+  const days = [...new Set([-1, 0, ...boundaries])].filter(day => Number.isSafeInteger(day)).sort((a, b) => b - a)
+  return days.map(day => ({
+    day,
+    tiers: active.map(rule => ({ code: rule.code, tier: warningTier(rule, day, props.labels.creditDueStatus) })),
+  }))
 })
 
 function loadRules() {
@@ -73,6 +84,9 @@ function saveRules() {
   const draft = rules.value
   if (!draft || !can('orders.accountRules')) return
   void ruleTask.run(async () => {
+    if (!props.labels.reminders.some(item => item.code === String(draft.remindDays))) {
+      throw new Error('到期提醒选项已停用或不存在，请重新选择。')
+    }
     draft.rules.forEach(validateAccountRule)
     const saved = await saveAccountRules(draft)
     rules.value = saved
@@ -129,15 +143,20 @@ onMounted(loadRules)
         <fieldset :disabled="ruleTask.busy.value || !can('orders.accountRules')">
           <legend>全局账期参数</legend>
           <div class="account-fields">
-            <label class="field"><span>现金支付折扣（折）</span><input v-model.number="rules.cashDiscount" type="number" min="0.1" max="10" step="0.1" required /></label>
+            <label class="field"><span>{{ statusText(labels.payMode, 'CASH') }}折扣（折）</span><input v-model.number="rules.cashDiscount" type="number" min="0.1" max="10" step="0.1" required /></label>
             <label class="field"><span>单俱乐部账期额度（元）</span><input v-model.number="rules.accountLimit" type="number" min="0.01" step="0.01" required /></label>
-            <label class="field"><span>到期提醒</span><select v-model.number="rules.remindDays"><option :value="3">到期前 3 天提醒</option><option :value="7">到期前 7 天提醒</option><option :value="0">不提醒</option></select></label>
+            <label class="field">
+              <span>到期提醒</span>
+              <select v-model.number="rules.remindDays" required>
+                <option v-for="option in labels.reminders" :key="option.code" :value="Number(option.code)">{{ option.label }}</option>
+              </select>
+            </label>
           </div>
         </fieldset>
-        <section class="boundary"><b>区间边界规则</b><p>R 为剩余账期天数，采用左开右闭区间，边界值归入风险较高档。最低档包含 0 天，负数显示已逾期。</p></section>
+        <section class="boundary"><b>区间边界规则</b><p>R 为剩余账期天数，采用左开右闭区间，边界值归入风险较高档。最低档包含 0 天，负数显示「{{ statusText(labels.creditDueStatus, 'OVERDUE') }}」。</p></section>
         <fieldset v-for="rule in rules.rules" :key="rule.code" :disabled="ruleTask.busy.value || !can('orders.accountRules')">
-          <legend>规则 {{ rule.code }} · {{ categories[rule.code] }} · {{ rule.days }} 天</legend>
-          <div class="account-terms"><label class="field"><span>账期天数</span><input v-model.number="rule.days" type="number" :min="accountLimits.minDays" :max="accountLimits.maxDays" required /></label><p>{{ rule.code === 'A' ? '含台呢或鹰眼设备的混单按较短账期。' : '快消品按该档账期。' }}</p></div>
+          <legend>规则 {{ rule.code }} · {{ statusText(labels.creditRuleType, rule.code) }} · {{ rule.days }} 天</legend>
+          <div class="account-terms"><label class="field"><span>账期天数</span><input v-model.number="rule.days" type="number" :min="accountLimits.minDays" :max="accountLimits.maxDays" required /></label><p>{{ rule.code === 'A' ? '混单按较短账期。' : '该类商品按本档账期。' }}</p></div>
           <div v-for="(tier, index) in rule.tiers" :key="index" class="tier-fields">
             <span>第 {{ index + 1 }} 档</span>
             <label class="field"><span>档位名称</span><input v-model="tier.name" :maxlength="accountLimits.nameLength" required /></label>
@@ -150,7 +169,14 @@ onMounted(loadRules)
         <section class="account-preview" aria-label="预警状态实时预览">
           <h3>预警状态实时预览</h3>
           <table class="data-table"><thead><tr><th>剩余账期 R</th><th v-for="rule in rules.rules" :key="rule.code">规则 {{ rule.code }} · {{ rule.days }} 天</th></tr></thead>
-            <tbody><tr v-for="day in previewDays" :key="day"><td>{{ day }} 天</td><td v-for="rule in rules.rules" :key="rule.code"><span class="warning-chip" :style="{ '--warning-color': warningTier(rule, day)?.color }">{{ warningTier(rule, day)?.name ?? '无匹配档位' }}</span></td></tr></tbody>
+            <tbody>
+              <tr v-for="row in previewRows" :key="row.day">
+                <td>{{ row.day }} 天</td>
+                <td v-for="{ code, tier } in row.tiers" :key="code">
+                  <span class="warning-chip" :style="{ '--warning-color': tier?.color }">{{ tier?.name ?? '无匹配档位' }}</span>
+                </td>
+              </tr>
+            </tbody>
           </table>
         </section>
       </form>
@@ -173,7 +199,7 @@ onMounted(loadRules)
           <p>电子章 · {{ (template.candidate ?? template.active)?.sealFileKey ? '已随模板保留' : '未配置' }}</p>
         </div>
         <aside class="contract-preview">
-          <header><h3>合同预览</h3><span>{{ dirty ? '草稿预览 · 尚未确认' : template.candidate ? '已确认 · 待生效' : template.active ? '当前生效版本预览' : '编辑预览 · 未生效' }}</span></header>
+          <header><h3>合同预览</h3><span>{{ previewStatus }}</span></header>
           <h4>{{ template.title }}</h4>
           <pre>{{ content || '暂无已配置的合同正文。' }}</pre>
         </aside>

@@ -174,9 +174,14 @@ export const skuStatusLabels: Record<SkuStatus, string> = {
   DISABLED: '停用',
 }
 
+/** 商品主档和在售共用的主计量单位。 */
+export const productUnitCode = 'product_unit'
+/** 箱规辅助单位字典。 */
+export const productAuxUnitCode = 'product_aux_unit'
+
 export const productDictCodes = [
-  'product_unit',
-  'product_aux_unit',
+  productUnitCode,
+  productAuxUnitCode,
   'tax_rate',
   'sale_uom',
 ] as const
@@ -213,8 +218,8 @@ export async function saveProduct(
 ): Promise<ProductDetail> {
   if (!draft.name.trim() || !draft.categoryId || !draft.unitName.trim()) throw new Error('请填写商品名称并选择品类和主计量单位')
   if (dicts) {
-    checkChoice(dicts, 'product_unit', '主计量单位', draft.unitName, existing?.unitName)
-    checkChoice(dicts, 'product_aux_unit', '辅助计量单位', draft.auxUnitName, existing?.auxUnitName)
+    checkChoice(dicts, productUnitCode, '主计量单位', draft.unitName, existing?.unitName)
+    checkChoice(dicts, productAuxUnitCode, '辅助计量单位', draft.auxUnitName, existing?.auxUnitName)
     checkChoice(dicts, 'tax_rate', '税率', draft.taxRate, existing?.taxRate)
   }
   if (draft.leadTimeDays != null && String(draft.leadTimeDays) !== '' &&

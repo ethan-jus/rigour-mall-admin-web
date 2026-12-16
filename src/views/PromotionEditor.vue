@@ -4,7 +4,7 @@ import type { ListingLabels } from '../api/listingDisplay'
 import type { DefaultPromotionDraft, PromotionDraft, PromotionItem, PromotionItemDraft, PromotionRule, PromotionType } from '../api/promotions'
 import PromotionItemEditor from './PromotionItemEditor.vue'
 
-const props = defineProps<{ formId: string; rule: PromotionRule | null; ruleType: PromotionType; busy: boolean; units: ListingLabels['promotionUnit'] }>()
+const props = defineProps<{ formId: string; rule: PromotionRule | null; ruleType: PromotionType; busy: boolean; labels: ListingLabels }>()
 const emit = defineEmits<{
   save: [draft: PromotionDraft]
   saveDefault: [draft: DefaultPromotionDraft]
@@ -22,7 +22,7 @@ const gift = ref(itemDraft(props.rule?.gift, 1))
 const validationError = ref('')
 
 function validItem(item: PromotionItemDraft) {
-  return !!item.skuCode && !!props.units[item.unitMode] && Number.isInteger(item.quantity) && item.quantity > 0 && item.quantity <= 2147483647
+  return !!item.skuCode && !!props.labels.promotionUnit[item.unitMode] && Number.isInteger(item.quantity) && item.quantity > 0 && item.quantity <= 2147483647
 }
 
 function save() {
@@ -59,7 +59,7 @@ function save() {
       </label>
       <PromotionItemEditor
         v-model="gift" product-label="赠送商品" quantity-label="赠送数量" placeholder="搜索选择赠送商品"
-        :initial="rule?.gift ?? null" :units="units" :busy="busy"
+        :initial="rule?.gift ?? null" :labels="labels" :busy="busy"
       />
     </div>
     <template v-else>
@@ -74,7 +74,7 @@ function save() {
           </label>
           <PromotionItemEditor
             v-model="condition" product-label="商品名称（可搜索）" quantity-label="商品数量"
-            placeholder="输入或选择商品规格" quantity-hint="如 2 箱" :initial="rule?.condition ?? null" :units="units" :busy="busy"
+            placeholder="输入或选择商品规格" :quantity-hint="`如 2 ${labels.promotionUnit.CASE}`" :initial="rule?.condition ?? null" :labels="labels" :busy="busy"
           />
           <label class="field">
             <span>订单金额（元）</span>
@@ -90,7 +90,7 @@ function save() {
         <div class="promotion-fields">
           <PromotionItemEditor
             v-model="gift" product-label="赠送商品（可搜索）" quantity-label="赠送数量"
-            placeholder="搜索选择赠送商品" quantity-hint="如 1 箱" :initial="rule?.gift ?? null" :units="units" :busy="busy"
+            placeholder="搜索选择赠送商品" :quantity-hint="`如 1 ${labels.promotionUnit.CASE}`" :initial="rule?.gift ?? null" :labels="labels" :busy="busy"
           />
         </div>
       </section>

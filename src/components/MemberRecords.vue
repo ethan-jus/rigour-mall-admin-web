@@ -3,7 +3,7 @@ import { computed, onMounted, ref, shallowRef } from 'vue'
 import { getClubDetail, type ClubDetail } from '../api/clubs'
 import { getUserDetail, type UserDetail } from '../api/users'
 import { dictLabels, loadDicts } from '../api/dicts'
-import { formatOrderAmount, loadOrderLabels, statusText, type OrderLabels } from '../api/orderDisplay'
+import { formatOrderAmount, invoiceStatusCode, loadOrderLabels, statusText, type OrderLabels } from '../api/orderDisplay'
 import { when } from '../api/system'
 import { hasGlobalPermission } from '../router'
 import { useTask } from '../task'
@@ -150,7 +150,7 @@ function view(no: string, target: 'order' | 'contract' = 'order') {
         <tr v-if="!records.invoices.length"><td colspan="7" class="sub-empty">暂无开票申请记录</td></tr>
         <tr v-for="iv in records.invoices" :key="iv.requestNo">
           <td>{{ iv.requestNo }}</td><td>{{ iv.title }}</td><td class="money">{{ formatOrderAmount(iv.totalAmount) }}</td>
-          <td>{{ display('finance_invoice_type', iv.invoiceType) }}</td><td>{{ display('finance_invoice_status', iv.status) }}</td><td>{{ when(iv.createdAt) }}</td>
+          <td>{{ display('finance_invoice_type', iv.invoiceType) }}</td><td>{{ display('finance_invoice_status', invoiceStatusCode(iv.status)) }}</td><td>{{ when(iv.createdAt) }}</td>
           <td>
             <template v-if="iv.orderNos && allowOrder">
               <button v-for="no in iv.orderNos.split(',')" :key="no" class="link-btn" :disabled="busy" @click="view(no)">{{ no }}</button>

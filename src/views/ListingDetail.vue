@@ -2,7 +2,7 @@
 import { computed, ref } from 'vue'
 import { listingCasePackQty, type Listing } from '../api/listings'
 import { listingProductStatus } from '../api/listingExport'
-import type { ListingLabels } from '../api/listingDisplay'
+import { productUnitLabel, type ListingLabels } from '../api/listingDisplay'
 import EditorDialog from '../components/EditorDialog.vue'
 
 const props = defineProps<{ listing: Listing; labels: ListingLabels }>()
@@ -19,7 +19,7 @@ const facts = computed(() => {
     ['品类', row.categoryName],
     ['售价', currency.format(row.baseSalePrice)],
     ['供应商', row.supplierName || '—'],
-    ['基础单位', row.baseUnit],
+    ['基础单位', productUnitLabel(props.labels.productUnit, row.baseUnit) || '—'],
     ['整箱数量', listingCasePackQty(row) ?? '—'],
     ['状态', props.labels.status[listingProductStatus(row)] ?? '—'],
     ['效果图', `${row.images.length}张`],

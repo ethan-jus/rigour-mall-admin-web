@@ -4,6 +4,9 @@ import type { Page } from './system.ts'
 /** 商城后台查询订单的支付方式。 */
 export type SettlementMode = 'CASH' | 'CREDIT'
 
+/** 订单与会员记录共用的开票展示状态，依次为未申请、待开票、已开票。 */
+export type InvoiceStatus = 'NOT_APPLIED' | 'PENDING' | 'ISSUED'
+
 /** 历史支付或账期放行阶段，仅兼容旧调用方。 */
 export type PaymentStage = 'WAITING' | 'RELEASED'
 
@@ -75,6 +78,8 @@ export interface OrderSummary {
     productName?: string | null
     /** 订单实购商品基础件数合计。 */
     quantity: number
+    /** 单行使用商品主单位，多行使用汇总件数单位。 */
+    unitName?: string | null
     /** 首个实购 SKU 的品类名称。 */
     categoryName?: string | null
     /** 不同实购明细的行数。 */
@@ -92,12 +97,12 @@ export interface OrderSummary {
   discountSource?: string | null
   /** 折后应付金额，单位为人民币元。 */
   payableAmount: number | null
-  /** 实际履约任务关联的发货仓名称。 */
+  /** 订单各明细的发货仓名称，包含下单时确定的默认仓。 */
   warehouseNames: string[]
   /** 订单履约状态，尚未放行或已取消时为空。 */
   displayStatus: OrderDisplayStatus | null
-  /** 订单已有开票记录对应的展示状态。 */
-  invoiceStatus?: 'PENDING' | 'ISSUED' | null
+  /** 订单开票状态，无有效申请时为未申请。 */
+  invoiceStatus?: InvoiceStatus | null
   /** 待支付或授权、已放行。关闭或取消订单可为空。 */
   paymentStage?: PaymentStage | null
   /** 成交时锁定的账期档位。 */
@@ -154,7 +159,7 @@ interface OrderItem {
   subtotal: number | null
   /** 可追溯的供应商名称。 */
   supplierNames: string[]
-  /** 实际发运该行商品的仓库名称。 */
+  /** 明细的发货仓名称，未发运时展示下单默认仓。 */
   warehouseNames: string[]
   /** 实购商品 SALE 或随单赠品 GIFT。 */
   itemKind?: string | null
@@ -419,7 +424,7 @@ export interface OrderDetail {
     legs: OrderDeliveryLeg[]
     /** 有对应记录时展示的履约任务编号。 */
     taskNo?: string | null
-    /** 实际履约任务关联的仓库名称。 */
+    /** 订单发货仓，未发运时展示下单默认仓。 */
     warehouseNames: string[]
     /** 有对应记录时展示的经办人。 */
     handlerName?: string | null
@@ -443,8 +448,8 @@ export interface OrderDetail {
   contractFile?: OrderFileReference | null
   /** 发票申请和开具展示事实。 */
   invoice?: {
-    /** 有效申请待开票，已开有效蓝票为已开票，其余为空。 */
-    status?: 'PENDING' | 'ISSUED' | null
+    /** 无有效申请为未申请，有效申请待开票，已开有效蓝票为已开票。 */
+    status?: InvoiceStatus | null
     /** 订单下有效发票对应的业务来源。 */
     businessType?: 'MERCHANT_ORDER' | null
     /** 开票申请中的销项发票类型。 */

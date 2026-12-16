@@ -1,9 +1,9 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, nextTick, onMounted, ref } from 'vue'
 import { formatCatalogTime } from '../api/catalogTime'
 import { ApiError, newRequestKey } from '../api/http'
 import {
-  chipTone, formatOrderAmount, formatOrderDiscount, safeFileUrl, statusText, type OrderLabels,
+  chipTone, formatOrderAmount, formatOrderDiscount, invoiceStatusCode, safeFileUrl, shippingWarehouses, statusText, type OrderLabels,
 } from '../api/orderDisplay'
 import { exportOrders, getOrder, saveOrderPrice, type OrderDetail, type OrderPriceAdjustment } from '../api/orders'
 import OrderContractDialog from './OrderContractDialog.vue'
@@ -12,7 +12,8 @@ import { hasGlobalPermission as can } from '../router'
 import { useTask } from '../task'
 import OrderSalesPanel from './OrderSalesPanel.vue'
 import { canOpenOrder, canOutputOrder, type OrderMode } from './orderSales'
-import { printOrder } from './orderPrint'
+import { printFields } from './orderPrint'
+import OrderPrintSheet from './OrderPrintSheet.vue'
 
 const props = defineProps<{ orderNo: string; labels: OrderLabels; mode?: OrderMode }>()
 const emit = defineEmits<{ close: []; saved: [] }>()
@@ -59,7 +60,7 @@ const moneyRows = computed(() => {
 const logisticsFacts = computed(() => {
   const data = detail.value?.logistics
   return [
-    ['发货路径', data?.routeName], ['履约单号', data?.taskNo], ['发货仓', joinNames(data?.warehouseNames)],
+    ['发货路径', data?.routeName], ['履约单号', data?.taskNo], ['发货仓', shippingWarehouses(data?.warehouseNames).join('、')],
     ['总部仓流向单号', data?.flowNo], ['签收状态', statusText(props.labels.signStatus, data?.signStatus)],
     ['签收时间', formatCatalogTime(data?.signedAt)], ['签收台账编号', data?.signatureNo], ['处理人', data?.handlerName],
   ] as const
@@ -84,6 +85,10 @@ const invoiceDownload = computed(() => safeFileUrl(detail.value?.invoice?.downlo
 const editing = computed(() => mode.value !== 'view')
 const actions = computed(() => detail.value?.order.allowedActions ?? [])
 const canExport = computed(() => canOutputOrder(actions.value, can))
+const previewOpen = ref(false)
+const printable = computed(() => previewOpen.value && canExport.value && !stale.value && detail.value
+  ? printFields(detail.value, props.labels) : null)
+const printError = ref('')
 const showSales = computed(() => can('orders.priceAdjust') && !!detail.value?.salesDiscount)
 const writable = computed(() => !stale.value && !!detail.value?.salesDiscount &&
   (detail.value.salesDiscount.eligible || detail.value.salesDiscount.canRestore) &&
@@ -130,10 +135,17 @@ function save(body: OrderPriceAdjustment) {
   }, body.action === 'RESTORE' ? '已恢复原订单折扣。' : '销售折扣已保存。')
 }
 
-function print() {
-  const current = detail.value
-  if (!canExport.value || !current || stale.value) return
-  void action.run(async () => printOrder(current, props.labels))
+async function print() {
+  if (!canExport.value || !detail.value || stale.value) return
+  previewOpen.value = true
+  printError.value = ''
+  await nextTick()
+  if (!printable.value) return
+  try {
+    window.print()
+  } catch {
+    printError.value = '浏览器未能启动打印，请用浏览器菜单的打印功能。'
+  }
 }
 
 function download() {
@@ -241,9 +253,9 @@ onMounted(loadDetail)
                   <td><span class="chip" :class="chipTone(item.itemStatus)">{{ statusText(props.labels.itemStatus, item.itemStatus) }}</span></td>
                   <td class="money">{{ formatOrderAmount(item.unitPrice) }}</td>
                   <td>{{ item.quantity }} {{ item.saleUnitName ?? '' }}</td>
-                  <td>{{ formatOrderDiscount(item.discountRateBps) }}</td>
+                  <td>{{ formatOrderDiscount(item.discountRateBps, props.labels.discountSource) }}</td>
                   <td class="money">{{ formatOrderAmount(item.subtotal) }}</td>
-                  <td>{{ joinNames(item.supplierNames) }}<small class="cell-sub">{{ joinNames(item.warehouseNames) }}</small></td>
+                  <td>{{ joinNames(item.supplierNames) }}<small class="cell-sub">{{ shippingWarehouses(item.warehouseNames).join('、') }}</small></td>
                 </tr>
               </tbody>
             </table>
@@ -293,7 +305,7 @@ onMounted(loadDetail)
           <dl class="detail-facts">
             <div>
               <dt>发票状态</dt>
-              <dd><span v-if="detail.invoice?.status" class="chip" :class="chipTone(detail.invoice.status)">{{ statusText(props.labels.invoiceStatus, detail.invoice.status) }}</span><template v-else>—</template></dd>
+              <dd><span class="chip" :class="chipTone(detail.invoice?.status)">{{ statusText(props.labels.invoiceStatus, invoiceStatusCode(detail.invoice?.status)) }}</span></dd>
             </div>
             <div v-if="detail.invoice?.businessType"><dt>业务类型</dt><dd>{{ statusText(props.labels.invoiceBusiness, detail.invoice.businessType) }}</dd></div>
             <div><dt>发票类型</dt><dd>{{ statusText(props.labels.invoiceType, detail.invoice?.invoiceType) }}</dd></div>
@@ -368,6 +380,19 @@ onMounted(loadDetail)
       </template>
     </template>
   </EditorDialog>
+  <template v-if="printable">
+    <EditorDialog title="订单打印预览" size="lg" @close="previewOpen = false">
+      <OrderPrintSheet :fields="printable" />
+      <template #footer>
+        <span v-if="printError" class="sales-error" role="alert">{{ printError }}</span>
+        <button class="btn" type="button" @click="previewOpen = false">返回订单</button>
+        <button class="btn btn-primary" type="button" @click="print">打印 / 另存为 PDF</button>
+      </template>
+    </EditorDialog>
+    <Teleport to="body">
+      <OrderPrintSheet class="order-print-root" :fields="printable" />
+    </Teleport>
+  </template>
   <OrderContractDialog :labels="props.labels" v-if="contractOpen" :order-no="orderNo"
     @loaded="detail && contractOpen && (detail.contractFile = $event.contractFile)" @close="contractOpen = false" />
 </template>

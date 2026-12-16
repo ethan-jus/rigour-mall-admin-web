@@ -16,7 +16,7 @@ import {
 import { getSaleableProducts, type SaleableProduct } from '../api/products'
 import { listingChoices, type ListingChoice } from './listingSelection'
 import { listingProductName } from '../api/listingExport'
-import { listingStatusOptions, type ListingLabels } from '../api/listingDisplay'
+import { productUnitLabel, listingStatusOptions, type ListingLabels } from '../api/listingDisplay'
 import ListingImagePreview from '../components/ListingImagePreview.vue'
 import { hasGlobalPermission as can } from '../router'
 import { imageTypes } from '../api/media'
@@ -45,6 +45,7 @@ const validationError = ref('')
 const validationMessage = ref<HTMLElement | null>(null)
 const { busy: loadingProducts, error: optionsError, run: loadOptions } = useTask()
 const matchMessage = ref('')
+const unitLabel = computed(() => productUnitLabel(props.labels.productUnit, product.value?.baseUnit) || '—')
 const disableFields = computed(() => props.busy || !product.value)
 const { busy: uploading, error: uploadError, notice: uploadNotice, run: runUpload } = useTask()
 watch(uploading, (active) => emit('uploading', active), { flush: 'sync' })
@@ -269,7 +270,7 @@ function save() {
         </label>
         <p class="sale-unit-note sale-wide">
           <template v-if="product">
-            基础单位为 {{ product.baseUnit }}。<template v-if="casePackQty">1 箱等于 {{ casePackQty }} {{ product.baseUnit }}。</template>
+            基础单位为 {{ unitLabel }}。<template v-if="casePackQty">1 {{ labels.productAuxUnit['箱'] ?? '箱' }}等于 {{ casePackQty }} {{ unitLabel }}。</template>
           </template>
           <template v-else>选择商品后带出基础单位和箱规。</template>
         </p>

@@ -180,7 +180,7 @@ function canOperate(rule: PromotionRule, action: PromotionAction, permission: st
 }
 
 function quantityLabel(item: PromotionItem) {
-  return `${item.quantity}${promotionUnitLabel(props.labels.promotionUnit, item.unitMode, item.baseUnit)}`
+  return `${item.quantity}${promotionUnitLabel(props.labels.promotionUnit, item.unitMode, item.baseUnit, props.labels.productUnit)}`
 }
 
 onMounted(() => { void loadPage() })
@@ -220,7 +220,7 @@ onMounted(() => { void loadPage() })
             <div class="promotion-default-fields">
               <PromotionEditor
                 :key="defaultPromotion?.version ?? 0" :form-id="defaultFormId" :rule="defaultPromotion"
-                rule-type="DEFAULT_GIFT" :units="labels.promotionUnit" :busy="pending || !canSaveDefault" @save-default="saveDefault"
+                rule-type="DEFAULT_GIFT" :labels="labels" :busy="pending || !canSaveDefault" @save-default="saveDefault"
               />
             </div>
             <div class="promotion-default-foot">
@@ -285,7 +285,7 @@ onMounted(() => { void loadPage() })
     <PromotionEditor
       v-else-if="view.kind === 'create' || (view.kind === 'edit' && detail)"
       :form-id="ruleFormId" :rule="view.kind === 'edit' ? detail : null"
-      rule-type="PRODUCT_GIFT" :units="labels.promotionUnit" :busy="busy" @save="saveRule"
+      rule-type="PRODUCT_GIFT" :labels="labels" :busy="busy" @save="saveRule"
     />
     <template v-else-if="view.kind === 'delete'">
       <p><strong>{{ view.rule.name }}</strong> · {{ view.rule.ruleNo }}</p>

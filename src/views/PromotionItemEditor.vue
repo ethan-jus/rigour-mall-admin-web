@@ -12,7 +12,7 @@ const props = defineProps<{
   placeholder: string
   quantityHint?: string
   initial: PromotionItem | null
-  units: ListingLabels['promotionUnit']
+  labels: ListingLabels
   busy: boolean
 }>()
 const item = defineModel<PromotionItemDraft>({ required: true })
@@ -67,7 +67,7 @@ function select(option: Record<string, unknown>) {
 </script>
 
 <template>
-  <div class="field promotion-item-picker">
+  <div class="promotion-item-picker">
     <label :for="inputId">{{ productLabel }}</label>
     <ElAutocomplete
       :id="inputId" v-model="product" :aria-label="productLabel" :placeholder="placeholder"
@@ -82,7 +82,7 @@ function select(option: Record<string, unknown>) {
     <span class="quantity-controls">
       <input v-model.number="item.quantity" :aria-label="quantityLabel" type="number" min="1" max="2147483647" step="1" required :disabled="busy" />
       <select v-model="item.unitMode" :aria-label="`${quantityLabel}单位`" required :disabled="busy">
-        <option v-for="code in Object.keys(units)" :key="code" :value="code">{{ promotionUnitLabel(units, code, selected?.baseUnit) }}</option>
+        <option v-for="code in Object.keys(labels.promotionUnit)" :key="code" :value="code">{{ promotionUnitLabel(labels.promotionUnit, code, selected?.baseUnit, labels.productUnit) }}</option>
       </select>
     </span>
     <small v-if="quantityHint">{{ quantityHint }}</small>
@@ -91,14 +91,17 @@ function select(option: Record<string, unknown>) {
 
 <style scoped>
 .field { min-width: 0; align-content: start; }
-.promotion-item-picker > label { color: var(--text-2); font-size: 11.5px; font-weight: 600; }
+/* 搜索框由组件外壳绘制边框，避免通用 .field 输入样式再包一层。 */
+.promotion-item-picker { display: grid; align-content: start; min-width: 0; gap: 6px; }
+.promotion-item-picker > label { color: var(--text-2); font-size: 12px; font-weight: 600; }
 .promotion-item-picker :deep(.el-autocomplete) { width: 100%; }
 .promotion-item-picker :deep(.el-input__wrapper) {
-  min-height: 34px; border-radius: 8px; background: var(--surface);
+  height: 34px; padding: 0 10px; border-radius: 8px; background: var(--surface);
   box-shadow: 0 0 0 1px var(--line-strong) inset;
 }
-.promotion-item-picker :deep(.el-input__wrapper.is-focus) { box-shadow: 0 0 0 1px var(--brand) inset; }
-.promotion-item-picker :deep(.el-input__inner) { color: var(--text-1); font-size: 12px; }
+.promotion-item-picker :deep(.el-input__wrapper.is-focus) { box-shadow: 0 0 0 1px var(--brand) inset, 0 0 0 2px var(--brand-soft); }
+.promotion-item-picker :deep(.el-input__inner) { height: 32px; color: var(--text-1); font-size: 12px; }
+.promotion-item-picker :deep(.el-input__inner::placeholder) { color: var(--text-3); }
 .promotion-item-picker :deep(.el-autocomplete__popper) {
   --el-bg-color-overlay: var(--surface); --el-border-color-light: var(--line-strong);
   --el-text-color-regular: var(--text-1); --el-fill-color-light: var(--surface-hover);

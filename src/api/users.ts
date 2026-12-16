@@ -1,3 +1,4 @@
+import type { InvoiceStatus } from './orders.ts'
 import { mutate, query, read, request } from './http.ts'
 import type { Page } from './system.ts'
 
@@ -77,8 +78,8 @@ export interface UserInvoiceItem {
   totalAmount: number
   /** 销项发票类型编码，使用 finance_invoice_type 字典。 */
   invoiceType: string
-  /** 待开票、已开票，其他申请无可展示的发票状态。 */
-  status: 'PENDING' | 'ISSUED' | null
+  /** 公共开票状态，未申请、待开票或已开票。 */
+  status: InvoiceStatus | null
   createdAt: string
 }
 

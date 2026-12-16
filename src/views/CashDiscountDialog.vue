@@ -134,7 +134,7 @@ onMounted(() => { void load(); loadRegions() })
           <div>
             <label><span>规则名称</span><input v-model="editor.ruleName" placeholder="如 双十一现金折扣" maxlength="120" required /></label>
             <details class="cash-auto" :open="!!editor.rule && (editor.rule.discountRateBps !== 10000 || !editor.salesEnabled)">
-              <summary>自动折扣（{{ formatOrderDiscount(editor.automaticRate * 1000) }}）</summary>
+              <summary>自动折扣（{{ formatOrderDiscount(editor.automaticRate * 1000, labels.discountSource) }}）</summary>
               <label><span>自动折扣（折）</span><input v-model.number="editor.automaticRate" type="number" min="0.001" max="10" step="0.001" required /></label>
               <label class="cash-sales-switch"><input v-model="editor.salesEnabled" type="checkbox" />允许销售设置订单折扣</label>
             </details>
@@ -228,7 +228,7 @@ onMounted(() => { void load(); loadRegions() })
               <td><strong>{{ rule.ruleName }}</strong><small>{{ rule.ruleCode }}</small></td>
               <td>{{ formatCatalogTime(rule.validFrom) }}<small>{{ rule.validTo ? '至 ' + formatCatalogTime(rule.validTo) : '长期' }}</small></td>
               <td>{{ formatOrderAmount(rule.minOrderAmount) }}</td>
-              <td><span v-if="rule.salesMinRateBps !== null && rule.salesMaxRateBps !== null">{{ rule.salesMinRateBps / 1000 }} ~ {{ rule.salesMaxRateBps / 1000 }} 折</span><span v-else>未开放销售设置</span><small>自动 {{ formatOrderDiscount(rule.discountRateBps) }}</small></td>
+              <td><span v-if="rule.salesMinRateBps !== null && rule.salesMaxRateBps !== null">{{ rule.salesMinRateBps / 1000 }} ~ {{ rule.salesMaxRateBps / 1000 }} 折</span><span v-else>未开放销售设置</span><small>自动 {{ formatOrderDiscount(rule.discountRateBps, labels.discountSource) }}</small></td>
               <td class="cash-region">{{ rule.provinceCodes.length ? rule.provinceCodes.map(code => regionNames.get(code) ?? code).join('、') : statusText(labels.cashRegionMode, 'NATIONWIDE') }}<small v-if="rule.cityCodes?.length">{{ rule.cityCodes.length }} 市</small></td>
               <td><span class="chip" :class="rule.enabled ? 'chip-success' : 'chip-muted'">{{ statusText(labels.cashRuleStatus, rule.enabled ? 'ENABLED' : 'DISABLED') }}</span></td>
               <td v-if="canManage" class="cash-ops">

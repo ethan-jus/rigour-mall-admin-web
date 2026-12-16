@@ -142,7 +142,7 @@ function close() {
       </div>
       <p v-if="importMode === 'CREATE_OR_UPDATE' && duplicateStrategy === 'OVERWRITE'" class="import-version-note">
         按商品名称匹配，多规格请填 SKU 编码。重复 SKU 取最后一条有效记录。新增商品待发布。
-        十列模板仅更新单位方式（单个或整箱）和状态，留空保留原值，图文、箱规和价格不变。
+        十列模板仅更新单位方式（{{ labels.unit.SINGLE }}或{{ labels.unit.CASE }}）和状态，留空保留原值，图文、箱规和价格不变。
         {{ can('onSale.status') ? '发布前请补齐图片和描述。' : '当前账号无权变更商品状态。' }}
         原 SKU 模板覆盖须填写当前版本。
       </p>

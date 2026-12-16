@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, defineAsyncComponent, onMounted, ref } from 'vue'
 import { newRequestKey } from '../api/http'
-import { listingLabels, loadListingLabels } from '../api/listingDisplay'
+import { listingLabels, loadListingLabels, productUnitLabel } from '../api/listingDisplay'
 import {
   changeListingStatus,
   createListing,
@@ -414,13 +414,13 @@ onMounted(() => {
               <td>{{ row.categoryName }}</td>
               <td class="money">{{ currency.format(row.baseSalePrice) }}</td>
               <td class="money">{{ row.costPrice == null ? '—' : currency.format(row.costPrice) }}</td>
-              <td>{{ listingUnit(row, labels.unit.CASE) }}</td>
+              <td>{{ listingUnit(row, labels.unit.CASE, labels.productUnit) }}</td>
               <td>{{ row.supplierName || '—' }}</td>
               <td>
                   <b :class="{ 'listing-stock-low': row.stockWarning && row.stockQuantity != null }">{{ listingQuantity(row.stockQuantity) }}</b>
                   <span v-if="row.stockWarning && row.stockQuantity != null" class="listing-stock-low" title="低于库存安全量" aria-label="低库存"> ⚠</span>
               </td>
-              <td>{{ row.totalSalesQuantity == null ? '—' : `${listingQuantity(row.totalSalesQuantity)} 件` }}</td>
+              <td>{{ row.totalSalesQuantity == null ? '—' : `${listingQuantity(row.totalSalesQuantity)} ${productUnitLabel(labels.productUnit, row.baseUnit) || ''}` }}</td>
               <td>
                 <span :class="`chip chip-${listingPublishingStatus(row) === 'PUBLISHED' ? 'success' : 'warn'}`">
                   {{ labels.publishing[listingPublishingStatus(row)] ?? '—' }}

@@ -1,3 +1,4 @@
+import { statusText, type OrderLabels } from './orderDisplay.ts'
 import type { OrderFileReference } from './orders.ts'
 import { query, read, request } from './http.ts'
 
@@ -245,8 +246,8 @@ export function getOrderContract(orderNo: string) {
 }
 
 /** 按原型规定的左开右闭区间选择预警档，区间下界为 0 时包含当天。 */
-export function warningTier(rule: AccountRule, remaining: number) {
-  if (remaining < 0) return { name: '已逾期', color: '#e2556d' }
+export function warningTier(rule: AccountRule, remaining: number, dueStatus: OrderLabels['creditDueStatus']) {
+  if (remaining < 0) return { name: statusText(dueStatus, 'OVERDUE'), color: '#e2556d' }
   const days = Math.min(rule.days, remaining)
   return rule.tiers.find(tier => (tier.min === 0 ? days >= 0 : days > tier.min) && days <= tier.max)
 }

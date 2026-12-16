@@ -1,3 +1,4 @@
+import { productUnitLabel, type ListingLabels } from './listingDisplay.ts'
 import { request, saveDownload } from './http.ts'
 import { listingCasePackQty, type Listing, type ListingPublishingStatus } from './listings.ts'
 
@@ -8,9 +9,10 @@ export function listingProductName(row: Listing) {
   return row.spec && !row.productName.includes(row.spec) ? `${row.productName} · ${row.spec}` : row.productName
 }
 
-export function listingUnit(row: Listing, caseLabel?: string) {
+export function listingUnit(row: Listing, caseLabel?: string, units: ListingLabels['productUnit'] = {}) {
+  const unit = productUnitLabel(units, row.baseUnit) || '—'
   const packQty = listingCasePackQty(row)
-  return packQty == null || !caseLabel ? row.baseUnit : `${row.baseUnit} / ${caseLabel} ${packQty} ${row.baseUnit}`
+  return packQty == null || !caseLabel ? unit : `${unit} / ${caseLabel} ${packQty} ${unit}`
 }
 
 export function listingQuantity(quantity: number | string | null | undefined) {

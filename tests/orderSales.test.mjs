@@ -114,3 +114,15 @@ test('打印字段仅含已保存的订单信息，不带签名链接、授权�
   assert.match(fields.totals.at(-1)[1],/810\.00/)
   assert.doesNotMatch(JSON.stringify(fields), /secret|960\.00|俱乐部满额/)
 })
+
+test('多页打印预览保留全部订单明细、单位、字典折扣和服务端合计', () => {
+  const items = Array.from({ length: 82 }, (_, i) => ({
+    productName: '台呢', skuCode: 'SKU' + i, quantity: 1, saleUnitName: '卷', discountRateBps: 10000,
+  }))
+  const data = { ...order(), items }
+  const fields = printFields(data, { ...labels, discountSource: { NONE: '原价销售' } })
+  assert.deepEqual(fields.rows.map(row => row[1]), items.map(item => item.skuCode))
+  assert.equal(fields.rows[81][fields.headers.indexOf('数量')], '1卷')
+  assert.equal(fields.rows[81][fields.headers.indexOf('折扣')], '原价销售')
+  assert.match(fields.totals.at(-1)[1], /810\.00/)
+})

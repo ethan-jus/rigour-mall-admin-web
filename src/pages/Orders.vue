@@ -3,7 +3,7 @@ import { computed, onMounted, ref, shallowRef } from 'vue'
 import { formatCatalogTime } from '../api/catalogTime'
 import { newRequestKey } from '../api/http'
 import {
-  chipTone, formatOrderAmount, formatOrderDiscount, loadOrderLabels, orderLabels, statusText,
+  chipTone, formatOrderAmount, formatOrderDiscount, invoiceStatusCode, loadOrderLabels, orderLabels, shippingWarehouses, statusText,
 } from '../api/orderDisplay'
 import { deleteOrder, exportOrders, getOrders, type OrderFilters, type OrderPage, type OrderSummary, type OrderPaymentStatus, type SettlementMode } from '../api/orders'
 import { daysUntilDue, getAccountRules, warningTier, type AccountRules } from '../api/orderSettings'
@@ -149,14 +149,15 @@ function downloadList() {
 
 function creditWarning(order: OrderSummary) {
   if (order.settlementMode !== 'CREDIT' || !order.dueDate || order.paymentStatus === 'CANCELED') return null
-  if (order.paymentStatus === 'PAID') return { label: '已结清' }
+  const dueStatus = labels.value.creditDueStatus
+  if (order.paymentStatus === 'PAID') return { label: statusText(dueStatus, 'SETTLED') }
   const remaining = daysUntilDue(order.dueDate)
   if (!Number.isFinite(remaining)) return null
   const rules = accountRules.value?.rules
   const rule = rules?.find(item => item.code === order.termCode) ?? rules?.find(item => item.days === order.creditDays)
-  const tier = rule ? warningTier(rule, remaining) : undefined
+  const tier = rule ? warningTier(rule, remaining, dueStatus) : undefined
   return {
-    label: tier?.name ?? (remaining < 0 ? '已逾期' : '未到期'),
+    label: tier?.name ?? statusText(dueStatus, remaining < 0 ? 'OVERDUE' : 'NOT_DUE'),
     color: tier?.color,
     days: remaining < 0 ? `逾期 ${Math.abs(remaining)} 天` : `剩 ${remaining} 天`,
   }
@@ -172,7 +173,7 @@ onMounted(() => {
 
 <template>
   <div class="orders-page">
-    <PageTitle eyebrow="MODULE 11 · ORDER CENTER" description="统一查询小程序订单，按支付方式、支付状态和履约状态查看订单。" />
+    <PageTitle eyebrow="MODULE 11 · ORDER CENTER" />
 
     <div class="stat-grid">
       <article v-for="card in cards" :key="card.tone" :class="['stat-card', 'tone-' + card.tone]">
@@ -184,9 +185,6 @@ onMounted(() => {
       </article>
     </div>
 
-    <p v-if="can('orders.priceAdjust') && labels.paymentStatus.UNPAID && labels.payMode.CASH" class="order-sales-hint">
-      支付方式为「{{ labels.payMode.CASH }}」、支付状态为「{{ labels.paymentStatus.UNPAID }}」且符合金额和地区等条件的订单会显示「销售折扣」按钮，可设置 9.5–9.9 折。
-    </p>
     <section v-if="can('orders.export') || can('orders.cashRules') || can('orders.accountRules') || can('orders.contractTemplates')"
       class="panel order-toolbar" aria-label="订单操作">
       <span class="eyebrow">OPERATIONS · 操作区</span>
@@ -287,7 +285,7 @@ onMounted(() => {
                 <td class="order-goods-cell">
                   <strong>{{ order.goods.productName || '—' }}</strong>
                   <small class="order-cell-note">
-                    {{ order.goods.quantity }} 件<template v-if="order.goods.categoryName"> · {{ order.goods.categoryName }}</template>
+                    {{ order.goods.quantity }} {{ order.goods.unitName ?? '' }}<template v-if="order.goods.categoryName"> · {{ order.goods.categoryName }}</template>
                   </small>
                   <button v-if="canRun(order, 'VIEW_ORDER')" type="button" class="link-btn" @click="openDetail(order)">完整明细</button>
                 </td>
@@ -295,7 +293,8 @@ onMounted(() => {
                 <td><span class="chip" :class="chipTone(order.settlementMode)">{{ statusText(labels.payMode, order.settlementMode) }}</span></td>
                 <td><span class="chip" :class="chipTone(order.paymentStatus)">{{ statusText(labels.paymentStatus, order.paymentStatus) }}</span></td>
                 <td class="order-warning-cell">
-                  <small v-if="order.settlementMode === 'CREDIT' && (order.termCode || order.creditDays)" class="order-cell-note">
+                  <small v-if="order.settlementMode === 'CREDIT' && (order.termCode || order.creditDays)" class="order-cell-note"
+                    :title="order.termCode ? labels.creditRuleType[order.termCode] : undefined">
                     {{ [order.termCode, order.creditDays ? `${order.creditDays} 天` : null].filter(Boolean).join(' · ') }}
                   </small>
                   <template v-for="warning in [creditWarning(order)]" :key="order.orderNo">
@@ -307,22 +306,20 @@ onMounted(() => {
                 </td>
                 <td>
                   <b :class="{ 'order-discount': order.discountRateBps != null && order.discountRateBps < 10000 }">
-                    {{ order.discountSource === 'NONE' ? statusText(labels.discountSource, order.discountSource) : formatOrderDiscount(order.discountRateBps) }}
+                    {{ order.discountSource === 'NONE' ? statusText(labels.discountSource, order.discountSource) : formatOrderDiscount(order.discountRateBps, labels.discountSource) }}
                   </b>
                   <small v-if="order.discountSource === 'SALES_OVERRIDE'" class="order-cell-note">{{ statusText(labels.discountSource, order.discountSource) }}</small>
                 </td>
                 <td class="money">{{ formatOrderAmount(order.payableAmount) }}</td>
                 <td class="order-tags">
                   <span
-                    v-for="warehouse in order.warehouseNames" :key="warehouse" class="chip"
+                    v-for="warehouse in shippingWarehouses(order.warehouseNames)" :key="warehouse" class="chip"
                     :class="warehouse === '总部仓' ? 'chip-brand' : 'chip-muted'"
                   >{{ warehouse }}</span>
-                  <span v-if="!order.warehouseNames.length" class="chip chip-muted">待分仓</span>
                 </td>
                 <td><span class="chip" :class="chipTone(order.displayStatus)">{{ statusText(labels.orderStatus, order.displayStatus) }}</span></td>
                 <td>
-                  <span v-if="order.invoiceStatus" class="chip" :class="chipTone(order.invoiceStatus)">{{ statusText(labels.invoiceStatus, order.invoiceStatus) }}</span>
-                  <template v-else>—</template>
+                  <span class="chip" :class="chipTone(order.invoiceStatus)">{{ statusText(labels.invoiceStatus, invoiceStatusCode(order.invoiceStatus)) }}</span>
                 </td>
                 <td class="op-cell">
                   <div class="order-row-actions">
@@ -346,7 +343,7 @@ onMounted(() => {
       @close="selectedOrder = undefined" @saved="onPriceSaved"
     />
     <CashDiscountDialog :labels="labels" v-if="settings === 'cash' && can('orders.cashRules')" @close="settings = undefined" @changed="loadPage()" />
-    <OrderAccountSettingsDialog v-if="settings === 'account' && (can('orders.accountRules') || can('orders.contractTemplates'))"
+    <OrderAccountSettingsDialog :labels="labels" v-if="settings === 'account' && (can('orders.accountRules') || can('orders.contractTemplates'))"
       @close="settings = undefined" @saved="accountRules = $event" />
     <EditorDialog v-if="removing" title="删除订单" eyebrow="ORDER DELETE" size="sm" @close="closeDelete">
       <p>确定删除订单 <strong>{{ removing.orderNo }}</strong>？删除后该订单将从列表中移除。</p>
@@ -367,7 +364,6 @@ onMounted(() => {
 .order-list-table .op-cell { min-width: 80px; }
 .order-toolbar, .order-toolbar-buttons, .order-row-actions { display: flex; flex-wrap: wrap; gap: 7px; }
 .order-toolbar { align-items: center; justify-content: space-between; padding: 12px 16px; background: var(--surface-2); }
-.order-sales-hint { margin: 0; padding: 13px 14px; color: var(--warn); background: var(--warn-soft); border: 1px solid var(--warn); border-radius: 11px; }
 .tab-count { margin-left: 4px; padding: 2px 6px; border-radius: 99px; background: var(--brand-soft); color: var(--brand-ink); font-size: 10px; }
 .order-row-actions .link-btn { white-space: nowrap; }
 .order-warning-cell { min-width: 124px; }

@@ -78,16 +78,28 @@ test('在售与促销每次进入页面只读一批字典，使用最新标签�
     catalog_promotion_type: { PRODUCT_GIFT: '指定品赠送' },
     catalog_promotion_enabled: { DISABLED: '未打开' },
     catalog_promotion_unit_mode: { CASE: '箱', SINGLE: '件' },
+    product_unit: { ROLL: '卷' },
+    product_aux_unit: { 箱: '外箱' },
   }
   const requests = []
   t.mock.method(globalThis, 'fetch', async (path) => {
     const url = new URL(path, 'http://localhost')
     assert.equal(url.pathname, '/api/admin/v1/system/dicts')
+    assert.equal(url.searchParams.get('history'), 'true')
     requests.push(url.searchParams.get('codes').split(','))
     return Response.json(Object.fromEntries(Object.entries(dictionaries).map(([key, items]) =>
       [key, Object.entries(items).map(([code, label], sortOrder) => ({ code, label, sortOrder }))])))
   })
   const labels = await loadListingLabels()
+  assert.equal(listingUnit({ baseUnit: 'ROLL', casePackQty: 6 }, labels.unit.CASE, labels.productUnit), '卷 / 按整箱 6 卷')
+  assert.equal(promotionUnitLabel(labels.promotionUnit, 'SINGLE', 'ROLL', labels.productUnit), '卷')
+  const historical = listingLabels({
+    product_unit: [{ code: 'ROLL', label: '历史卷', enabled: false }],
+    catalog_promotion_unit_mode: [{ code: 'CASE', label: '禁用箱', enabled: false }],
+  })
+  assert.equal(historical.productUnit.ROLL, '历史卷')
+  assert.deepEqual(historical.promotionUnit, {})
+  assert.equal(labels.productAuxUnit['箱'], '外箱')
   assert.equal(labels.status.ON_SALE, '上架中')
   assert.equal(labels.publishing.PUBLISHED, '上架成功')
   assert.equal(labels.unit.CASE, '按整箱')
