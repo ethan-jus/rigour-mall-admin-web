@@ -3,7 +3,7 @@ import { computed, onMounted, ref, shallowRef, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import {
   activityStatus, downloadReceiptTemplate, exportInventory, getInventory, inventoryRows, inventoryTotals,
-  pending, pendingLines, pendingTotal, sourceNames, stockTime, transferStatus,
+  needsVerification, pending, pendingLines, pendingTotal, sourceNames, stockTime, transferStatus,
   type Inventory, type Lot, type StockActivity, type Transfer,
 } from '../api/inventory'
 import { listRegions, locationText, warehouseByUnit, type Region, type Warehouse } from '../api/warehouses'
@@ -34,16 +34,17 @@ const cards = computed(() => {
   const inbound = pendingRows.value.reduce((sum, row) => sum + pending(row.item), 0)
   return [
     { label: '商品类目总数', value: warehouse.value?.categoryCount, unit: '类', tone: 'violet', icon: '▣', foot: '在库品类' },
-    { label: '商品总数', value: sums.total, unit: '件', tone: 'cyan', icon: '◈', foot: '在库、已发出及已签收' },
+    { label: '商品总数', value: sums.total, unit: '件', tone: 'cyan', icon: '◈', foot: '在库及累计发货' },
     { label: '在库商品', value: sums.stored, unit: '件', tone: 'green', icon: '↗', foot: '可用及占用库存' },
     { label: '待入库商品', value: inbound, unit: '件', tone: 'blue', icon: '⇣', foot: '他仓调拨待签收' },
-    { label: '已售商品', value: sums.sold, unit: '件', tone: 'violet', icon: '✓', foot: '签收累计' },
+    { label: '已售商品', value: sums.sold, unit: '件', tone: 'violet', icon: '✓',
+      foot: sums.sold === undefined ? '实签件数待核实' : '签收累计' },
     { label: '退货商品', value: sums.returned, unit: '件', tone: 'orange', icon: '↺', foot: '售后已回仓' },
   ]
 })
 
 const views = ['库存明细', '库存汇总', '入库批次', '调拨记录', '库存流水'] as const
-const tabs = ['全部', '待入库', '待出库', '已签收', '申请发票', '待售后', '已售后', '在库'] as const
+const tabs = ['全部', '待入库', '待出库', '待核实', '申请发票', '待售后', '已售后', '在库'] as const
 const view = ref<(typeof views)[number]>('库存明细')
 const tab = ref<(typeof tabs)[number]>('全部')
 const keyword = ref(''), category = ref(''), skuId = ref(''), supplier = ref(''), phase = ref('')
@@ -284,7 +285,11 @@ onMounted(() => load())
                 <span v-if="lot" class="cell-sub">原录 {{ lot.inputQty }} {{ lot.inputUnit === 'BOX' ? '箱' : '件' }}</span>
               </td>
               <td>{{ lot?.packQty ? '1 箱 = ' + lot.packQty + ' 件' : '—' }}</td>
-              <td><b>{{ qty == null ? '—' : qty + ' 件' }}</b><span v-if="lot && view === '入库批次'" class="cell-sub">原入库 {{ lot.originalQty }} 件</span></td>
+              <td>
+                <b>{{ qty == null ? '—' : qty + ' 件' }}</b>
+                <span v-if="record && needsVerification(record)" class="cell-sub">发货数量</span>
+                <span v-if="lot && view === '入库批次'" class="cell-sub">原入库 {{ lot.originalQty }} 件</span>
+              </td>
               <td>
                 <span class="chip" :class="status === '在库' ? 'chip-success' : status === '已出清' ? 'chip-muted' : 'chip-info'">{{ status }}</span>
                 <span v-if="record?.status === 'SHIPPED'" class="cell-sub">已出库待签收</span>
@@ -370,7 +375,9 @@ onMounted(() => load())
       <dl class="facts">
         <dt>业务单号</dt><dd>{{ activity.no }}</dd>
         <dt>所属仓库</dt><dd>{{ warehouse.name }}</dd>
-        <dt>商品数量</dt><dd>{{ activity.qty == null ? '—' : activity.qty + ' 件' }}</dd>
+        <dt>{{ needsVerification(activity) ? '发货数量' : '商品数量' }}</dt>
+        <dd>{{ activity.qty == null ? '—' : activity.qty + ' 件' }}</dd>
+        <template v-if="needsVerification(activity)"><dt>客户实签</dt><dd>缺少逐行实签依据，数量待核实</dd></template>
         <dt>商品状态</dt><dd>{{ activityStatus[activity.status] }}</dd>
         <dt>记录时间</dt><dd>{{ stockTime(activity.occurredAt || '') }}</dd>
         <template v-if="activity.trackingNo"><dt>运单号</dt><dd>{{ activity.trackingNo }}
@@ -380,7 +387,7 @@ onMounted(() => load())
       <div class="form-actions"><button class="btn" @click="activity = undefined">关闭</button></div>
     </EditorDialog>
     <StockLogistics v-if="logistics && activity" :no="activity.no" :tracking-no="activity.trackingNo"
-      :from-name="['SHIPPED', 'SIGNED'].includes(activity.status) ? warehouse.name : undefined" @close="logistics = false" />
+      :from-name="activity.status === 'SHIPPED' || needsVerification(activity) ? warehouse.name : undefined" @close="logistics = false" />
     <EditorDialog v-if="checklist" class="supply-dialog checklist" eyebrow="INBOUND CHECKLIST" title="线下核货清单" @close="checklist = false">
       <StockChecklist :warehouse="warehouse" :skus="skus" :transfers="data.transfers" />
       <div class="form-actions"><button class="btn" @click="checklist = false">关闭</button></div>

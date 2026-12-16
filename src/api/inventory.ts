@@ -43,6 +43,7 @@ export interface LotSource {
   carrierName?: string | null
   trackingNo?: string | null
   dispatchedAt?: string | null
+  shippedOn?: string | null
   receivedAt?: string | null
   operatorName?: string | null
   reason?: string | null
@@ -119,7 +120,7 @@ export interface Inventory {
 }
 
 export const activityStatus = {
-  PENDING: '待出库', SHIPPED: '已出库待签收', SIGNED: '已签收',
+  PENDING: '待出库', SHIPPED: '已出库待签收', UNVERIFIED: '待核实', SIGNED: '待核实',
   INVOICE: '申请发票', AFTERSALE: '待售后', RETURNED: '已售后',
 } as const
 
@@ -130,6 +131,11 @@ export interface StockActivity {
   qty: number | null
   trackingNo: string | null
   occurredAt: string | null
+}
+
+// 旧接口的 SIGNED 也由物流状态推断，没有逐行实签依据。
+export function needsVerification(activity: StockActivity) {
+  return activity.status === 'UNVERIFIED' || activity.status === 'SIGNED'
 }
 
 export type StockRow = {
@@ -156,8 +162,9 @@ export function inventoryTotals(data: Inventory) {
   const stored = data.balances.reduce((n, b) => n + b.availableQty + b.reservedQty, 0)
   const sum = (status: StockActivity['status']) =>
     data.activities.reduce((n, a) => n + (a.status === status ? a.qty ?? 0 : 0), 0)
-  const sold = sum('SIGNED')
-  return { stored, sold, returned: sum('RETURNED'), total: stored + sold + sum('SHIPPED') }
+  const sold = data.activities.some(needsVerification) ? undefined : 0
+  const shipped = sum('SHIPPED') + sum('UNVERIFIED') + sum('SIGNED')
+  return { stored, sold, returned: sum('RETURNED'), total: stored + shipped }
 }
 
 const path = (id: string) => warehouses + '/' + encodeURIComponent(id)
