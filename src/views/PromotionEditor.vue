@@ -1,7 +1,9 @@
 <script setup lang="ts">
-import { ref } from 'vue'
+import { ref, shallowRef, watch } from 'vue'
 import type { ListingLabels } from '../api/listingDisplay'
+import { getSaleableProducts, type SaleableProduct } from '../api/products'
 import type { DefaultPromotionDraft, PromotionDraft, PromotionItem, PromotionItemDraft, PromotionRule, PromotionType } from '../api/promotions'
+import { useTask } from '../task'
 import PromotionItemEditor from './PromotionItemEditor.vue'
 
 const props = defineProps<{ formId: string; rule: PromotionRule | null; ruleType: PromotionType; busy: boolean; labels: ListingLabels }>()
@@ -20,13 +22,26 @@ const amount = ref<number | string>(props.rule?.minOrderAmount ?? (isDefault ? '
 const condition = ref(itemDraft(props.rule?.condition, 2))
 const gift = ref(itemDraft(props.rule?.gift, 1))
 const validationError = ref('')
+const products = shallowRef<SaleableProduct[]>()
+const { busy: loadingProducts, error: optionsError, run: loadOptions } = useTask()
+
+// 只在可编辑时加载。门槛和赠品共用本次表单的数据，关闭后释放，下次打开重新取数。
+watch(() => props.busy, busy => {
+  if (!busy && !products.value && !optionsError.value) loadProducts()
+}, { immediate: true })
+
+function loadProducts() {
+  void loadOptions(async () => {
+    products.value = await getSaleableProducts()
+  })
+}
 
 function validItem(item: PromotionItemDraft) {
   return !!item.skuCode && !!props.labels.promotionUnit[item.unitMode] && Number.isInteger(item.quantity) && item.quantity > 0 && item.quantity <= 2147483647
 }
 
 function save() {
-  if (props.busy) return
+  if (props.busy || !products.value) return
   validationError.value = ''
   const minOrderAmount = amount.value
   if (typeof minOrderAmount !== 'number' || !Number.isFinite(minOrderAmount) || minOrderAmount < 0 || (isDefault && minOrderAmount === 0)) {
@@ -51,6 +66,10 @@ function save() {
 
 <template>
   <form :id="formId" class="promotion-editor" @submit.prevent="save">
+    <p v-if="optionsError" class="error" role="alert">
+      {{ optionsError }} <button type="button" class="btn btn-sm" :disabled="busy" @click="loadProducts">重新加载</button>
+    </p>
+    <p v-else-if="loadingProducts" role="status">正在加载可售商品…</p>
     <div v-if="isDefault" class="promotion-fields promotion-fields-default">
       <label class="field">
         <span>订单总金额门槛（元）</span>
@@ -59,7 +78,7 @@ function save() {
       </label>
       <PromotionItemEditor
         v-model="gift" product-label="赠送商品" quantity-label="赠送数量" placeholder="搜索选择赠送商品"
-        :initial="rule?.gift ?? null" :labels="labels" :busy="busy"
+        :initial="rule?.gift ?? null" :labels="labels" :products="products" :busy="busy"
       />
     </div>
     <template v-else>
@@ -74,7 +93,7 @@ function save() {
           </label>
           <PromotionItemEditor
             v-model="condition" product-label="商品名称（可搜索）" quantity-label="商品数量"
-            placeholder="输入或选择商品规格" :quantity-hint="`如 2 ${labels.promotionUnit.CASE}`" :initial="rule?.condition ?? null" :labels="labels" :busy="busy"
+            placeholder="输入或选择商品规格" :quantity-hint="`如 2 ${labels.promotionUnit.CASE}`" :initial="rule?.condition ?? null" :labels="labels" :products="products" :busy="busy"
           />
           <label class="field">
             <span>订单金额（元）</span>
@@ -90,7 +109,7 @@ function save() {
         <div class="promotion-fields">
           <PromotionItemEditor
             v-model="gift" product-label="赠送商品（可搜索）" quantity-label="赠送数量"
-            placeholder="搜索选择赠送商品" :quantity-hint="`如 1 ${labels.promotionUnit.CASE}`" :initial="rule?.gift ?? null" :labels="labels" :busy="busy"
+            placeholder="搜索选择赠送商品" :quantity-hint="`如 1 ${labels.promotionUnit.CASE}`" :initial="rule?.gift ?? null" :labels="labels" :products="products" :busy="busy"
           />
         </div>
       </section>

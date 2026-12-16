@@ -339,6 +339,10 @@ export interface OrderDetail {
     displayStatus: OrderDisplayStatus | null
     /** 下单选择的现金或账期方式。 */
     settlementMode: SettlementMode
+    /** 下单时的档位编码。 */
+    termCode?: string | null
+    /** 下单时的账期天数。 */
+    creditDays?: number | null
     /** 实际支付状态，与履约阶段分开。 */
     paymentStatus: OrderPaymentStatus
     /** 实际取消或关闭时点，使用 UTC。 */

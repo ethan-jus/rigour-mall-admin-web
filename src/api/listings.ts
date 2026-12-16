@@ -54,12 +54,6 @@ interface ListingProduct extends CategoryOption {
   minSaleQty: number
 }
 
-/** 按选品场景返回的有效 SKU，按规格供运营选择。 */
-export interface ProductOption extends ListingProduct {
-  /** 主档建议每箱装入的基础单位数量。缺省时页面按 1 预填。 */
-  defaultPackQty: number | null
-}
-
 /** 货架效果图的对象存储引用。对象键用于保存，访问地址用于预览。 */
 export interface ListingImageReference {
   /** 已有图片的相对对象存储键，沿用接口的 `file_key` 字段名。 */
@@ -250,10 +244,6 @@ export const getCategoryOptions = () =>
 /** 返回用于在售商品筛选的供应商档案。 */
 export const getListingSupplierOptions = () =>
   read<{ items: SupplierOption[] }>(`${listings}/supplier-options`)
-
-/** 搜索候选 SKU。货架选品排除已建货架，促销选品按促销场景返回。 */
-export const getProductOptions = (keyword: string, page: number, size: number, scene: 'LISTING' | 'PROMOTION' = 'LISTING') =>
-  read<Page<ProductOption>>(`${catalog}/products/options?${query({ keyword, page, size, scene })}`)
 
 /** 上传效果图到 COS。保存货架时只提交返回的对象键。 */
 export async function uploadListingImages(files: readonly File[]): Promise<UploadedListingImage[]> {

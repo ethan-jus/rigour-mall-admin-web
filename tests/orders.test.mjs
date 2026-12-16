@@ -4,8 +4,8 @@ import { newRequestKey } from '../src/api/http.ts'
 import { formatOrderAmount, formatOrderDiscount, invoiceStatusCode, loadOrderLabels, orderLabels, shippingWarehouses, statusText } from '../src/api/orderDisplay.ts'
 import { deleteOrder, getOrder, getOrders, saveOrderPrice } from '../src/api/orders.ts'
 import {
-  accountRuleForOrder, confirmContractTemplate, daysUntilDue, deleteCashRule, getOrderContract, publishContractTemplate, saveAccountRules,
-  saveCashRule, setCashRuleEnabled, validateAccountRule, warningTier,
+  riskStage, confirmContractTemplate, daysUntilDue, deleteCashRule, getOrderContract, publishContractTemplate, saveAccountRules,
+  saveCashRule, setCashRuleEnabled, validateTerms, saveRisk,
 } from '../src/api/orderSettings.ts'
 
 test('订单页分开查询支付方式、实际支付状态和履约状态，原放行阶段仍可单独传入', async (t) => {
@@ -46,11 +46,9 @@ test('订单、账期和发票字典合并读取，履约和明细使用各自�
     finance_invoice_status: options({ NOT_APPLIED: '尚未申请', PENDING: '等待财务开票', ISSUED: '已出票' }),
     finance_invoice_business_type: options({ MERCHANT_ORDER: '订单销项' }),
     finance_invoice_type: options({ VAT_NORMAL: '普票', VAT_SPECIAL: '专票' }),
-    trade_credit_rule_type: options({ A: '台呢设备', B: '快消' }),
+    trade_credit_rule_type: options({ COD: '货到付款', CASH: '现金即时支付', CREDIT: '信用账期' }),
     trade_credit_due_status: options({ NOT_DUE: '账期内', OVERDUE: '超过到期日', SETTLED: '账款已结清' }),
-    trade_credit_reminder: [
-      { code: '3', label: '提前三天' }, { code: '7', label: '提前一周', enabled: false }, { code: '0', label: '关闭提醒' },
-    ],
+    trade_credit_risk_basis: options({ OVERDUE: '逾期天数', AGING: '账龄天数' }),
     trade_contract_template_status: options({ DRAFT: '等待发布', ACTIVE: '执行中', RETIRED: '已退役' }),
     trade_order_contract_status: options({ PENDING: '等待签约' }),
     trade_order_status: options({ PENDING_OUTBOUND: '订单待出库', PARTIAL_OUTBOUND: '部分出库', PENDING_SIGN: '订单待签收', COMPLETED: '已完成' }),
@@ -74,11 +72,11 @@ test('订单、账期和发票字典合并读取，履约和明细使用各自�
     assert.ok(requested.includes(code))
   }
   assert.equal(statusText(labels.invoiceStatus, 'PENDING'), '等待财务开票')
-  assert.equal(statusText(labels.creditRuleType, 'A'), '台呢设备')
+  assert.equal(statusText(labels.creditRuleType, 'COD'), '货到付款')
   assert.equal(statusText(labels.creditDueStatus, 'SETTLED'), '账款已结清')
   assert.equal(statusText(labels.templateStatus, 'DRAFT'), '等待发布')
   assert.equal(statusText(labels.templateStatus, 'ACTIVE'), '执行中')
-  assert.deepEqual(labels.reminders.map(item => [Number(item.code), item.label]), [[3, '提前三天'], [0, '关闭提醒']])
+  assert.equal(statusText(labels.riskBasis, 'OVERDUE'), '逾期天数')
   assert.equal(statusText(labels.contractStatus, 'PENDING'), '等待签约')
   assert.equal(statusText(labels.invoiceBusiness, 'MERCHANT_ORDER'), '订单销项')
   assert.equal(statusText(labels.invoiceType, 'VAT_SPECIAL'), '专票')
@@ -156,12 +154,12 @@ test('cash rules, account rules and contract publication use their independent e
   })
   const cash = { ruleCode: 'QA-CASH-01', provinceCodes: ['410000'], validTo: null, salesMinRateBps: 9500 }
   const rule = { ...cash, id: '81', version: 2 }
-  const settings = { version: 3, cashDiscount: 8, accountLimit: 50000, remindDays: 0, rules: [{ code: 'A', days: 30, tiers: [] }] }
+  const settings = { version: 3, modes: [{ termCode: 'CASH', name: '现金即时支付', days: 0, enabled: true, preferred: true }] }
   const template = { templateCode: 'CT-03', version: 4 }
   await saveCashRule(cash, 'cash-create')
   await saveCashRule(cash, 'cash-update', rule)
   await setCashRuleEnabled(rule, true, 'cash-status')
-  await saveAccountRules({ ...settings, rules: [{ ...settings.rules[0], termCode: 'APR-30' }] })
+  await saveAccountRules(settings.version, settings.modes, 0)
   await confirmContractTemplate(template, '真实合同正文')
   await publishContractTemplate({ ...template, version: 5 }, { versionId: '1234567890123456789' })
   await getOrderContract('DD-08')
@@ -176,49 +174,28 @@ test('cash rules, account rules and contract publication use their independent e
   ])
 })
 
-test('预警只匹配成交时的账期档位和天数，同天数、历史变更、编码缺失时不猜测', () => {
-  const rules = [{ code: 'A', termCode: 'APR-30', days: 30 }, { code: 'B', termCode: 'APR-60', days: 30 }]
-  assert.equal(accountRuleForOrder(rules, 'APR-60', 30), rules[1])
-  assert.equal(accountRuleForOrder(rules, 'APR-60', 60), undefined)
-  assert.equal(accountRuleForOrder(rules, 'A', 30), undefined)
-  assert.equal(accountRuleForOrder(rules, null, 30), undefined)
-  assert.equal(accountRuleForOrder(rules, 'APR-30', null), undefined)
-})
-
-test('account warning assigns boundary days to the stricter tier and uses Beijing dates', () => {
-  const rule = { days: 30, tiers: [
-    { name: '正常', min: 20, max: 30 },
-    { name: '关注', min: 10, max: 20 },
-    { name: '高风险', min: 0, max: 10 },
-  ] }
-  const due = { OVERDUE: '超过到期日' }
-  assert.equal(warningTier(rule, 35, due).name, '正常')
-  assert.equal(warningTier(rule, 20, due).name, '关注')
-  assert.equal(warningTier(rule, 10, due).name, '高风险')
-  assert.equal(warningTier(rule, 0, due).name, '高风险')
-  assert.equal(warningTier(rule, -1, due).name, '超过到期日')
+test('按逾期或账龄分段，90天评估只看逾期，北京时间跨天正确', async () => {
+  const risk = { basis: 'OVERDUE', basisConfirmed: true, stageOneDays: 45, stageTwoDays: 60 }
+  assert.deepEqual([0, -1, -44, -45, -59, -60, -89, -90].map(r => riskStage(risk, r, 100)),
+    ['NOT_DUE', 'OVERDUE', 'OVERDUE', 'FOLLOW_UP', 'FOLLOW_UP', 'CONTROL', 'CONTROL', 'LEGAL_REVIEW'])
+  assert.equal(riskStage({ ...risk, basis: 'AGING' }, -20, 90), 'CONTROL')
+  assert.equal(riskStage(risk, NaN, 20), null)
+  for (const [stageOneDays, stageTwoDays] of [[0, 60], [45, 45], [45, 90], [1.5, 27]]) {
+    await assert.rejects(saveRisk(1, { ...risk, stageOneDays, stageTwoDays }), /风险天数/)
+  }
   assert.equal(daysUntilDue('2026-12-15', new Date('2026-12-14T16:01:00Z')), 0)
   assert.equal(daysUntilDue('2026-12-15', new Date('2026-12-14T15:59:00Z')), 1)
 })
 
-test('账期预警与服务端共用 40 字、365 天上限并按实际提交顺序校验', () => {
-  const rule = { code: 'A', days: 365, tiers: [
-    { name: '正'.repeat(40), min: 2, max: 365, color: '#2F80ED' },
-    { name: '关注', min: 1, max: 2, color: '#E9B23C' },
-    { name: '预警', min: 0, max: 1, color: '#E8664C' },
-  ] }
-  assert.doesNotThrow(() => validateAccountRule(rule))
-  assert.throws(() => validateAccountRule({ ...rule, tiers: rule.tiers.toReversed() }), /连续覆盖/)
-  for (const days of [2, 3, 366]) {
-    rule.tiers[0].max = rule.days = days
-    if (days === 3) assert.doesNotThrow(() => validateAccountRule(rule))
-    else assert.throws(() => validateAccountRule(rule), /3 至 365/)
-  }
-  rule.tiers[0].max = rule.days = 365
-  for (const name of ['正'.repeat(41), '  ']) {
-    rule.tiers[0].name = name
-    assert.throws(() => validateAccountRule(rule), /最多 40/)
-  }
+test('支付方式默认项须启用，信用账期不可重复，天数含1和30，货到付款独立', () => {
+  const term = days => ({ name: days + '天账期', days, enabled: true })
+  const cash = { ...term(0), termCode: 'CASH' }
+  const cod = { ...term(7), termCode: 'COD' }
+  assert.doesNotThrow(() => validateTerms([cash, cod, term(1), term(7), term(30)], 2))
+  for (const days of [0, 31, 1.5]) assert.throws(() => validateTerms([cash, term(days)], 0), /1至30/)
+  assert.throws(() => validateTerms([cash, term(7), term(7)], 0), /重复/)
+  assert.throws(() => validateTerms([{ ...cash, enabled: false }, cod], 0), /默认/)
+  assert.throws(() => validateTerms([{ ...cash, days: 5 }], 0), /0天/)
 })
 
 test('发货仓展示后端返回的多仓顺序，无仓历史单统一显示短横线', () => {

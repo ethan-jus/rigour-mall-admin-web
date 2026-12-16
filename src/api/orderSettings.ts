@@ -1,4 +1,3 @@
-import { statusText, type OrderLabels } from './orderDisplay.ts'
 import type { OrderFileReference } from './orders.ts'
 import { query, read, request } from './http.ts'
 
@@ -102,62 +101,50 @@ export function deleteCashRule(rule: CashRule, key: string) {
   return writeJson(`${cashRuleUrl(rule.id)}?${query({ version: rule.version })}`, 'DELETE', undefined, key)
 }
 
-/** 单档账期预警，R 为北京时间自然日剩余天数。 */
-export interface CreditWarningTier {
-  /** 预警等级名称。 */
+/** 下单支付档位。新建时不传业务编号及模板编号。 */
+export interface TermOption {
+  termCode?: string
   name: string
-  /** 下界，非零时左开，零时包含零。 */
-  min: number
-  /** 包含在本档的上界。 */
-  max: number
-  /** 预警颜色，6 位十六进制 RGB。 */
-  color: string
-}
-
-/** 账期规则中的一类商品。 */
-export interface AccountRule {
-  /** A 对应台呢和鹰眼，B 对应快消品。 */
-  code: 'A' | 'B'
-  /** 后端绑定的账期档位。恢复默认配置的草稿没有档位编码，保存时不回传。 */
-  readonly termCode?: string
-  /** 账期自然天数。 */
   days: number
-  /** 覆盖整个账期的三档预警配置。 */
-  tiers: CreditWarningTier[]
+  enabled: boolean
+  templateCode?: string | null
 }
-
-/** 全局账期设置与按品类的预警规则。 */
+/** 订单内部风险口径。逾期和账龄均按北京时间的自然日计算。 */
+export interface RiskSettings {
+  basis: 'OVERDUE' | 'AGING'
+  basisConfirmed: boolean
+  stageOneDays: number
+  stageTwoDays: number
+}
+/** 全局折扣、额度和提醒在本窗口只读。 */
 export interface AccountRules {
-  /** 配置版本，首次创建由服务端指定。 */
   version: number
-  /** 账期预警配置中的现金参考折数，例如 8 表示 8 折。 */
   cashDiscount: number
-  /** 全局账期额度，单位为元。 */
   accountLimit: number
-  /** 到期前提醒的自然天数。 */
   remindDays: number
-  /** 各品类账期规则与预警配置。 */
-  rules: AccountRule[]
+  defaultTermCode: string
+  modes: TermOption[]
+  risk: RiskSettings
 }
 
-/** 与账期配置写入接口和预警档位名称列的容量保持一致。 */
-export const accountLimits = { minDays: 3, maxDays: 365, nameLength: 40 } as const
+/** 账期类型来源于受控字典，只有信用账期可由运营增删。 */
+export function baseTerm(code?: string) {
+  return code === 'CASH' || code === 'COD'
+}
 
-/** 按服务端接收的档位顺序校验，不通过重新排序掩盖提交顺序错误。 */
-export function validateAccountRule({ code, tiers, days }: AccountRule) {
-  const { minDays, maxDays, nameLength } = accountLimits
-  if (!Number.isInteger(days) || days < minDays || days > maxDays) {
-    throw new Error(`规则 ${code} 的账期须为 ${minDays} 至 ${maxDays} 个自然日。`)
-  }
-  if (tiers.some(tier => !tier.name.trim() || tier.name.length > nameLength)) {
-    throw new Error(`规则 ${code} 的预警档位名称必填，最多 ${nameLength} 个字符。`)
-  }
-  if (tiers.length !== 3 || tiers[0]?.max !== days || tiers.at(-1)?.min !== 0
-      || tiers.some((tier, index) => !Number.isInteger(tier.min) || !Number.isInteger(tier.max)
-        || tier.min >= tier.max || (index > 0 && tiers[index - 1]?.min !== tier.max)
-        || !/^#[0-9a-f]{6}$/i.test(tier.color))
-      || new Set(tiers.map(tier => tier.color.toUpperCase())).size !== 3) {
-    throw new Error(`规则 ${code} 的三档必须从高到低连续覆盖 0 到 ${days} 天，颜色各不相同。`)
+export function validateTerms(modes: TermOption[], preferred: number) {
+  if (!modes[preferred]?.enabled) throw new Error('请选择一个已启用的默认支付方式')
+  const days = new Set<number>()
+  for (const row of modes) {
+    if (!row.name.trim() || row.name.trim().length > 30) throw new Error('请输入1至30字的账期名称')
+    if (row.termCode === 'CASH') {
+      if (row.days !== 0) throw new Error('现金即时支付固定0天')
+      continue
+    }
+    if (!Number.isInteger(row.days) || row.days < 1 || row.days > 30) throw new Error('账期天数须为1至30的整数')
+    if (row.termCode === 'COD') continue
+    if (days.has(row.days)) throw new Error('信用账期天数不能重复')
+    days.add(row.days)
   }
 }
 
@@ -165,17 +152,31 @@ export function getAccountRules() {
   return read<AccountRules>(accountRulesPath)
 }
 
-export async function saveAccountRules(payload: AccountRules) {
-  const rules = payload.rules.map(({ code, days, tiers }) => ({ code, days, tiers }))
-  return (await writeJson(accountRulesPath, 'PUT', { ...payload, rules })).json() as Promise<AccountRules>
+export async function saveAccountRules(version: number, modes: TermOption[], preferred: number) {
+  validateTerms(modes, preferred)
+  const body = { version, modes: modes.map(({ termCode, name, days, enabled }, index) =>
+    ({ termCode, name, days, enabled, preferred: index === preferred })) }
+  return (await writeJson(accountRulesPath, 'PUT', body)).json() as Promise<AccountRules>
 }
 
-/** 同天数可以属于不同档位。现行天数若与成交快照不符，保留原到期日，不套用新分档。 */
-export function accountRuleForOrder(
-  rules: AccountRule[] | undefined, termCode?: string | null, creditDays?: number | null,
-) {
-  if (!termCode || !creditDays) return undefined
-  return rules?.find(rule => rule.termCode === termCode && rule.days === creditDays)
+export async function saveRisk(version: number, risk: RiskSettings) {
+  const { stageOneDays: first, stageTwoDays: second } = risk
+  if (!Number.isInteger(first) || !Number.isInteger(second) || first < 1 || first >= second || second >= 90) {
+    throw new Error('须满足 1 ≤ 一级风险天数 < 二级风险天数 < 90')
+  }
+  return (await writeJson(accountRulesPath + '/risk', 'PUT', { version, ...risk })).json() as Promise<AccountRules>
+}
+
+/** 仅用于未结清账期。法务评估始终按实际逾期天数，不按账龄自动执行。 */
+export function riskStage(risk: RiskSettings | undefined, remaining: number, age: number) {
+  if (!Number.isFinite(remaining)) return null
+  if (remaining <= -90) return 'LEGAL_REVIEW'
+  if (risk) {
+    const elapsed = risk.basis === 'AGING' ? age : -remaining
+    if (elapsed >= risk.stageTwoDays) return 'CONTROL'
+    if (elapsed >= risk.stageOneDays) return 'FOLLOW_UP'
+  }
+  return remaining < 0 ? 'OVERDUE' : 'NOT_DUE'
 }
 
 /** 已保存的合同模板某一版本。 */
@@ -190,12 +191,16 @@ export interface ContractTemplateVersion {
   content: string
   /** 已随模板保存的电子章对象键，无章时为空。 */
   sealFileKey: string | null
+  /** 本次模板查阅授权的私桶电子章地址，不写回确认请求。 */
+  sealUrl?: string | null
   /** 生效时点，未生效时为空。 */
   activatedAt: string | null
 }
 
 /** 合同模块编辑器使用的一套模板。 */
 export interface ContractTemplate {
+  /** 历史及退役支付档位的合同仅允许查阅。 */
+  readOnly: boolean
   /** 稳定业务编码。 */
   templateCode: string
   /** 合同模板名称。 */
@@ -212,6 +217,10 @@ export interface ContractTemplate {
 
 /** 真实账期订单关联的电子合同。 */
 export interface OrderContract {
+  /** 已按订单及模板权限核对的原版电子章，未授权则为空。 */
+  sealUrl?: string | null
+  /** 原合同中缺少已核实值的变量名。 */
+  unresolvedVariables?: string[]
   /** 按本次合同查询授权生成的私有文件引用，未签署时为空。 */
   contractFile?: OrderFileReference | null
   /** 订单业务编号。 */
@@ -242,9 +251,19 @@ export function getContractTemplates() {
   return read<ContractTemplate[]>(templatesPath)
 }
 
-export async function confirmContractTemplate(template: ContractTemplate, content: string) {
+/** 不传电子章时沿用，null 明确移除，传文件只上传新章。私桶键及签名地址一律由服务端生成。 */
+export async function confirmContractTemplate(template: ContractTemplate, content: string, seal?: File | null) {
   const path = `${templatesPath}/${encodeURIComponent(template.templateCode)}/versions`
-  return (await writeJson(path, 'POST', { version: template.version, content })).json() as Promise<ContractTemplate>
+  if (seal) {
+    const body = new FormData()
+    body.append('version', String(template.version))
+    body.append('content', content)
+    body.append('file', seal)
+    return (await request(path + '/with-seal', { method: 'POST', body })).json() as Promise<ContractTemplate>
+  }
+  return (await writeJson(path, 'POST', {
+    version: template.version, content, ...(seal === null ? { removeSeal: true } : {}),
+  })).json() as Promise<ContractTemplate>
 }
 
 export async function publishContractTemplate(template: ContractTemplate, candidate: ContractTemplateVersion) {
@@ -254,13 +273,6 @@ export async function publishContractTemplate(template: ContractTemplate, candid
 
 export function getOrderContract(orderNo: string) {
   return read<OrderContract>(`${adminPath}/trade/orders/${encodeURIComponent(orderNo)}/contract`)
-}
-
-/** 按原型规定的左开右闭区间选择预警档，区间下界为 0 时包含当天。 */
-export function warningTier(rule: AccountRule, remaining: number, dueStatus: OrderLabels['creditDueStatus']) {
-  if (remaining < 0) return { name: statusText(dueStatus, 'OVERDUE'), color: '#e2556d' }
-  const days = Math.min(rule.days, remaining)
-  return rule.tiers.find(tier => (tier.min === 0 ? days >= 0 : days > tier.min) && days <= tier.max)
 }
 
 /** 按北京时间自然日计算到期差，避免部署主机或浏览器时区影响。 */

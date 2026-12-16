@@ -3,14 +3,19 @@ import type { Confirmation, Payable, Receivable } from '../api/ledgers.ts'
 export interface LedgerForm {
   /** 输入原文，提交前严格检查两位小数，不四舍五入。 */
   amount: string
-  /** 银行流水号或现金支付的已核实渠道流水号。 */
+  /** 账期收款或供应商付款的真实流水号。 */
   transactionNo: string
   /** 本次上传成功的凭证对象键。 */
   fileKeys: string[]
 }
 
+/** 现金由系统自动核销。账期只允许整单确认，历史部分到账保留只读。 */
+export function canCollect(row: Receivable) {
+  return row.canConfirm && row.payMode === 'CREDIT' && row.status === 'OPEN' && row.paidAmount === 0 && row.unpaidAmount > 0
+}
+
 export function ledgerForm(row: Receivable | Payable): LedgerForm {
-  const verified = 'receivableNo' in row && (row.payMode === 'CASH' || !!row.transactionNo)
+  const verified = 'receivableNo' in row && !!row.transactionNo
   const amount = verified ? row.transactionAmount : row.unpaidAmount
   return {
     amount: amount == null ? '' : String(amount),
@@ -30,7 +35,10 @@ function cents(value: string): number {
 }
 
 export function validateConfirmation(row: Receivable | Payable, form: LedgerForm): Confirmation {
-  if (!row.canConfirm || !['OPEN', 'PARTIAL_PAID'].includes(row.status)) throw new Error('该账款当前不可确认，请刷新列表')
+  if ('receivableNo' in row && row.payMode === 'CASH') throw new Error('现金订单由系统自动核销，无需手动确认')
+  if ('receivableNo' in row ? !canCollect(row) : !row.canConfirm || !['OPEN', 'PARTIAL_PAID'].includes(row.status)) {
+    throw new Error('该账款当前不可确认，请刷新列表')
+  }
   const transactionNo = form.transactionNo.trim()
   if (!transactionNo || transactionNo.length > 128 || /[\s\p{Cc}]/u.test(transactionNo)) {
     throw new Error('请填写交易流水号，最多 128 个字符，不能含空格或控制字符')
@@ -39,9 +47,8 @@ export function validateConfirmation(row: Receivable | Payable, form: LedgerForm
   const balance = cents(String(row.unpaidAmount))
   if (amount > balance) throw new Error('本次金额不得超过剩余金额')
   if ('receivableNo' in row) {
-    if (!row.payMode) throw new Error('缺少原订单支付方式，请核对原单')
-    if (amount !== balance) throw new Error(row.payMode === 'CREDIT' ? '账期订单须一次全额收款' : '现金订单须按实际全额支付流水收款')
-    if ((row.payMode === 'CASH' || row.transactionNo) && (!row.transactionAmount || row.transactionNo !== transactionNo ||
+    if (amount !== balance) throw new Error('账期订单须一次全额收款')
+    if (row.transactionNo && (!row.transactionAmount || row.transactionNo !== transactionNo ||
         amount !== cents(String(row.transactionAmount)))) throw new Error('请核对支付流水号及实付金额')
   }
   return { version: row.version, transactionNo, amount: amount / 100, fileKeys: form.fileKeys }

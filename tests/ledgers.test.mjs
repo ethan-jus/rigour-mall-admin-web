@@ -3,9 +3,9 @@ import test from 'node:test'
 import {
   exportLedger, getLedger, getLedgerDetail, ledgerDicts, ledgerWriter, uploadVoucher,
 } from '../src/api/ledgers.ts'
-import { ledgerForm, validateBatch, validateConfirmation } from '../src/views/ledgerForm.ts'
+import { canCollect, ledgerForm, validateBatch, validateConfirmation } from '../src/views/ledgerForm.ts'
 
-const credit = { receivableNo: 'AR01', status: 'OPEN', canConfirm: true, payMode: 'CREDIT', unpaidAmount: 4.07, version: 7 }
+const credit = { receivableNo: 'AR01', status: 'OPEN', canConfirm: true, payMode: 'CREDIT', paidAmount: 0, unpaidAmount: 4.07, version: 7 }
 const cash = { ...credit, receivableNo: 'AR02', payMode: 'CASH', transactionNo: 'WX02', transactionAmount: 4.07 }
 const supplier = { payableNo: 'AP01', status: 'PARTIAL_PAID', canConfirm: true, unpaidAmount: 1280.50, version: 2 }
 const form = { ...ledgerForm(credit), transactionNo: 'BANK01' }
@@ -20,14 +20,16 @@ test('账期单只能一次收齐未核销余额，不覆盖已核实的流水',
   assert.throws(() => validateConfirmation(withChannel, form), /流水号/)
 })
 
-test('现金收款须与渠道流水、到账金额、应收余额同时一致', () => {
-  assert.equal(validateConfirmation(cash, ledgerForm(cash)).transactionNo, 'WX02')
-  assert.throws(() => validateConfirmation(cash, form), /流水号/)
-  assert.throws(() => validateConfirmation({ ...cash, transactionAmount: null }, ledgerForm(cash)), /流水号/)
-  assert.throws(() => validateConfirmation(cash, { ...ledgerForm(cash), amount: '2' }), /全额/)
-  assert.throws(() => validateConfirmation({ ...cash, canConfirm: false }, ledgerForm(cash)), /不可确认/)
-  for (const status of ['PAID', 'CLOSED']) {
-    assert.throws(() => validateConfirmation({ ...cash, status }, ledgerForm(cash)), /不可确认/)
+test('现金收款只走自动核销，前端收到旧权限标记时也拒绝单笔和混批确认', () => {
+  assert.equal(canCollect(credit), true)
+  assert.equal(canCollect(cash), false)
+  assert.throws(() => validateConfirmation(cash, ledgerForm(cash)), /自动核销/)
+  assert.throws(() => validateBatch([{ account: credit, form }, { account: cash, form: ledgerForm(cash) }]), /AR02.*自动核销/)
+  for (const change of [{ canConfirm: false }, { payMode: null }, { status: 'PAID' }, { status: 'CLOSED' },
+    { status: 'PARTIAL_PAID' }, { paidAmount: 1 }, { unpaidAmount: 0 }]) {
+    const account = { ...credit, ...change }
+    assert.equal(canCollect(account), false)
+    assert.throws(() => validateConfirmation(account, form), /不可确认/)
   }
 })
 
@@ -46,7 +48,7 @@ test('供应商可多次付款，精确到分，不超过余额，拒绝负数�
 
 test('批量核销校验逐单回执、可核销笔数以及重复单据和流水', () => {
   const a = { account: credit, form }
-  const b = { account: cash, form: ledgerForm(cash) }
+  const b = { account: { ...cash, payMode: 'CREDIT' }, form: ledgerForm(cash) }
   assert.deepEqual(validateBatch([a, b]).map(x => x.receivableNo), ['AR01', 'AR02'])
   assert.throws(() => validateBatch([]), /100/)
   assert.throws(() => validateBatch([a, a]), /编号重复/)

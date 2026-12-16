@@ -11,6 +11,7 @@ import LedgerDialog from '../views/LedgerDialog.vue'
 import LedgerHeader from '../views/LedgerHeader.vue'
 import LedgerList from '../views/LedgerList.vue'
 import OrderDetailDialog from '../views/OrderDetailDialog.vue'
+import { canCollect } from '../views/ledgerForm'
 import { useLedger } from '../views/useLedger'
 
 const { table, labels, query, notice, load, busy, error, downloadList, exporting, exportError } = useLedger('receivables')
@@ -19,7 +20,7 @@ const order = shallowRef<{ no: string; labels: OrderLabels }>()
 const orderTask = useTask()
 const chosen = ref<string[]>([])
 const batch = ref(false)
-const available = computed(() => table.value?.items.filter(row => row.canConfirm) ?? [])
+const available = computed(() => table.value?.items.filter(canCollect) ?? [])
 const selected = computed(() => available.value.filter(row => chosen.value.includes(row.receivableNo)))
 watch(table, () => { chosen.value = [] })
 
@@ -55,7 +56,7 @@ function saved(message: string) {
   <template v-if="can('receivables')">
     <LedgerHeader kind="receivables" :labels="labels" :summary="table?.summary" :applied="query" :busy="busy"
       :exporting="exporting" :error="exportError" :notice="notice" @search="load(1, $event)" @download="downloadList">
-      <button v-if="can('receivables.batchConfirm')" class="btn btn-primary" type="button" :disabled="!selected.length" @click="batch = true">
+      <button v-if="can('receivables.batchConfirm') && available.length" class="btn btn-primary" type="button" :disabled="!selected.length" @click="batch = true">
         ✓ 批量确认收款{{ selected.length ? '（' + selected.length + '）' : '' }}
       </button>
     </LedgerHeader>
@@ -72,9 +73,9 @@ function saved(message: string) {
       </template>
       <template v-if="table">
         <thead><tr>
-          <th v-if="can('receivables.batchConfirm')" scope="col">
-            <input type="checkbox" aria-label="全选本页可确认账款" :checked="available.length > 0 && selected.length === available.length"
-              :indeterminate="selected.length > 0 && selected.length < available.length" :disabled="!available.length"
+          <th v-if="can('receivables.batchConfirm') && available.length" scope="col">
+            <input type="checkbox" aria-label="全选本页可确认的账期订单" :checked="available.length > 0 && selected.length === available.length"
+              :indeterminate="selected.length > 0 && selected.length < available.length"
               @change="chosen = chosen.length === available.length ? [] : available.map(row => row.receivableNo)" />
           </th>
           <th scope="col">序号</th><th scope="col">账款编号</th><th scope="col">订单编号</th><th scope="col">俱乐部</th>
@@ -84,8 +85,8 @@ function saved(message: string) {
         </tr></thead>
         <tbody>
           <tr v-for="(row, index) in table.items" :key="row.receivableNo">
-            <td v-if="can('receivables.batchConfirm')">
-              <input v-model="chosen" type="checkbox" :aria-label="'选择 ' + row.receivableNo" :value="row.receivableNo" :disabled="!row.canConfirm" />
+            <td v-if="can('receivables.batchConfirm') && available.length">
+              <input v-if="canCollect(row)" v-model="chosen" type="checkbox" :aria-label="'选择 ' + row.receivableNo" :value="row.receivableNo" />
             </td>
             <td class="idx">{{ (table.page - 1) * table.size + index + 1 }}</td>
             <td><strong>{{ row.receivableNo }}</strong></td>
@@ -102,7 +103,7 @@ function saved(message: string) {
             <td class="confirmed-at">{{ formatCatalogTime(row.confirmedAt) }}</td>
             <td class="op-cell">
               <button type="button" class="link-btn" @click="dialog = { no: row.receivableNo, mode: 'view' }">查看</button>
-              <button v-if="can('receivables.confirm') && row.canConfirm" type="button" class="link-btn" @click="dialog = { no: row.receivableNo, mode: 'confirm' }">确认收款</button>
+              <button v-if="can('receivables.confirm') && canCollect(row)" type="button" class="link-btn" @click="dialog = { no: row.receivableNo, mode: 'confirm' }">确认收款</button>
             </td>
           </tr>
         </tbody>

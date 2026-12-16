@@ -1,4 +1,4 @@
-import { choices, dictLabels, loadDicts, type DictMap, type DictOption } from './dicts.ts'
+import { dictLabels, loadDicts, type DictMap } from './dicts.ts'
 
 /** 订单列表、详情、规则和打印共用一次请求，业务含义不同的同名项独立展示。 */
 const orderDictCodes = {
@@ -24,6 +24,7 @@ const orderDictCodes = {
   cashRuleStatus: 'trade_cash_rule_status',
   cashRegionMode: 'trade_cash_region_mode',
   creditRuleType: 'trade_credit_rule_type',
+  riskBasis: 'trade_credit_risk_basis',
   creditDueStatus: 'trade_credit_due_status',
   templateStatus: 'trade_contract_template_status',
   priceAction: 'trade_order_price_action',
@@ -33,22 +34,16 @@ const orderDictCodes = {
   documentType: 'finance_invoice_document_type',
 } as const
 
-const reminderCode = 'trade_credit_reminder'
-type LabelGroups = Record<keyof typeof orderDictCodes, Record<string, string>>
-export type OrderLabels = LabelGroups & {
-  /** 提醒天数是数字编码，保留公用字典的选项顺序。 */
-  reminders: DictOption[]
-}
+export type OrderLabels = Record<keyof typeof orderDictCodes, Record<string, string>>
 
 export function orderLabels(dicts: DictMap): OrderLabels {
-  const labels = Object.fromEntries(
+  return Object.fromEntries(
     Object.entries(orderDictCodes).map(([name, code]) => [name, dictLabels(dicts, code)]),
-  ) as LabelGroups
-  return { ...labels, reminders: choices(dicts, reminderCode) }
+  ) as OrderLabels
 }
 
 export async function loadOrderLabels() {
-  return orderLabels(await loadDicts([...Object.values(orderDictCodes), reminderCode]))
+  return orderLabels(await loadDicts(Object.values(orderDictCodes)))
 }
 
 const tones: Readonly<Record<string, string>> = {
@@ -97,4 +92,11 @@ export function safeFileUrl(value?: string | null) {
   } catch {
     return ''
   }
+}
+
+/** 两种支付大类保持不变，显示下单时的货到付款或信用账期。 */
+export function paymentModeLabel(labels: OrderLabels, mode: string, termCode?: string | null, creditDays?: number | null) {
+  if (mode !== 'CREDIT' || !creditDays) return statusText(labels.payMode, mode)
+  const label = termCode === 'COD' ? statusText(labels.creditRuleType, 'COD') : statusText(labels.payMode, mode)
+  return label + ' · ' + creditDays + '天'
 }

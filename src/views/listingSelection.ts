@@ -6,8 +6,8 @@ export type ListingChoice = Omit<SaleableProduct, 'skus'> & SaleableSku & {
   value: string
 }
 
-/** 按商品或单个规格过滤，已添加的规格不影响同商品下的其他规格。 */
-export function listingChoices(products: SaleableProduct[], keyword: string) {
+/** 新增货架排除已添加的规格。促销可选已上架的门槛商品，也可赠送未上架的规格。 */
+export function listingChoices(products: SaleableProduct[], keyword: string, scene: 'LISTING' | 'PROMOTION' = 'LISTING') {
   const query = keyword.trim().toLowerCase()
   const choices: ListingChoice[] = []
   const unavailable = new Set<string>()
@@ -29,7 +29,7 @@ export function listingChoices(products: SaleableProduct[], keyword: string) {
     const { skus: _, ...master } = product
     for (const sku of skus) {
       const exactSku = sku.skuCode.toLowerCase() === query
-      if (sku.alreadyListed) {
+      if (scene === 'LISTING' && sku.alreadyListed) {
         unavailable.add('匹配的规格已全部添加')
         if (exactSku || exactMaster) exactReason = '该商品的匹配规格已全部添加'
         continue

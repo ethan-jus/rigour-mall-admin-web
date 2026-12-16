@@ -3,10 +3,10 @@ import { computed, onMounted, ref, shallowRef } from 'vue'
 import { formatCatalogTime } from '../api/catalogTime'
 import { newRequestKey } from '../api/http'
 import {
-  chipTone, formatOrderAmount, formatOrderDiscount, invoiceStatusCode, loadOrderLabels, orderLabels, shippingWarehouses, statusText,
+  chipTone, paymentModeLabel, formatOrderAmount, formatOrderDiscount, invoiceStatusCode, loadOrderLabels, orderLabels, shippingWarehouses, statusText,
 } from '../api/orderDisplay'
 import { deleteOrder, exportOrders, getOrders, type OrderFilters, type OrderPage, type OrderSummary, type OrderPaymentStatus, type SettlementMode } from '../api/orders'
-import { accountRuleForOrder, daysUntilDue, getAccountRules, warningTier, type AccountRules } from '../api/orderSettings'
+import { daysUntilDue, getAccountRules, riskStage, type AccountRules } from '../api/orderSettings'
 import EditorDialog from '../components/EditorDialog.vue'
 import PageTitle from '../components/PageTitle.vue'
 import Pager from '../components/Pager.vue'
@@ -80,6 +80,7 @@ function loadPage(page = lastRequest.page, query = lastRequest.filters) {
   return run(async () => {
     const result = await getOrders(lastRequest.filters, page, pageSize)
     if (!Object.values(lastRequest.filters).some(Boolean)) overview.value = result.stats
+    else if (!overview.value) overview.value = (await getOrders({}, 1, 1)).stats
     const lastPage = Math.max(1, Math.ceil(result.total / result.size))
     table.value = page > lastPage ? await getOrders(lastRequest.filters, lastPage, pageSize) : result
     lastRequest.page = table.value.page
@@ -132,11 +133,13 @@ function confirmDelete() {
     await deleteOrder(order.orderNo, order.version, order.key)
     removing.value = undefined
     notice.value = `订单 ${order.orderNo} 已删除。`
+    overview.value = null
     await loadPage()
   })
 }
 
 function onPriceSaved() {
+  overview.value = null
   notice.value = '销售折扣已保存。'
   void loadPage()
 }
@@ -147,26 +150,17 @@ function downloadList() {
   void runExport(() => exportOrders(), '授权范围内的订单清单已导出。')
 }
 
-function creditRule(order: OrderSummary) {
-  return accountRuleForOrder(accountRules.value?.rules, order.termCode, order.creditDays)
-}
-
-function creditRuleName(order: OrderSummary) {
-  const rule = creditRule(order)
-  return rule ? labels.value.creditRuleType[rule.code] : undefined
-}
-
 function creditWarning(order: OrderSummary) {
   if (order.settlementMode !== 'CREDIT' || !order.dueDate || order.paymentStatus === 'CANCELED') return null
   const dueStatus = labels.value.creditDueStatus
   if (order.paymentStatus === 'PAID') return { label: statusText(dueStatus, 'SETTLED') }
   const remaining = daysUntilDue(order.dueDate)
   if (!Number.isFinite(remaining)) return null
-  const rule = creditRule(order)
-  const tier = rule ? warningTier(rule, remaining, dueStatus) : undefined
+  const ordered = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Shanghai' }).format(new Date(order.createdAt))
+  const stage = riskStage(accountRules.value?.risk, remaining, -daysUntilDue(ordered))
   return {
-    label: tier?.name ?? statusText(dueStatus, remaining < 0 ? 'OVERDUE' : 'NOT_DUE'),
-    color: tier?.color,
+    label: statusText(dueStatus, stage),
+    color: stage === 'LEGAL_REVIEW' || stage === 'CONTROL' ? '#ba2640' : remaining < 0 || stage === 'FOLLOW_UP' ? '#e99b22' : '#387fed',
     days: remaining < 0 ? `逾期 ${Math.abs(remaining)} 天` : `剩 ${remaining} 天`,
   }
 }
@@ -298,12 +292,11 @@ onMounted(() => {
                   <button v-if="canRun(order, 'VIEW_ORDER')" type="button" class="link-btn" @click="openDetail(order)">完整明细</button>
                 </td>
                 <td class="money">{{ formatOrderAmount(order.goodsAmount) }}</td>
-                <td><span class="chip" :class="chipTone(order.settlementMode)">{{ statusText(labels.payMode, order.settlementMode) }}</span></td>
+                <td><span class="chip" :class="chipTone(order.settlementMode)">{{ paymentModeLabel(labels, order.settlementMode, order.termCode, order.creditDays) }}</span></td>
                 <td><span class="chip" :class="chipTone(order.paymentStatus)">{{ statusText(labels.paymentStatus, order.paymentStatus) }}</span></td>
                 <td class="order-warning-cell">
-                  <small v-if="order.settlementMode === 'CREDIT' && (order.termCode || order.creditDays)" class="order-cell-note"
-                    :title="creditRuleName(order)">
-                    {{ [order.termCode, order.creditDays ? `${order.creditDays} 天` : null].filter(Boolean).join(' · ') }}
+                  <small v-if="order.settlementMode === 'CREDIT' && order.dueDate" class="order-cell-note">
+                    {{ order.dueDate }} 到期
                   </small>
                   <template v-for="warning in [creditWarning(order)]" :key="order.orderNo">
                     <span v-if="warning" class="order-warning" :style="{ '--warning-color': warning.color }" :title="order.dueDate || undefined">

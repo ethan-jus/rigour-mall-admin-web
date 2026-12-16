@@ -1,0 +1,54 @@
+import assert from 'node:assert/strict'
+import test from 'node:test'
+import { contractCopyHtml, contractFacts } from '../src/views/orderContractCopy.ts'
+import { printFields } from '../src/views/orderPrint.ts'
+
+const labels = {
+  contractStatus: { SIGNED: '签署完成', PENDING_SIGN: '待签约' },
+  payMode: { CASH: '现金支付', CREDIT: '账期支付' },
+  creditRuleType: { COD: '货到付款' },
+}
+const contract = {
+  orderNo: 'DD-TEST', contractNo: 'HT-TEST', templateCode: 'CT-TEST', versionNo: 7,
+  title: '培训器材合同', content: '采购 10 个\n收货人 {{订单用户}}', unresolvedVariables: ['订单用户'],
+  status: 'SIGNED', amount: 800, creditDays: 60, dueDate: '2027-02-01', signedAt: '2026-12-16T16:01:00Z',
+  sealUrl: 'https://example.invalid/secret-seal',
+  contractFile: { file_key: 'private-key', url: 'https://example.invalid/private-link' },
+}
+
+test('留存副本只展示原订单版本、当前记录状态和未替换变量，不泄露原件及电子章签名地址', () => {
+  const facts = Object.fromEntries(contractFacts(contract, labels))
+  assert.equal(facts['模板 / 版本'], 'CT-TEST · 第 7 版')
+  assert.equal(facts['合同记录状态'], '签署完成')
+  assert.equal(facts['签署时间'], '2026-12-17 00:01:00')
+  assert.equal(facts['账期天数'], '60 天')
+  const copy = contractCopyHtml(contract.orderNo, contract, labels)
+  assert.match(copy, /订单合同留存副本/)
+  assert.match(copy, /采购 10 个\n收货人 {{订单用户}}/)
+  assert.match(copy, /未留存字段　订单用户/)
+  assert.doesNotMatch(copy, /secret-seal|private-key|private-link/)
+})
+
+test('合同编号、标题、正文和占位符均按纯文本转义，未签、未留存字段及无权限场景不伪造数据', () => {
+  const payload = '<img src=x onerror=alert(1)>'
+  const current = { ...contract, title: '</title><script>alert(1)</script>', content: payload, templateCode: payload,
+    unresolvedVariables: [payload], status: 'PENDING_SIGN', signedAt: null, amount: null, creditDays: null, dueDate: null }
+  const copy = contractCopyHtml(current.orderNo, current, labels)
+  assert.match(copy, /&lt;img src=x/)
+  assert.doesNotMatch(copy, /<script|<img|签署完成/)
+  const facts = Object.fromEntries(contractFacts(current, labels))
+  assert.equal(facts['合同记录状态'], '待签约')
+  for (const name of ['签署时间', '合同金额', '账期天数', '账期到期日']) assert.equal(facts[name], '—')
+  assert.throws(() => contractCopyHtml('DD-DIFFERENT', current, labels))
+  assert.throws(() => contractCopyHtml(current.orderNo, { ...current, content: '  ' }, labels))
+})
+
+test('打印支付方式取订单留存档位，按公共字典区分货到付款、普通账期及现金', () => {
+  function printed(settlementMode, termCode, creditDays) {
+    const printed = printFields({ order: { orderNo: 'DD-TEST', settlementMode, termCode, creditDays }, items: [], amounts: {} }, labels)
+    return Object.fromEntries(printed.facts)['支付方式']
+  }
+  assert.match(printed('CREDIT', 'COD', 1), /货到付款/)
+  assert.match(printed('CREDIT', 'APR-60', 60), /账期支付.*60/)
+  assert.equal(printed('CASH', null, null), '现金支付')
+})

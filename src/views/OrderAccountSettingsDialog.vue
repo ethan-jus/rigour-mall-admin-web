@@ -1,337 +1,271 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
-import { statusText, type OrderLabels } from '../api/orderDisplay'
-import { formatCatalogTime } from '../api/catalogTime'
+import { formatOrderAmount, statusText, type OrderLabels } from '../api/orderDisplay'
 import {
-  accountLimits, validateAccountRule, confirmContractTemplate, getAccountRules, getContractTemplates, publishContractTemplate,
-  saveAccountRules, warningTier, type AccountRules, type ContractTemplate,
+  baseTerm, getAccountRules, saveAccountRules, saveRisk, validateTerms,
+  type AccountRules, type RiskSettings, type TermOption,
 } from '../api/orderSettings'
 import EditorDialog from '../components/EditorDialog.vue'
+import OrderTemplateSettings from './OrderTemplateSettings.vue'
 import { hasGlobalPermission as can } from '../router'
 import { useTask } from '../task'
 
 const props = defineProps<{ labels: OrderLabels }>()
 const emit = defineEmits<{ close: []; saved: [rules: AccountRules] }>()
-const tab = ref<'rules' | 'contracts'>(can('orders.accountRules') ? 'rules' : 'contracts')
-const ruleTask = useTask()
-const contractTask = useTask()
-const rules = ref<AccountRules>()
-const templateList = ref<ContractTemplate[]>()
-const templateCode = ref('')
-const texts = ref<Record<string, string>>({})
-const template = computed(() => templateList.value?.find(item => item.templateCode === templateCode.value))
-const savedText = computed(() => template.value?.candidate?.content ?? template.value?.active?.content ?? '')
-const content = computed({
-  get: () => texts.value[templateCode.value] ?? savedText.value,
-  set: (value: string) => { texts.value[templateCode.value] = value },
-})
-const dirty = computed(() => content.value !== savedText.value)
-const previewStatus = computed(() => {
-  if (dirty.value) return '草稿预览 · 尚未确认'
-  const version = template.value?.candidate ?? template.value?.active
-  return version ? statusText(props.labels.templateStatus, version.status) : '编辑预览'
-})
-const previewRows = computed(() => {
-  const active = rules.value?.rules ?? []
-  const boundaries = active.flatMap(rule => rule.tiers.flatMap(tier => [tier.min, tier.max]))
-  const days = [...new Set([-1, 0, ...boundaries])].filter(day => Number.isSafeInteger(day)).sort((a, b) => b - a)
-  return days.map(day => ({
-    day,
-    tiers: active.map(rule => ({ code: rule.code, tier: warningTier(rule, day, props.labels.creditDueStatus) })),
-  }))
-})
+const tab = ref<'rules' | 'contracts' | 'risk'>(can('orders.accountRules') ? 'rules' : 'contracts')
+const contracts = ref<InstanceType<typeof OrderTemplateSettings>>()
+const { run, busy, notice, error } = useTask()
+const saved = ref<AccountRules>()
+const modes = ref<TermOption[]>([])
+const preferred = ref(-1)
+const risk = ref<RiskSettings>()
+const adding = ref<{ name: string; days?: number }>()
+const removing = ref<number>()
+const replacement = ref<number>()
+const validation = ref('')
+const pending = computed(() => adding.value || removing.value !== undefined)
+const enabled = computed(() => modes.value.filter(m => m.enabled))
+const locked = computed(() => busy.value || !!contracts.value?.busy)
+const changed = computed(() => saved.value && (pending.value
+  || saved.value.defaultTermCode !== modes.value[preferred.value]?.termCode
+  || JSON.stringify(saved.value.modes) !== JSON.stringify(modes.value)
+  || JSON.stringify(saved.value.risk) !== JSON.stringify(risk.value)))
 
-function loadRules() {
-  void ruleTask.run(async () => { rules.value = await getAccountRules() })
+function resetModes(value: AccountRules) {
+  modes.value = value.modes.map(item => ({ ...item }))
+  preferred.value = modes.value.findIndex(row => row.termCode === value.defaultTermCode)
 }
 
-function loadTemplates() {
-  void contractTask.run(async () => {
-    const items = await getContractTemplates()
-    templateList.value = items
-    if (!items.some(item => item.templateCode === templateCode.value)) templateCode.value = items[0]?.templateCode ?? ''
+function title(mode: TermOption) {
+  return baseTerm(mode.termCode) ? props.labels.creditRuleType[mode.termCode!] || mode.name : mode.name
+}
+
+function templateState(mode: TermOption) {
+  if (mode.termCode === 'CASH') return '无需合同'
+  if (!mode.templateCode) return '保存后生成合同模板'
+  const item = contracts.value?.templates?.find(entry => entry.templateCode === mode.templateCode)
+  if (!item) return mode.templateCode
+  return item.active ? '合同已生效 · V' + item.active.versionNo : item.candidate ? '已确认 · 待生效' : '待配置合同'
+}
+
+function openTemplate(code: string) {
+  tab.value = 'contracts'
+  contracts.value?.selectTemplate(code)
+}
+
+function load() {
+  if (!can('orders.accountRules')) return
+  void run(async () => {
+    const value = await getAccountRules()
+    saved.value = value
+    resetModes(value)
+    risk.value = { ...value.risk }
   })
 }
 
-function selectTab(value: 'rules' | 'contracts') {
-  if (!can(value === 'contracts' ? 'orders.contractTemplates' : 'orders.accountRules')) return
-  if (value === 'contracts' && !templateList.value && !contractTask.busy.value) loadTemplates()
-  tab.value = value
-}
-
-function defaults() {
-  if (!rules.value) return
-  rules.value = {
-    version: rules.value.version, cashDiscount: 8, accountLimit: 50000, remindDays: 3,
-    rules: [
-      { code: 'A', days: 30, tiers: [
-        { name: '正常 / 安全', min: 20, max: 30, color: '#2F80ED' },
-        { name: '中风险 / 关注', min: 10, max: 20, color: '#E9B23C' },
-        { name: '高风险 / 预警', min: 0, max: 10, color: '#E8664C' },
-      ] },
-      { code: 'B', days: 60, tiers: [
-        { name: '正常 / 安全', min: 30, max: 60, color: '#2F80ED' },
-        { name: '中风险 / 关注', min: 10, max: 30, color: '#E9B23C' },
-        { name: '高风险 / 预警', min: 0, max: 10, color: '#E8664C' },
-      ] },
-    ],
-  }
-  ruleTask.notice.value = '已恢复默认值到草稿。'
-  ruleTask.error.value = ''
-}
-
-function saveRules() {
-  const draft = rules.value
-  if (!draft || !can('orders.accountRules')) return
-  void ruleTask.run(async () => {
-    if (!props.labels.reminders.some(item => item.code === String(draft.remindDays))) {
-      throw new Error('到期提醒选项已停用或不存在，请重新选择。')
-    }
-    draft.rules.forEach(validateAccountRule)
-    const saved = await saveAccountRules(draft)
-    rules.value = saved
-    emit('saved', saved)
-  }, '账期规则已保存。')
-}
-
-function replaceTemplate(saved: ContractTemplate) {
-  templateList.value = templateList.value?.map(item => item.templateCode === saved.templateCode ? saved : item)
-  delete texts.value[saved.templateCode]
-}
-
-function confirmTemplate() {
-  const current = template.value
-  if (!can('orders.contractTemplates') || !current || !content.value.trim() || !dirty.value) return
-  const body = content.value
-  void contractTask.run(async () => {
-    replaceTemplate(await confirmContractTemplate(current, body))
-  }, '合同版本已确认，等待生效。')
-}
-
-function publishTemplate() {
-  const current = template.value
-  const candidate = current?.candidate
-  if (!can('orders.contractTemplates') || !current || !candidate || dirty.value) return
-  void contractTask.run(async () => {
-    replaceTemplate(await publishContractTemplate(current, candidate))
-  }, '合同版本已生效。')
-}
-
-function variableText(variable: string) {
-  return variable.startsWith('{') ? variable : '{{' + variable + '}}'
-}
-
 function close() {
-  if (!ruleTask.busy.value && !contractTask.busy.value) emit('close')
+  if (!locked.value && (!(changed.value || contracts.value?.dirty) || window.confirm('还有未保存的修改，确定放弃并关闭？'))) emit('close')
 }
 
-onMounted(() => {
-  if (can('orders.accountRules')) loadRules()
-  else if (can('orders.contractTemplates')) loadTemplates()
-})
+function addMode() {
+  if (!adding.value) return
+  const row = { name: adding.value.name.trim(), days: Number(adding.value.days), enabled: true }
+  try {
+    validateTerms([...modes.value, row], preferred.value < 0 ? modes.value.length : preferred.value)
+    modes.value.push(row)
+    if (preferred.value < 0) preferred.value = modes.value.length - 1
+    adding.value = undefined
+    validation.value = ''
+  } catch (e) {
+    validation.value = (e as Error).message
+  }
+}
+
+function confirmDelete() {
+  const index = removing.value
+  if (index === undefined || baseTerm(modes.value[index]?.termCode)) return
+  if (preferred.value === index) {
+    if (replacement.value === undefined || replacement.value === index || !modes.value[replacement.value]?.enabled) {
+      validation.value = '删除默认账期前请明确选择替代的默认方式'
+      return
+    }
+    preferred.value = replacement.value
+  }
+  if (preferred.value > index) preferred.value--
+  modes.value.splice(index, 1)
+  removing.value = undefined
+  validation.value = ''
+}
+
+function save() {
+  const current = saved.value
+  if (!current || !can('orders.accountRules') || pending.value || locked.value) return
+  const isRisk = tab.value === 'risk'
+  void run(async () => {
+    const next = isRisk ? await saveRisk(current.version, risk.value!)
+      : await saveAccountRules(current.version, modes.value, preferred.value)
+    saved.value = next
+    if (isRisk) risk.value = { ...next.risk }
+    else {
+      resetModes(next)
+      await contracts.value?.refresh()
+    }
+    emit('saved', next)
+  }, isRisk ? '已保存内部风控设置。' : '已保存支付与账期。')
+}
+
+onMounted(load)
 </script>
 
 <template>
   <EditorDialog title="账期规则和合同模块配置" eyebrow="ACCOUNT RULES · CONTRACT CONFIGURATION" size="xl"
-    description="账期规则与合同模板分别维护。合同正文修改后，先确认保存，再单独生效。" @close="close">
-    <nav class="settings-tabs" aria-label="账期配置分组">
-      <button v-if="can('orders.accountRules')" class="tab" type="button" :class="{ 'is-active': tab === 'rules' }" :aria-pressed="tab === 'rules'" @click="selectTab('rules')">账期规则</button>
-      <button v-if="can('orders.contractTemplates')" class="tab" type="button" :class="{ 'is-active': tab === 'contracts' }" :aria-pressed="tab === 'contracts'" @click="selectTab('contracts')">合同模块</button>
+    description="线上支付与账期最长30天，内部风控单独维护。合同正文与电子章确认保存后再生效。" @close="close">
+    <nav class="tabs" aria-label="支付、合同与内部风控配置">
+      <button v-if="can('orders.accountRules')" class="tab" :class="{ 'is-active': tab === 'rules' }" @click="tab = 'rules'">支付与账期</button>
+      <button v-if="can('orders.contractTemplates')" class="tab" :class="{ 'is-active': tab === 'contracts' }" @click="tab = 'contracts'">合同模块</button>
+      <button v-if="can('orders.accountRules')" class="tab" :class="{ 'is-active': tab === 'risk' }" @click="tab = 'risk'">内部风控</button>
     </nav>
-    <section v-if="tab === 'rules'" aria-label="账期规则">
-      <p v-if="ruleTask.busy.value && !rules" role="status">正在加载账期规则…</p>
-      <p v-if="ruleTask.error.value" role="alert" class="settings-error">{{ ruleTask.error.value }} <button v-if="!rules" class="btn btn-sm" type="button" @click="loadRules">重试</button></p>
-      <p v-if="ruleTask.notice.value" role="status" class="settings-success">{{ ruleTask.notice.value }}</p>
-      <form v-if="rules" id="account-rules-form" class="account-form" @submit.prevent="saveRules">
-        <fieldset class="globals" :disabled="ruleTask.busy.value || !can('orders.accountRules')">
-          <legend class="section-title">全局账期参数 <small>支付与提醒参数 · 非品类规则</small></legend>
-          <div class="account-fields">
-            <label class="field"><span>{{ statusText(labels.payMode, 'CASH') }}折扣（折）</span><input v-model.number="rules.cashDiscount" type="number" min="0.1" max="10" step="0.1" required /></label>
-            <label class="field"><span>单俱乐部账期额度（元）</span><input v-model.number="rules.accountLimit" type="number" min="0.01" step="0.01" required /></label>
-            <label class="field">
-              <span>逾期提醒</span>
-              <select v-model.number="rules.remindDays" required>
-                <option v-for="option in labels.reminders" :key="option.code" :value="Number(option.code)">{{ option.label }}</option>
-              </select>
-            </label>
+    <OrderTemplateSettings v-if="can('orders.contractTemplates')" v-show="tab === 'contracts'" ref="contracts" :labels="labels" />
+    <template v-if="tab !== 'contracts' && can('orders.accountRules')">
+      <p v-if="busy && !saved" role="status">正在加载配置…</p>
+      <fieldset v-if="saved && tab === 'rules'" class="policy" :disabled="locked">
+        <header class="intro">
+          <div><h3>支付与账期</h3><p>现金与货到付款为基础方式。信用账期可新增、删除，保存后仅对新订单生效。</p></div>
+          <span class="chip chip-brand">线上最长30天</span>
+        </header>
+        <div class="toolbar">
+          <p>信用账期可配置 1–30 天，每个天数保留一个档位。</p>
+          <button class="btn btn-primary" :disabled="!!pending || modes.length >= 32" @click="adding = { name: '' }; validation = ''">＋ 新增账期</button>
+        </div>
+        <form v-if="adding" class="draft" @submit.prevent="addMode">
+          <h4>新增信用账期</h4>
+          <p>保存后生成专属合同模板。货到付款可与信用账期使用相同天数。</p>
+          <div class="pair">
+            <label>账期名称 <input v-model="adding.name" maxlength="30" placeholder="例如：10天信用账期" required /></label>
+            <label>账期天数 <input v-model.number="adding.days" type="number" min="1" max="30" step="1" required placeholder="1–30天" /></label>
           </div>
-          <p>实际账期天数由下方规则 A / B 按品类决定。</p>
-        </fieldset>
-        <section>
-          <h3 class="section-title">区间边界规则（统一口径）<small>R = 剩余账期天数</small></h3>
-          <div class="boundary">
-            <header><strong>统一口径 · 左开右闭 (min, max]</strong>R 按北京时间计算，等于到期日与今天相差的自然日数。</header>
-            <dl>
-              <div><dt>区间判定</dt><dd>min &lt; R ≤ max，下界不含、上界包含</dd></div>
-              <div><dt>边界归属</dt><dd>相邻档位的边界归入风险较高的一档</dd></div>
-              <div><dt>最低档</dt><dd>包含 0 天，到期当天仍属高风险</dd></div>
-              <div><dt>超账期</dt><dd>R 大于账期天数时归入第 1 档</dd></div>
-              <div><dt>{{ statusText(labels.creditDueStatus, 'OVERDUE') }}</dt><dd>R &lt; 0 时单独标识，不属于三档</dd></div>
-              <div><dt>连续性校验</dt><dd>第 1 档上界等于账期天数，相邻档位首尾相接，第 3 档下界为 0</dd></div>
-            </dl>
-          </div>
+          <p v-if="validation" role="alert">{{ validation }}</p>
+          <button type="button" class="btn" @click="adding = undefined">取消</button>
+          <button class="btn btn-primary" type="submit">加入草稿</button>
+        </form>
+        <section v-if="removing !== undefined" class="draft">
+          <h4>确认删除“{{ title(modes[removing]) }}”？</h4>
+          <p>保存后该账期不再供新订单选择，原订单和合同版本继续保留。</p>
+          <label v-if="preferred === removing">替代默认支付方式
+            <select v-model="replacement">
+              <option :value="undefined">请选择</option>
+              <template v-for="(row, i) in modes" :key="i">
+                <option v-if="i !== removing && row.enabled" :value="i">{{ title(row) }}</option>
+              </template>
+            </select>
+          </label>
+          <p v-if="validation" role="alert">{{ validation }}</p>
+          <button class="btn" @click="removing = undefined">取消</button>
+          <button class="btn btn-primary" @click="confirmDelete">确认删除</button>
         </section>
-        <fieldset v-for="rule in rules.rules" :key="rule.code" :disabled="ruleTask.busy.value || !can('orders.accountRules')">
-          <legend class="section-title">规则 {{ rule.code }} · {{ statusText(labels.creditRuleType, rule.code) }} · {{ rule.days }} 天 <small>品类账期与三档预警</small></legend>
-          <div class="rule-card">
-            <header class="account-terms">
-              <span class="rule-code">{{ rule.code }}</span>
-              <div>
-                <b>{{ statusText(labels.creditRuleType, rule.code) }}</b>
-                <small>{{ rule.code === 'A' ? '台呢、台布及鹰眼设备，混单按较短账期' : '快消品及其他适用品类，按本档账期' }}</small>
-              </div>
-              <label>账期天数<input v-model.number="rule.days" type="number" :min="accountLimits.minDays" :max="accountLimits.maxDays" required />天</label>
+        <div class="cards">
+          <article v-for="(mode, i) in modes" :key="mode.termCode || 'draft-' + mode.days" :class="{ enabled: mode.enabled }">
+            <header><h4>{{ title(mode) }}</h4>
+              <small v-if="baseTerm(mode.termCode)">基础方式</small>
+              <button v-else class="link-btn danger" :disabled="!!pending" @click="removing = i; replacement = undefined; validation = ''">删除</button>
             </header>
-            <div v-for="(tier, index) in rule.tiers" :key="index" class="tier-fields">
-              <strong>第 {{ index + 1 }} 档</strong>
-              <label><span>档位名称</span><input v-model="tier.name" :maxlength="accountLimits.nameLength" required /></label>
-              <div>
-                <span>剩余天数区间</span>
-                <div class="range-inputs">
-                  <input v-model.number="tier.min" aria-label="剩余天数下界" type="number" min="0" :max="rule.days" required /> ~
-                  <input v-model.number="tier.max" aria-label="剩余天数上界" type="number" min="1" :max="rule.days" required /> 天
-                </div>
-              </div>
-              <div>
-                <span>预警颜色</span>
-                <div class="color-inputs">
-                  <input v-model="tier.color" aria-label="预警颜色" type="color" />
-                  <i :style="{ backgroundColor: tier.color }"></i>
-                  <input v-model="tier.color" aria-label="预警色值" maxlength="7" pattern="#[a-fA-F0-9]{6}" placeholder="#RRGGBB" required />
-                </div>
-              </div>
-              <small>{{ tier.min === 0 ? '0 ≤' : tier.min + ' <' }} R ≤ {{ tier.max }}</small>
+            <div class="days">
+              <input v-if="mode.termCode === 'COD'" v-model.number="mode.days" type="number" min="1" max="30" aria-label="货到付款天数" />
+              <template v-else>{{ mode.days }}</template><small>天</small>
+            </div>
+            <p>{{ mode.termCode === 'CASH' ? '下单即时付款，不产生延期应付账期。' : mode.termCode === 'COD' ? '收货后付款，默认7天，可设置1至30天。' : '信用账期档位，可删除，线上账期最长30天。' }}</p>
+            <label><input v-model="mode.enabled" type="checkbox" :disabled="!!pending" @change="!modes[preferred]?.enabled && (preferred = modes.findIndex(m => m.enabled))" />在小程序提供此选项</label>
+            <label><input v-model="preferred" type="radio" :value="i" name="ptDefault" :disabled="!!pending || !mode.enabled" />设为默认选项</label>
+            <div class="contract-state">{{ templateState(mode) }}
+              <button v-if="mode.templateCode && can('orders.contractTemplates')" class="link-btn" @click="openTemplate(mode.templateCode)">配置合同</button>
+            </div>
+          </article>
+        </div>
+        <section class="preview">
+          <h4>小程序支付选项预览</h4>
+          <div class="options">
+            <div v-for="row in enabled" :key="row.termCode || 'draft-' + row.days" :class="{ active: modes[preferred] === row }">
+              <i /><div><strong>{{ title(row) }}</strong><small>{{ row.days }}天{{ modes[preferred] === row ? ' · 默认' : '' }}{{ row.termCode === 'CASH' ? ' · 即时付款' : ' · ' + templateState(row) }}</small></div>
             </div>
           </div>
-        </fieldset>
-        <section class="account-preview" aria-label="预警状态实时预览">
-          <h3 class="section-title">预警状态实时预览 <small>随上方输入即时重算，含全部边界值</small></h3>
-          <table class="data-table"><thead><tr><th>剩余账期 R</th><th v-for="rule in rules.rules" :key="rule.code">规则 {{ rule.code }} · {{ rule.days }} 天</th></tr></thead>
-            <tbody>
-              <tr v-for="row in previewRows" :key="row.day">
-                <td>{{ row.day }} 天</td>
-                <td v-for="{ code, tier } in row.tiers" :key="code">
-                  <span class="warning-chip" :style="{ '--warning-color': tier?.color }">{{ tier?.name ?? '无匹配档位' }}</span>
-                </td>
-              </tr>
-            </tbody>
-          </table>
+          <p>实际可选项还需核对采购资格、授信及合同版本。个人用户仅支持微信即时支付。</p>
         </section>
-      </form>
-    </section>
-    <section v-else aria-label="合同模块">
-      <p v-if="contractTask.busy.value && !templateList" role="status">正在加载合同模板…</p>
-      <p v-if="contractTask.error.value" role="alert" class="settings-error">{{ contractTask.error.value }} <button v-if="!templateList" class="btn btn-sm" type="button" @click="loadTemplates">重试</button></p>
-      <p v-if="contractTask.notice.value" role="status" class="settings-success">{{ contractTask.notice.value }}</p>
-      <p v-if="templateList?.length === 0" role="status">暂无合同模板。</p>
-      <div v-if="template" class="contract-settings">
-        <div class="contract-editor">
-          <label class="field"><span>合同模板</span><select v-model="templateCode" :disabled="contractTask.busy.value"><option v-for="item in templateList" :key="item.templateCode" :value="item.templateCode">{{ item.title }} · {{ item.templateCode }}</option></select></label>
-          <div class="contract-versions">
-            <span>已确认版本 <b>{{ template.candidate ? 'V' + template.candidate.versionNo : '—' }}</b></span>
-            <span>当前生效版本 <b>{{ template.active ? 'V' + template.active.versionNo : '—' }}</b></span>
-            <span>生效时间 <b>{{ formatCatalogTime(template.active?.activatedAt) }}</b></span>
-          </div>
-          <label class="field"><span>合同正文</span><textarea v-model="content" rows="17" maxlength="50000" required :disabled="contractTask.busy.value" placeholder="按纯文本编辑合同条款" /></label>
-          <div v-if="template.variables.length" class="contract-variables"><span>可插入变量</span><button v-for="variable in template.variables" :key="variable" type="button" class="btn btn-sm" :disabled="contractTask.busy.value" @click="content += variableText(variable)">{{ variableText(variable) }}</button></div>
-          <p>电子章 · {{ (template.candidate ?? template.active)?.sealFileKey ? '已随模板保留' : '未配置' }}</p>
+        <section class="preview">
+          <h4>当前商城规则 · 只读参考</h4>
+          <div class="reference"><span>基础现金折扣　{{ saved.cashDiscount }} 折</span><span>单俱乐部账期额度　{{ formatOrderAmount(saved.accountLimit) }}</span>
+            <span>到期提醒　{{ saved.remindDays ? '到期前' + saved.remindDays + '天' : '不提前提醒' }}</span></div>
+        </section>
+      </fieldset>
+      <fieldset v-if="saved && risk && tab === 'risk'" class="policy" :disabled="locked">
+        <header class="intro"><div><h3>内部风控</h3><p>用于内部风险关注与人工处置，不延长合同期限。</p></div><span class="chip chip-brand">不进入小程序账期选项</span></header>
+        <label class="basis">45/60天的计算口径
+          <select v-model="risk.basis" @change="risk.basisConfirmed = false">
+            <option v-for="(label, code) in labels.riskBasis" :key="code" :value="code">{{ label }} · {{ code === 'OVERDUE' ? '从合同到期后计算' : '从订单创建日计算' }}</option>
+          </select>
+        </label>
+        <label><input v-model="risk.basisConfirmed" type="checkbox" />该计算口径已由业务确认</label>
+        <div class="cards risk">
+          <article v-for="(key, index) in (['stageOneDays', 'stageTwoDays'] as const)" :key="key" class="enabled">
+            <h4>{{ statusText(labels.creditDueStatus, index ? 'CONTROL' : 'FOLLOW_UP') }}</h4>
+            <div class="days"><input v-model.number="risk[key]" type="number" :aria-label="index ? '二级风险阈值' : '一级风险阈值'" :min="index + 1" :max="index + 88" /><small>天</small></div>
+            <p>{{ index ? '达到阈值后升级内部关注等级，保留人工跟进和审核。' : '达到阈值后进入内部风险关注，交由人员核查与跟进。' }}</p>
+          </article>
+          <article class="legal"><h4>逾期90天 · 人工法务评估</h4><div class="days">90<small>天</small></div><p>仅提示人工评估。固定按实际逾期天数计算，不自动执行法律或资金操作。</p></article>
         </div>
-        <aside class="contract-preview">
-          <header><h3>合同预览</h3><span>{{ previewStatus }}</span></header>
-          <div class="contract-body"><h4>{{ template.title }}</h4>
-          <pre>{{ content || '暂无已配置的合同正文。' }}</pre></div>
-        </aside>
-      </div>
-    </section>
+      </fieldset>
+      <p v-if="saved" class="status">当前生效配置 · 版本 {{ saved.version }}{{ tab === 'risk' && !risk?.basisConfirmed ? ' · 计算口径待业务确认' : '' }}</p>
+      <p v-if="notice" role="status">{{ notice }}</p>
+      <p v-if="error" role="alert">{{ error }} <button v-if="!saved" class="link-btn" @click="load">重试</button></p>
+    </template>
     <template #footer>
-      <span class="settings-path">订单管理 → 订单列表 → {{ tab === 'rules' ? '账期规则' : '合同模块' }}</span>
-      <template v-if="tab === 'rules'">
-        <button v-if="can('orders.accountRules')" class="btn btn-soft" type="button" :disabled="!rules || ruleTask.busy.value" @click="defaults">恢复默认</button>
-        <button class="btn" type="button" :disabled="ruleTask.busy.value" @click="close">取消</button>
-        <button v-if="can('orders.accountRules')" class="btn btn-primary" form="account-rules-form" type="submit" :disabled="!rules || ruleTask.busy.value">保存账期规则</button>
+      <span class="hint">{{ tab === 'risk' ? '风险配置不延长账期' : tab === 'rules' ? '仅对新订单生效' : '确认后需单独生效' }}</span>
+      <button class="btn" :disabled="locked" @click="close">{{ tab === 'contracts' ? '关闭' : '取消' }}</button>
+      <template v-if="tab === 'contracts' && can('orders.contractTemplates')">
+        <button class="btn btn-soft" :disabled="!contracts?.canConfirm" @click="contracts?.confirmTemplate()">确认（保存待生效）</button>
+        <button class="btn btn-primary" :disabled="!contracts?.canPublish" @click="contracts?.publishTemplate()">生效</button>
       </template>
-      <template v-else-if="can('orders.contractTemplates')">
-        <button class="btn" type="button" :disabled="contractTask.busy.value" @click="close">关闭</button>
-        <button class="btn btn-soft" type="button" :disabled="!dirty || !content.trim() || contractTask.busy.value" @click="confirmTemplate">确认（保存待生效）</button>
-        <button class="btn btn-primary" type="button" :disabled="!template?.candidate || dirty || contractTask.busy.value" @click="publishTemplate">生效</button>
-      </template>
+      <button v-else-if="can('orders.accountRules')" class="btn btn-primary" :disabled="!saved || locked || !!pending" @click="save">{{ tab === 'rules' ? '保存支付与账期' : '保存内部风控' }}</button>
     </template>
   </EditorDialog>
 </template>
 
 <style scoped>
-.settings-tabs { display: flex; flex-wrap: wrap; margin-bottom: 18px; gap: 5px; }
-.settings-tabs button { padding: 8px 16px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); color: var(--text-2); }
-.settings-tabs .is-active { background: var(--brand-grad); border-color: transparent; color: white; }
-.settings-path { margin-right: auto; font-size: 11px; color: var(--text-3); }
-.account-form, .contract-editor { display: grid; grid-template-columns: minmax(0, 1fr); gap: 20px; }
-.account-form fieldset { min-width: 0; padding: 0; margin: 0; border: 0; }
-.section-title {
-  display: flex; align-items: center; flex-wrap: wrap; gap: 10px; width: 100%; padding: 0 0 9px;
-  margin: 0 0 13px; border-bottom: 1px dashed var(--line-strong); font-size: 13px; font-weight: 700;
-}
-.section-title::before { content: '§'; display: grid; place-items: center; width: 21px; height: 21px; border-radius: 6px; color: var(--brand-ink); background: var(--brand-soft); }
-.section-title small, .account-terms small, .globals p { color: var(--text-3); font-weight: 400; font-size: 11px; }
-.account-fields, .boundary dl, .contract-versions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
-.globals p { margin: 8px 0 0; }
-.boundary, .rule-card, .contract-preview { border: 1px solid var(--line); border-radius: 12px; }
-.boundary { background: var(--surface-2); padding: 12px 16px; border-left: 3px solid var(--brand); font-size: 11.5px; line-height: 1.6; }
-.boundary header { display: flex; flex-wrap: wrap; gap: 5px 12px; align-items: baseline; color: var(--text-2); }
-.boundary strong { font-size: 12.5px; color: var(--brand-ink); }
-.boundary dl { margin: 6px 0 0; gap: 0 22px; }
-.boundary dl div { display: flex; gap: 10px; padding: 7px 0; border-bottom: 1px dashed var(--line); }
-.boundary dt { min-width: 78px; color: var(--text-3); }
-.boundary dd { margin: 0; font-weight: 600; }
-.rule-card { padding-bottom: 10px; overflow: hidden; box-shadow: var(--shadow); }
-.account-terms { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; padding: 11px 14px; border-bottom: 1px solid var(--line); background: var(--surface-2); font-size: 13px; }
-.rule-code { display: grid; place-items: center; width: 30px; height: 30px; background: var(--brand-grad); color: white; border-radius: 8px; font-weight: 800; }
-.account-terms > div { flex: 1 1 130px; }
-.account-terms small { display: block; margin-top: 2px; }
-.account-terms label, .range-inputs, .color-inputs { display: flex; align-items: center; gap: 6px; color: var(--text-2); font-size: 11px; }
-.rule-card input { width: 100%; min-width: 0; height: 28px; padding: 5px 7px; border: 1px solid var(--line-strong); border-radius: 7px; background: var(--surface); color: var(--text-1); font-size: 12px; }
-.account-terms input, .range-inputs input { width: 62px; text-align: center; }
-.tier-fields { display: grid; grid-template-columns: 54px minmax(100px, 1.05fr) minmax(154px, 1.25fr) minmax(140px, 1.4fr) 1.05fr; gap: 12px; align-items: center; padding: 10px 0; margin: 0 14px; }
-.tier-fields + .tier-fields { border-top: 1px dashed var(--line); }
-.tier-fields > strong { text-align: center; padding: 5px 4px; font-size: 11px; color: var(--brand-ink); background: var(--brand-soft); border-radius: 6px; }
-.tier-fields span { display: block; font-size: 10.5px; margin-bottom: 5px; color: var(--text-3); }
-.color-inputs input[type='color'] { width: 32px; padding: 2px; flex: none; cursor: pointer; }
-.color-inputs i { width: 16px; height: 16px; border-radius: 4px; flex: none; box-shadow: 0 0 0 1px var(--line-strong); }
-.tier-fields small { padding: 6px 8px; background: var(--surface-2); border: 1px solid var(--line); border-radius: 7px; font: 11px/1.5 monospace; color: var(--text-2); }
-.account-preview table { min-width: 0; width: 100%; table-layout: fixed; }
-.account-preview :is(th, td) { white-space: normal; overflow-wrap: anywhere; padding: 7px; font-size: 11px; }
-.warning-chip { display: inline-block; padding: 3px 6px; border-left: 4px solid var(--warning-color, var(--line)); background: var(--surface-2); border-radius: 6px; }
-.contract-settings { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.05fr); align-items: start; gap: 24px; }
-.contract-editor { min-width: 0; gap: 18px; align-content: start; }
-.contract-editor .field { min-width: 0; align-content: start; }
-.contract-editor :is(select, textarea) { width: 100%; min-width: 0; }
-.contract-editor textarea { min-height: 330px; resize: vertical; font-size: 14px; line-height: 1.9; }
-.contract-versions { gap: 10px 16px; background: var(--surface-2); border-radius: 10px; padding: 13px; }
-.contract-versions span, .contract-variables, .contract-editor p, .contract-preview header span { font-size: 12px; color: var(--text-3); }
-.contract-versions b { display: block; margin-top: 4px; color: var(--text-1); }
-.contract-variables { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
-.contract-variables button { max-width: 100%; overflow-wrap: anywhere; white-space: normal; }
-.contract-preview { position: sticky; top: 0; min-width: 0; padding: 17px; background: var(--surface-2); overflow-wrap: anywhere; }
-.contract-preview header { display: flex; justify-content: space-between; align-items: baseline; flex-wrap: wrap; gap: 8px; margin-bottom: 13px; }
-.contract-preview h3 { margin: 0; font-size: 14px; }
-.contract-body { min-height: min(570px, 46dvh); max-height: min(720px, 55dvh); overflow: auto; background: #fff; color: #25243a; padding: 25px; border: 1px solid var(--line); border-radius: 7px; font-size: 13px; line-height: 2; }
-.contract-body h4 { text-align: center; margin: 0 0 20px; font-size: 16px; }
-.contract-body pre { font: inherit; white-space: pre-wrap; overflow-wrap: anywhere; }
-.settings-error { color: var(--danger); }
-.settings-success { color: var(--success); }
-@media (max-width: 1000px) {
-  .contract-settings { grid-template-columns: minmax(0, 1fr); }
-  .contract-preview { position: static; }
-  .contract-body { min-height: 250px; padding: 14px; }
-}
-@media (max-width: 740px) {
-  .account-fields, .boundary dl { grid-template-columns: minmax(0, 1fr); }
-  .tier-fields { grid-template-columns: 60px minmax(0, 1fr); }
-  .tier-fields > :nth-child(n + 3) { grid-column: 1 / -1; }
-  .settings-path { display: none; }
-}
-@media (max-width: 480px) {
-  .contract-versions { grid-template-columns: minmax(0, 1fr); }
-  .settings-tabs button { flex: 1; padding-inline: 5px; }
-  .boundary dt { min-width: 60px; }
-}
+.tabs { margin-bottom: 18px; flex-wrap: wrap; }
+.policy { min-width: 0; border: 0; padding: 0; margin: 0; color: var(--text); font-size: 13px; }
+h3, h4, p { margin: 0; }
+h3 { font-size: 17px; }
+h4 { font-size: 15px; line-height: 1.6; overflow-wrap: anywhere; }
+p, small, .status, .hint, .contract-state { color: var(--text-3); line-height: 1.85; font-size: 12px; }
+header, .toolbar, .reference, .options, .options > div, .contract-state, label { display: flex; align-items: center; gap: 8px; }
+header, .toolbar, .contract-state { justify-content: space-between; }
+header > :last-child { flex-shrink: 0; }
+.intro, .draft, .preview, article { padding: 18px; border: 1px solid var(--line); border-radius: 13px; background: var(--surface-2); }
+.intro { align-items: flex-start; }
+.intro p { margin-top: 5px; }
+.toolbar, .preview, .basis, .status { margin: 16px 0; }
+.cards, .pair { display: grid; grid-template-columns: repeat(4, minmax(0,1fr)); gap: 13px; margin: 18px 0; }
+.risk { grid-template-columns: repeat(3,minmax(0,1fr)); }
+article { display: grid; gap: 13px; min-width: 0; align-content: start; background: var(--surface); }
+article.enabled { background: var(--surface-2); border-color: var(--line-strong); }
+article p { font-size: 11px; min-height: 42px; }
+.days { display: flex; align-items: baseline; gap: 7px; min-height: 40px; color: var(--brand-ink); font-size: 29px; font-weight: 750; }
+.days input { width: 78px; height: 42px; padding: 7px; font-size: 22px; color: inherit; }
+.contract-state { border-top: 1px dashed var(--line); padding-top: 9px; flex-wrap: wrap; }
+.draft { border-color: var(--brand); }
+.draft button { margin: 10px 8px 0 0; }
+.pair { grid-template-columns: repeat(2,minmax(0,1fr)); }
+.basis, .draft label { display: grid; max-width: 510px; }
+input[type="checkbox"], input[type="radio"] { width: 15px; height: 15px; margin: 0; accent-color: var(--brand); }
+.options, .reference { flex-wrap: wrap; gap: 10px 24px; margin-top: 10px; }
+.options > div { padding: 10px 12px; border-radius: 10px; min-width: 145px; border: 1px solid var(--line); background: var(--surface); overflow-wrap: anywhere; }
+.options i { width: 12px; height: 12px; flex: none; border: 1px solid var(--line-strong); border-radius: 50%; }
+.options .active { background: var(--brand-soft); border-color: var(--brand); }
+.active i { border: 4px solid var(--brand); }
+.options small { display: block; }
+.legal { border-color: var(--danger); }
+.hint { margin-right: auto; }
+.danger, [role="alert"] { color: var(--danger); }
+[role="status"] { color: var(--success); }
+@media (max-width:1200px) { .cards { grid-template-columns: repeat(2,minmax(0,1fr)); } .legal { grid-column: 1/-1; } }
+@media (max-width:650px) { .cards, .pair { grid-template-columns: 1fr; } .tab { padding-inline: 6px; } .intro, .toolbar { flex-wrap: wrap; } .hint { display: none; } }
 </style>

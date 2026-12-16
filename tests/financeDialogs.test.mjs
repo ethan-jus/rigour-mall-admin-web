@@ -27,15 +27,20 @@ test('财务对话框按各自权限渲染，供应商换件回填实际票面�
     const { default: view } = await vite.ssrLoadModule('/src/views/' + component + '.vue')
     return renderToString(createSSRApp(view, props))
   }
-  const batch = { items: [], labels: {} }
-  assert.match(await render('BatchCollectionDialog', batch, ['receivables', 'receivables.batchConfirm']), /确认收款（0 笔）/)
-  assert.doesNotMatch(await render('BatchCollectionDialog', batch, ['receivables']), /确认收款（0 笔）/)
+  const account = { receivableNo: 'AR01', payMode: 'CREDIT', status: 'OPEN', canConfirm: true, paidAmount: 0, unpaidAmount: 180 }
+  const batch = { items: [account], labels: {} }
+  const permissions = ['receivables', 'receivables.batchConfirm']
+  assert.match(await render('BatchCollectionDialog', batch, permissions), /确认收款（1 笔）/)
+  assert.doesNotMatch(await render('BatchCollectionDialog', batch, ['receivables']), /确认收款（1 笔）/)
+  const mixed = await render('BatchCollectionDialog', { ...batch, items: [account, { ...account, payMode: 'CASH' }] }, permissions)
+  assert.match(mixed, /仅可批量确认待收全款的账期订单/)
+  assert.doesNotMatch(mixed, /本次收款金额|确认收款（2 笔）/)
   const credit = await render('OrderAccountSettingsDialog', { labels: {} }, ['orders.accountRules'])
-  assert.match(credit, /保存账期规则/)
+  assert.match(credit, /保存支付与账期/)
   assert.doesNotMatch(credit, /确认（保存待生效）/)
   const contract = await render('OrderAccountSettingsDialog', { labels: {} }, ['orders.contractTemplates'])
   assert.match(contract, /确认（保存待生效）/)
-  assert.doesNotMatch(contract, /保存账期规则/)
+  assert.doesNotMatch(contract, /保存支付与账期/)
   const file = { requestNo: 'FP01' }
   const denied = await render('InvoiceFileActions', file, ['invoiceDone.preview'])
   assert.doesNotMatch(denied, /发票查看|下载原件/)

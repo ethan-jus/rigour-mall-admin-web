@@ -7,7 +7,7 @@ import { formatOrderAmount as money, loadOrderLabels, type OrderLabels } from '.
 import EditorDialog from '../components/EditorDialog.vue'
 import { hasGlobalPermission as can } from '../router'
 import { useTask } from '../task'
-import { ledgerForm, validateConfirmation, type LedgerForm } from './ledgerForm'
+import { canCollect, ledgerForm, validateConfirmation, type LedgerForm } from './ledgerForm'
 import InvoiceDialog from './InvoiceDialog.vue'
 import OrderDetailDialog from './OrderDetailDialog.vue'
 import VoucherImages from './VoucherImages.vue'
@@ -43,7 +43,7 @@ const pay = computed(() => account.value && 'payableNo' in account.value ? accou
 const receive = computed(() => account.value && 'receivableNo' in account.value ? account.value : undefined)
 const allowed = computed(() => can(kind) && (supplement
   ? can('payables.supplement') && pay.value?.canSupplement
-  : can(kind + '.confirm') && account.value?.canConfirm))
+  : can(kind + '.confirm') && (receive.value ? canCollect(receive.value) : pay.value?.canConfirm)))
 const rows = computed(() => {
   const row = account.value
   if (!row) return []
@@ -78,7 +78,7 @@ function load() {
     if (('receivableNo' in row ? row.receivableNo : row.payableNo) !== no) throw new Error('账款编号已变化，请刷新列表')
     labels.value = dicts
     detail.value = data
-    if (editing) form.value = ledgerForm(row)
+    if (editing && allowed.value) form.value = ledgerForm(row)
   })
 }
 
@@ -123,7 +123,8 @@ onMounted(load)
     <p v-else-if="error" role="alert" class="error">{{ error }} <button type="button" class="link-btn" @click="load">重试</button></p>
     <div v-else-if="account && can(kind)" class="ledger-detail">
       <p v-if="supplement" class="inline-note">已结清账款仅补传付款凭证，原付款金额与时间保持不变。</p>
-      <p v-if="editing && !allowed" class="error" role="alert">当前账款状态或权限已变化，请关闭后刷新列表。</p>
+      <p v-if="receive?.payMode === 'CASH' && receive.status === 'OPEN'" class="inline-note">现金订单由系统按微信到账流水自动核销，无需手动确认。</p>
+      <p v-else-if="editing && !allowed" class="error" role="alert">当前账款状态或权限已变化，请关闭后刷新列表。</p>
       <dl class="facts">
         <div v-for="[label, value] in rows" :key="label || ''"><dt>{{ label }}</dt><dd>{{ value || '—' }}</dd></div>
       </dl>
@@ -135,7 +136,7 @@ onMounted(load)
             <small v-if="receive?.payMode === 'CREDIT'">账期订单须一次全额收款</small>
           </label>
           <label class="field"><span>交易流水号 *</span>
-            <input v-model="form.transactionNo" maxlength="128" :readonly="receive?.payMode === 'CASH' || !!receive?.transactionNo" :disabled="action.busy.value" placeholder="请输入交易流水号" />
+            <input v-model="form.transactionNo" maxlength="128" :readonly="!!receive?.transactionNo" :disabled="action.busy.value" placeholder="请输入交易流水号" />
           </label>
         </div>
         <h3>上传{{ verb }}凭证 <small>{{ supplement ? '至少 1 张' : '选填' }} · 最多 10 张</small></h3>

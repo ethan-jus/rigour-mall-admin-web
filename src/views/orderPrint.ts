@@ -1,5 +1,5 @@
 import { formatCatalogTime } from '../api/catalogTime.ts'
-import { formatOrderAmount, formatOrderDiscount, statusText, type OrderLabels } from '../api/orderDisplay.ts'
+import { formatOrderAmount, formatOrderDiscount, paymentModeLabel, statusText, type OrderLabels } from '../api/orderDisplay.ts'
 import type { OrderDetail } from '../api/orders.ts'
 
 /** 只选取已保存的订单字段。签名链接、会话信息、编辑草稿和其它订单都不进入打印页。 */
@@ -10,7 +10,7 @@ export function printFields({ order, buyerAndShipping: buyer, items, amounts }: 
     facts: [
       ['下单时间', formatCatalogTime(order.createdAt)],
       ['订单状态', statusText(labels.orderStatus, order.displayStatus)],
-      ['支付方式', statusText(labels.payMode, order.settlementMode)],
+      ['支付方式', paymentModeLabel(labels, order.settlementMode, order.termCode, order.creditDays)],
       ['支付状态', statusText(labels.paymentStatus, order.paymentStatus)],
       ['下单用户', buyer?.buyerName], ['俱乐部', buyer?.clubName],
       ['收货人', buyer?.receiverName], ['收货电话', buyer?.receiverPhone], ['收货地址', buyer?.shippingAddress],

@@ -3,7 +3,7 @@ import { computed, nextTick, onMounted, ref } from 'vue'
 import { formatCatalogTime } from '../api/catalogTime'
 import { ApiError, newRequestKey } from '../api/http'
 import {
-  chipTone, formatOrderAmount, formatOrderDiscount, invoiceStatusCode, safeFileUrl, shippingWarehouses, statusText, type OrderLabels,
+  chipTone, formatOrderAmount, formatOrderDiscount, invoiceStatusCode, paymentModeLabel, shippingWarehouses, statusText, type OrderLabels,
 } from '../api/orderDisplay'
 import { exportOrders, getOrder, saveOrderPrice, type OrderDetail, type OrderPriceAdjustment } from '../api/orders'
 import InvoiceFileActions from './InvoiceFileActions.vue'
@@ -25,12 +25,17 @@ const action = useTask()
 const mode = ref<OrderMode>(props.mode ?? 'view')
 const salesPanel = ref<InstanceType<typeof OrderSalesPanel>>()
 const stale = ref(false)
-const contractOpen = ref(false)
+const contractCard = ref<InstanceType<typeof OrderContractDialog>>()
 let saveAttempt: { payload: string; key: string } | undefined
 
 const nodeTones: Readonly<Record<string, string>> = { DONE: 'done', CURRENT: 'current', PROCESSING: 'processing', BLOCKED: 'processing', REJECTED: 'rejected' }
 const nodeIcons: Readonly<Record<string, string>> = { DONE: '✓', CURRENT: '•', PROCESSING: '!', BLOCKED: '!', REJECTED: '×' }
 
+const deferred = computed(() => detail.value?.order.settlementMode === 'CREDIT' && can('orders'))
+const payMode = computed(() => {
+  const order = detail.value?.order
+  return order ? paymentModeLabel(props.labels, order.settlementMode, order.termCode, order.creditDays) : '—'
+})
 const buyerFacts = computed(() => {
   const buyer = detail.value?.buyerAndShipping
   return [
@@ -40,11 +45,23 @@ const buyerFacts = computed(() => {
   ] as const
 })
 const orderTimeline = computed(() => {
-  const nodes = detail.value?.statusNodes
+  const current = detail.value
+  if (!current) return []
+  const hasAfterSale = !!current.afterSales?.length
+  const hasInvoice = !!(current.invoice?.appliedAt || current.invoice?.issuedAt)
+  const serviceLabel = hasAfterSale ? (hasInvoice ? '售后与发票' : '售后处理') : '发票服务'
   return [
-    { label: '订单状态', steps: nodes?.orderSteps ?? [] },
-    { label: '售后与发票', steps: nodes?.serviceSteps ?? [] },
+    { label: '订单状态', steps: current.statusNodes.orderSteps, service: false },
+    { label: serviceLabel, steps: current.statusNodes.serviceSteps, service: true },
   ].filter(({ steps }) => steps.length > 0)
+})
+// 接口的操作记录按发生时间正序，最近一次处理置顶，明细中的售后商品优先展示。
+const newestLogs = computed(() => detail.value?.logs?.slice().reverse() ?? [])
+const visibleItems = computed(() => {
+  const items = detail.value?.items ?? []
+  const hasService = (item: OrderDetail['items'][number]) =>
+    !!item.afterSaleStatus || item.itemStatus === 'PENDING_AFTER_SALE' || item.itemStatus === 'AFTER_SALE_COMPLETED'
+  return [...items.filter(hasService), ...items.filter(item => !hasService(item))]
 })
 const moneyRows = computed(() => {
   const amount = detail.value?.amounts
@@ -58,28 +75,20 @@ const moneyRows = computed(() => {
     { label: '未收金额', value: receivable?.outstandingAmount ?? amount?.outstandingAmount },
   ]
 })
-const logisticsFacts = computed(() => {
-  const data = detail.value?.logistics
-  return [
-    ['发货路径', data?.routeName], ['履约单号', data?.taskNo], ['发货仓', shippingWarehouses(data?.warehouseNames).join('、')],
-    ['总部仓流向单号', data?.flowNo], ['签收状态', statusText(props.labels.signStatus, data?.signStatus)],
-    ['签收时间', formatCatalogTime(data?.signedAt)], ['签收台账编号', data?.signatureNo], ['处理人', data?.handlerName],
-  ] as const
-})
 const paymentFacts = computed(() => {
   const order = detail.value?.order
   const payment = detail.value?.payment
-  const facts = [
-    ['支付方式', statusText(props.labels.payMode, order?.settlementMode)],
-    ['支付状态', statusText(props.labels.paymentStatus, order?.paymentStatus)],
-    ['财务确认', statusText(props.labels.financialStatus, payment?.financialStatus)],
-    ['退款状态', statusText(props.labels.refundStatus, payment?.refundStatus)],
-  ]
-  if (order?.settlementMode === 'CREDIT') facts.push(['账期到期日', formatCatalogTime(payment?.dueAt)])
-  return facts
-})
-const contractUrl = computed(() => {
-  return detail.value?.order.settlementMode === 'CREDIT' ? safeFileUrl(detail.value.contractFile?.url) : ''
+  const cash = order?.settlementMode === 'CASH'
+  const state = payment?.financialStatus
+  const label = !cash ? state : state === 'CONFIRMED' ? 'AUTO_SETTLED'
+    : state === 'NOT_CONFIRMED' && order?.paymentStatus !== 'CANCELED' ? 'AUTO_PENDING' : null
+  return [
+    ['支付方式', payMode.value, chipTone(order?.settlementMode)],
+    ['支付状态', statusText(props.labels.paymentStatus, order?.paymentStatus), chipTone(order?.paymentStatus)],
+    [cash ? '系统核销' : '财务确认', statusText(props.labels.financialStatus, label),
+      payment?.financialStatus === 'CONFIRMED' ? 'chip-success' : 'chip-warn'],
+    ['退款状态', statusText(props.labels.refundStatus, payment?.refundStatus), chipTone(payment?.refundStatus)],
+  ] as const
 })
 const editing = computed(() => mode.value !== 'view')
 const actions = computed(() => detail.value?.order.allowedActions ?? [])
@@ -173,6 +182,7 @@ onMounted(loadDetail)
       />
       <header class="order-detail-header">
         <div>
+          <span class="eyebrow">ORDER DETAIL · 电商后台订单详情</span>
           <h3>订单号 <strong>{{ detail.order.orderNo }}</strong></h3>
           <p>
             下单时间 {{ formatCatalogTime(detail.order.createdAt) }}
@@ -183,7 +193,7 @@ onMounted(loadDetail)
         </div>
         <div class="order-detail-chips">
           <span class="chip" :class="chipTone(detail.order.displayStatus)">{{ statusText(props.labels.orderStatus, detail.order.displayStatus) }}</span>
-          <span class="chip" :class="chipTone(detail.order.settlementMode)">{{ statusText(props.labels.payMode, detail.order.settlementMode) }}</span>
+          <span class="chip" :class="chipTone(detail.order.settlementMode)">{{ payMode }}</span>
           <span class="chip" :class="chipTone(detail.order.paymentStatus)">{{ statusText(props.labels.paymentStatus, detail.order.paymentStatus) }}</span>
           <button v-if="canExport" class="btn btn-sm" type="button" :disabled="action.busy.value || stale" @click="print">打印订单</button>
           <button v-if="canExport" class="btn btn-sm btn-soft" type="button" :disabled="action.busy.value || stale" @click="download">导出明细</button>
@@ -193,11 +203,14 @@ onMounted(loadDetail)
       <section class="detail-section timeline-section">
         <header class="timeline-heading">
           <h3>订单状态节点</h3>
+          <div class="timeline-legend">
+            <span v-for="code in ['DONE', 'CURRENT', 'WAITING', 'PROCESSING']" :key="code" :class="nodeTones[code]">{{ statusText(props.labels.nodeStatus, code) }}</span>
+          </div>
           <span v-if="detail.statusNodes.currentNodeName" class="current-node">当前节点 <b>{{ detail.statusNodes.currentNodeName }}</b></span>
         </header>
         <div v-for="group in orderTimeline" :key="group.label" class="timeline-group">
           <h4>{{ group.label }}</h4>
-          <ol :class="['timeline-nodes', { 'service-nodes': group.label === '售后与发票' }]">
+          <ol :class="['timeline-nodes', { 'service-nodes': group.service }]">
             <li v-for="(node, index) in group.steps" :key="index" :class="['order-node', nodeTones[node.status]]">
               <span class="node-icon" aria-hidden="true">{{ nodeIcons[node.status] ?? index + 1 }}</span>
               <div>
@@ -205,12 +218,15 @@ onMounted(loadDetail)
                 <small v-if="node.occurredAt">{{ formatCatalogTime(node.occurredAt) }}</small>
                 <small v-if="node.summary">{{ node.summary }}</small>
               </div>
-              <span class="node-status">{{ statusText(props.labels.nodeStatus, node.status) }}</span>
+              <span v-if="group.service || node.status === 'CURRENT'" class="node-status">{{ statusText(props.labels.nodeStatus, node.status) }}</span>
             </li>
           </ol>
         </div>
         <p v-if="!orderTimeline.length" class="detail-placeholder">暂无状态节点。</p>
       </section>
+
+      <OrderContractDialog v-if="deferred" ref="contractCard" embedded :order-no="orderNo"
+        :buyer-name="detail.buyerAndShipping?.buyerName" :labels="props.labels" :allow-export="canExport && !stale" />
 
       <section class="detail-section">
         <h3><span class="section-index" aria-hidden="true">01</span>买家与收货信息</h3>
@@ -233,7 +249,7 @@ onMounted(loadDetail)
                 </tr>
               </thead>
               <tbody>
-                <tr v-for="item in detail.items" :key="item.orderItemId">
+                <tr v-for="item in visibleItems" :key="item.orderItemId" :class="{ 'after-sale-row': item.afterSaleStatus }">
                   <td>
                     <img
                       v-if="item.image?.url && !unviewableImages.has(item.orderItemId)" :src="item.image.url"
@@ -245,14 +261,14 @@ onMounted(loadDetail)
                   <td class="wrap-cell">
                     <b>{{ item.productName }}</b>
                     <span v-if="item.itemKind === 'GIFT'" class="chip chip-brand gift-tag">{{ statusText(props.labels.itemKind, item.itemKind) }}</span>
-                    <small class="cell-sub">{{ item.categoryName || '—' }}</small>
+                    <small class="cell-sub">{{ [item.categoryName, item.productCode].filter(Boolean).join(' · ') || '—' }}</small>
                     <span v-if="item.afterSaleStatus" class="chip" :class="chipTone(item.afterSaleStatus)">{{ statusText(props.labels.afterSaleStatus, item.afterSaleStatus) }}</span>
                   </td>
                   <td><b>{{ item.skuCode || '—' }}</b><small class="cell-sub">{{ item.skuSpec || '—' }}</small></td>
                   <td><span class="chip" :class="chipTone(item.itemStatus)">{{ statusText(props.labels.itemStatus, item.itemStatus) }}</span></td>
                   <td class="money">{{ formatOrderAmount(item.unitPrice) }}</td>
                   <td>{{ item.quantity }} {{ item.saleUnitName ?? '' }}</td>
-                  <td>{{ formatOrderDiscount(item.discountRateBps, props.labels.discountSource) }}</td>
+                  <td :class="{ cut: item.discountRateBps != null && item.discountRateBps < 10000 }">{{ formatOrderDiscount(item.discountRateBps, props.labels.discountSource) }}</td>
                   <td class="money">{{ formatOrderAmount(item.subtotal) }}</td>
                   <td>{{ joinNames(item.supplierNames) }}<small class="cell-sub">{{ shippingWarehouses(item.warehouseNames).join('、') }}</small></td>
                 </tr>
@@ -263,7 +279,7 @@ onMounted(loadDetail)
           <dl class="amount-summary" aria-label="金额汇总">
             <div v-for="row in moneyRows" :key="row.label" :class="{ 'summary-total': row.primary }">
               <dt>{{ row.label }}</dt>
-              <dd>{{ row.label === '优惠金额' && row.value != null && row.value > 0 ? '− ' : '' }}{{ formatOrderAmount(row.value) }}</dd>
+              <dd :class="{ cut: row.label === '优惠金额' }">{{ row.label === '优惠金额' && row.value != null && row.value > 0 ? '− ' : '' }}{{ formatOrderAmount(row.value) }}</dd>
             </div>
           </dl>
         </div>
@@ -272,25 +288,42 @@ onMounted(loadDetail)
       <div class="detail-grid">
         <section class="detail-section">
           <h3><span class="section-index" aria-hidden="true">03</span>物流信息</h3>
-          <template v-if="detail.logistics">
-            <dl class="detail-facts">
-              <div v-for="[label, value] in logisticsFacts" :key="label"><dt>{{ label }}</dt><dd>{{ value || '—' }}</dd></div>
-            </dl>
-            <ol v-if="detail.logistics.legs?.length" class="detail-list">
+          <div v-if="detail.logistics" class="logistics">
+            <div class="shipping-head">
+              <div class="shipping-route">
+                <span>发货仓　{{ shippingWarehouses(detail.logistics.warehouseNames).join('、') }}</span>
+                <strong>{{ detail.logistics.routeName || '—' }}</strong>
+                <small>履约单号　{{ detail.logistics.taskNo || '—' }}</small>
+                <small v-if="detail.logistics.flowNo">总部仓流向单号　{{ detail.logistics.flowNo }}</small>
+              </div>
+              <div class="sign-result" :class="{ signed: detail.logistics.signStatus === 'SIGNED' }">
+                <small>签收状态</small>
+                <strong>{{ statusText(props.labels.signStatus, detail.logistics.signStatus) }}</strong>
+                <small>签收时间　{{ formatCatalogTime(detail.logistics.signedAt) }}</small>
+                <small v-if="detail.logistics.signatureNo">签收台账编号　{{ detail.logistics.signatureNo }}</small>
+                <small v-if="detail.logistics.handlerName">处理人　{{ detail.logistics.handlerName }}</small>
+              </div>
+            </div>
+            <ol v-if="detail.logistics.legs?.length" class="detail-list shipping-legs">
               <li v-for="(leg, index) in detail.logistics.legs" :key="leg.shipmentNo || index">
-                <header><b>{{ statusText(props.labels.legType, leg.legType) }}</b><span>{{ statusText(props.labels.shipmentStatus, leg.status) }}</span></header>
+                <header>
+                  <b>{{ String(index + 1).padStart(2, '0') }}　{{ statusText(props.labels.legType, leg.legType) }}</b>
+                  <span>{{ statusText(props.labels.shipmentStatus, leg.status) }}</span>
+                </header>
                 <p v-if="leg.fromName || leg.toName">{{ leg.fromName || '—' }} → {{ leg.toName || '—' }}</p>
                 <dl class="detail-facts">
                   <div><dt>配送方式</dt><dd>{{ statusText(props.labels.deliveryMethod, leg.deliveryMethod) }}</dd></div>
-                  <div><dt>承运公司 / 单号</dt><dd>{{ leg.carrierName || '—' }} / {{ leg.trackingNo || '—' }}</dd></div>
-                  <div><dt>发货时间</dt><dd>{{ formatCatalogTime(leg.outboundAt) }}</dd></div>
-                  <div><dt>到仓时间</dt><dd>{{ formatCatalogTime(leg.arrivedAt) }}</dd></div>
+                  <div><dt>物流单号</dt><dd>{{ leg.trackingNo || (['SELF', 'SELF_DELIVERY'].includes(leg.deliveryMethod || '') ? '无快递单号' : '—') }}</dd></div>
+                  <div v-if="leg.carrierName"><dt>承运公司</dt><dd>{{ leg.carrierName }}</dd></div>
+                  <div v-if="leg.shipmentNo"><dt>配送批次</dt><dd>{{ leg.shipmentNo }}</dd></div>
+                  <div><dt>出库时间</dt><dd>{{ formatCatalogTime(leg.outboundAt) }}</dd></div>
+                  <div v-if="leg.arrivedAt"><dt>到仓时间</dt><dd>{{ formatCatalogTime(leg.arrivedAt) }}</dd></div>
                   <div><dt>签收确认</dt><dd>{{ formatCatalogTime(leg.signedAt) }}</dd></div>
                 </dl>
               </li>
             </ol>
             <p v-else class="detail-placeholder">暂无物流记录。</p>
-          </template>
+          </div>
           <p v-else class="detail-placeholder">暂无物流信息。</p>
         </section>
 
@@ -298,7 +331,11 @@ onMounted(loadDetail)
           <h3><span class="section-index" aria-hidden="true">04</span>收款和发票确认</h3>
           <h4 class="detail-subheading">收款</h4>
           <dl class="detail-facts">
-            <div v-for="[label, value] in paymentFacts" :key="label"><dt>{{ label }}</dt><dd>{{ value }}</dd></div>
+            <div v-for="[label, value, tone] in paymentFacts" :key="label">
+              <dt>{{ label }}</dt><dd><span class="chip" :class="tone">{{ value }}</span></dd>
+            </div>
+            <div v-if="deferred"><dt>账期到期日</dt><dd>{{ formatCatalogTime(detail.payment?.dueAt).split(' ')[0] }}</dd></div>
+            <div v-if="detail.payment?.refundNo"><dt>退款单号</dt><dd>{{ detail.payment.refundNo }}</dd></div>
           </dl>
           <h4 class="detail-subheading">发票确认</h4>
           <dl class="detail-facts">
@@ -321,11 +358,18 @@ onMounted(loadDetail)
 
         <section class="detail-section">
           <h3><span class="section-index" aria-hidden="true">06</span>操作日志</h3>
-          <ol v-if="detail.logs?.length" class="detail-list">
-            <li v-for="(entry, index) in detail.logs" :key="index">
-              <header><b>{{ entry.title }}</b><span>{{ statusText(props.labels.nodeStatus, entry.status) }}</span></header>
-              <p v-if="entry.summary">{{ entry.summary }}</p>
-              <small v-if="entry.occurredAt || entry.actorName">{{ formatCatalogTime(entry.occurredAt) }}<template v-if="entry.actorName"> · {{ entry.actorName }}</template></small>
+          <ol v-if="newestLogs.length" class="detail-list history">
+            <li v-for="(entry, index) in newestLogs" :key="index" :class="nodeTones[entry.status]">
+              <span class="node-icon" aria-hidden="true">{{ nodeIcons[entry.status] || '·' }}</span>
+              <div>
+                <header>
+                  <b>{{ entry.title }}</b>
+                  <span class="node-status">{{ statusText(props.labels.nodeStatus, entry.status) }}</span>
+                  <span v-if="!index && entry.occurredAt" class="latest">最新</span>
+                  <time v-if="entry.occurredAt">{{ formatCatalogTime(entry.occurredAt) }}</time>
+                </header>
+                <p v-if="entry.actorName || entry.summary">{{ [entry.actorName, entry.summary].filter(Boolean).join(' · ') }}</p>
+              </div>
             </li>
           </ol>
           <p v-else class="detail-placeholder">暂无操作日志。</p>
@@ -370,10 +414,9 @@ onMounted(loadDetail)
         </button>
       </template>
       <template v-else>
-        <a v-if="contractUrl" :href="contractUrl" class="btn" target="_blank" rel="noopener noreferrer">电子合同文件</a>
-        <button v-if="can('orders') && detail?.order.settlementMode === 'CREDIT'" class="btn" type="button" @click="contractOpen = true">电子合同</button>
-        <button class="btn btn-primary" type="button" :disabled="action.busy.value" @click="close">关闭</button>
+        <button class="btn" type="button" :disabled="action.busy.value" @click="close">关闭</button>
       </template>
+      <button v-if="deferred" class="btn btn-soft" type="button" :disabled="action.busy.value" @click="contractCard?.open()">电子合同</button>
     </template>
   </EditorDialog>
   <template v-if="printable">
@@ -389,8 +432,6 @@ onMounted(loadDetail)
       <OrderPrintSheet class="order-print-root" :fields="printable" />
     </Teleport>
   </template>
-  <OrderContractDialog :labels="props.labels" v-if="contractOpen" :order-no="orderNo"
-    @loaded="detail && contractOpen && (detail.contractFile = $event.contractFile)" @close="contractOpen = false" />
 </template>
 
 <style scoped>
@@ -399,18 +440,23 @@ onMounted(loadDetail)
 .order-detail-header {
   display: flex;
   justify-content: space-between;
-  align-items: flex-start;
-  gap: 12px;
-  background: var(--brand-soft);
-  border: 1px solid var(--line);
-  border-radius: 12px;
-  padding: 15px 16px;
+  align-items: center;
+  gap: 18px;
+  background: var(--surface-2);
+  border: 1px solid var(--line-strong);
+  border-radius: 13px;
+  padding: 16px 18px;
+  position: relative;
+  overflow: hidden;
 }
-.order-detail-header h3 { margin: 0 0 5px; font-size: 19px; overflow-wrap: anywhere; }
+.order-detail-header::before { content: ''; position: absolute; inset: 0 auto 0 0; width: 3px; background: var(--brand-grad); }
+.order-detail-header > div { min-width: 0; }
+.order-detail-header .eyebrow { font-size: 10px; letter-spacing: .16em; color: var(--brand); }
+.order-detail-header h3 { margin: 7px 0 5px; font-size: 17px; overflow-wrap: anywhere; }
 .order-detail-header strong { color: var(--brand-ink); }
-.order-detail-header p { margin: 3px 0 0; color: var(--text-2); font-size: 11.5px; }
-.order-detail-chips { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 5px; }
-.detail-section { min-width: 0; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); }
+.order-detail-header p { margin: 0; color: var(--text-3); font-size: 11px; line-height: 1.6; }
+.order-detail-chips { display: flex; align-items: center; flex-wrap: wrap; justify-content: flex-end; gap: 7px; }
+.detail-section { min-width: 0; overflow: hidden; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); }
 .detail-section > h3, .timeline-heading {
   display: flex;
   align-items: center;
@@ -423,61 +469,90 @@ onMounted(loadDetail)
   font-size: 13px;
 }
 .section-index { display: inline-grid; width: 24px; height: 24px; place-items: center; border-radius: 7px; background: var(--brand-soft); color: var(--brand-ink); font-size: 10px; }
-.timeline-heading { justify-content: space-between; }
+.timeline-heading { flex-wrap: wrap; justify-content: space-between; }
 .timeline-heading h3 { margin: 0; font-size: 13px; }
-.current-node { color: var(--text-3); font-size: 11px; }
+.timeline-legend { display: flex; flex-wrap: wrap; gap: 4px 10px; font-size: 10px; color: var(--text-3); margin-left: auto; }
+.timeline-legend span::before { content: ''; display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 4px; background: var(--point, var(--text-3)); }
+.current-node { color: var(--text-2); font-size: 11px; }
 .current-node b { color: var(--brand-ink); }
-.timeline-group { padding: 10px 13px 12px; }
-.timeline-group + .timeline-group { border-top: 1px solid var(--line); }
-.timeline-group h4, .detail-subheading { margin: 0 0 9px; color: var(--text-2); font-size: 11.5px; }
-.timeline-nodes { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; list-style: none; margin: 0; padding: 0; }
+.timeline-group { display: grid; grid-template-columns: 76px minmax(0,1fr); padding: 12px 14px; }
+.timeline-group + .timeline-group { border-top: 1px dashed var(--line); }
+.timeline-group h4 { margin: 9px 0; color: var(--text-3); font-size: 10.5px; }
+.timeline-nodes { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; list-style: none; margin: 0; padding: 0; }
 .timeline-nodes.service-nodes { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-.order-node {
+.service-nodes li:only-child { grid-column: 1 / -1; }
+.done { --point: var(--success); --node-bg: var(--success-soft); }
+.current { --point: var(--brand); --node-bg: var(--brand-soft); }
+.processing { --point: var(--warn); --node-bg: var(--warn-soft); }
+.rejected { --point: var(--danger); --node-bg: var(--danger-soft); }
+.order-node, .history li {
   display: flex;
-  align-items: flex-start;
-  gap: 7px;
+  align-items: center;
+  gap: 9px;
   min-width: 0;
-  padding: 9px;
+  padding: 8px 9px;
   border: 1px solid var(--line);
-  border-radius: 9px;
-  background: var(--surface-2);
+  border-radius: 10px;
+  background: var(--node-bg, var(--surface-2));
   font-size: 11.5px;
+  overflow-wrap: anywhere;
 }
-.node-icon { display: inline-grid; width: 19px; height: 19px; flex: none; place-items: center; border-radius: 50%; background: var(--surface-3); color: var(--text-3); font-weight: 700; }
-.order-node small { display: block; margin-top: 4px; color: var(--text-3); overflow-wrap: anywhere; }
-.node-status { margin-left: auto; color: var(--text-3); white-space: nowrap; font-size: 9.5px; }
-.order-node.done .node-icon { background: var(--success-soft); color: var(--success); }
-.order-node.current { border-color: var(--brand); background: var(--brand-soft); }
-.order-node.current .node-icon { background: var(--brand); color: var(--surface); }
-.order-node.processing .node-icon { background: var(--warn-soft); color: var(--warn); }
-.order-node.rejected .node-icon { background: var(--danger-soft); color: var(--danger); }
-.detail-facts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 11px 9px; margin: 0; padding: 13px; }
-.buyer-facts { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.order-node.current, .history li:first-child { border-color: var(--brand); box-shadow: 0 0 0 3px var(--brand-soft); }
+.node-icon { display: inline-grid; width: 24px; height: 24px; flex: none; place-items: center; border-radius: 50%; background: var(--point, var(--surface-3)); color: var(--text-3); font-weight: 700; }
+:is(.done,.current,.processing,.rejected) .node-icon { color: #fff; }
+.order-node small { display: block; margin-top: 3px; color: var(--text-2); font-size: 10px; }
+.node-status, .history .latest { background: var(--surface); font-size: 9.5px; border-radius: 9px; padding: 2px 6px; white-space: nowrap; }
+.order-node .node-status { margin-left: auto; color: var(--text-2); }
+.detail-facts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1px; margin: 0; background: var(--line); }
+.detail-facts > div { min-width: 0; background: var(--surface); padding: 10px 13px; }
+.detail-facts > div:last-child:nth-child(odd) { grid-column: 1 / -1; }
+.buyer-facts { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 .detail-facts .wide { grid-column: 1 / -1; }
-.detail-facts dt, .detail-subheading { color: var(--text-3); font-size: 11px; }
-.detail-facts dd { margin: 3px 0 0; color: var(--text-1); font-size: 12px; font-weight: 600; overflow-wrap: anywhere; }
+.detail-facts dt, .detail-subheading { color: var(--text-3); font-size: 10.5px; }
+.detail-facts dd { margin: 4px 0 0; color: var(--text-1); font-size: 11.5px; font-weight: 600; overflow-wrap: anywhere; line-height: 1.5; }
 .invoice-links { display: flex; flex-wrap: wrap; gap: 3px 8px; }
-.detail-goods { display: grid; grid-template-columns: minmax(0, 1fr) 190px; gap: 12px; padding: 13px; align-items: start; }
-.goods-overflow { border: 1px solid var(--line); border-radius: 9px; }
-.goods-table { min-width: 650px; }
-.goods-table th, .goods-table td { padding: 8px; }
-.goods-table .wrap-cell { min-width: 105px; }
+.detail-goods { display: grid; grid-template-columns: minmax(0, 1fr) 232px; gap: 14px; padding: 14px; align-items: start; }
+.goods-overflow { max-height: 336px; overflow: auto; }
+.goods-table { min-width: 660px; font-size: 11.5px; }
+.goods-table th { position: sticky; top: 0; z-index: 1; font-size: 10.5px; }
+.goods-table th, .goods-table td { padding: 9px 7px; }
+.goods-table .wrap-cell { min-width: 105px; overflow-wrap: anywhere; }
+.goods-table .cell-sub { font-size: 10px; }
 .goods-photo-missing { display: grid; align-items: center; min-width: 40px; text-align: center; color: var(--text-3); font-size: 9px; line-height: 1.2; }
 .gift-tag { margin: 4px 0 0 4px; }
-.amount-summary { margin: 0; padding: 5px 9px; border: 1px solid var(--line); border-radius: 9px; background: var(--surface-2); }
-.amount-summary > div { display: flex; justify-content: space-between; gap: 6px; padding: 8px 3px; font-size: 11.5px; }
-.amount-summary dt { color: var(--text-2); }
-.amount-summary dd { margin: 0; font-weight: 700; text-align: right; }
-.amount-summary .summary-total { margin: 2px -2px; padding: 8px 5px; border-radius: 7px; background: var(--brand-soft); color: var(--brand-ink); }
-.summary-total dt { color: var(--brand-ink); }
+.goods-table .after-sale-row { background: var(--brand-soft); }
+.order-detail .cut { color: var(--danger); }
+.amount-summary { margin: 0; padding: 12px 14px; border: 1px solid var(--line-strong); border-radius: 11px; background: var(--surface-2); }
+.amount-summary > div { display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 6px 0; font-size: 11px; }
+.amount-summary dt { color: var(--text-2); white-space: nowrap; }
+.amount-summary dd { margin: 0; font-weight: 800; text-align: right; overflow-wrap: anywhere; }
+.amount-summary .summary-total { margin: 8px 0; padding: 10px 0; border-block: 1px dashed var(--line-strong); color: var(--brand-ink); font-size: 19px; }
+.summary-total dt { font-size: 12px; font-weight: 700; }
 .detail-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; align-items: start; }
-.detail-subheading { margin: 12px 13px 0; padding-bottom: 4px; border-bottom: 1px solid var(--line); }
+.detail-subheading { margin: 0; padding: 12px 13px 6px; border-block: 1px solid var(--line); font-size: 11px; }
 .detail-list { list-style: none; display: grid; padding: 13px; margin: 0; gap: 8px; }
-.detail-list > li { padding: 9px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface-2); font-size: 11.5px; }
-.detail-list header { display: flex; justify-content: space-between; align-items: center; gap: 6px; }
-.detail-list header > span, .detail-list small { color: var(--text-3); }
-.detail-list p { margin: 4px 0; overflow-wrap: anywhere; }
-.detail-list .detail-facts { padding: 8px 0 0; }
+.detail-list:not(.history) > li { min-width: 0; border: 1px solid var(--line); border-radius: 9px; background: var(--surface-2); font-size: 11.5px; overflow: hidden; }
+.detail-list header { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 6px; overflow-wrap: anywhere; }
+.detail-list:not(.history) header { padding: 7px 10px; background: var(--surface-3); }
+.detail-list header > span, .detail-list small { color: var(--text-3); font-size: 10px; }
+.detail-list p { margin: 5px 10px; overflow-wrap: anywhere; line-height: 1.55; }
+.history { max-height: 356px; overflow: auto; }
+.history li > div { min-width: 0; flex: 1; }
+.history header { justify-content: flex-start; }
+.history .latest { background: var(--brand); color: white; }
+.history time { margin-left: auto; color: var(--text-2); font-size: 10px; }
+.history p { color: var(--text-2); margin: 4px 0 0; font-size: 10.5px; }
+.logistics { padding: 12px; display: grid; gap: 10px; }
+.shipping-head { display: grid; grid-template-columns: 1.5fr 1fr; gap: 10px; }
+.shipping-head > div { display: grid; align-content: center; justify-items: start; gap: 5px; background: var(--surface-2); border: 1px solid var(--line); border-radius: 11px; padding: 10px; min-width: 0; overflow-wrap: anywhere; font-size: 12px; }
+.shipping-head small { font-size: 10px; color: var(--text-2); }
+.shipping-route span { background: var(--brand-soft); color: var(--brand-ink); border-radius: 8px; padding: 3px 8px; font-size: 10px; }
+.shipping-head .sign-result { background: var(--warn-soft); color: var(--warn); }
+.shipping-head .signed { background: var(--success-soft); color: var(--success); }
+.sign-result strong { font-size: 14px; }
+.shipping-legs { padding: 0; grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr)); }
+.shipping-legs .detail-facts > div { padding: 7px 10px; }
+.shipping-legs dd { font-size: 10.5px; }
 .detail-placeholder, .order-detail-id { padding: 12px; margin: 0; color: var(--text-3); font-size: 11.5px; }
 .order-detail-id { margin-right: auto; padding: 0; overflow-wrap: anywhere; }
 .order-detail-error { display: flex; justify-content: center; align-items: center; gap: 8px; color: var(--danger); }
@@ -486,7 +561,11 @@ onMounted(loadDetail)
   .buyer-facts { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 @media (max-width: 690px) {
-  .order-detail-header { flex-direction: column; }
+  .order-detail-header { flex-direction: column; align-items: flex-start; }
+  .order-detail-chips { justify-content: flex-start; }
+  .timeline-legend { margin-left: 0; }
+  .timeline-group, .shipping-head { grid-template-columns: minmax(0,1fr); }
+  .detail-grid .detail-facts .chip { white-space: normal; }
   .detail-goods, .detail-grid, .timeline-nodes, .timeline-nodes.service-nodes { grid-template-columns: minmax(0, 1fr); }
 }
 </style>
