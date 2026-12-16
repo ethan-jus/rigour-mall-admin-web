@@ -7,6 +7,7 @@ import {
 } from '../api/orderDisplay'
 import { exportOrders, getOrder, saveOrderPrice, type OrderDetail, type OrderPriceAdjustment } from '../api/orders'
 import InvoiceFileActions from './InvoiceFileActions.vue'
+import OrderFulfillmentPanel from './OrderFulfillmentPanel.vue'
 import OrderContractDialog from './OrderContractDialog.vue'
 import EditorDialog from '../components/EditorDialog.vue'
 import { hasGlobalPermission as can } from '../router'
@@ -20,6 +21,7 @@ const props = defineProps<{ orderNo: string; labels: OrderLabels; mode?: OrderMo
 const emit = defineEmits<{ close: []; saved: [] }>()
 const detail = ref<OrderDetail | null>(null)
 const unviewableImages = ref(new Set<string>())
+const itemKey = (item: OrderDetail['items'][number]) => `${item.itemKind}:${item.orderItemId}`
 const { busy, error, run } = useTask()
 const action = useTask()
 const mode = ref<OrderMode>(props.mode ?? 'view')
@@ -249,12 +251,12 @@ onMounted(loadDetail)
                 </tr>
               </thead>
               <tbody>
-                <tr v-for="item in visibleItems" :key="item.orderItemId" :class="{ 'after-sale-row': item.afterSaleStatus }">
+                <tr v-for="item in visibleItems" :key="itemKey(item)" :class="{ 'after-sale-row': item.afterSaleStatus }">
                   <td>
                     <img
-                      v-if="item.image?.url && !unviewableImages.has(item.orderItemId)" :src="item.image.url"
+                      v-if="item.image?.url && !unviewableImages.has(itemKey(item))" :src="item.image.url"
                       :alt="item.productName + '商品图'" class="thumb" loading="lazy" referrerpolicy="no-referrer"
-                      @error="unviewableImages.add(item.orderItemId)"
+                      @error="unviewableImages.add(itemKey(item))"
                     />
                     <span v-else class="thumb goods-photo-missing">无商品图</span>
                   </td>
@@ -270,7 +272,10 @@ onMounted(loadDetail)
                   <td>{{ item.quantity }} {{ item.saleUnitName ?? '' }}</td>
                   <td :class="{ cut: item.discountRateBps != null && item.discountRateBps < 10000 }">{{ formatOrderDiscount(item.discountRateBps, props.labels.discountSource) }}</td>
                   <td class="money">{{ formatOrderAmount(item.subtotal) }}</td>
-                  <td>{{ joinNames(item.supplierNames) }}<small class="cell-sub">{{ shippingWarehouses(item.warehouseNames).join('、') }}</small></td>
+                  <td class="warehouse-cell">
+                    {{ joinNames(item.supplierNames) }}
+                    <small v-for="name in shippingWarehouses(item.warehouseNames)" :key="name" class="cell-sub">{{ name }}</small>
+                  </td>
                 </tr>
               </tbody>
             </table>
@@ -288,6 +293,8 @@ onMounted(loadDetail)
       <div class="detail-grid">
         <section class="detail-section">
           <h3><span class="section-index" aria-hidden="true">03</span>物流信息</h3>
+          <OrderFulfillmentPanel :progress="detail.fulfillment" :status="detail.order.displayStatus"
+            :item-kinds="props.labels.itemKind" />
           <div v-if="detail.logistics" class="logistics">
             <div class="shipping-head">
               <div class="shipping-route">
@@ -517,6 +524,7 @@ onMounted(loadDetail)
 .goods-table th { position: sticky; top: 0; z-index: 1; font-size: 10.5px; }
 .goods-table th, .goods-table td { padding: 9px 7px; }
 .goods-table .wrap-cell { min-width: 105px; overflow-wrap: anywhere; }
+.goods-table .warehouse-cell { min-width: 116px; max-width: 200px; white-space: normal; overflow-wrap: anywhere; }
 .goods-table .cell-sub { font-size: 10px; }
 .goods-photo-missing { display: grid; align-items: center; min-width: 40px; text-align: center; color: var(--text-3); font-size: 9px; line-height: 1.2; }
 .gift-tag { margin: 4px 0 0 4px; }

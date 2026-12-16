@@ -315,7 +315,7 @@ onMounted(() => {
                 <td class="order-tags">
                   <span
                     v-for="warehouse in shippingWarehouses(order.warehouseNames)" :key="warehouse" class="chip"
-                    :class="warehouse === '总部仓' ? 'chip-brand' : 'chip-muted'"
+                    :class="warehouse === '-' ? 'chip-muted' : 'chip-brand'"
                   >{{ warehouse }}</span>
                 </td>
                 <td><span class="chip" :class="chipTone(order.displayStatus)">{{ statusText(labels.orderStatus, order.displayStatus) }}</span></td>
@@ -378,6 +378,8 @@ onMounted(() => {
 .order-cell-note { display: block; margin-top: 3px; color: var(--text-3); font-size: 11px; }
 .order-list-table .link-btn { margin-top: 2px; }
 .order-discount { color: var(--danger); }
-.order-tags .chip + .chip { margin-left: 4px; }
+.order-tags { min-width: 122px; max-width: 180px; }
+.order-tags .chip { display: flex; width: fit-content; max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
+.order-tags .chip + .chip { margin-top: 4px; }
 .order-list-feedback { display: flex; align-items: center; justify-content: center; gap: 10px; padding: 32px 16px; color: var(--danger); }
 </style>

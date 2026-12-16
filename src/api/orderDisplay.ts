@@ -71,8 +71,8 @@ export function invoiceStatusCode(status?: string | null) {
 
 /** 按服务端顺序展示分仓结果，历史订单无仓库时使用短横线。 */
 export function shippingWarehouses(names?: readonly string[] | null) {
-  const values = names?.filter(name => name?.trim())
-  return values?.length ? values : ['-']
+  const values = [...new Set(names?.map(name => name?.trim()).filter(Boolean))]
+  return values.length ? values : ['-']
 }
 
 export function formatOrderAmount(amount?: number | null) {

@@ -201,4 +201,5 @@ test('支付方式默认项须启用，信用账期不可重复，天数含1和3
 test('发货仓展示后端返回的多仓顺序，无仓历史单统一显示短横线', () => {
   for (const value of [null, undefined, [], ['  ']]) assert.deepEqual(shippingWarehouses(value), ['-'])
   assert.deepEqual(shippingWarehouses(['洛阳仓', '', '总部仓']), ['洛阳仓', '总部仓'])
+  assert.deepEqual(shippingWarehouses([' 总部一仓 ', '洛阳配送中心', '总部一仓', '洛阳配送中心 ']), ['总部一仓', '洛阳配送中心'])
 })

@@ -46,7 +46,9 @@ npm run dev
 
 订单详情的「打印订单」同时检查全局导出权限和当前订单的 `EXPORT_ORDER`。在当前页面预览并调用系统打印，使用「打印 / 另存为 PDF」可重试。打印内容只包含当前订单已保存的字段和明细。
 
-下单时由服务端确定默认发货仓。列表读取 `warehouseNames`，详情读取 `logistics.warehouseNames` 和 `items[].warehouseNames`，支持一单多仓。历史记录缺少仓库时展示 `-`。
+下单时由服务端确定默认发货仓。列表读取 `warehouseNames`，逐个显示已接单仓和未发完的默认仓。详情读取 `logistics.warehouseNames` 和 `items[].warehouseNames`，分别展示整单与实购、赠品各行发货仓。仓别以服务端返回的 `logistics.routeName` 为准，页面不按仓名判断。历史记录缺少仓库时展示 `-`。
+
+物流信息中的仓库履约进度来自 `GET /api/admin/v1/trade/orders/{orderNo}` 返回的 `fulfillment`。阶段名称取 `stageLabel`，实购商品和赠品按 `itemKind` 与 `lineId` 区分。每个任务的应发、已预占、缺货、已发均按基础件展示。待出库或部分出库时若进度缺失，页面提示暂无法获取备货进度，仍展示已有的物流和签收记录。
 
 ## 仓库和备货联调
 

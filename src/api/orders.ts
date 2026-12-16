@@ -317,6 +317,41 @@ export interface OrderPriceAdjustmentResult {
   discountSource: string
 }
 
+/** 仓库按订单返回的备货、缺货与出库进度。 */
+export interface OrderFulfillment {
+  /** 依次为未接单、等待备货、待出库、部分出库、已出库、已撤销。 */
+  stage: 'NOT_STARTED' | 'WAITING_STOCK' | 'READY_TO_SHIP' | 'PARTIAL_SHIPPED' | 'SHIPPED' | 'CANCELLED'
+  /** 服务端从 trade_fulfillment_stage 字典解析的名称。 */
+  stageLabel: string
+  /** 订单商品与随单赠品的仓库任务，数量均按基础件计算。 */
+  lines: {
+    /** SALE 为实购商品，GIFT 为随单赠品。 */
+    itemKind: 'SALE' | 'GIFT'
+    /** 对应类型的订单明细标识。 */
+    lineId: string
+    /** 下单时的商品名称。 */
+    productName: string
+    /** 商品规格编码。 */
+    skuCode: string
+    /** 仓库履约任务编号。 */
+    taskNo: string
+    /** 承接任务的仓库编码。 */
+    warehouseCode: string
+    /** 承接任务的仓库名称。 */
+    warehouseName: string | null
+    /** 应发数量。 */
+    quantity: number
+    /** 当前仍在预占的数量。 */
+    reservedQty: number
+    /** 当前缺货数量。 */
+    shortageQty: number
+    /** 累计已发数量。 */
+    shippedQty: number
+    /** 加急备货单号，未关联或无备货权限时为空。 */
+    urgentPlanNo: string | null
+  }[]
+}
+
 /** 单笔订单的授权详情及目前可执行操作。 */
 export interface OrderDetail {
   /** 订单基础信息、展示状态及操作权限。 */
@@ -412,6 +447,8 @@ export interface OrderDetail {
     /** 应收日期或付款期限，以 UTC 时点传递。 */
     dueAt?: string | null
   } | null
+  /** 仓库履约进度，未放行或仓库未返回数据时可为空。 */
+  fulfillment?: OrderFulfillment | null
   /** 当前可追溯的仓配和签收事实。 */
   logistics?: {
     /** 有对应记录时展示的物流路径名称。 */
