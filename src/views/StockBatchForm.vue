@@ -164,7 +164,6 @@ function submit() {
         </label>
         <StockReceiptHistory :history="entry.history" />
       </template>
-      <p v-if="error" role="alert" class="error">{{ error }}</p>
       <div class="form-actions">
         <button v-if="item" type="button" class="btn" :disabled="busy || uploading" @click="emit('close')">返回商品采购</button>
         <button type="button" class="btn" :disabled="busy || uploading" @click="emit('cancel')">取消</button>

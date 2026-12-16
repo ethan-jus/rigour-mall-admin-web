@@ -8,7 +8,6 @@ const props = defineProps<{
   regions: Map<string, Region>
   units: { id: string; name: string }[]
   busy: boolean
-  error: string
 }>()
 const emit = defineEmits<{ close: []; save: [draft: WarehouseDraft, unitId: string] }>()
 const row = props.row
@@ -207,7 +206,7 @@ const invalid = computed(() => {
       </div>
     </section>
     <div class="form-actions">
-      <small v-if="invalid || error" class="error" role="alert">{{ invalid || error }}</small>
+      <small v-if="invalid" class="error" role="alert">{{ invalid }}</small>
       <small v-else>{{ row ? '记录 ID　' + row.warehouseCode : '启用后按授权生成同名下级菜单' }}</small>
       <button class="btn" type="button" :disabled="busy" @click="emit('close')">取消</button>
       <button class="btn btn-primary" :disabled="busy || !!invalid">{{ row ? '保存修改' : '保存' }}</button>

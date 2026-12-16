@@ -157,7 +157,7 @@ onMounted(readDetail)
     :description="description" @close="close">
     <p v-if="load.busy.value" role="status">正在加载发票…</p>
     <p v-else-if="load.error.value" role="alert">
-      {{ load.error.value }} <button class="btn btn-sm" type="button" @click="readDetail">重试</button>
+      <button class="btn btn-sm" type="button" @click="readDetail">重试</button>
     </p>
     <p v-else-if="!allowed" role="alert">当前权限或单据状态不允许此操作，请返回列表重新查询。</p>
     <form v-else id="invoice-form" :class="{ supplier: payable }" @submit.prevent="save">
@@ -206,8 +206,7 @@ onMounted(readDetail)
       <p v-if="mode === 'upload' && row?.hasFile" class="note">保存新文件后才替换。原文件与登记信息保留在历史中。</p>
     </form>
     <template #footer>
-      <span v-if="action.error.value" role="alert">{{ action.error.value }}</span>
-      <span v-else-if="mode === 'upload' && allowed" class="note footer-note">{{ payable ? '发票号码与开票日期以原件为准，未填写时不自动生成。' : '不生成虚构票号、日期或附件' }}</span>
+      <span v-if="mode === 'upload' && allowed" class="note footer-note">{{ payable ? '发票号码与开票日期以原件为准，未填写时不自动生成。' : '不生成虚构票号、日期或附件' }}</span>
       <button class="btn" type="button" :disabled="action.busy.value" @click="close">{{ mode === 'view' ? '关闭' : '取消' }}</button>
       <button v-if="mode !== 'view' && allowed && !load.error.value" class="btn" type="submit" form="invoice-form"
         :class="mode === 'delete' ? 'btn-danger' : 'btn-primary'"

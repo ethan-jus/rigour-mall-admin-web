@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
+import { toast } from '../toast'
 import { formatOrderAmount, statusText, type OrderLabels } from '../api/orderDisplay'
 import {
   baseTerm, getAccountRules, saveAccountRules, saveRisk, validateTerms,
@@ -14,7 +15,7 @@ const props = defineProps<{ labels: OrderLabels }>()
 const emit = defineEmits<{ close: []; saved: [rules: AccountRules] }>()
 const tab = ref<'rules' | 'contracts' | 'risk'>(can('orders.accountRules') ? 'rules' : 'contracts')
 const contracts = ref<InstanceType<typeof OrderTemplateSettings>>()
-const { run, busy, notice, error } = useTask()
+const { run, busy, error } = useTask()
 const saved = ref<AccountRules>()
 const modes = ref<TermOption[]>([])
 const preferred = ref(-1)
@@ -22,7 +23,6 @@ const risk = ref<RiskSettings>()
 const adding = ref<{ name: string; days?: number }>()
 const removing = ref<number>()
 const replacement = ref<number>()
-const validation = ref('')
 const pending = computed(() => adding.value || removing.value !== undefined)
 const enabled = computed(() => modes.value.filter(m => m.enabled))
 const locked = computed(() => busy.value || !!contracts.value?.busy)
@@ -79,9 +79,8 @@ function addMode() {
     modes.value.push(row)
     if (preferred.value < 0) preferred.value = modes.value.length - 1
     adding.value = undefined
-    validation.value = ''
   } catch (e) {
-    validation.value = (e as Error).message
+    toast((e as Error).message, 'error')
   }
 }
 
@@ -90,7 +89,7 @@ function confirmDelete() {
   if (index === undefined || baseTerm(modes.value[index]?.termCode)) return
   if (preferred.value === index) {
     if (replacement.value === undefined || replacement.value === index || !modes.value[replacement.value]?.enabled) {
-      validation.value = '删除默认账期前请明确选择替代的默认方式'
+      toast('删除默认账期前请明确选择替代的默认方式', 'error')
       return
     }
     preferred.value = replacement.value
@@ -98,7 +97,6 @@ function confirmDelete() {
   if (preferred.value > index) preferred.value--
   modes.value.splice(index, 1)
   removing.value = undefined
-  validation.value = ''
 }
 
 function save() {
@@ -139,7 +137,7 @@ onMounted(load)
         </header>
         <div class="toolbar">
           <p>信用账期可配置 1–30 天，每个天数保留一个档位。</p>
-          <button class="btn btn-primary" :disabled="!!pending || modes.length >= 32" @click="adding = { name: '' }; validation = ''">＋ 新增账期</button>
+          <button class="btn btn-primary" :disabled="!!pending || modes.length >= 32" @click="adding = { name: '' }">＋ 新增账期</button>
         </div>
         <form v-if="adding" class="draft" @submit.prevent="addMode">
           <h4>新增信用账期</h4>
@@ -148,7 +146,6 @@ onMounted(load)
             <label>账期名称 <input v-model="adding.name" maxlength="30" placeholder="例如：10天信用账期" required /></label>
             <label>账期天数 <input v-model.number="adding.days" type="number" min="1" max="30" step="1" required placeholder="1–30天" /></label>
           </div>
-          <p v-if="validation" role="alert">{{ validation }}</p>
           <button type="button" class="btn" @click="adding = undefined">取消</button>
           <button class="btn btn-primary" type="submit">加入草稿</button>
         </form>
@@ -163,7 +160,6 @@ onMounted(load)
               </template>
             </select>
           </label>
-          <p v-if="validation" role="alert">{{ validation }}</p>
           <button class="btn" @click="removing = undefined">取消</button>
           <button class="btn btn-primary" @click="confirmDelete">确认删除</button>
         </section>
@@ -171,7 +167,7 @@ onMounted(load)
           <article v-for="(mode, i) in modes" :key="mode.termCode || 'draft-' + mode.days" :class="{ enabled: mode.enabled }">
             <header><h4>{{ title(mode) }}</h4>
               <small v-if="baseTerm(mode.termCode)">基础方式</small>
-              <button v-else class="link-btn danger" :disabled="!!pending" @click="removing = i; replacement = undefined; validation = ''">删除</button>
+              <button v-else class="link-btn danger" :disabled="!!pending" @click="removing = i; replacement = undefined">删除</button>
             </header>
             <div class="days">
               <input v-if="mode.termCode === 'COD'" v-model.number="mode.days" type="number" min="1" max="30" aria-label="货到付款天数" />
@@ -219,8 +215,7 @@ onMounted(load)
         </div>
       </fieldset>
       <p v-if="saved" class="status">当前生效配置 · 版本 {{ saved.version }}{{ tab === 'risk' && !risk?.basisConfirmed ? ' · 计算口径待业务确认' : '' }}</p>
-      <p v-if="notice" role="status">{{ notice }}</p>
-      <p v-if="error" role="alert">{{ error }} <button v-if="!saved" class="link-btn" @click="load">重试</button></p>
+      <button v-if="error && !saved" class="link-btn" @click="load">重试</button>
     </template>
     <template #footer>
       <span class="hint">{{ tab === 'risk' ? '风险配置不延长账期' : tab === 'rules' ? '仅对新订单生效' : '确认后需单独生效' }}</span>

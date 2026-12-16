@@ -1,5 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { validateRequired } from '../fieldValidation'
+import { useToastError } from '../toast'
 import {
   createBanner, getBannerCategories, getBannerListings, updateBanner,
   type BannerArticle, type BannerDetail, type BannerListing, type BannerTarget,
@@ -25,8 +27,10 @@ const props = defineProps<{
   dictError: string
 }>()
 const emit = defineEmits<{ close: []; saved: []; retry: [] }>()
-const { busy, error, run } = useTask()
+const { busy, run } = useTask()
 const { busy: loading, error: categoryError, run: loadCategories } = useTask()
+const fields = ref<HTMLFieldSetElement>()
+const imageMissing = ref(false)
 const draft = ref(bannerDraft(props.detail))
 const status = computed(() => props.detail?.status ?? 'PENDING')
 const targetAvailable = computed(() => Object.hasOwn(props.labels.targets, draft.value.targetType))
@@ -39,12 +43,12 @@ const image = ref(original)
 const file = ref<File>()
 const input = ref<HTMLInputElement>()
 const decoding = ref(false)
-const imageError = ref('')
+const imageError = useToastError()
 const categories = ref<CategoryOption[]>([])
 const listings = ref<Page<BannerListing>>()
 const keyword = ref('')
 const searching = ref(false)
-const listingError = ref('')
+const listingError = useToastError()
 const product = ref(props.detail?.productName ?? '')
 const selectedCategory = computed(() => categories.value.find(c => c.categoryCode === draft.value.categoryCode))
 const selectedListing = computed(() => listings.value?.items.find(p => p.saleProductNo === draft.value.saleProductNo))
@@ -171,9 +175,10 @@ const preview = computed<BannerArticle>(() => ({
 
 function save() {
   if (!canSave.value || busy.value || decoding.value || locked.value) return
+  imageMissing.value = !image.value || (!props.detail && !file.value)
+  if (!fields.value || !validateRequired(fields.value) || imageMissing.value) return
   run(async () => {
     const config = toBannerConfig(draft.value)
-    if (!image.value || (!props.detail && !file.value)) throw new Error('请选择一张 Banner 图片')
     if (invalidTarget.value) throw new Error(invalidTarget.value)
     try {
       if (props.detail) await updateBanner(props.detail, config, file.value)
@@ -206,7 +211,7 @@ function save() {
     @close="!busy && emit('close')"
   >
     <div class="layout">
-      <fieldset class="form-stack" :disabled="readonly || busy || locked">
+      <fieldset ref="fields" class="form-stack" :disabled="readonly || busy || locked">
         <div class="field">
           <span>管理状态</span>
           <strong>
@@ -244,7 +249,7 @@ function save() {
             </div>
             <span v-else>{{ image ? '点击缩略图查看原图' : '暂无可预览图片' }}</span>
           </div>
-          <span v-if="imageError" class="warning" role="alert">{{ imageError }}</span>
+          <small v-if="imageMissing && !image" role="alert" class="field-feedback">请选择一张 Banner 图片</small>
         </div>
 
         <label class="field">
@@ -254,7 +259,7 @@ function save() {
         </label>
         <label class="field">
           <span>跳转类型 *</span>
-          <select v-model="draft.targetType" @change="draft.categoryCode = ''">
+          <select v-model="draft.targetType" required @change="draft.categoryCode = ''">
             <option value="" disabled>请重新选择跳转类型</option>
             <option v-if="draft.targetType && !targetAvailable" :value="draft.targetType" disabled>
               {{ draft.targetType }}（暂不可用）
@@ -262,15 +267,12 @@ function save() {
             <option v-for="(label, value) in labels.targets" :key="value" :value="value">{{ label }}</option>
           </select>
         </label>
-        <div v-if="dictError" class="error" role="alert">
-          Banner 字典加载异常。{{ dictError }}
-          <button v-if="!readonly" class="btn btn-sm" @click="emit('retry')">重试</button>
-        </div>
+        <button v-if="dictError && !readonly" class="btn btn-sm" @click="emit('retry')">重新加载字典</button>
         <template v-if="draft.targetType && draft.targetType !== 'ALL_CATEGORIES'">
           <label class="field">
             <span>品类 *</span>
             <input v-if="readonly" :value="detail?.categoryName || draft.categoryCode || '目标已失效'" />
-            <select v-else v-model="draft.categoryCode" :disabled="loading">
+            <select v-else v-model="draft.categoryCode" required :disabled="loading">
               <option value="" disabled>{{ loading ? '读取中…' : '选择小程序可见品类' }}</option>
               <option v-if="draft.categoryCode && !selectedCategory" :value="draft.categoryCode" disabled>
                 {{ draft.categoryCode }}（暂不可用）
@@ -280,9 +282,7 @@ function save() {
               </option>
             </select>
           </label>
-          <div v-if="categoryError" class="error">
-            {{ categoryError }} <button class="btn btn-sm" @click="fetchCategories">重试</button>
-          </div>
+          <button v-if="categoryError" class="btn btn-sm" @click="fetchCategories">重试</button>
           <span v-else-if="!readonly && !loading && !categories.length" class="muted">暂无可选品类</span>
         </template>
         <template v-if="draft.targetType === 'LISTING'">
@@ -310,8 +310,7 @@ function save() {
                 </option>
               </select>
             </label>
-            <span v-if="listingError" class="error">{{ listingError }}</span>
-            <div v-else-if="listings" class="button-row">
+            <div v-if="listings && !listingError" class="button-row">
               <span>共 {{ listings.total }} 款</span>
               <template v-if="listings.total > listings.size">
                 <button class="btn btn-sm" :disabled="searching || listings.page <= 1" @click="search(listings.page - 1)">上一页</button>
@@ -343,7 +342,6 @@ function save() {
       </aside>
     </div>
     <template #footer>
-      <span v-if="error" class="error" role="alert">{{ error }}</span>
       <button class="btn" :disabled="busy" @click="emit('close')">{{ readonly || locked ? '关闭' : '取消' }}</button>
       <button v-if="canSave" class="btn btn-primary" :disabled="busy || decoding || locked || !!imageError || !targetAvailable" @click="save">
         {{ busy ? '保存中…' : detail ? '保存修改' : '保存配置' }}

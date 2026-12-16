@@ -12,6 +12,7 @@ import PageTitle from '../components/PageTitle.vue'
 import Pager from '../components/Pager.vue'
 import { hasGlobalPermission as can } from '../router'
 import { useTask } from '../task'
+import { toast } from '../toast'
 import OrderDetailDialog from '../views/OrderDetailDialog.vue'
 import { canOpenOrder, type OrderMode } from '../views/orderSales'
 import OrderAccountSettingsDialog from '../views/OrderAccountSettingsDialog.vue'
@@ -57,10 +58,9 @@ const accountRules = ref<AccountRules>()
 const table = ref<OrderPage | null>(null)
 const overview = ref<OrderPage['stats'] | null>(null)
 const { busy: loading, error, run } = useTask()
-const { busy: exporting, error: exportError, notice: exportNotice, run: runExport } = useTask()
-const { busy: deleting, error: deleteError, run: runDelete } = useTask()
+const { busy: exporting, run: runExport } = useTask()
+const { busy: deleting, run: runDelete } = useTask()
 const accountTask = useTask()
-const notice = ref('')
 let lastRequest: { page: number; filters: OrderFilters } = { page: 1, filters: {} }
 
 const cards = computed(() => {
@@ -117,8 +117,6 @@ function openDetail(order: OrderSummary, mode: OrderMode = 'view') {
 
 function startDelete(order: OrderSummary) {
   if (!canRun(order, 'DELETE_ORDER', 'orders.delete')) return
-  deleteError.value = ''
-  notice.value = ''
   removing.value = { orderNo: order.orderNo, version: order.version, key: newRequestKey() }
 }
 
@@ -132,7 +130,7 @@ function confirmDelete() {
   void runDelete(async () => {
     await deleteOrder(order.orderNo, order.version, order.key)
     removing.value = undefined
-    notice.value = `订单 ${order.orderNo} 已删除。`
+    toast(`订单 ${order.orderNo} 已删除。`)
     overview.value = null
     await loadPage()
   })
@@ -140,13 +138,11 @@ function confirmDelete() {
 
 function onPriceSaved() {
   overview.value = null
-  notice.value = '销售折扣已保存。'
   void loadPage()
 }
 
 function downloadList() {
   if (!can('orders.export')) return
-  notice.value = ''
   void runExport(() => exportOrders(), '授权范围内的订单清单已导出。')
 }
 
@@ -198,13 +194,9 @@ onMounted(() => {
         <button v-if="can('orders.accountRules') || can('orders.contractTemplates')" class="btn btn-soft" type="button" @click="settings = 'account'">账期规则和合同模块配置</button>
       </div>
     </section>
-    <p v-if="exportError" class="order-action-error" role="alert">{{ exportError }}</p>
-    <p v-if="exportNotice || notice" class="order-action-notice" role="status">{{ notice || exportNotice }}</p>
 
     <section class="panel">
-      <p v-if="dictTask.error.value" class="order-action-error" role="alert">
-        {{ dictTask.error.value }} <button class="btn btn-sm" type="button" @click="loadLabels">重新加载订单字典</button>
-      </p>
+      <button v-if="dictTask.error.value" class="btn btn-sm" type="button" @click="loadLabels">重新加载订单字典</button>
       <form class="filter-panel filter-row" aria-label="筛选订单" @submit.prevent="applyFilters">
         <label class="field">
           <span>订单号 / 俱乐部 / 用户</span>
@@ -262,7 +254,6 @@ onMounted(() => {
       </div>
       <p v-if="loading" class="empty-state" role="status">正在加载订单…</p>
       <div v-else-if="error" class="order-list-feedback" role="alert">
-        <p>{{ error }}</p>
         <button class="btn btn-sm" type="button" @click="loadPage()">重试</button>
       </div>
       <template v-else-if="table?.items.length">
@@ -348,7 +339,6 @@ onMounted(() => {
       @close="settings = undefined" @saved="accountRules = $event" />
     <EditorDialog v-if="removing" title="删除订单" eyebrow="ORDER DELETE" size="sm" @close="closeDelete">
       <p>确定删除订单 <strong>{{ removing.orderNo }}</strong>？删除后该订单将从列表中移除。</p>
-      <p v-if="deleteError" class="order-action-error" role="alert">{{ deleteError }}</p>
       <template #footer>
         <button class="btn" type="button" :disabled="deleting" @click="closeDelete">取消</button>
         <button class="btn btn-primary" type="button" :disabled="deleting" @click="confirmDelete">
@@ -372,8 +362,6 @@ onMounted(() => {
 .order-warning i { width: 7px; height: 7px; border-radius: 50%; background: var(--warning-color); }
 .order-warning small { color: var(--text-3); }
 .order-danger { color: var(--danger); }
-.order-action-error { color: var(--danger); }
-.order-action-notice { color: var(--success); }
 .order-list-table .order-goods-cell { min-width: 140px; max-width: 245px; white-space: normal; overflow-wrap: anywhere; }
 .order-cell-note { display: block; margin-top: 3px; color: var(--text-3); font-size: 11px; }
 .order-list-table .link-btn { margin-top: 2px; }

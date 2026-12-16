@@ -8,7 +8,7 @@ import PageTitle from '../components/PageTitle.vue'
 const old = ref(''),
   fresh = ref(''),
   confirm = ref('')
-const { busy, error, run } = useTask()
+const { busy, run } = useTask()
 const valid = computed(
   () =>
     fresh.value.length >= 8 &&
@@ -29,7 +29,6 @@ function reset() {
   old.value = ''
   fresh.value = ''
   confirm.value = ''
-  error.value = ''
 }
 function submit() {
   void run(async () => {
@@ -38,8 +37,8 @@ function submit() {
     await mutate(sessionPath + 'password', 'POST', { oldPassword: old.value, newPassword: fresh.value })
     reset()
     clearSession()
-    await router.replace({ name: 'login', query: { changed: '1' } })
-  })
+    await router.replace({ name: 'login' })
+  }, '密码已修改，请使用新密码登录。')
 }
 </script>
 <template>
@@ -87,7 +86,6 @@ function submit() {
             required
             placeholder="请再次输入新密码"
         /></label>
-        <p v-if="error" role="alert" class="error">{{ error }}</p>
         <div class="form-actions">
           <button type="button" class="btn" @click="reset">重置</button
           ><button v-if="can('password.change')" class="btn btn-primary" :disabled="busy">确认修改</button>

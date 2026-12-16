@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import { formatCatalogTime } from '../api/catalogTime'
 import { newRequestKey } from '../api/http'
 import { formatOrderAmount, formatOrderDiscount, statusText, type OrderLabels } from '../api/orderDisplay'
@@ -28,12 +28,6 @@ const regionNames = computed(() => new Map(regions.value.map(province => [provin
 const cityOptions = computed(() => editor.value ? coveredCities(editor.value, regions.value) : [])
 const checkedCities = computed(() => new Set(editor.value?.selectedCities ?? cityOptions.value.map(city => city.code)))
 const canManage = computed(() => can('orders.cashRules'))
-const actionMessage = ref<HTMLElement>()
-
-// 长地区列表时，底部提交按钮固定可见，表单校验错误也应随即进入视口。
-watch(action.error, message => {
-  if (message) actionMessage.value?.scrollIntoView({ block: 'nearest' })
-}, { flush: 'post' })
 
 function toggleCity(code: string) {
   if (!editor.value) return
@@ -67,8 +61,6 @@ function search() {
 function openEditor(rule?: CashRule) {
   if (!canManage.value) return
   previousWrite = undefined
-  action.error.value = ''
-  action.notice.value = ''
   editor.value = openCashRule(rule)
 }
 
@@ -110,7 +102,6 @@ function close() {
   if (action.busy.value) return
   if (editor.value) {
     editor.value = undefined
-    action.error.value = ''
   } else {
     emit('close')
   }
@@ -178,7 +169,7 @@ onMounted(() => { void load(); loadRegions() })
         <template v-else-if="editor.area === 'PROVINCE'">
           <p v-if="regionTask.busy.value" role="status">正在加载地区…</p>
           <p v-else-if="regionTask.error.value || !regions.length" class="cash-error" role="alert">
-            {{ regionTask.error.value || '暂无可用地区。' }} <button class="btn btn-sm" type="button" @click="loadRegions">重试</button>
+            <span v-if="!regionTask.error.value">暂无可用地区。</span> <button class="btn btn-sm" type="button" @click="loadRegions">重试</button>
           </p>
           <template v-else>
             <div class="cash-provinces" role="group" aria-label="生效省份">
@@ -218,7 +209,7 @@ onMounted(() => { void load(); loadRegions() })
         <button class="btn btn-sm" type="submit" :disabled="list.busy.value">查询</button>
       </form>
       <p v-if="list.busy.value" role="status">正在加载现金折扣规则…</p>
-      <div v-else-if="list.error.value" role="alert"><p>{{ list.error.value }}</p><button class="btn btn-sm" type="button" @click="load()">重试</button></div>
+      <div v-else-if="list.error.value" role="alert"><button class="btn btn-sm" type="button" @click="load()">重试</button></div>
       <div v-else-if="page?.items.length" class="table-wrap">
         <table class="data-table cash-table">
           <thead><tr><th>序号</th><th>规则名称</th><th>折扣时间（起 ~ 止）</th><th>最低消费</th><th>折扣范围</th><th>生效地区</th><th>状态</th><th v-if="canManage">操作</th></tr></thead>
@@ -243,8 +234,6 @@ onMounted(() => { void load(); loadRegions() })
       </div>
       <p v-else role="status">暂无匹配的现金折扣规则。</p>
     </template>
-    <p v-if="action.error.value && !removing" ref="actionMessage" class="cash-error" role="alert">{{ action.error.value }}</p>
-    <p v-if="action.notice.value" class="cash-success" role="status">{{ action.notice.value }}</p>
     <template #footer>
       <button class="btn" type="button" :disabled="action.busy.value" @click="close">{{ editor ? '返回列表' : '关闭' }}</button>
       <button v-if="editor && canManage" class="btn btn-primary" type="submit" form="cash-rule-form" :disabled="action.busy.value">{{ editor.rule ? '保存修改' : '新增规则' }}</button>
@@ -253,7 +242,6 @@ onMounted(() => { void load(); loadRegions() })
   </EditorDialog>
   <EditorDialog v-if="removing" title="删除现金折扣规则" size="sm" @close="!action.busy.value && (removing = undefined)">
     <p>确定删除已停用的规则「{{ removing.ruleName }}」？</p>
-    <p v-if="action.error.value" class="cash-error" role="alert">{{ action.error.value }}</p>
     <template #footer>
       <button class="btn" type="button" :disabled="action.busy.value" @click="removing = undefined">取消</button>
       <button class="btn btn-primary" type="button" :disabled="action.busy.value" @click="remove">确认删除</button>
@@ -305,5 +293,4 @@ onMounted(() => { void load(); loadRegions() })
   .form-section-head { flex-wrap: wrap; }
 }
 .cash-error { color: var(--danger); }
-.cash-success { color: var(--success); }
 </style>

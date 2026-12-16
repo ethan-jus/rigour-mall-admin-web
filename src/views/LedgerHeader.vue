@@ -13,8 +13,6 @@ const props = defineProps<{
   applied: LedgerFilters
   busy: boolean
   exporting: boolean
-  error: string
-  notice: string
 }>()
 const emit = defineEmits<{ search: [filters: LedgerFilters]; download: [] }>()
 const incoming = props.kind === 'receivables'
@@ -50,8 +48,6 @@ const cards = computed(() => {
     </button>
     <slot />
   </section>
-  <p v-if="error" role="alert">{{ error }}</p>
-  <p v-if="notice" role="status">{{ notice }}</p>
   <section class="panel">
     <form class="filter-panel filter-row" @submit.prevent="emit('search', draft)">
       <label class="field">
@@ -91,6 +87,4 @@ const cards = computed(() => {
 .ledger-toolbar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 12px 16px; background: var(--surface-2); }
 .ledger-toolbar .eyebrow { margin-right: auto; color: var(--text-3); }
 .stat-value { overflow-wrap: anywhere; }
-[role=alert] { color: var(--danger); }
-[role=status] { color: var(--success); }
 </style>

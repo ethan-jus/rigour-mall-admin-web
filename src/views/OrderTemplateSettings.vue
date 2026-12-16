@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
+import { useToastError } from '../toast'
 import { statusText, type OrderLabels } from '../api/orderDisplay'
 import { formatCatalogTime } from '../api/catalogTime'
 import { confirmContractTemplate, getContractTemplates, publishContractTemplate, type ContractTemplate, type TermOption } from '../api/orderSettings'
@@ -9,12 +10,12 @@ import { useTask } from '../task'
 
 const props = defineProps<{ labels: OrderLabels; terms?: TermOption[] }>()
 const emit = defineEmits<{ changed: [] }>()
-const { busy, notice, error, run } = useTask()
+const { busy, error, run } = useTask()
 const templates = ref<ContractTemplate[]>()
 const selected = ref('')
 const preview = ref(false)
 const textarea = ref<HTMLTextAreaElement>()
-const uploadError = ref('')
+const uploadError = useToastError()
 interface Draft {
   /** 自编辑开始后保持原版本，防止列表刷新覆盖并发保护。 */
   version: number
@@ -57,7 +58,6 @@ function updateDraft(changes: Partial<Draft>) {
   if (next.localUrl !== draft.value?.localUrl) clearDraft(selected.value)
   if (next.file === undefined && next.text === (edition.value?.content ?? '')) clearDraft(selected.value)
   else drafts.value.set(selected.value, next)
-  notice.value = ''
   error.value = ''
 }
 
@@ -76,7 +76,7 @@ function refresh() {
 function selectTemplate(code: string) {
   if (busy.value && templates.value) return
   selected.value = code
-  uploadError.value = notice.value = error.value = ''
+  uploadError.value = error.value = ''
   if (!current.value) void refresh()
 }
 
@@ -134,8 +134,7 @@ defineExpose({ templates, confirmTemplate, publishTemplate, canConfirm, canPubli
 <template>
   <section aria-label="合同模块" :aria-busy="busy">
     <p v-if="!templates && busy" role="status">正在加载合同模板…</p>
-    <p v-if="error" role="alert" class="alert">{{ error }} <button type="button" class="btn btn-sm" :disabled="busy" @click="refresh">刷新</button></p>
-    <p v-if="notice" role="status" class="notice">{{ notice }}</p>
+    <button v-if="error && !templates" type="button" class="btn btn-sm" :disabled="busy" @click="refresh">刷新</button>
     <p v-if="templates?.length === 0" role="status">暂无合同模板。</p>
     <div v-if="current" class="contract-settings">
       <div class="contract-editor">
@@ -167,7 +166,6 @@ defineExpose({ templates, confirmTemplate, publishTemplate, canConfirm, canPubli
           <label v-if="editable" class="upload"><strong>＋ 上传 PNG 电子章</strong>
             <input type="file" accept="image/png" :disabled="busy" @change="chooseSeal" /><small>保留原图，单张不超过 8 MiB</small>
           </label>
-          <p v-if="uploadError" role="alert" class="alert">{{ uploadError }}</p>
           <div v-if="hasSeal" class="seal-actions">
             <button v-if="sealUrl" class="thumbnail" type="button" aria-label="预览电子章原图" @click="preview = true">
               <img :src="sealUrl" referrerpolicy="no-referrer" alt="电子章缩略图" @error="uploadError = '电子章无法预览，请核对图片或刷新链接。'" />

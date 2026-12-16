@@ -160,7 +160,6 @@ function save(event: SubmitEvent) {
         </button>
         <small class="muted">已添加 {{ rows.length }} / 100 项 · 折合 {{ total }} 件</small>
       </div>
-      <p v-if="error" role="alert" class="error">{{ error }}</p>
       <div class="form-actions">
         <button type="button" class="btn" :disabled="busy" @click="emit('close')">取消</button>
         <button v-if="!rejected" value="draft" class="btn" :disabled="busy || !rows.length || unavailable">保存草稿</button>

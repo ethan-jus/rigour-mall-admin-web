@@ -11,7 +11,7 @@ import LedgerHeader from '../views/LedgerHeader.vue'
 import LedgerList from '../views/LedgerList.vue'
 import { useLedger } from '../views/useLedger'
 
-const { table, labels, query, notice, load, busy, error, downloadList, exporting, exportError } = useLedger('payables')
+const { table, labels, query, load, busy, error, downloadList, exporting } = useLedger('payables')
 const dialog = ref<{ no: string; mode: 'view' | 'confirm' | 'supplement' }>()
 const invoice = shallowRef<Payable>()
 const choosing = ref(false)
@@ -34,7 +34,7 @@ function saved(message: string) {
 <template>
   <template v-if="can('payables')">
     <LedgerHeader kind="payables" :labels="labels" :summary="table?.summary" :applied="query" :busy="busy"
-      :exporting="exporting" :error="exportError" :notice="notice" @search="load(1, $event)" @download="downloadList">
+      :exporting="exporting" @search="load(1, $event)" @download="downloadList">
       <button v-if="can('payables.confirm')" class="btn btn-primary" type="button" :disabled="!payableRows.length" @click="choosing = true">
         ＋ 登记付款
       </button>

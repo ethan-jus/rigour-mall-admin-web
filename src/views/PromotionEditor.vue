@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { ref, shallowRef, watch } from 'vue'
+import { toast } from '../toast'
 import type { ListingLabels } from '../api/listingDisplay'
 import { getSaleableProducts, type SaleableProduct } from '../api/products'
 import type { DefaultPromotionDraft, PromotionDraft, PromotionItem, PromotionItemDraft, PromotionRule, PromotionType } from '../api/promotions'
@@ -21,7 +22,6 @@ const name = ref(props.rule?.name ?? '')
 const amount = ref<number | string>(props.rule?.minOrderAmount ?? (isDefault ? '' : 0))
 const condition = ref(itemDraft(props.rule?.condition, 2))
 const gift = ref(itemDraft(props.rule?.gift, 1))
-const validationError = ref('')
 const products = shallowRef<SaleableProduct[]>()
 const { busy: loadingProducts, error: optionsError, run: loadOptions } = useTask()
 
@@ -42,18 +42,17 @@ function validItem(item: PromotionItemDraft) {
 
 function save() {
   if (props.busy || !products.value) return
-  validationError.value = ''
   const minOrderAmount = amount.value
   if (typeof minOrderAmount !== 'number' || !Number.isFinite(minOrderAmount) || minOrderAmount < 0 || (isDefault && minOrderAmount === 0)) {
-    validationError.value = isDefault ? '请填写有效的订单金额门槛（大于 0）。' : '订单金额不能为负。'
+    toast(isDefault ? '请填写有效的订单金额门槛（大于 0）。' : '订单金额不能为负。', 'error')
     return
   }
   if (!isDefault && !validItem(condition.value)) {
-    validationError.value = '请选择满足条件的商品规格，并填写有效的商品数量。'
+    toast('请选择满足条件的商品规格，并填写有效的商品数量。', 'error')
     return
   }
   if (!validItem(gift.value)) {
-    validationError.value = '请选择赠送商品规格，并填写有效的赠送数量。'
+    toast('请选择赠送商品规格，并填写有效的赠送数量。', 'error')
     return
   }
   if (isDefault) {
@@ -66,9 +65,7 @@ function save() {
 
 <template>
   <form :id="formId" class="promotion-editor" @submit.prevent="save">
-    <p v-if="optionsError" class="error" role="alert">
-      {{ optionsError }} <button type="button" class="btn btn-sm" :disabled="busy" @click="loadProducts">重新加载</button>
-    </p>
+    <button v-if="optionsError" type="button" class="btn btn-sm" :disabled="busy" @click="loadProducts">重新加载</button>
     <p v-else-if="loadingProducts" role="status">正在加载可售商品…</p>
     <div v-if="isDefault" class="promotion-fields promotion-fields-default">
       <label class="field">
@@ -118,7 +115,6 @@ function save() {
         <template v-else>保存后该规则<strong>默认不生效</strong>，需在列表中点击「生效」才会应用。</template>
       </p>
     </template>
-    <p v-if="validationError" class="error promotion-validation" role="alert">{{ validationError }}</p>
   </form>
 </template>
 
@@ -129,7 +125,6 @@ function save() {
 .promotion-fields .field input { background: var(--surface); border-color: var(--line-strong); border-radius: 8px; }
 .promotion-fields small { color: var(--text-3); font-size: 10.5px; }
 .promotion-editor-tip { margin: 14px 0 0; padding: 9px 12px; color: var(--warn); background: var(--warn-soft); border-radius: 8px; font-size: 11px; }
-.promotion-validation { margin-bottom: 0; }
 @media (max-width: 680px) {
   .promotion-fields-default { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }

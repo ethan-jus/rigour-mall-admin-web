@@ -14,7 +14,7 @@ import OrderDetailDialog from '../views/OrderDetailDialog.vue'
 import { canCollect } from '../views/ledgerForm'
 import { useLedger } from '../views/useLedger'
 
-const { table, labels, query, notice, load, busy, error, downloadList, exporting, exportError } = useLedger('receivables')
+const { table, labels, query, load, busy, error, downloadList, exporting } = useLedger('receivables')
 const dialog = ref<{ no: string; mode: 'view' | 'confirm' }>()
 const order = shallowRef<{ no: string; labels: OrderLabels }>()
 const orderTask = useTask()
@@ -55,12 +55,11 @@ function saved(message: string) {
 <template>
   <template v-if="can('receivables')">
     <LedgerHeader kind="receivables" :labels="labels" :summary="table?.summary" :applied="query" :busy="busy"
-      :exporting="exporting" :error="exportError" :notice="notice" @search="load(1, $event)" @download="downloadList">
+      :exporting="exporting" @search="load(1, $event)" @download="downloadList">
       <button v-if="can('receivables.batchConfirm') && available.length" class="btn btn-primary" type="button" :disabled="!selected.length" @click="batch = true">
         ✓ 批量确认收款{{ selected.length ? '（' + selected.length + '）' : '' }}
       </button>
     </LedgerHeader>
-    <p v-if="orderTask.error.value" class="error" role="alert">{{ orderTask.error.value }}</p>
     <LedgerList kind="receivables" :table="table" :busy="busy" :error="error" :exporting="exporting"
       @retry="load()" @page="load($event)" @download="downloadList">
       <template #tabs>

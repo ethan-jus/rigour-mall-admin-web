@@ -15,6 +15,7 @@ import Pager from '../components/Pager.vue'
 import StatStrip from '../components/StatStrip.vue'
 import { hasGlobalPermission as can } from '../router'
 import { useTask } from '../task'
+import { toast, useToastError } from '../toast'
 import BannerEditor from '../views/BannerEditor.vue'
 import { imageAddress, refreshDelay } from '../views/bannerContent'
 
@@ -28,13 +29,13 @@ const home = ref<HomeBanners>()
 const interval = ref<BannerInterval>()
 const editor = ref<{ readonly: boolean; detail?: BannerDetail }>()
 const confirm = ref<Confirmation>()
-const { busy, error, notice, run } = useTask()
+const { busy, run } = useTask()
 const labels = ref(bannerLabels({}))
 const { busy: dictLoading, error: dictError, run: readDicts } = useTask()
 const hasTargets = computed(() => Object.keys(labels.value.targets).length > 0)
 const loading = ref(false)
-const listError = ref('')
-const previewError = ref('')
+const listError = useToastError()
+const previewError = useToastError()
 const hidden = ref(document.hidden)
 const failedImages = ref(new Set<string>())
 const stats = computed(() => {
@@ -143,8 +144,7 @@ function openEditor(row: Banner, readonly: boolean) {
 function closeEditor(saved: boolean) {
   const created = !editor.value?.detail
   if (!editor.value?.readonly) {
-    notice.value = saved ? (created ? '已保存，请确认排期后上架' : '修改已保存') : ''
-    error.value = ''
+    if (saved) toast(created ? '已保存，请确认排期后上架' : '修改已保存')
     refresh(saved && created ? Math.ceil(((table.value?.total ?? 0) + 1) / pageSize) : undefined)
   }
   editor.value = undefined
@@ -194,12 +194,10 @@ function move(row: Banner, direction: 'UP' | 'DOWN', index: number) {
   <template v-if="can('banners')">
     <StatStrip class="banner-stats" :cards="stats" />
     <p v-if="dictError" class="error" role="alert">
-      Banner 字典加载异常。{{ dictError }} 缺少名称时显示编码，未加载的跳转类型不可选。
+      缺少名称时显示编码，未加载的跳转类型不可选。
       <button class="btn btn-sm" :disabled="dictLoading" @click="loadLabels">重试</button>
     </p>
-    <p v-if="listError" class="error" role="alert">{{ listError }}</p>
-    <p v-if="error" class="error" role="alert">{{ error }}</p>
-    <p v-if="notice" class="notice" role="status">{{ notice }}</p>
+
     <div class="banner-layout">
       <aside class="panel">
         <header class="panel-heading">
@@ -207,7 +205,6 @@ function move(row: Banner, direction: 'UP' | 'DOWN', index: number) {
           <span v-if="home" class="right chip chip-success">{{ home.items.length }} 张生效</span>
         </header>
         <div class="phone-panel">
-          <p v-if="previewError" class="error" role="alert">{{ previewError }}</p>
           <BannerPhone :home="home" :paused="hidden || !!editor || !!confirm" @refresh="refresh()" />
         </div>
       </aside>

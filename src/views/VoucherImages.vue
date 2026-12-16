@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { ref } from 'vue'
+import { useToastError } from '../toast'
 import { uploadVoucher, type Ledger, type VoucherImage } from '../api/ledgers'
 import { imageTypes } from '../api/media'
 import { safeFileUrl } from '../api/orderDisplay'
@@ -11,7 +12,7 @@ const keys = defineModel<string[]>({ default: () => [] })
 const uploaded = ref<VoucherImage[]>([])
 const preview = ref('')
 const busy = ref(false)
-const error = ref('')
+const error = useToastError()
 
 async function select(event: Event) {
   const input = event.target as HTMLInputElement
@@ -53,9 +54,7 @@ function remove(index: number) {
       <b>{{ busy ? '正在上传…' : '＋ 上传' + (kind === 'receivables' ? '收款' : '付款') + '凭证' }}</b>
       <small>{{ uploaded.length }} / 10 张 · JPG、PNG、WebP · 每张不超过 8 MB</small>
     </label>
-    <p v-if="error" class="error" role="alert">
-      {{ error }} <button type="button" class="link-btn" @click="error = ''; emit('blocked', false)">忽略未上传的文件</button>
-    </p>
+    <button v-if="error" type="button" class="link-btn" @click="error = ''; emit('blocked', false)">忽略未上传的文件</button>
     <div class="photos">
       <div v-for="(img, index) in images ?? uploaded" :key="img.file_key">
         <button v-if="safeFileUrl(img.url)" type="button" class="photo" @click="preview = img.url">

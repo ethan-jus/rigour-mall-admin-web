@@ -33,7 +33,7 @@ import MemberRecords from '../components/MemberRecords.vue'
 import EditorDialog from '../components/EditorDialog.vue'
 import MasterThumb from '../components/MasterThumb.vue'
 
-const { run, error, notice, busy } = useTask()
+const { run, error, busy } = useTask()
 
 const emptyFilters: ClubFilters = {
   keyword: '',
@@ -183,7 +183,6 @@ function openCreate() {
     currentDetail.value = undefined
     Object.assign(draft, emptyDraft())
     addManager()
-    error.value = ''
     dialogMode.value = 'edit'
   })
 }
@@ -221,7 +220,6 @@ function openEdit(item: ClubItem) {
       licenseFileKey: license?.fileKey || '',
       photos,
     })
-    error.value = ''
     dialogMode.value = 'edit'
   })
 }
@@ -237,7 +235,6 @@ function openView(item: ClubItem, tab: DetailTab = 'basic') {
 
 function openDelete(item: ClubItem) {
   current.value = item
-  error.value = ''
   dialogMode.value = 'delete'
 }
 
@@ -254,7 +251,6 @@ function openLevelConfig() {
         discountRate: Number(hit?.discountRate ?? (code === 'C' ? 0.95 : code === 'B' ? 0.9 : 0.85)),
       }
     })
-    error.value = ''
     dialogMode.value = 'levelConfig'
   })
 }
@@ -264,7 +260,6 @@ function closeDialog() {
   dialogMode.value = 'closed'
   current.value = undefined
   currentDetail.value = undefined
-  error.value = ''
 }
 
 function addManager() {
@@ -277,7 +272,6 @@ async function onUploadLicense(event: Event) {
   input.value = ''
   if (!file) return
   licenseUploading.value = true
-  error.value = ''
   try {
     const res = await uploadClubLicense(file)
     draft.licenseFileKey = res.fileKey
@@ -299,7 +293,6 @@ async function onUploadPhotos(event: Event) {
     return
   }
   photoUploading.value = true
-  error.value = ''
   try {
     for (const file of files) {
       const uploaded = await uploadPublicImage(file)
@@ -313,7 +306,6 @@ async function onUploadPhotos(event: Event) {
 }
 
 async function openLicensePreview(fileKey: string) {
-  error.value = ''
   try {
     const url = await signClubLicenseUrl(fileKey)
     window.open(url, '_blank', 'noopener,noreferrer')
@@ -436,8 +428,6 @@ onMounted(() =>
     </div>
   </form>
 
-  <p v-if="error && dialogMode === 'closed'" class="error" role="alert">{{ error }}</p>
-  <p v-if="notice" class="notice" role="status">{{ notice }}</p>
 
   <section class="panel" :aria-busy="busy">
     <div class="panel-heading supply-heading">
@@ -717,7 +707,6 @@ onMounted(() =>
           <div class="auto-item"><span>更新时间</span><strong>{{ current ? when(current.updatedAt) : '系统自动写入' }}</strong></div>
         </div>
       </section>
-      <p v-if="error" class="error" role="alert">{{ error }}</p>
     </form>
 
     <template #footer>
@@ -802,7 +791,6 @@ onMounted(() =>
       </template>
 
       <MemberRecords v-else :key="detailTab" :tab="detailTab" :detail="currentDetail" />
-      <p v-if="error" class="error" role="alert">{{ error }}</p>
     </template>
     <template #footer>
       <button type="button" class="btn btn-primary" @click="closeDialog">关闭</button>
@@ -838,7 +826,6 @@ onMounted(() =>
           </tbody>
         </table>
       </div>
-      <p v-if="error" class="error" role="alert" style="margin-top: 12px">{{ error }}</p>
     </form>
     <template #footer>
       <span class="dialog-footer-hint">保存后将生成新版本规则并即时生效</span>
@@ -858,7 +845,6 @@ onMounted(() =>
     <p v-if="current">
       确认逻辑删除俱乐部「<strong>{{ current.name }}</strong>」（<code>{{ current.clubCode }}</code>）吗？若存在历史订单将被系统拦截。
     </p>
-    <p v-if="error" class="error" role="alert">{{ error }}</p>
     <template #footer>
       <button type="button" class="btn" :disabled="busy" @click="closeDialog">取消</button>
       <button type="button" class="btn btn-danger" :disabled="busy" @click="confirmDelete">确认删除</button>

@@ -286,6 +286,17 @@ body[data-theme="tech"] .page-btn.is-active { color: #0B0D20; }
 .form-section-head .sec-no { width: 21px; height: 21px; display: grid; place-items: center; border-radius: 6px; background: var(--brand-soft); color: var(--brand-ink); font-size: 10.5px; font-weight: 800; }
 .form-section-head h4 { margin: 0; font-size: 13px; font-weight: 700; }
 .form-section-head small { font-size: 10.5px; color: var(--text-3); }
+/* 必填错误使用控件下方的间距，提示出现时不增加行高。 */
+:where(*:has(> .field-feedback)) { position: relative; }
+body .field-feedback {
+  position: absolute; inset: 100% auto auto 0; margin: 0; padding: 0;
+  color: var(--danger); font-size: 11px; line-height: 13px; font-weight: 400;
+  white-space: nowrap; pointer-events: none;
+}
+td:has(> :required) { padding-bottom: 14px; }
+body td > .field-feedback { inset: auto auto 0 8px; }
+.lc-input > .field-feedback { margin-top: 1px; }
+:where(input, select, textarea, button)[aria-invalid="true"] { outline: 1px solid var(--danger); }
 .form-grid { display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); gap: 13px 16px; }
 .form-grid.cols-3 { grid-template-columns: repeat(3, minmax(0,1fr)); }
 .form-grid.cols-1 { grid-template-columns: 1fr; }
@@ -403,7 +414,6 @@ body[data-theme="tech"] .lc-submit { color: #0B0D20; }
 .lc-wechat:hover { border-color: var(--brand); color: var(--brand-ink); }
 .lc-agree { text-align: center; font-size: 10.5px; color: var(--text-3); margin: 20px 0 0; line-height: 1.7; }
 .lc-agree a { color: var(--brand); }
-.lc-msg { margin: -4px 0 14px; font-size: 11.5px; color: var(--danger); }
 body[data-theme="tech"].login-page { --page-bg: #0B0D22; --page-bg2: #0E1029; }
 body[data-theme="lilac"].login-page { --page-bg: #F5F3FD; }
 body[data-theme="tech"].login-page .login-form-pane { background: radial-gradient(90% 70% at 80% 0%, rgba(155,123,255,.16), transparent 62%), #0B0D22; }

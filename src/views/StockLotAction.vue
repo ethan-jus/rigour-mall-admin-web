@@ -150,7 +150,6 @@ function save() {
         </fieldset>
       </template>
       <p v-if="invalid" class="inline-note">{{ invalid }}</p>
-      <p v-if="error" class="error" role="alert">{{ error }}</p>
       <div class="form-actions">
         <button type="button" class="btn" :disabled="busy || uploading" @click="emit('close')">取消</button>
         <button class="btn btn-primary" :disabled="busy || uploading || !!invalid">{{ adjust ? '确认更正' : '确认转出' }}</button>

@@ -14,7 +14,7 @@ import EditorDialog from '../components/EditorDialog.vue'
 import WarehouseEditor from '../views/WarehouseEditor.vue'
 import WarehouseFacts from '../views/WarehouseFacts.vue'
 
-const { run, error, notice, busy } = useTask()
+const { run, error, busy } = useTask()
 const empty = { keyword: '', cityCode: '', status: '', full: '' }
 const filters = reactive({ ...empty })
 const applied = ref({ ...empty })
@@ -150,8 +150,6 @@ onMounted(() => run(() => load()))
       </div>
     </div>
   </form>
-  <p v-if="error && mode === 'view'" class="error" role="alert">{{ error }}</p>
-  <p v-if="notice" class="notice" role="status">{{ notice }}</p>
   <section class="panel" :aria-busy="busy">
     <div class="panel-heading supply-heading">
       <h2>仓库列表清单</h2>
@@ -208,14 +206,13 @@ onMounted(() => run(() => load()))
     :eyebrow="current ? 'EDIT RECORD' : 'CREATE RECORD'" :title="current ? '编辑 · ' + current.name : '新增 · 仓库列表'"
     description="带 * 为必填项，标注「自动生成」的字段由后台写入，无需录入。" @close="close">
     <WarehouseEditor
-      :row="current" :regions="regions" :units="units" :busy="busy" :error="error" @save="save" @close="close"
+      :row="current" :regions="regions" :units="units" :busy="busy" @save="save" @close="close"
     />
   </EditorDialog>
   <EditorDialog v-else-if="mode === 'delete' && current" class="supply-dialog"
     eyebrow="DELETE CONFIRMATION" title="删除确认" @close="close">
     <strong>确定删除误建的「{{ current.name }}」吗？</strong>
     <p>仅可删除无业务引用的误建仓。删除后仓库会从列表和菜单移除，原名称、编号和授权单元仍保留，不能用于新仓。若需纠正资料，请选择编辑。</p>
-    <p v-if="error" class="error" role="alert">{{ error }}</p>
     <div class="form-actions">
       <button type="button" class="btn" :disabled="busy" @click="close">取消</button>
       <button type="button" class="btn btn-danger" :disabled="busy" @click="remove">确认删除</button>

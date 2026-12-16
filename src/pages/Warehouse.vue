@@ -23,7 +23,7 @@ import StockChecklist from '../views/StockChecklist.vue'
 import StockLogistics from '../views/StockLogistics.vue'
 
 const unitId = String(useRoute().meta.resourceId)
-const { run, error, notice, busy } = useTask()
+const { run, error, busy } = useTask()
 const warehouse = shallowRef<Warehouse>()
 const regions = shallowRef(new Map<string, Region>())
 const data = shallowRef<Inventory>({ skus: [], balances: [], ledger: [], lots: [], transfers: [], activities: [] })
@@ -152,13 +152,12 @@ onMounted(() => load())
       <button v-if="can('export')" class="btn" :disabled="busy" @click="run(() => exportInventory(warehouse!.id), '库存已导出')">导出库存</button>
     </div>
   </PageTitle>
-  <p v-if="error" role="alert" class="error">{{ error }} <button class="btn btn-sm" @click="load()">重试</button></p>
-  <p v-if="notice" role="status" class="notice">{{ notice }}</p>
+  <button v-if="error && !data" class="btn btn-sm" @click="load()">重试</button>
   <template v-if="warehouse">
     <StatStrip class="cols-6" :cards="cards" />
     <section v-if="can('receive')" class="panel supply-operations">
       <div class="supply-actions">
-        <button class="btn" :disabled="busy" @click="run(() => downloadReceiptTemplate(warehouse!.id))">⇩ 下载入库商品模板</button>
+        <button class="btn" :disabled="busy" @click="run(() => downloadReceiptTemplate(warehouse!.id), '入库商品模板已下载')">⇩ 下载入库商品模板</button>
         <button class="btn btn-soft" :disabled="busy" @click="receipt = 'bulk'">⇧ 批量导入入库商品</button>
         <button class="btn btn-primary" :disabled="busy" @click="receipt = 'manual'">＋ 新增入库商品</button>
       </div>

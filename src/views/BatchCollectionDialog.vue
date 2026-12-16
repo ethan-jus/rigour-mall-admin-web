@@ -16,7 +16,7 @@ const lines = ref(eligible ? props.items.map(account => ({ account, form: ledger
 const blocked = reactive(new Set<string>())
 const uploading = reactive(new Set<string>())
 const writer = ledgerWriter()
-const { busy, error, run } = useTask()
+const { busy, run } = useTask()
 
 function confirm() {
   if (!eligible || blocked.size || !can('receivables') || !can('receivables.batchConfirm')) return
@@ -44,7 +44,6 @@ function confirm() {
         @blocked="$event ? blocked.add(account.receivableNo) : blocked.delete(account.receivableNo)" />
     </section>
     <template #footer>
-      <span v-if="error" class="error" role="alert">{{ error }}</span>
       <button type="button" class="btn" :disabled="busy || !!uploading.size" @click="emit('close')">取消</button>
       <button v-if="eligible && can('receivables') && can('receivables.batchConfirm')" type="button" class="btn btn-primary" :disabled="busy || !!blocked.size" @click="confirm">
         {{ busy ? '正在确认…' : '确认收款（' + lines.length + ' 笔）' }}

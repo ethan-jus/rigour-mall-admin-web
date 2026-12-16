@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { ref } from 'vue'
+import { toast } from '../toast'
 import { useRoute } from 'vue-router'
 import { login, ApiError } from '../api/http'
 import { home, refreshSession, router, staff } from '../router'
@@ -12,14 +13,10 @@ const password = ref('')
 const remember = ref(Boolean(username.value))
 const visible = ref(false)
 const busy = ref(false)
-const error = ref('')
-const forgot = ref(false)
 
 async function submit() {
   if (busy.value) return
   busy.value = true
-  error.value = ''
-  forgot.value = false
   try {
     await login(username.value, password.value)
     await refreshSession()
@@ -29,10 +26,12 @@ async function submit() {
     const next = typeof route.query.next === 'string' ? route.query.next : ''
     await router.replace(staff.value.menus.some((m) => m.path === next.split(/[?#]/)[0]) ? next : home())
   } catch (cause) {
-    error.value =
+    toast(
       cause instanceof ApiError && [401, 429].includes(cause.status)
         ? cause.message
-        : '登录未完成，请检查连接后重试'
+        : '登录未完成，请检查连接后重试',
+      'error',
+    )
   } finally {
     busy.value = false
   }
@@ -173,15 +172,10 @@ async function submit() {
             </div>
             <div class="lc-row">
               <label><input type="checkbox" v-model="remember" /> 记住账号</label>
-              <button class="link-btn" type="button" @click="forgot = true">忘记密码？</button>
+              <button class="link-btn" type="button" @click="toast('请联系超级管理员在「系统账号管理」中重置密码。', 'info')">忘记密码？</button>
             </div>
           </div>
 
-          <p v-if="!error && route.query.changed" class="lc-msg" role="status">
-            密码已修改，请使用新密码登录。
-          </p>
-          <p v-if="error" class="lc-msg" role="alert">{{ error }}</p>
-          <p v-if="forgot" class="lc-msg" role="status">请联系超级管理员在「系统账号管理」中重置密码。</p>
           <button class="lc-submit" type="submit" :disabled="busy">{{ busy ? '登录中…' : '登 录' }}</button>
         </form>
         <div class="lc-or"><span>或</span></div>

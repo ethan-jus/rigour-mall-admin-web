@@ -8,7 +8,7 @@ import EditorDialog from '../components/EditorDialog.vue'
 import FaqEditor from '../views/FaqEditor.vue'
 const rows = ref<Faq[]>([]),
   editing = ref(false)
-const { busy, error, notice, run } = useTask()
+const { busy, error, run } = useTask()
 async function load() {
   rows.value = await listFaqs()
 }
@@ -39,8 +39,6 @@ function toggle(f: Faq) {
         </button>
       </div>
     </div>
-    <p v-if="error && !editing" class="error" role="alert">{{ error }}</p>
-    <p v-if="notice" class="notice" role="status">{{ notice }}</p>
     <div class="table-wrap">
       <table class="data-table">
         <thead>
@@ -77,7 +75,7 @@ function toggle(f: Faq) {
     <p v-if="!rows.length && !busy && !error" class="empty-state">暂无常见问题</p>
   </section>
   <EditorDialog v-if="editing" title="新增常见问题" @close="editing = false"
-    ><p v-if="error" role="alert" class="error">{{ error }}</p>
+    >
     <FaqEditor :busy="busy" @cancel="editing = false" @save="save"
   /></EditorDialog>
 </template>

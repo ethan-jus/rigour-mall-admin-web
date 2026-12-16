@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { onMounted, ref } from 'vue'
+import { useToastError } from '../toast'
 import { listProducts, masterStatusLabels, productStock, type ProductItem } from '../api/products'
 import type { Page } from '../api/system'
 import { can } from '../router'
@@ -8,7 +9,7 @@ import Pager from './Pager.vue'
 const props = defineProps<{ supplierId?: string; categoryId?: string }>()
 const rows = ref<Page<ProductItem>>()
 const stock = ref<Awaited<ReturnType<typeof productStock>>>(null)
-const error = ref('')
+const error = useToastError()
 const busy = ref(false)
 async function load(page: number) {
   if (!can('products') || busy.value) return
@@ -31,7 +32,7 @@ onMounted(() => load(1))
 </script>
 <template>
   <p v-if="!can('products')" class="muted">无商品查看权限，无法显示关联明细</p>
-  <p v-else-if="error" class="error" role="alert">{{ error }} <button class="btn" @click="load(1)">重试</button></p>
+  <p v-else-if="error" class="error" role="alert"><button class="btn" @click="load(1)">重试</button></p>
   <p v-else-if="busy" class="muted">正在加载关联商品…</p>
   <template v-else-if="rows">
     <div class="sub-table-wrap">

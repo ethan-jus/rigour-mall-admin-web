@@ -1,12 +1,13 @@
 <script setup lang="ts">
 import { onUnmounted, ref, watch } from 'vue'
+import { useToastError } from '../toast'
 import { photoUrl, uploadPhoto } from '../api/supply'
 
 const props = defineProps<{ modelValue?: string[] | null; readonly?: boolean }>()
 const emit = defineEmits<{ 'update:modelValue': [string[]]; busy: [boolean] }>()
 const images = ref<Record<string, string>>({})
 const busy = ref(false)
-const error = ref('')
+const error = useToastError()
 let disposed = false
 watch(() => props.modelValue, async (keys) => {
   for (const [key, url] of Object.entries(images.value)) {
@@ -72,7 +73,6 @@ async function select(event: Event) {
       <button v-if="!readonly" type="button" class="op-btn" :disabled="busy"
         @click="emit('update:modelValue', modelValue!.filter(k => k !== key))">移除</button>
     </span>
-    <small v-if="error" class="error" role="alert">{{ error }}</small>
   </div>
 </template>
 

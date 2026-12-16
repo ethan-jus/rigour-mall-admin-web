@@ -36,7 +36,7 @@ import EditorDialog from '../components/EditorDialog.vue'
 import MasterThumb from '../components/MasterThumb.vue'
 import FileUpload from '../components/FileUpload.vue'
 
-const { run, error, notice, busy } = useTask()
+const { run, error, busy } = useTask()
 const uploading = ref(false)
 
 const emptyFilters: ProductFilters = {
@@ -206,7 +206,6 @@ function openCreate() {
     current.value = undefined
     currentDetail.value = undefined
     Object.assign(draft, emptyDraft())
-    error.value = ''
     dialogMode.value = 'edit'
   })
 }
@@ -259,7 +258,6 @@ function openEdit(item: ProductItem) {
         version: s.version,
       })),
     })
-    error.value = ''
     dialogMode.value = 'edit'
   })
 }
@@ -276,7 +274,6 @@ function openView(item: ProductItem) {
 
 function openDelete(item: ProductItem) {
   current.value = item
-  error.value = ''
   dialogMode.value = 'delete'
 }
 
@@ -285,7 +282,6 @@ function closeDialog() {
   dialogMode.value = 'closed'
   current.value = undefined
   currentDetail.value = undefined
-  error.value = ''
 }
 
 function addAttribute() {
@@ -418,8 +414,6 @@ onMounted(() =>
     </div>
   </form>
 
-  <p v-if="error && dialogMode === 'closed'" class="error" role="alert">{{ error }}</p>
-  <p v-if="notice" class="notice" role="status">{{ notice }}</p>
 
   <section class="panel" :aria-busy="busy">
     <div class="tabs"><span class="tab is-active">全部商品 <span class="tab-count">{{ summary?.total }}</span></span></div>
@@ -771,8 +765,7 @@ onMounted(() =>
     </form>
 
     <template #footer>
-      <span v-if="error" class="error" role="alert">{{ error }}</span>
-      <span v-else class="dialog-footer-hint">{{ current ? `版本号 v${current.version}` : '未匹配到供货商时可先存草稿，再到供应商档案维护报价' }}</span>
+      <span class="dialog-footer-hint">{{ current ? `版本号 v${current.version}` : '未匹配到供货商时可先存草稿，再到供应商档案维护报价' }}</span>
       <button type="button" class="btn" :disabled="busy || uploading" @click="closeDialog">取消</button>
       <button type="submit" form="product-edit-form" class="btn btn-primary" :disabled="busy || uploading">
         {{ busy ? '保存中…' : '保存' }}
@@ -904,7 +897,6 @@ onMounted(() =>
       </section>
     </template>
     <template #footer>
-      <span v-if="error" class="error" role="alert">{{ error }}</span>
       <button type="button" class="btn" @click="closeDialog">关闭</button>
       <button v-if="current && can('products.edit')" type="button" class="btn btn-primary"
         :disabled="busy" @click="openEdit(current)">编辑此记录</button>
@@ -920,7 +912,6 @@ onMounted(() =>
     <p v-if="current">
       确认逻辑删除商品「<strong>{{ current.name }}</strong>」（<code>{{ current.code }}</code>）吗？若存在在售商品引用将被系统拦截。
     </p>
-    <p v-if="error" class="error" role="alert">{{ error }}</p>
     <template #footer>
       <button type="button" class="btn" :disabled="busy || uploading" @click="closeDialog">取消</button>
       <button type="button" class="btn btn-danger" :disabled="busy" @click="confirmDelete">确认删除</button>

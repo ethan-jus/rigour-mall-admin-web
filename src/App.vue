@@ -1,16 +1,18 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
+import { toast } from './toast'
 import { RouterLink, RouterView, useRoute } from 'vue-router'
 import { clearSession, home, linkFor, pendingRoute, reconcile, router, staff } from './router'
 import { logout } from './api/http'
 import { setTheme, theme } from './theme'
+import AppToast from './components/AppToast.vue'
 import NavigationBranch from './components/NavigationBranch.vue'
 const route = useRoute()
 const compact = ref(false),
   mobile = ref(false),
   accountOpen = ref(false),
-  search = ref(''),
-  error = ref('')
+  refreshFailed = ref(false),
+  search = ref('')
 const links = computed(
   () => staff.value?.menus.filter((n) => n.path && n.title.includes(search.value.trim())) || [],
 )
@@ -34,16 +36,17 @@ async function signOut() {
     clearSession()
     await router.replace('/login')
   } catch {
-    error.value = '退出失败，请重试'
+    toast('退出失败，请重试', 'error')
   }
 }
 async function updated() {
   if (staff.value)
     try {
       await reconcile()
-      error.value = ''
+      refreshFailed.value = false
     } catch {
-      error.value = '无法刷新权限，请检查连接后重试'
+      refreshFailed.value = true
+      toast('无法刷新权限，请检查连接后重试', 'error')
     }
 }
 function visibility() {
@@ -67,6 +70,7 @@ onUnmounted(() => {
 })
 </script>
 <template>
+  <AppToast />
   <RouterView v-if="!staff || route.name === 'login'" />
   <div v-else class="app-shell" :class="{ compact, 'mobile-open': mobile }">
     <button v-if="mobile" class="nav-backdrop" aria-label="关闭导航" @click="mobile = false"></button>
@@ -147,13 +151,13 @@ onUnmounted(() => {
                 :to="linkFor(key)!"
                 >{{ staff.menus.find((m) => m.permissionCode === key)?.title }}</RouterLink
               >
+              <button v-if="refreshFailed" @click="updated">重新加载权限</button>
               <button @click="signOut">退出系统</button>
             </div>
           </div>
         </div>
       </header>
       <main class="content">
-        <p v-if="error" role="alert" class="error">{{ error }} <button @click="updated">重试</button></p>
         <RouterView :key="String(route.name)" />
       </main>
     </div>

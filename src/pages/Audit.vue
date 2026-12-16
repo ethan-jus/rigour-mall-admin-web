@@ -8,7 +8,7 @@ import PageTitle from '../components/PageTitle.vue'
 import StatStrip from '../components/StatStrip.vue'
 import Pager from '../components/Pager.vue'
 import EditorDialog from '../components/EditorDialog.vue'
-const { busy, error, notice, run } = useTask(),
+const { busy, error, run } = useTask(),
   detail = ref<Audit>()
 const filters = reactive({ keyword: '', area: '', result: '', date: '' }),
   applied = ref({ ...filters })
@@ -105,10 +105,7 @@ function download() {
       </div>
     </form>
   </section>
-  <p v-if="error" class="error" role="alert">
-    {{ error }} <button class="btn btn-sm" @click="run(() => load())">重试</button>
-  </p>
-  <p v-if="notice" class="notice" role="status">{{ notice }}</p>
+  <button v-if="error && !data.items.length" class="btn btn-sm" @click="run(() => load())">重试</button>
   <section class="panel">
     <div class="panel-heading">
       <div>

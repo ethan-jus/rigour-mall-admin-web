@@ -22,7 +22,7 @@ const props = defineProps<{
   sign?: boolean
 }>()
 const emit = defineEmits<{ close: []; saved: [message: string] }>()
-const { run, busy, error } = useTask()
+const { run, busy } = useTask()
 const logistics = ref(false)
 const mode = ref<'sign' | 'shortage'>()
 const requestKey = newRequestKey()
@@ -42,7 +42,6 @@ const locked = computed(() => busy.value || uploading.value)
 function start(action: 'sign' | 'shortage') {
   mode.value = action
   photoKeys.value = []
-  error.value = ''
   rows.value = transfer.items.filter((item) => pending(item) > 0).map((item) => ({
     itemId: item.id, qualifiedQty: 0, damagedQty: 0, rejectedQty: 0, shortQty: 0, reason: '',
   }))
@@ -195,7 +194,6 @@ function save() {
         <legend>核货凭证</legend>
         <EvidencePhotos v-model="photoKeys" @busy="uploading = $event" />
       </fieldset>
-      <p v-if="error" role="alert" class="error">{{ error }}</p>
       <div class="form-actions">
         <button type="button" class="btn" :disabled="locked" @click="cancel">取消</button>
         <button class="btn btn-primary" :disabled="locked || !count">

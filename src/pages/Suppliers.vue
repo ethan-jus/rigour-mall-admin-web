@@ -37,7 +37,7 @@ import RelatedProducts from '../components/RelatedProducts.vue'
 import Pager from '../components/Pager.vue'
 import EditorDialog from '../components/EditorDialog.vue'
 
-const { run, error, notice, busy } = useTask()
+const { run, error, busy } = useTask()
 
 const emptyFilters: SupplierFilters = {
   keyword: '',
@@ -170,7 +170,6 @@ function openCreate() {
     current.value = undefined
     currentDetail.value = undefined
     Object.assign(draft, emptyDraft())
-    error.value = ''
     dialogMode.value = 'edit'
   })
 }
@@ -249,7 +248,6 @@ function openEdit(item: SupplierItem) {
         enabled: o.enabled,
       })),
     })
-    error.value = ''
     dialogMode.value = 'edit'
   })
 }
@@ -274,7 +272,6 @@ function openOffersQuick(item: SupplierItem) {
 
 function openDelete(item: SupplierItem) {
   current.value = item
-  error.value = ''
   dialogMode.value = 'delete'
 }
 
@@ -283,7 +280,6 @@ function closeDialog() {
   dialogMode.value = 'closed'
   current.value = undefined
   currentDetail.value = undefined
-  error.value = ''
 }
 
 function offerStatus(o: SupplierOffer) {
@@ -364,7 +360,6 @@ function addCert() {
 }
 
 async function openCertAttachment(fileKey: string) {
-  error.value = ''
   try {
     const url = await signSupplierCertUrl(fileKey)
     window.open(url, '_blank', 'noopener,noreferrer')
@@ -467,8 +462,6 @@ onMounted(() =>
     </div>
   </form>
 
-  <p v-if="error && dialogMode === 'closed'" class="error" role="alert">{{ error }}</p>
-  <p v-if="notice" class="notice" role="status">{{ notice }}</p>
 
   <section class="panel" :aria-busy="busy">
     <div class="panel-heading supply-heading">
@@ -946,8 +939,7 @@ onMounted(() =>
     </form>
 
     <template #footer>
-      <span v-if="error" class="error" role="alert">{{ error }}</span>
-      <span v-else class="dialog-footer-hint">{{ current ? `版本号 v${current.version}` : '可先保存为待审核，正式合作需填写简称、信用代码及有效报价' }}</span>
+      <span class="dialog-footer-hint">{{ current ? `版本号 v${current.version}` : '可先保存为待审核，正式合作需填写简称、信用代码及有效报价' }}</span>
       <button type="button" class="btn" :disabled="busy || certUploading" @click="closeDialog">取消</button>
       <button type="submit" form="supplier-edit-form" class="btn btn-primary" :disabled="busy || certUploading">
         {{ busy ? '保存中…' : '保存' }}
@@ -1144,7 +1136,6 @@ onMounted(() =>
       <RelatedProducts v-if="current && detailTab === '平台关联商品'" :supplier-id="current.id" />
     </template>
     <template #footer>
-      <span v-if="error" class="error" role="alert">{{ error }}</span>
       <button type="button" class="btn" @click="closeDialog">关闭</button>
       <button v-if="current && can('suppliers.edit')" type="button" class="btn btn-primary"
         :disabled="busy" @click="openEdit(current)">编辑此记录</button>
@@ -1160,7 +1151,6 @@ onMounted(() =>
     <p v-if="current">
       确认逻辑删除供应商「<strong>{{ current.name }}</strong>」（<code>{{ current.supplierCode }}</code>）吗？若已关联采购发货单将被系统拦截。
     </p>
-    <p v-if="error" class="error" role="alert">{{ error }}</p>
     <template #footer>
       <button type="button" class="btn" :disabled="busy || certUploading" @click="closeDialog">取消</button>
       <button type="button" class="btn btn-danger" :disabled="busy" @click="confirmDelete">确认删除</button>

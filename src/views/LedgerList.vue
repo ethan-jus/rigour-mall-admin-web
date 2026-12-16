@@ -25,7 +25,7 @@ const emit = defineEmits<{ retry: []; page: [value: number]; download: [] }>()
     </div>
     <p v-if="busy" class="empty-state" role="status">正在加载账款…</p>
     <p v-else-if="error" class="empty-state error" role="alert">
-      {{ error }} <button type="button" class="btn btn-sm" @click="emit('retry')">重试</button>
+      <button type="button" class="btn btn-sm" @click="emit('retry')">重试</button>
     </p>
     <template v-else-if="table?.items.length">
       <div class="table-wrap"><table class="data-table"><slot /></table></div>

@@ -176,7 +176,6 @@ function back() {
         <div class="skeleton" aria-hidden="true"><i /><i /><i /><i /></div>
       </div>
     </div>
-    <p v-if="error" class="error" role="alert">{{ error }}</p>
     <footer v-if="reading && article && !landing">
       <div v-if="invalidReason" class="error">{{ invalidReason }}</div>
       <button type="button" class="btn btn-primary" :disabled="busy || !!invalidReason" @click="follow(article)">

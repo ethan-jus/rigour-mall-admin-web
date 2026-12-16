@@ -17,7 +17,7 @@ import { completion, detailView, progress, saveIfCurrent, statuses, timestamp, t
 
 const { view } = defineProps<{ view: PlanView }>()
 const arrivals = view === 'arrivals'
-const { busy, error, notice, run } = useTask()
+const { busy, error, run } = useTask()
 const initial = { keyword: '', planMonth: '', warehouseId: '', status: '', progress: '' }
 const filters = reactive({ ...initial }), applied = ref({ ...initial })
 const data = ref<Page<Plan>>({ items: [], page: 1, size: 20, total: 0 })
@@ -65,7 +65,7 @@ function search(reset = false) {
   void run(() => load(1))
 }
 function download() {
-  void run(() => exportPlans(view, applied.value))
+  void run(() => exportPlans(view, applied.value), '备货计划已导出')
 }
 function open(row: Plan, next: PlanMode | 'edit') {
   void run(async () => {
@@ -88,7 +88,6 @@ function saved(message: string) {
   editor.value = undefined
   detail.value = undefined
   void run(async () => {
-    notice.value = message
     await load(page)
     if (reopen) detail.value = await getPlan(detailView(mode.value, view), reopen)
   }, message)
@@ -158,8 +157,6 @@ onMounted(() => search())
       </div>
     </form>
   </section>
-  <p v-if="error && !deleting" role="alert" class="error">{{ error }}</p>
-  <p v-if="notice && !detail" role="status" class="notice">{{ notice }}</p>
   <section class="panel" :aria-busy="busy">
     <div class="panel-heading supply-heading">
       <div>
@@ -258,11 +255,10 @@ onMounted(() => search())
     <Pager v-bind="data" @change="p => run(() => load(p))" />
   </section>
   <StockPlanEditor v-if="editor" :original="editor === 'new' ? undefined : editor" @close="editor = undefined" @saved="saved" @invalidate="invalidate" />
-  <StockPlanDetail v-if="detail" :detail="detail" :mode="mode" :arrivals="detailView(mode, view) === 'arrivals'" :notice="notice"
+  <StockPlanDetail v-if="detail" :detail="detail" :mode="mode" :arrivals="detailView(mode, view) === 'arrivals'"
     @close="detail = undefined" @saved="saved" @invalidate="invalidate" @open="open" />
   <EditorDialog v-if="deleting" class="supply-dialog" eyebrow="STOCK PLAN · 草稿" title="删除备货草稿" @close="!busy && (deleting = undefined)">
     <p>确认删除草稿「{{ deleting.planNo }}」及其全部明细？</p>
-    <p v-if="error" class="error" role="alert">{{ error }}</p>
     <div class="form-actions">
       <button class="btn" :disabled="busy" @click="deleting = undefined">取消</button>
       <button class="btn btn-danger" :disabled="busy" @click="remove(deleting)">确认删除</button>

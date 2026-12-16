@@ -10,6 +10,7 @@ import PageTitle from '../components/PageTitle.vue'
 import Pager from '../components/Pager.vue'
 import { hasGlobalPermission as can } from '../router'
 import { useTask } from '../task'
+import { toast } from '../toast'
 import InvoiceDialog from './InvoiceDialog.vue'
 import InvoiceFileActions from './InvoiceFileActions.vue'
 import LedgerDialog from './LedgerDialog.vue'
@@ -25,7 +26,6 @@ const applied = shallowRef<InvoiceFilters>({})
 const table = shallowRef<InvoicePage>()
 const listing = useTask()
 const action = useTask()
-const message = ref('')
 const selected = ref<{ requestNo: string; mode: 'view' | 'edit' | 'upload' | 'delete' }>()
 const order = shallowRef<{ no: string; labels: OrderLabels }>()
 const payableNo = ref('')
@@ -55,13 +55,11 @@ const tabs = computed(() => {
 
 function download() {
   if (!canExport.value || blocked.value) return
-  void action.run(() => exportInvoices(props.status, applied.value))
+  void action.run(() => exportInvoices(props.status, applied.value), '发票台账已导出')
 }
 
 function load(page = 1, draft = applied.value) {
   if (!can(menu) || listing.busy.value) return
-  message.value = ''
-  action.error.value = ''
   table.value = undefined
   const search = { ...draft, keyword: draft.keyword?.trim() }
   return listing.run(async () => {
@@ -99,7 +97,7 @@ async function saved() {
   const mode = selected.value?.mode
   selected.value = undefined
   await load(table.value?.page)
-  message.value = mode === 'delete' ? '已删除发票申请。' : mode === 'upload' ? '发票原件已保存。' : '已保存发票信息。'
+  toast(mode === 'delete' ? '已删除发票申请。' : mode === 'upload' ? '发票原件已保存。' : '已保存发票信息。')
 }
 
 onMounted(() => load())
@@ -123,8 +121,6 @@ onMounted(() => load())
       <span class="spacer"></span>
       <button class="btn" type="button" :disabled="blocked" @click="download">⇩ 导出发票台账</button>
     </section>
-    <p v-if="message" role="status">{{ message }}</p>
-    <p v-if="action.error.value" role="alert">{{ action.error.value }}</p>
 
     <section class="panel">
       <form class="filter-panel filter-row" aria-label="筛选发票" @submit.prevent="load(1, filters)">
@@ -170,7 +166,6 @@ onMounted(() => load())
       </div>
       <p v-if="listing.busy.value" class="empty-state" role="status">正在加载发票…</p>
       <div v-else-if="listing.error.value" class="empty-state" role="alert">
-        <p>{{ listing.error.value }}</p>
         <button class="btn btn-sm" type="button" @click="load(1, filters)">重试</button>
       </div>
       <template v-else-if="table?.items.length">
@@ -241,7 +236,6 @@ onMounted(() => load())
 </template>
 
 <style scoped>
-.invoice-page > [role='status'] { color: var(--success); }
 [role='alert'] { color: var(--danger); }
 .invoice-table { min-width: 1200px; }
 .invoice-table .wrap-cell { overflow-wrap: anywhere; }

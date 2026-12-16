@@ -37,7 +37,7 @@ const defaultFormOpen = ref(false)
 let attempt: { payload: string; key: string } | undefined
 
 const { busy: loading, error: listError, run: runList } = useTask()
-const { busy, error, notice, run } = useTask()
+const { busy, error, run } = useTask()
 const pending = computed(() => loading.value || busy.value)
 const decimal = new Intl.NumberFormat('zh-CN', { maximumFractionDigits: 4 })
 
@@ -96,8 +96,6 @@ function loadPage(page = data.value?.page ?? 1) {
 function open(next: View) {
   if (pending.value) return
   detail.value = null
-  error.value = ''
-  notice.value = ''
   attempt = undefined
   view.value = next
   if (next.kind === 'edit') loadDetail()
@@ -191,12 +189,8 @@ onMounted(() => { void loadPage() })
     class="promotion-dialog" :title="title" :eyebrow="eyebrow"
     :size="view.kind === 'list' ? 'xl' : view.kind === 'delete' ? 'sm' : 'lg'" @close="close"
   >
-    <p v-if="error" class="error" role="alert">{{ error }}</p>
     <template v-if="view.kind === 'list'">
-      <p v-if="listError" class="error" role="alert">
-        {{ listError }} <button type="button" class="btn btn-sm" @click="loadPage()">重试</button>
-      </p>
-      <p v-if="notice" class="notice" role="status">{{ notice }}</p>
+      <button v-if="listError" type="button" class="btn btn-sm" @click="loadPage()">重试</button>
 
       <section class="form-section">
         <div class="form-section-head">
