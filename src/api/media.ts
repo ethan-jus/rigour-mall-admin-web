@@ -94,3 +94,22 @@ export async function signSupplierCertUrl(fileKey: string): Promise<string> {
     throw friendlyError(error)
   }
 }
+
+export async function uploadClubLicense(file: File): Promise<PrivateCertUploadResult> {
+  const body = new FormData()
+  body.append('file', file)
+  const res = await request(basePath + '/club-license', { method: 'POST', body })
+  return res.json()
+}
+
+export async function signClubLicenseUrl(fileKey: string): Promise<string> {
+  const match = /^file:(\d+)$/.exec(fileKey.trim())
+  if (!match) throw new Error('当前营业执照没有可查看的附件')
+  try {
+    const data = await read<{ url: string }>(basePath + '/club-license/' + match[1] + '/url')
+    if (!data.url?.startsWith('https://')) throw new Error()
+    return data.url
+  } catch (error) {
+    throw friendlyError(error)
+  }
+}

@@ -3,10 +3,10 @@ import { computed, onMounted, ref } from 'vue'
 import { formatCatalogTime } from '../api/catalogTime'
 import { ApiError, newRequestKey } from '../api/http'
 import {
-  afterSaleLabels, chipTone, formatOrderAmount, formatOrderDiscount, invoiceLabels, statusText, type OrderLabels,
+  afterSaleLabels, chipTone, formatOrderAmount, formatOrderDiscount, invoiceLabels, safeFileUrl, statusText, type OrderLabels,
 } from '../api/orderDisplay'
 import { exportOrders, getOrder, saveOrderPrice, type OrderDetail, type OrderPriceAdjustment } from '../api/orders'
-import { getOrderContract, type OrderContract } from '../api/orderSettings'
+import OrderContractDialog from './OrderContractDialog.vue'
 import EditorDialog from '../components/EditorDialog.vue'
 import { hasGlobalPermission as can } from '../router'
 import { useTask } from '../task'
@@ -20,12 +20,10 @@ const detail = ref<OrderDetail | null>(null)
 const unviewableImages = ref(new Set<string>())
 const { busy, error, run } = useTask()
 const action = useTask()
-const contractTask = useTask()
 const mode = ref<OrderMode>(props.mode ?? 'view')
 const salesPanel = ref<InstanceType<typeof OrderSalesPanel>>()
 const stale = ref(false)
 const contractOpen = ref(false)
-const contract = ref<OrderContract>()
 let saveAttempt: { payload: string; key: string } | undefined
 
 const nodeLabels = { DONE: '已完成', CURRENT: '当前节点', WAITING: '待处理', PROCESSING: '处理中', BLOCKED: '暂缓', REJECTED: '已驳回' }
@@ -35,7 +33,6 @@ const signLabels = { WAITING: '待签收', PART_SIGNED: '部分签收', SIGNED: 
 const deliveryLabels = { EXPRESS: '快递配送', SELF: '自送' }
 const legLabels = { WAREHOUSE_TRANSFER: '仓间调拨', CUSTOMER_DELIVERY: '客户配送' }
 const financeLabels = { NOT_CONFIRMED: '待财务确认', CONFIRMED: '已财务确认' }
-const contractLabels = { PENDING: '待签署', PENDING_SIGN: '待签署', UNSIGNED: '待签署', SIGNED: '已签署', CANCELED: '已取消', CANCELLED: '已取消' }
 const afterSaleTypes = { RETURN: '退货', EXCHANGE: '换货' }
 const afterSaleStages = { PENDING: '待售后', DONE: '已售后', REJECTED: '已驳回' }
 const afterSaleResults = { RETURN: '已登记退货', EXCHANGE: '已登记换货' }
@@ -99,16 +96,6 @@ const writable = computed(() => !stale.value && !!detail.value?.salesDiscount &&
   (detail.value.salesDiscount.eligible || detail.value.salesDiscount.canRestore) &&
   canOpenOrder(mode.value === 'edit' ? 'edit' : 'discount', actions.value, can))
 
-function safeFileUrl(value?: string | null) {
-  if (!value) return ''
-  try {
-    const url = new URL(value)
-    return url.protocol === 'https:' && !url.username && !url.password ? value : ''
-  } catch {
-    return ''
-  }
-}
-
 function joinNames(names?: string[] | null) {
   return names?.length ? names.join('、') : '—'
 }
@@ -159,18 +146,6 @@ function print() {
 function download() {
   if (!canExport.value || stale.value) return
   void action.run(() => exportOrders({}, props.orderNo), '订单明细已导出。')
-}
-
-function openContract() {
-  if (!can('orders') || detail.value?.order.settlementMode !== 'CREDIT') return
-  contract.value = undefined
-  contractOpen.value = true
-  void contractTask.run(async () => {
-    const current = await getOrderContract(props.orderNo)
-    if (current.orderNo !== props.orderNo || !contractOpen.value) return
-    contract.value = current
-    if (detail.value) detail.value.contractFile = current.contractFile
-  })
 }
 
 function close() {
@@ -392,31 +367,18 @@ onMounted(loadDetail)
       </template>
       <template v-else>
         <a v-if="contractUrl" :href="contractUrl" class="btn" target="_blank" rel="noopener noreferrer">电子合同文件</a>
-        <button v-if="can('orders') && detail?.order.settlementMode === 'CREDIT'" class="btn" type="button" @click="openContract">电子合同</button>
+        <button v-if="can('orders') && detail?.order.settlementMode === 'CREDIT'" class="btn" type="button" @click="contractOpen = true">电子合同</button>
         <button class="btn btn-primary" type="button" :disabled="action.busy.value" @click="close">关闭</button>
       </template>
     </template>
   </EditorDialog>
-  <EditorDialog v-if="contractOpen" title="电子合同" eyebrow="ORDER CONTRACT" size="lg" @close="contractOpen = false">
-    <p v-if="contractTask.busy.value" role="status">正在读取电子合同…</p>
-    <p v-else-if="contractTask.error.value" class="sales-error" role="alert">{{ contractTask.error.value }}</p>
-    <article v-else-if="contract" class="contract-document">
-      <h3>{{ contract.title }}</h3>
-      <p>{{ contract.contractNo }} · {{ contractLabels[contract.status as keyof typeof contractLabels] ?? contract.status }}</p>
-      <p>订单 {{ contract.orderNo }} · {{ contract.creditDays ?? '—' }} 天 · 到期 {{ contract.dueDate || '—' }} · {{ formatOrderAmount(contract.amount) }}</p>
-      <a v-if="safeFileUrl(contract.contractFile?.url)" :href="safeFileUrl(contract.contractFile?.url)"
-        class="btn" target="_blank" rel="noopener noreferrer">电子合同文件</a>
-      <h4>下单时的合同模板正文 · 第 {{ contract.versionNo }} 版</h4>
-      <pre>{{ contract.content }}</pre>
-    </article>
-    <template #footer><button class="btn" type="button" @click="contractOpen = false">关闭</button></template>
-  </EditorDialog>
+  <OrderContractDialog v-if="contractOpen" :order-no="orderNo"
+    @loaded="detail && contractOpen && (detail.contractFile = $event.contractFile)" @close="contractOpen = false" />
 </template>
 
 <style scoped>
 .order-detail { display: grid; gap: 14px; min-width: 0; }
 .sales-error { color: var(--danger); }
-.contract-document pre { overflow-wrap: anywhere; white-space: pre-wrap; font: inherit; }
 .order-detail-header {
   display: flex;
   justify-content: space-between;

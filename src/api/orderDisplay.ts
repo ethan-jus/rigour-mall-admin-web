@@ -57,3 +57,13 @@ export function formatOrderDiscount(rate?: number | null) {
   if (typeof rate !== 'number' || !Number.isFinite(rate) || rate < 0) return '—'
   return rate < 10_000 ? `${decimal.format(rate / 1000)} 折` : '无折扣'
 }
+
+export function safeFileUrl(value?: string | null) {
+  if (!value) return ''
+  try {
+    const url = new URL(value)
+    return url.protocol === 'https:' && !url.username && !url.password ? value : ''
+  } catch {
+    return ''
+  }
+}
