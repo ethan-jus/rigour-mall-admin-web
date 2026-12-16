@@ -154,7 +154,7 @@ function submit(task: FulfillmentTask) {
           </tr>
         </tbody>
       </table>
-      <p v-if="!data.items.length" class="empty-state">暂无符合条件的本仓任务</p>
+      <p v-if="!data.items.length" class="empty-state">暂无符合条件的本仓任务。缺少订单行的历史任务，请返回「出库跟踪」查看记录。</p>
     </div>
     <p v-else-if="busy" class="empty-state" role="status">正在加载出库任务…</p>
     <Pager v-if="data" v-bind="data" @change="page => run(() => load(page))" />
