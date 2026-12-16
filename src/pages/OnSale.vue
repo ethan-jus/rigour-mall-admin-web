@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, defineAsyncComponent, onMounted, ref } from 'vue'
 import { newRequestKey } from '../api/http'
-import { listingLabels, loadListingLabels, productUnitLabel } from '../api/listingDisplay'
+import { listingLabels, listingStatusActions, loadListingLabels, productUnitLabel, type StatusOperation } from '../api/listingDisplay'
 import {
   changeListingStatus,
   createListing,
@@ -14,11 +14,9 @@ import {
   updateListing,
   type CategoryOption,
   type Listing,
-  type ListingAction,
   type ListingDraft,
   type ListingFilters,
   type ListingPage,
-  type ListingStatus,
   type SupplierOption,
 } from '../api/listings'
 import {
@@ -41,24 +39,11 @@ import ListingEditor from '../views/ListingEditor.vue'
 const ListingImportDialog = defineAsyncComponent(() => import('../views/ListingImportDialog.vue'))
 const PromotionManager = defineAsyncComponent(() => import('../views/PromotionManager.vue'))
 
-type StatusOperation = {
-  action: ListingAction
-  label: string
-  target: ListingStatus
-  consequence: string
-}
-
 const statusMeta = {
   PENDING: 'warn',
   ON_SALE: 'success',
   OFF_SHELF: 'muted',
 }
-
-const operations: StatusOperation[] = [
-  { action: 'PUBLISH', label: '发布', target: 'ON_SALE', consequence: '发布后，小程序将展示这条规格。' },
-  { action: 'UNPUBLISH', label: '取消发布', target: 'PENDING', consequence: '商品将回到待发布状态，小程序将隐藏这条规格。' },
-  { action: 'OFF_SHELF', label: '停售', target: 'OFF_SHELF', consequence: '商品将标记为停售，小程序将隐藏这条规格。' },
-]
 
 type Dialog =
   | { kind: 'create' }
@@ -95,16 +80,10 @@ const cards = computed(() => {
   const stats = table.value?.stats
   return [
     { label: '品类数量', value: stats?.publishedCategoryCount, unit: '个', tone: 'violet', icon: '▣', foot: '小程序在售品类', url: linkFor('categories') },
-    { label: '商品数量', value: stats?.totalCount, unit: '个', tone: 'cyan', icon: '◈', foot: '已引入在售池' },
-    { label: '在售商品数量', value: stats?.onSaleCount, unit: '个', tone: 'green', icon: '↗', foot: '小程序可见' },
-    {
-      label: '停售商品数量',
-      value: stats ? stats.pendingCount + stats.offShelfCount : undefined,
-      unit: '个',
-      tone: 'orange',
-      icon: '○',
-      foot: [labels.value.status.OFF_SHELF, labels.value.status.PENDING].filter(Boolean).join(' / ') || '—',
-    },
+    { label: '商品数量', value: stats?.totalCount, unit: '个', tone: 'cyan', icon: '◈',
+      foot: stats && labels.value.status.PENDING ? `其中${labels.value.status.PENDING} ${stats.pendingCount} 个` : '—' },
+    { label: '在售商品数量', value: stats?.onSaleCount, unit: '个', tone: 'green', icon: '↗', foot: '按货架状态统计' },
+    { label: '停售商品数量', value: stats?.offShelfCount, unit: '个', tone: 'orange', icon: '○', foot: '按货架状态统计' },
   ]
 })
 
@@ -237,8 +216,9 @@ function save(draft: ListingDraft) {
 
 function changeStatus() {
   const current = dialog.value
-  if (current?.kind !== 'status' || !can('onSale.status')) return
+  if (current?.kind !== 'status') return
   const { row, operation } = current
+  if (!actionsFor(row).some(item => item.action === operation.action)) return
   void runDialog(async () => {
     await changeListingStatus(row, operation.target, keyFor(operation.target))
     dialog.value = null
@@ -261,18 +241,7 @@ function listingSkuContext(row: Listing) {
 }
 
 function actionsFor(row: Listing) {
-  return operations.filter((operation) => labels.value.status[operation.target] && row.allowedActions.includes(operation.action))
-}
-
-function publishAction(row: Listing) {
-  const action = listingPublishingStatus(row) === 'PUBLISHED' ? 'UNPUBLISH' : 'PUBLISH'
-  return actionsFor(row).find((operation) => operation.action === action)
-}
-
-function changePublication(row: Listing) {
-  if (!can('onSale.status')) return
-  const operation = publishAction(row)
-  if (operation) openDialog({ kind: 'status', row, operation })
+  return listingStatusActions(labels.value, row, can('onSale.status'))
 }
 
 onMounted(() => {
@@ -414,21 +383,21 @@ onMounted(() => {
               <td class="state-cell"><span :class="`chip chip-${statusMeta[listingProductStatus(row)]}`">{{ labels.status[listingProductStatus(row)] ?? '—' }}</span></td>
               <td class="op-cell">
                 <div class="op-group">
-                  <button type="button" class="op-btn" @click="openDialog({ kind: 'detail', row })">查看</button>
+                  <button v-if="row.allowedActions.includes('VIEW')" type="button" class="op-btn" @click="openDialog({ kind: 'detail', row })">查看</button>
                   <button
                     v-if="can('onSale.edit') && row.allowedActions.includes('EDIT')"
                     type="button" class="op-btn" @click="openDialog({ kind: 'edit', row })"
                   >编辑</button>
                   <button
-                    v-if="can('onSale.delete')"
-                    type="button" class="op-btn danger" :disabled="!row.allowedActions.includes('DELETE')"
-                    :title="row.allowedActions.includes('DELETE') ? '删除未发布草稿' : '仅可删除从未发布的草稿'"
+                    v-if="can('onSale.delete') && row.allowedActions.includes('DELETE')"
+                    type="button" class="op-btn danger" title="删除未发布草稿"
                     @click="openDialog({ kind: 'delete', row })"
                   >删除</button>
                   <button
-                    v-if="can('onSale.status')" type="button" class="op-btn muted" :disabled="!publishAction(row)"
-                    :title="publishAction(row)?.label" @click="changePublication(row)"
-                  >发布</button>
+                    v-for="operation in actionsFor(row)" :key="operation.action"
+                    type="button" class="op-btn" :class="{ danger: operation.action === 'OFF_SHELF' }"
+                    @click="openDialog({ kind: 'status', row, operation })"
+                  >{{ operation.label }}</button>
                 </div>
               </td>
             </tr>
@@ -517,9 +486,8 @@ onMounted(() => {
 .listing-table .listing-photo { width: 70px; }
 .listing-table .listing-name { min-width: 150px; max-width: 235px; white-space: normal; overflow-wrap: anywhere; }
 .listing-sku-context { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
-.listing-table .op-btn:disabled { color: var(--text-3); background: transparent; cursor: not-allowed; }
-.listing-table .op-cell { width: 168px; min-width: 168px; }
-.listing-table .state-cell { --pin-right: 168px; }
+.listing-table .op-cell { width: 212px; min-width: 212px; }
+.listing-table .state-cell { --pin-right: 212px; }
 .listing-stock-low { color: var(--danger); }
 .listing-cover { width: 38px; height: 38px; }
 .listing-stat-value { display: block; }

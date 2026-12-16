@@ -194,6 +194,8 @@ interface OrderDeliveryLeg {
   signedAt?: string | null
   /** 配送批次业务编号。 */
   shipmentNo?: string | null
+  /** 该批有效签收回执编号，未签收或历史缺号时为空。 */
+  acceptanceNo?: string | null
 }
 
 interface OrderAfterSale {

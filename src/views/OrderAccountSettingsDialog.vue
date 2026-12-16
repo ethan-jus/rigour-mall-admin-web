@@ -199,7 +199,7 @@ onMounted(load)
       </fieldset>
       <fieldset v-if="saved && risk && tab === 'risk'" class="policy" :disabled="locked">
         <header class="intro"><div><h3>内部风控</h3><p>用于内部风险关注与人工处置，不延长合同期限。</p></div><span class="chip chip-brand">不进入小程序账期选项</span></header>
-        <label class="basis">45/60天的计算口径
+        <label class="basis">{{ risk.stageOneDays }} / {{ risk.stageTwoDays }} 天的计算口径
           <select v-model="risk.basis" @change="risk.basisConfirmed = false">
             <option v-for="(label, code) in labels.riskBasis" :key="code" :value="code">{{ label }} · {{ code === 'OVERDUE' ? '从合同到期后计算' : '从订单创建日计算' }}</option>
           </select>

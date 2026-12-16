@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { newRequestKey } from '../src/api/http.ts'
 import { exportListings, listingUnit } from '../src/api/listingExport.ts'
-import { listingImportOptions, listingLabels, listingStatusOptions, loadListingLabels, promotionUnitLabel } from '../src/api/listingDisplay.ts'
+import { listingImportOptions, listingLabels, listingStatusActions, listingStatusOptions, loadListingLabels, promotionUnitLabel } from '../src/api/listingDisplay.ts'
 import { canKeepEmptyListingImages, changeListingStatus, createListing, deleteListing, downloadListingTemplate, getListingSupplierOptions, getListings, importListings, updateListing, uploadListingImages } from '../src/api/listings.ts'
 
 test('listing writes preserve the request key and send the backend version contract', async (t) => {
@@ -113,6 +113,37 @@ test('在售与促销每次进入页面只读一批字典，使用最新标签�
   dictionaries.catalog_listing_status.ON_SALE = '可下单'
   assert.equal((await loadListingLabels()).status.ON_SALE, '可下单')
   assert.deepEqual(requests, [Object.keys(dictionaries), Object.keys(dictionaries)])
+})
+
+test('货架按钮只使用已授权的动作，发布、取消发布、停售分别提交对应状态', async (t) => {
+  const labels = listingLabels({
+    catalog_listing_status: [
+      { code: 'ON_SALE', label: '在售' }, { code: 'PENDING', label: '待发布' }, { code: 'OFF_SHELF', label: '停售' },
+    ],
+  })
+  const draft = { allowedActions: ['VIEW', 'PUBLISH'] }
+  const live = { saleProductNo: 'SAL-1780000000101', version: 3, allowedActions: ['VIEW', 'EDIT', 'UNPUBLISH', 'OFF_SHELF'] }
+  const buttons = row => listingStatusActions(labels, row, true)
+  assert.deepEqual(buttons(draft).map(op => op.label), ['发布'])
+  assert.deepEqual(buttons(live).map(op => op.label), ['取消发布', '停售'])
+  assert.deepEqual(buttons({ allowedActions: ['OFF_SHELF'] }).map(op => op.label), ['停售'])
+  assert.deepEqual(buttons({ allowedActions: ['VIEW'] }), [])
+  assert.deepEqual(listingStatusActions(labels, live, false), [])
+  const changes = []
+  t.mock.method(globalThis, 'fetch', async (path, request) => {
+    assert.equal(path, '/api/admin/v1/catalog/listings/SAL-1780000000101/status')
+    assert.equal(request.method, 'PATCH')
+    changes.push(JSON.parse(request.body))
+    return new Response(null, { status: 200 })
+  })
+  for (const op of [...buttons(draft), ...buttons(live)]) {
+    await changeListingStatus(live, op.target, op.action)
+  }
+  assert.deepEqual(changes, [
+    { status: 'ON_SALE', version: 3 }, { status: 'PENDING', version: 3 }, { status: 'OFF_SHELF', version: 3 },
+  ])
+  delete labels.status.PENDING
+  assert.deepEqual(buttons(live).map(op => op.label), ['停售'])
 })
 
 test('在售编辑、导入选项取字典与权限交集，缺失或禁用的选项不会回填', () => {

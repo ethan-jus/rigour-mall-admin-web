@@ -33,7 +33,7 @@ test('发票权限取页面、动作与单据允许操作的交集，已开票�
   assert.equal(canOperateInvoice(issued, 'invoiceDone.preview', can), false)
 })
 
-test('单据类型、税率和票种使用不同字典，已停用选项不显示，缺失分组提示重试', async t => {
+test('单据类型、税率和票种使用不同字典，停用税率可回显不可选，缺失分组提示重试', async t => {
   const dict = {
     finance_invoice_status: [{ code: 'PENDING', label: '待开票' }],
     finance_invoice_document_type: [{ code: 'NORMAL', label: '普通票' }],
@@ -42,11 +42,13 @@ test('单据类型、税率和票种使用不同字典，已停用选项不显�
     tax_rate: [{ code: '13%', label: '13%' }, { code: '10%', label: '旧税率', enabled: false }],
   }
   t.mock.method(globalThis, 'fetch', async url => {
+    assert.equal(new URL(url, 'http://localhost').searchParams.get('history'), 'true')
     assert.deepEqual(new URL(url, 'http://localhost').searchParams.get('codes').split(',').sort(), Object.keys(dict).sort())
     return Response.json(dict)
   })
   const labels = await loadInvoiceLabels()
   assert.deepEqual(labels.tax, { '13%': '13%' })
+  assert.equal(labels.taxHistory['10%'], '旧税率')
   assert.equal(labels.type.VAT_NORMAL, '增值税普通发票')
   assert.equal(labels.document.NORMAL, '普通票')
   dict.finance_invoice_status = []

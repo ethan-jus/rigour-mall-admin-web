@@ -142,8 +142,9 @@ function onPriceSaved() {
 }
 
 function downloadList() {
-  if (!can('orders.export')) return
-  void runExport(() => exportOrders(), '授权范围内的订单清单已导出。')
+  if (!can('orders.export') || loading.value || exporting.value || error.value || !table.value) return
+  const applied = { ...lastRequest.filters }
+  void runExport(() => exportOrders(applied), '已按当前查询条件导出订单清单。')
 }
 
 function creditWarning(order: OrderSummary) {
@@ -187,7 +188,7 @@ onMounted(() => {
       class="panel order-toolbar" aria-label="订单操作">
       <span class="eyebrow">OPERATIONS · 操作区</span>
       <div class="order-toolbar-buttons">
-        <button v-if="can('orders.export')" class="btn" type="button" title="导出授权范围内的完整订单清单" :disabled="exporting" @click="downloadList">
+        <button v-if="can('orders.export')" class="btn" type="button" title="按当前查询条件导出全部匹配订单" :disabled="loading || exporting || !!error || !table" @click="downloadList">
           {{ exporting ? '正在导出…' : '⇩ 导出订单' }}
         </button>
         <button v-if="can('orders.cashRules')" class="btn btn-soft" type="button" @click="settings = 'cash'">现金折扣定期配置</button>
@@ -249,7 +250,7 @@ onMounted(() => {
         <div><span class="eyebrow">DATA LIST</span><h2 id="order-list-title">订单列表清单</h2></div>
         <div class="right">
           <span class="count-badge">共 {{ error ? '—' : table?.total ?? '—' }} 条</span>
-          <button v-if="can('orders.export')" class="btn btn-sm" type="button" title="导出授权范围内的完整订单清单" :disabled="loading || exporting" @click="downloadList">导出列表</button>
+          <button v-if="can('orders.export')" class="btn btn-sm" type="button" title="按当前查询条件导出全部匹配订单" :disabled="loading || exporting || !!error || !table" @click="downloadList">导出列表</button>
         </div>
       </div>
       <p v-if="loading" class="empty-state" role="status">正在加载订单…</p>

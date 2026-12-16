@@ -1,6 +1,6 @@
 import { dictLabels, loadDicts, type DictMap } from './dicts.ts'
 import { productAuxUnitCode, productUnitCode } from './products.ts'
-import type { Listing } from './listings.ts'
+import type { Listing, ListingAction, ListingStatus } from './listings.ts'
 
 /** 在售与促销的同名状态、单位各自取值，弹窗和列表共用一次批量请求。 */
 const codes = {
@@ -31,14 +31,30 @@ export async function loadListingLabels() {
   return listingLabels(await loadDicts(Object.values(codes), true))
 }
 
+export type StatusOperation = {
+  action: ListingAction
+  label: string
+  target: ListingStatus
+  consequence: string
+}
+
+const operations: StatusOperation[] = [
+  { action: 'PUBLISH', label: '发布', target: 'ON_SALE', consequence: '发布后，小程序将展示这条规格。' },
+  { action: 'UNPUBLISH', label: '取消发布', target: 'PENDING', consequence: '商品将回到待发布状态，小程序将隐藏这条规格。' },
+  { action: 'OFF_SHELF', label: '停售', target: 'OFF_SHELF', consequence: '商品将标记为停售，小程序将隐藏这条规格。' },
+]
+
+/** 取消发布和停售分别由接口授权，不能根据发布状态推断可执行动作。 */
+export function listingStatusActions(labels: ListingLabels, row: Pick<Listing, 'allowedActions'>, canChange: boolean) {
+  if (!canChange) return []
+  return operations.filter(({ target, action }) => labels.status[target] && row.allowedActions.includes(action))
+}
+
 /** 字典决定显示顺序，按钮权限和后端返回的操作范围决定可选状态。 */
 export function listingStatusOptions(labels: ListingLabels, listing: Listing | null, canChange: boolean) {
   const allowed = new Set<string>([listing?.status ?? 'PENDING'])
-  const actions = listing?.allowedActions ?? ['PUBLISH']
-  if (canChange) {
-    if (actions.includes('PUBLISH')) allowed.add('ON_SALE')
-    if (actions.includes('UNPUBLISH')) allowed.add('PENDING')
-    if (actions.includes('OFF_SHELF')) allowed.add('OFF_SHELF')
+  for (const operation of listingStatusActions(labels, listing ?? { allowedActions: ['PUBLISH'] }, canChange)) {
+    allowed.add(operation.target)
   }
   return Object.entries(labels.status).filter(([code]) => allowed.has(code))
 }

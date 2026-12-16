@@ -74,7 +74,7 @@ const facts = computed(() => {
     ['当前状态', statusText(groups.status, entry.status)],
   ]
   if (props.mode === 'view') data.push(
-    ['纳税人识别号', entry.taxNo], ['税率', statusText(groups.tax, entry.taxRate)],
+    ['纳税人识别号', entry.taxNo], ['税率', statusText(groups.taxHistory, entry.taxRate)],
     ['接收邮箱', entry.receiveEmail], ['申请时间', formatCatalogTime(entry.createdAt)],
     ['发票号码', entry.invoiceNo], ['开票日期', formatCatalogTime(entry.issuedAt).slice(0, 10)],
   )

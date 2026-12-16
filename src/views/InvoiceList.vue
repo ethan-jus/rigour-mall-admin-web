@@ -40,7 +40,7 @@ const cards = computed(() => {
     { tone: 'cyan', label: statusText(groups.business, 'SUPPLIER_PAYABLE'), icon: '◈', value: data?.supplierCount, unit: '张', foot: '进项发票' },
     { tone: 'green', label: '发票金额合计', icon: '¥', value: formatOrderAmount(data?.totalAmount), foot: '含税金额' },
     { tone: 'orange', label: '税率分布', icon: '%', foot: '按商品与供应商',
-      value: data?.taxRates.map(r => statusText(groups.tax, r.taxRate)).join(' / ') || '—' },
+      value: data?.taxRates.map(r => `${statusText(groups.taxHistory, r.taxRate)}（${r.count} 张）`).join(' / ') || '—' },
   ]
 })
 const tabs = computed(() => {
@@ -205,7 +205,7 @@ onMounted(() => load())
                 <td>{{ row.taxNo || '—' }}</td>
                 <td class="money">{{ formatOrderAmount(row.totalAmount) }}</td>
                 <td>{{ statusText(labels.type, row.invoiceType) }}</td>
-                <td>{{ statusText(labels.tax, row.taxRate) }}</td>
+                <td>{{ statusText(labels.taxHistory, row.taxRate) }}</td>
                 <td>{{ row.invoiceNo || '—' }}</td>
                 <td><span class="chip" :class="chipTone(row.status)">{{ statusText(labels.status, row.status) }}</span></td>
                 <td class="op-cell">

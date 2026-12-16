@@ -25,6 +25,8 @@ export function invoiceLabels(data: DictMap) {
     type: dictLabels(data, 'finance_invoice_type'),
     business: dictLabels(data, 'finance_invoice_business_type'),
     document: dictLabels(data, 'finance_invoice_document_type'),
+    // 历史税率只用于已存单据回显，编辑表单仅允许选择启用项。
+    taxHistory: Object.fromEntries((data.tax_rate ?? []).map(item => [item.code, item.label])),
     tax: dictLabels(data, 'tax_rate'),
   }
 }
@@ -32,7 +34,7 @@ export function invoiceLabels(data: DictMap) {
 export type InvoiceLabels = ReturnType<typeof invoiceLabels>
 
 export async function loadInvoiceLabels() {
-  const labels = invoiceLabels(await loadDicts(codes))
+  const labels = invoiceLabels(await loadDicts(codes, true))
   if (Object.values(labels).some(group => !Object.keys(group).length)) throw new Error('发票字典不完整，请检查系统字典配置。')
   return labels
 }

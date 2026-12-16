@@ -305,7 +305,7 @@ onMounted(loadDetail)
                 <small>签收状态</small>
                 <strong>{{ statusText(props.labels.signStatus, detail.logistics.signStatus) }}</strong>
                 <small>签收时间　{{ formatCatalogTime(detail.logistics.signedAt) }}</small>
-                <small v-if="detail.logistics.signatureNo">签收台账编号　{{ detail.logistics.signatureNo }}</small>
+                <small v-if="detail.logistics.signatureNo">签收回执编号　{{ detail.logistics.signatureNo }}</small>
                 <small v-if="detail.logistics.handlerName">处理人　{{ detail.logistics.handlerName }}</small>
               </div>
             </div>
@@ -324,6 +324,7 @@ onMounted(loadDetail)
                   <div><dt>出库时间</dt><dd>{{ formatCatalogTime(leg.outboundAt) }}</dd></div>
                   <div v-if="leg.arrivedAt"><dt>到仓时间</dt><dd>{{ formatCatalogTime(leg.arrivedAt) }}</dd></div>
                   <div><dt>签收确认</dt><dd>{{ formatCatalogTime(leg.signedAt) }}</dd></div>
+                  <div v-if="leg.acceptanceNo && !detail.logistics.signatureNo"><dt>签收回执编号</dt><dd>{{ leg.acceptanceNo }}</dd></div>
                 </dl>
               </li>
             </ol>
