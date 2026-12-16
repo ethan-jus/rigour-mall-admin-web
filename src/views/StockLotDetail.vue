@@ -91,7 +91,8 @@ onMounted(load)
   </EditorDialog>
   <StockLogistics v-if="logistics && source" :no="source.transferNo || source.deliveryNo || lot.sourceNo" :from-name="source.fromName"
     :to-name="source.toName" :address="source.address" :carrier-name="source.carrierName" :tracking-no="source.trackingNo"
-    :dispatched-at="source.dispatchedAt" :receipts="[{ receiptNo: source.receiptNo, receivedAt: lot.receivedAt }]" @close="logistics = false" />
+    :dispatched-at="source.dispatchedAt" :shipped-on="source.shippedOn"
+    :receipts="[{ receiptNo: source.receiptNo, receivedAt: lot.receivedAt }]" @close="logistics = false" />
 </template>
 <style scoped>
 .lot-detail { width: min(740px, 100% - 24px); }

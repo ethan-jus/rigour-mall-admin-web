@@ -7,7 +7,7 @@ import {
 } from '../src/api/warehouses.ts'
 import {
   adjustLot, downloadReceiptTemplate, duplicateReceiptRows, exportChecklist, exportPending, getInventory, getLotSource, inventoryRows,
-  inventoryTotals, pendingLines, pendingTotal, previewReceipt, printableChecklist, receiptLines, receiptQty,
+  inventoryTotals, needsVerification, pendingLines, pendingTotal, previewReceipt, printableChecklist, receiptLines, receiptQty,
   receiveStock, sendTransfer, signTransfer,
 } from '../src/api/inventory.ts'
 
@@ -235,9 +235,28 @@ test('库存和业务状态分开显示，发票、售后及单据级记录不�
       { status: 'INVOICE', qty: null }, { status: 'AFTERSALE', qty: 3 }, { status: 'RETURNED', qty: 1 },
     ],
   }
-  assert.deepEqual(inventoryTotals(data), { stored: 16, sold: 5, returned: 1, total: 23 })
+  assert.deepEqual(inventoryTotals(data), { stored: 16, sold: undefined, returned: 1, total: 23 })
   assert.deepEqual(inventoryRows(data).map((r) => r.status),
-    ['在库', '已出清', '待出库', '待出库', '已签收', '申请发票', '待售后', '已售后'])
+    ['在库', '已出清', '待出库', '待出库', '待核实', '申请发票', '待售后', '已售后'])
+})
+
+test('缺少实签依据时只计一次发货量，兼容旧接口根据物流推断的签收', async (t) => {
+  for (const status of ['UNVERIFIED', 'SIGNED']) {
+    const fetch = t.mock.method(globalThis, 'fetch', async () => Response.json({
+      balances: [{ availableQty: 12, reservedQty: 4 }],
+      lots: [],
+      activities: [{ status, qty: 10 }, { status: 'SHIPPED', qty: 2 }, { status: 'RETURNED', qty: 1 }],
+    }))
+    const data = await getInventory(warehouseId)
+    fetch.mock.restore()
+    assert.deepEqual(inventoryTotals(data), { stored: 16, sold: undefined, returned: 1, total: 28 })
+    const [row] = inventoryRows(data)
+    assert.equal(row.status, '待核实')
+    assert.equal(row.qty, 10)
+    assert.equal(needsVerification(row.activity), true)
+  }
+  assert.deepEqual(inventoryTotals({ balances: [], activities: [{ status: 'SHIPPED', qty: 2 }] }),
+    { stored: 0, sold: 0, returned: 0, total: 2 })
 })
 
 test('手工入库保留箱规，库存更正和调拨携带批次版本，重复请求保持同一请求号', async (t) => {

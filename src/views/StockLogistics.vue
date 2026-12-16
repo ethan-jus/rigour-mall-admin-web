@@ -7,6 +7,7 @@ defineProps<{
   carrierName?: string | null
   trackingNo?: string | null
   dispatchedAt?: string | null
+  shippedOn?: string | null
   fromName?: string | null
   toName?: string | null
   address?: string | null
@@ -25,10 +26,14 @@ defineEmits<{ close: [] }>()
       <template v-if="toName"><dt>收货仓库</dt><dd>{{ toName }}</dd></template>
       <template v-if="address"><dt>收货地址</dt><dd>{{ address }}</dd></template>
     </dl>
-    <template v-if="dispatchedAt || receipts?.length">
+    <template v-if="dispatchedAt || shippedOn || receipts?.length">
       <h3>系统登记记录</h3>
-      <div v-if="dispatchedAt" class="timeline-item done">
-        <span class="timeline-dot"></span><div class="timeline-copy"><strong>已发出</strong><small>{{ stockTime(dispatchedAt) }}</small></div>
+      <div v-if="dispatchedAt || shippedOn" class="timeline-item done">
+        <span class="timeline-dot"></span>
+        <div class="timeline-copy">
+          <strong>已发出</strong>
+          <small>{{ dispatchedAt ? stockTime(dispatchedAt) : shippedOn }}</small>
+        </div>
       </div>
       <div v-for="item in receipts" :key="item.receiptNo || item.receivedAt" class="timeline-item done">
         <span class="timeline-dot"></span>

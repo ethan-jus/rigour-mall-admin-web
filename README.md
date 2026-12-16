@@ -51,6 +51,10 @@ npm run dev
 
 发货、调拨及验收的凭证图片均选填，仍按原权限上传和读取。采购渠道和成交价在线下处理。到货按计划号汇总，部分到货后仍需验收的计划也计入“含待验商品”。
 
+单仓 → 入库批次 → 查看 → 物流详情中，采购按 `shippedOn` 展示发货日期，调拨按 `dispatchedAt` 展示转出时刻。缺少发货信息时只展示已有收货登记。
+
+当前仓库接口缺少客户逐行实签依据，库存明细的“已签收”页签暂改为“待核实”。待核实行显示发货件数，仅计入商品总数一次。存在待核实记录时，已售商品显示“—”并提示实签件数待核实。管理端兼容旧接口按物流推断的 `SIGNED` 和新接口的 `UNVERIFIED`。先发布管理端并刷新已打开的页面，再发布后端。
+
 页面按钮和操作范围由服务端授权。采购需 `stockPlans.purchase` 及相应页面，导出加 `stockPlans.export`，发货加 `arrivals` 和 `arrivals.ship`。仓管按批验收需 `arrivals.receive`。删除误建仓、审批下载、备货列表导出和到货列表导出分别需要 `warehouses.delete`、`stockPlans.reviewExport`、`stockPlans.listExport`、`arrivals.export`。下载待审单还需 `stockPlans.review`。自定义角色还要分配所属页面。完整授权矩阵和迁移说明见后端仓库的 `docs/architecture/仓库与备货.md`。
 
 ## 业务页面开发入口
