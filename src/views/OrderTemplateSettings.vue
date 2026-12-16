@@ -3,12 +3,12 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useToastError } from '../toast'
 import { statusText, type OrderLabels } from '../api/orderDisplay'
 import { formatCatalogTime } from '../api/catalogTime'
-import { confirmContractTemplate, getContractTemplates, publishContractTemplate, type ContractTemplate } from '../api/orderSettings'
+import { confirmContractTemplate, getContractTemplates, publishContractTemplate, type ContractTemplate, type TermOption } from '../api/orderSettings'
 import EditorDialog from '../components/EditorDialog.vue'
 import { hasGlobalPermission as can } from '../router'
 import { useTask } from '../task'
 
-const props = defineProps<{ labels: OrderLabels }>()
+const props = defineProps<{ labels: OrderLabels; terms?: TermOption[] }>()
 const emit = defineEmits<{ changed: [] }>()
 const { busy, error, run } = useTask()
 const templates = ref<ContractTemplate[]>()
@@ -25,6 +25,7 @@ interface Draft {
 }
 const drafts = ref(new Map<string, Draft>())
 const current = computed(() => templates.value?.find(item => item.templateCode === selected.value))
+const term = computed(() => props.terms?.find(item => item.templateCode === selected.value))
 const edition = computed(() => current.value?.candidate ?? current.value?.active)
 const draft = computed(() => drafts.value.get(selected.value))
 const stale = computed(() => !!draft.value && draft.value.version !== current.value?.version)
@@ -144,9 +145,10 @@ defineExpose({ templates, confirmTemplate, publishTemplate, canConfirm, canPubli
         </label>
         <p v-if="current.readOnly" class="notice">历史或已退役账期的模板仅供查阅，保留原条款、版本和电子章。</p>
         <p v-if="stale" class="alert">模板已更新，请核对当前草稿。<button type="button" class="btn btn-sm" @click="clearDraft(selected)">放弃草稿并读取新版</button></p>
+        <div class="version-line"><span class="chip chip-brand">{{ status }}</span><small>配置修订 {{ current.version }}</small></div>
         <dl class="metadata">
           <div><dt>模板编号</dt><dd>{{ selected }}</dd></div>
-          <div><dt>已确认版本</dt><dd>{{ current.candidate ? 'V' + current.candidate.versionNo : '—' }}</dd></div>
+          <div><dt>已确认版本</dt><dd>{{ edition ? 'V' + edition.versionNo : '尚未确认' }}</dd></div>
           <div><dt>当前生效版本</dt><dd>{{ current.active ? 'V' + current.active.versionNo : '—' }}</dd></div>
           <div><dt>生效时间</dt><dd>{{ formatCatalogTime(current.active?.activatedAt) }}</dd></div>
         </dl>
@@ -179,7 +181,12 @@ defineExpose({ templates, confirmTemplate, publishTemplate, canConfirm, canPubli
         <header><strong>合同预览</strong><span>{{ status }}</span></header>
         <div class="paper">
           <h3>{{ current.title }}</h3>
-          <small>{{ current.templateCode }} · {{ edition ? 'V' + edition.versionNo : '待确认' }}</small>
+          <small>合同编号　————　　 关联订单　————</small>
+          <small class="template-line">模板　{{ current.templateCode }} · {{ edition ? 'V' + edition.versionNo : '待确认' }}{{ term ? ' · 账期 ' + term.days + ' 天' : '' }}</small>
+          <div class="parties">
+            <div><small>甲方（采购方）</small><strong>待下单确认</strong></div>
+            <div><small>乙方（销售方）</small><strong>以生效合同为准</strong></div>
+          </div>
           <pre>{{ content || '暂无已配置的合同正文。' }}</pre>
           <img v-if="sealUrl" :src="sealUrl" referrerpolicy="no-referrer" alt="乙方电子章" />
         </div>
@@ -213,15 +220,23 @@ dd { margin: 0; font-size: 12px; }
 .thumbnail { background: white; border: 1px solid var(--line); border-radius: 8px; cursor: zoom-in; }
 .thumbnail img { display: block; width: 86px; height: 86px; object-fit: contain; }
 .alert, .required { color: var(--red, #ca3131); }
-.preview { position: sticky; top: 0; min-width: 0; }
-.preview header { justify-content: space-between; }
+.preview { position: sticky; top: 0; min-width: 0; border: 1px solid var(--line); background: var(--surface-2); border-radius: 12px; padding: 17px; }
+.version-line { display: flex; align-items: center; justify-content: space-between; }
+.template-line { display: block; padding-bottom: 12px; border-bottom: 2px solid #e6e2f0; }
+.paper small { color: #777489; }
+.parties { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 12px; margin: 13px 0; }
+.parties div { display: grid; gap: 4px; padding: 10px; background: #f8f7ff; border-radius: 8px; border: 1px solid #e6e2f0; }
+.upload { position: relative; cursor: pointer; }
+.upload:focus-within { outline: 2px solid var(--brand); }
+.upload input[type=file] { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }
+.preview header { justify-content: space-between; margin-top: 0; }
 .preview header span { padding: 5px 10px; background: var(--brand-soft); color: var(--brand-ink); font-size: 12px; border-radius: 99px; }
-.paper { padding: 24px; background: white; color: #232335; max-height: 51vh; overflow: auto; border: 1px solid var(--line); border-radius: 12px; }
+.paper { padding: 24px; background: white; color: #232335; min-height: min(570px, 49vh); max-height: min(720px, 59vh); font-size: 13px; overflow-wrap: anywhere; overflow: auto; border: 1px solid var(--line); border-radius: 12px; }
 .paper h3 { text-align: center; margin: 0 0 10px; }
 .paper pre { font: inherit; line-height: 1.9; white-space: pre-wrap; overflow-wrap: anywhere; }
 .paper img { display: block; margin-left: auto; width: 140px; max-width: 100%; }
 .original { display: block; margin: auto; max-width: 100%; max-height: 65vh; object-fit: contain; background: white; }
-@media (max-width: 850px) {
+@media (max-width: 1000px) {
   .contract-settings { grid-template-columns: minmax(0, 1fr); }
   .preview { position: static; }
 }

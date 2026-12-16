@@ -116,6 +116,9 @@ function toggleModules(pages: Capability[], checked: boolean) {
         </label>
       </div>
       <div v-else v-for="page in pages" :key="page.code" class="grant-page">
+        <p v-if="page.code === 'hawkClubs'" class="inline-note">
+          菜单启用后，全体后台员工均可查看台球俱乐部及设备。查看个人记录需另授「用户状态」权限，导出需单独授权。
+        </p>
         <div
           v-for="cap in [page, ...catalog.capabilities.filter((c) => c.pageCode === page.code)]"
           :key="cap.code"
