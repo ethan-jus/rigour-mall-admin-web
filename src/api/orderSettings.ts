@@ -118,6 +118,8 @@ export interface CreditWarningTier {
 export interface AccountRule {
   /** A 对应台呢和鹰眼，B 对应快消品。 */
   code: 'A' | 'B'
+  /** 后端绑定的账期档位。恢复默认配置的草稿没有档位编码，保存时不回传。 */
+  readonly termCode?: string
   /** 账期自然天数。 */
   days: number
   /** 覆盖整个账期的三档预警配置。 */
@@ -164,7 +166,16 @@ export function getAccountRules() {
 }
 
 export async function saveAccountRules(payload: AccountRules) {
-  return (await writeJson(accountRulesPath, 'PUT', payload)).json() as Promise<AccountRules>
+  const rules = payload.rules.map(({ code, days, tiers }) => ({ code, days, tiers }))
+  return (await writeJson(accountRulesPath, 'PUT', { ...payload, rules })).json() as Promise<AccountRules>
+}
+
+/** 同天数可以属于不同档位。现行天数若与成交快照不符，保留原到期日，不套用新分档。 */
+export function accountRuleForOrder(
+  rules: AccountRule[] | undefined, termCode?: string | null, creditDays?: number | null,
+) {
+  if (!termCode || !creditDays) return undefined
+  return rules?.find(rule => rule.termCode === termCode && rule.days === creditDays)
 }
 
 /** 已保存的合同模板某一版本。 */

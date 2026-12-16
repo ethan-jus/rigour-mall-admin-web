@@ -1,0 +1,153 @@
+import assert from 'node:assert/strict'
+import test from 'node:test'
+import { canOperateInvoice, exportInvoices, getInvoices, invoiceOriginal, invoiceWriter, loadInvoiceLabels } from '../src/api/invoices.ts'
+import { checkInvoiceFile, invoiceAccept } from '../src/views/invoiceFile.ts'
+
+const pdf = (value = '%PDF-1.7\n%%EOF\n', name = '发票.PDF') => new File([value], name, { type: 'application/pdf' })
+
+test('发票原件按入口校验后缀、空文件、大小、PDF 开头和结束标记', async () => {
+  assert.match(invoiceAccept(false), /application\/pdf/)
+  assert.doesNotMatch(invoiceAccept(true), /application\/pdf/)
+  await checkInvoiceFile(pdf())
+  await assert.rejects(checkInvoiceFile(pdf(), true), /JPG/)
+  await assert.rejects(checkInvoiceFile(pdf('')), /不能为空/)
+  await assert.rejects(checkInvoiceFile(pdf('%PDF-1.7')), /不完整/)
+  await assert.rejects(checkInvoiceFile(pdf('图片\n%%EOF')), /不完整/)
+  await assert.rejects(checkInvoiceFile(pdf(undefined, '发票.svg')), /请选择/)
+  await assert.rejects(checkInvoiceFile(pdf(new Uint8Array(20 * 1024 * 1024 + 1))), /20 MB/)
+  const image = new File([new Uint8Array(8 * 1024 * 1024 + 1)], '票据.png', { type: 'image/png' })
+  await assert.rejects(checkInvoiceFile(image), /8 MB/)
+})
+
+test('发票权限取页面、动作与单据允许操作的交集，已开票禁止编辑删除', () => {
+  const permissions = new Set(['invoiceDone', 'invoiceDone.preview', 'invoicePending', 'invoicePending.edit'])
+  const can = p => permissions.has(p)
+  const pending = { status: 'PENDING', actions: ['invoicePending.edit', 'invoicePending.issue'] }
+  assert.equal(canOperateInvoice(pending, 'invoicePending.edit', can), true)
+  assert.equal(canOperateInvoice(pending, 'invoicePending.issue', can), false)
+  assert.equal(canOperateInvoice(pending, 'invoicePending.delete', () => true), false)
+  const issued = { status: 'ISSUED', actions: [...pending.actions, 'invoiceDone.preview'] }
+  assert.equal(canOperateInvoice(issued, 'invoicePending.edit', can), false)
+  assert.equal(canOperateInvoice(issued, 'invoiceDone.preview', can), true)
+  permissions.delete('invoiceDone')
+  assert.equal(canOperateInvoice(issued, 'invoiceDone.preview', can), false)
+})
+
+test('单据类型、税率和票种使用不同字典，已停用选项不显示，缺失分组提示重试', async t => {
+  const dict = {
+    finance_invoice_status: [{ code: 'PENDING', label: '待开票' }],
+    finance_invoice_document_type: [{ code: 'NORMAL', label: '普通票' }],
+    finance_invoice_type: [{ code: 'VAT_NORMAL', label: '增值税普通发票' }],
+    finance_invoice_business_type: [{ code: 'MERCHANT_ORDER', label: '商户订单' }],
+    tax_rate: [{ code: '13%', label: '13%' }, { code: '10%', label: '旧税率', enabled: false }],
+  }
+  t.mock.method(globalThis, 'fetch', async url => {
+    assert.deepEqual(new URL(url, 'http://localhost').searchParams.get('codes').split(',').sort(), Object.keys(dict).sort())
+    return Response.json(dict)
+  })
+  const labels = await loadInvoiceLabels()
+  assert.deepEqual(labels.tax, { '13%': '13%' })
+  assert.equal(labels.type.VAT_NORMAL, '增值税普通发票')
+  assert.equal(labels.document.NORMAL, '普通票')
+  dict.finance_invoice_status = []
+  await assert.rejects(loadInvoiceLabels(), /字典不完整/)
+})
+
+test('发票查询翻页与导出沿用同一组筛选条件，导出不限制当前页', async t => {
+  const filters = { businessType: 'MERCHANT_ORDER', invoiceType: 'VAT_SPECIAL', keyword: ' 华中 & 华东 ' }
+  let calls = 0
+  t.mock.method(globalThis, 'fetch', async (url, init) => {
+    const { pathname, searchParams } = new URL(url, 'http://localhost')
+    assert.equal(init.cache, 'no-store')
+    assert.equal(pathname, '/api/admin/v1/finance/invoices' + (calls ? '/export' : ''))
+    assert.deepEqual(Object.fromEntries(searchParams), {
+      ...filters, keyword: filters.keyword.trim(), status: 'PENDING', ...(calls ? {} : { page: '3', size: '20' }),
+    })
+    calls++
+    if (calls === 2) return new Response('', { status: 403 })
+    return Response.json({ items: [], size: 20, total: 40, page: 3 })
+  })
+  assert.equal((await getInvoices('PENDING', filters, 3)).page, 3)
+  await assert.rejects(exportInvoices('PENDING', filters), { status: 403 })
+  assert.equal(calls, 2)
+})
+
+test('上传遇到弱网按原键重试，换文件生成新键，替换原件不改开票信息，供应商账款带版本上传', async t => {
+  const writer = invoiceWriter()
+  const calls = []
+  t.mock.method(globalThis, 'fetch', async (url, { headers, method, body }) => {
+    assert.equal(method, 'POST')
+    assert.equal(headers.has('Content-Type'), false)
+    calls.push({ url, key: headers.get('Idempotency-Key'), body })
+    if (calls.length === 1) throw new Error('网络超时')
+    return Response.json({ requestNo: 'FP01' })
+  })
+  const initial = pdf()
+  const issue = file => writer.issue('FP01', 3, file, ' 2026120001 ', '2026-12-15')
+  await assert.rejects(issue(initial), /网络超时/)
+  assert.equal((await issue(initial)).requestNo, 'FP01')
+  await issue(pdf())
+  await writer.replace('FP01', 4, pdf())
+  await writer.supplier('PAY/02', 7, new File(['img'], '原件.png'), '', '')
+  assert.ok(calls[0].key)
+  assert.equal(calls[0].key, calls[1].key)
+  assert.notEqual(calls[1].key, calls[2].key)
+  assert.match(calls[1].url, /FP01\/issue$/)
+  assert.equal(calls[1].body.get('invoiceNo'), '2026120001')
+  assert.equal(calls[1].body.get('issuedAt'), '2026-12-15')
+  assert.equal(calls[1].body.get('version'), '3')
+  assert.match(calls[3].url, /FP01\/file$/)
+  assert.deepEqual([...calls[3].body.keys()].sort(), ['file', 'version'])
+  assert.match(calls[4].url, /supplier\/PAY%2F02$/)
+  assert.deepEqual([...calls[4].body.keys()].sort(), ['file', 'version'])
+  assert.equal(calls[4].body.get('version'), '7')
+})
+
+test('申请修改和删除核对版本，防重键随表单内容变化，冲突和删除失败不当作成功', async t => {
+  const writer = invoiceWriter()
+  const keys = new Set()
+  t.mock.method(globalThis, 'fetch', async (url, { method, body, headers }) => {
+    keys.add(headers.get('Idempotency-Key'))
+    if (method === 'DELETE') {
+      assert.match(url, /FP01\?version=8$/)
+      assert.equal(body, undefined)
+      return new Response('', { status: 404 })
+    }
+    assert.equal(method, 'PUT')
+    assert.equal(headers.get('Content-Type'), 'application/json')
+    assert.equal(JSON.parse(body).version, 7)
+    if (keys.size === 1) return new Response('', { status: 409 })
+    return Response.json({ requestNo: 'FP01' })
+  })
+  await assert.rejects(writer.edit('FP01', { title: '修改前', version: 7 }), { status: 409 })
+  assert.equal((await writer.edit('FP01', { title: '修改后', version: 7 })).requestNo, 'FP01')
+  await assert.rejects(writer.remove('FP01', 8), { status: 404 })
+  assert.equal(keys.size, 3)
+})
+
+test('私桶原件按次核验申请及权限，指定历史版本不串件，原件缺失、空响应或越权禁止预览', async t => {
+  const calls = []
+  const row = { requestNo: 'FP01', status: 'ISSUED', actions: ['invoiceDone.preview'], files: [
+    { versionNo: 1, current: false, url: 'https://old.invalid' },
+    { versionNo: 2, current: true, url: 'https://new.invalid' },
+  ] }
+  t.mock.method(globalThis, 'fetch', async (url, { cache }) => {
+    assert.equal(cache, 'no-store')
+    assert.match(url, /^\/api\/admin\/v1\/finance\/invoices\/FP01/)
+    calls.push(url.split('FP01')[1])
+    if (url.endsWith('/files/1')) return new Response('第一版')
+    if (url.endsWith('/files/2')) return new Response('第二版')
+    if (url.endsWith('/files/3')) return new Response('')
+    return Response.json(row)
+  })
+  assert.equal(await (await invoiceOriginal('FP01')).body.text(), '第二版')
+  assert.equal(await (await invoiceOriginal('FP01', 1)).body.text(), '第一版')
+  assert.deepEqual(calls, ['', '/files/2', '', '/files/1'])
+  await assert.rejects(invoiceOriginal('FP01', 3), /未找到/)
+  row.files.push({ versionNo: 3, current: false })
+  await assert.rejects(invoiceOriginal('FP01', 3), /未取到/)
+  row.actions = []
+  await assert.rejects(invoiceOriginal('FP01'), /不可查看/)
+  row.requestNo = 'FP02'
+  await assert.rejects(invoiceOriginal('FP01'), /编号不匹配/)
+})

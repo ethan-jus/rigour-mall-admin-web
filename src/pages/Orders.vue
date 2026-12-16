@@ -6,7 +6,7 @@ import {
   chipTone, formatOrderAmount, formatOrderDiscount, invoiceStatusCode, loadOrderLabels, orderLabels, shippingWarehouses, statusText,
 } from '../api/orderDisplay'
 import { deleteOrder, exportOrders, getOrders, type OrderFilters, type OrderPage, type OrderSummary, type OrderPaymentStatus, type SettlementMode } from '../api/orders'
-import { daysUntilDue, getAccountRules, warningTier, type AccountRules } from '../api/orderSettings'
+import { accountRuleForOrder, daysUntilDue, getAccountRules, warningTier, type AccountRules } from '../api/orderSettings'
 import EditorDialog from '../components/EditorDialog.vue'
 import PageTitle from '../components/PageTitle.vue'
 import Pager from '../components/Pager.vue'
@@ -147,14 +147,22 @@ function downloadList() {
   void runExport(() => exportOrders(), '授权范围内的订单清单已导出。')
 }
 
+function creditRule(order: OrderSummary) {
+  return accountRuleForOrder(accountRules.value?.rules, order.termCode, order.creditDays)
+}
+
+function creditRuleName(order: OrderSummary) {
+  const rule = creditRule(order)
+  return rule ? labels.value.creditRuleType[rule.code] : undefined
+}
+
 function creditWarning(order: OrderSummary) {
   if (order.settlementMode !== 'CREDIT' || !order.dueDate || order.paymentStatus === 'CANCELED') return null
   const dueStatus = labels.value.creditDueStatus
   if (order.paymentStatus === 'PAID') return { label: statusText(dueStatus, 'SETTLED') }
   const remaining = daysUntilDue(order.dueDate)
   if (!Number.isFinite(remaining)) return null
-  const rules = accountRules.value?.rules
-  const rule = rules?.find(item => item.code === order.termCode) ?? rules?.find(item => item.days === order.creditDays)
+  const rule = creditRule(order)
   const tier = rule ? warningTier(rule, remaining, dueStatus) : undefined
   return {
     label: tier?.name ?? statusText(dueStatus, remaining < 0 ? 'OVERDUE' : 'NOT_DUE'),
@@ -294,7 +302,7 @@ onMounted(() => {
                 <td><span class="chip" :class="chipTone(order.paymentStatus)">{{ statusText(labels.paymentStatus, order.paymentStatus) }}</span></td>
                 <td class="order-warning-cell">
                   <small v-if="order.settlementMode === 'CREDIT' && (order.termCode || order.creditDays)" class="order-cell-note"
-                    :title="order.termCode ? labels.creditRuleType[order.termCode] : undefined">
+                    :title="creditRuleName(order)">
                     {{ [order.termCode, order.creditDays ? `${order.creditDays} 天` : null].filter(Boolean).join(' · ') }}
                   </small>
                   <template v-for="warning in [creditWarning(order)]" :key="order.orderNo">

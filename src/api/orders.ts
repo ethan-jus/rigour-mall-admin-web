@@ -448,6 +448,10 @@ export interface OrderDetail {
   contractFile?: OrderFileReference | null
   /** 发票申请和开具展示事实。 */
   invoice?: {
+    /** 有效开票申请编号，供有发票原件权限的人员按次读取。 */
+    requestNo?: string | null
+    /** 当前已开票记录是否存在原件。 */
+    hasFile?: boolean
     /** 无有效申请为未申请，有效申请待开票，已开有效蓝票为已开票。 */
     status?: InvoiceStatus | null
     /** 订单下有效发票对应的业务来源。 */

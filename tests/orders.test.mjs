@@ -4,7 +4,7 @@ import { newRequestKey } from '../src/api/http.ts'
 import { formatOrderAmount, formatOrderDiscount, invoiceStatusCode, loadOrderLabels, orderLabels, shippingWarehouses, statusText } from '../src/api/orderDisplay.ts'
 import { deleteOrder, getOrder, getOrders, saveOrderPrice } from '../src/api/orders.ts'
 import {
-  confirmContractTemplate, daysUntilDue, deleteCashRule, getOrderContract, publishContractTemplate, saveAccountRules,
+  accountRuleForOrder, confirmContractTemplate, daysUntilDue, deleteCashRule, getOrderContract, publishContractTemplate, saveAccountRules,
   saveCashRule, setCashRuleEnabled, validateAccountRule, warningTier,
 } from '../src/api/orderSettings.ts'
 
@@ -156,12 +156,12 @@ test('cash rules, account rules and contract publication use their independent e
   })
   const cash = { ruleCode: 'QA-CASH-01', provinceCodes: ['410000'], validTo: null, salesMinRateBps: 9500 }
   const rule = { ...cash, id: '81', version: 2 }
-  const settings = { version: 3, cashDiscount: 8, accountLimit: 50000, remindDays: 0, rules: [] }
+  const settings = { version: 3, cashDiscount: 8, accountLimit: 50000, remindDays: 0, rules: [{ code: 'A', days: 30, tiers: [] }] }
   const template = { templateCode: 'CT-03', version: 4 }
   await saveCashRule(cash, 'cash-create')
   await saveCashRule(cash, 'cash-update', rule)
   await setCashRuleEnabled(rule, true, 'cash-status')
-  await saveAccountRules(settings)
+  await saveAccountRules({ ...settings, rules: [{ ...settings.rules[0], termCode: 'APR-30' }] })
   await confirmContractTemplate(template, '真实合同正文')
   await publishContractTemplate({ ...template, version: 5 }, { versionId: '1234567890123456789' })
   await getOrderContract('DD-08')
@@ -174,6 +174,15 @@ test('cash rules, account rules and contract publication use their independent e
     ['/api/admin/v1/contract/templates/CT-03/versions/1234567890123456789/publication', 'POST', null, { version: 5 }],
     ['/api/admin/v1/trade/orders/DD-08/contract', undefined, null, undefined],
   ])
+})
+
+test('预警只匹配成交时的账期档位和天数，同天数、历史变更、编码缺失时不猜测', () => {
+  const rules = [{ code: 'A', termCode: 'APR-30', days: 30 }, { code: 'B', termCode: 'APR-60', days: 30 }]
+  assert.equal(accountRuleForOrder(rules, 'APR-60', 30), rules[1])
+  assert.equal(accountRuleForOrder(rules, 'APR-60', 60), undefined)
+  assert.equal(accountRuleForOrder(rules, 'A', 30), undefined)
+  assert.equal(accountRuleForOrder(rules, null, 30), undefined)
+  assert.equal(accountRuleForOrder(rules, 'APR-30', null), undefined)
 })
 
 test('account warning assigns boundary days to the stricter tier and uses Beijing dates', () => {

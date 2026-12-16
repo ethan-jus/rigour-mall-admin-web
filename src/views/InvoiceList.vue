@@ -1,0 +1,255 @@
+<script setup lang="ts">
+import { computed, onMounted, ref, shallowRef } from 'vue'
+import { formatCatalogTime } from '../api/catalogTime'
+import {
+  canOperateInvoice, exportInvoices, getInvoices, invoiceLabels, loadInvoiceLabels,
+  type InvoiceFilters, type InvoicePage, type InvoiceStage,
+} from '../api/invoices'
+import { chipTone, formatOrderAmount, loadOrderLabels, statusText, type OrderLabels } from '../api/orderDisplay'
+import PageTitle from '../components/PageTitle.vue'
+import Pager from '../components/Pager.vue'
+import { hasGlobalPermission as can } from '../router'
+import { useTask } from '../task'
+import InvoiceDialog from './InvoiceDialog.vue'
+import InvoiceFileActions from './InvoiceFileActions.vue'
+import LedgerDialog from './LedgerDialog.vue'
+import OrderDetailDialog from './OrderDetailDialog.vue'
+
+const props = defineProps<{ status: InvoiceStage }>()
+const pending = props.status === 'PENDING'
+const menu = pending ? 'invoicePending' : 'invoiceDone'
+const labels = shallowRef(invoiceLabels({}))
+const ready = ref(false)
+const filters = ref<InvoiceFilters>({})
+const applied = shallowRef<InvoiceFilters>({})
+const table = shallowRef<InvoicePage>()
+const listing = useTask()
+const action = useTask()
+const message = ref('')
+const selected = ref<{ requestNo: string; mode: 'view' | 'edit' | 'upload' | 'delete' }>()
+const order = shallowRef<{ no: string; labels: OrderLabels }>()
+const payableNo = ref('')
+const canExport = computed(() => can(menu) && can(menu + '.export'))
+const blocked = computed(() => !table.value || listing.busy.value || !!listing.error.value || action.busy.value)
+const stats = computed(() => table.value?.stats)
+const cards = computed(() => {
+  const groups = labels.value
+  const data = stats.value
+  return [
+    { tone: 'violet', label: statusText(groups.business, 'MERCHANT_ORDER'), icon: '▧', value: data?.orderCount, unit: '张', foot: '销项发票' },
+    { tone: 'cyan', label: statusText(groups.business, 'SUPPLIER_PAYABLE'), icon: '◈', value: data?.supplierCount, unit: '张', foot: '进项发票' },
+    { tone: 'green', label: '发票金额合计', icon: '¥', value: formatOrderAmount(data?.totalAmount), foot: '含税金额' },
+    { tone: 'orange', label: '税率分布', icon: '%', foot: '按商品与供应商',
+      value: data?.taxRates.map(r => statusText(groups.tax, r.taxRate)).join(' / ') || '—' },
+  ]
+})
+const tabs = computed(() => {
+  const data = stats.value
+  return [
+    { code: undefined, label: '全部', count: data && data.orderCount + data.supplierCount },
+    ...Object.entries(labels.value.business).map(([code, label]) => ({
+      code, label, count: code === 'MERCHANT_ORDER' ? data?.orderCount : data?.supplierCount,
+    })),
+  ]
+})
+
+function download() {
+  if (!canExport.value || blocked.value) return
+  void action.run(() => exportInvoices(props.status, applied.value))
+}
+
+function load(page = 1, draft = applied.value) {
+  if (!can(menu) || listing.busy.value) return
+  message.value = ''
+  action.error.value = ''
+  table.value = undefined
+  const search = { ...draft, keyword: draft.keyword?.trim() }
+  return listing.run(async () => {
+    const [result, dict] = await Promise.all([
+      getInvoices(props.status, search, page),
+      ready.value ? labels.value : loadInvoiceLabels(),
+    ])
+    const lastPage = Math.max(1, Math.ceil(result.total / result.size))
+    table.value = page > lastPage ? await getInvoices(props.status, search, lastPage) : result
+    labels.value = dict
+    ready.value = true
+    applied.value = search
+  })
+}
+
+function reset() {
+  filters.value = {}
+  void load(1, filters.value)
+}
+
+function changeTab(businessType?: string) {
+  filters.value = { ...applied.value, businessType }
+  void load(1, filters.value)
+}
+
+function viewOrder(no: string) {
+  if (!can('orders')) return
+  void action.run(async () => {
+    const data = await loadOrderLabels()
+    if (can('orders')) order.value = { no, labels: data }
+  })
+}
+
+async function saved() {
+  const mode = selected.value?.mode
+  selected.value = undefined
+  await load(table.value?.page)
+  message.value = mode === 'delete' ? '已删除发票申请。' : mode === 'upload' ? '发票原件已保存。' : '已保存发票信息。'
+}
+
+onMounted(() => load())
+</script>
+
+<template>
+  <div class="invoice-page">
+    <PageTitle :eyebrow="pending ? 'MODULE 16 · INVOICE' : 'MODULE 17 · INVOICE'" />
+    <div class="stat-grid">
+      <article v-for="card in cards" :key="card.tone" class="stat-card" :class="'tone-' + card.tone">
+        <div class="stat-head">
+          <span class="stat-label">{{ card.label }}</span>
+          <span class="stat-icon" aria-hidden="true">{{ card.icon }}</span>
+        </div>
+        <div class="stat-value">{{ card.value ?? '—' }}<small v-if="card.unit" class="unit">{{ card.unit }}</small></div>
+        <div class="stat-foot">{{ card.foot }}</div>
+      </article>
+    </div>
+    <section v-if="canExport" class="panel toolbar">
+      <span class="toolbar-title">OPERATIONS · 操作区</span>
+      <span class="spacer"></span>
+      <button class="btn" type="button" :disabled="blocked" @click="download">⇩ 导出发票台账</button>
+    </section>
+    <p v-if="message" role="status">{{ message }}</p>
+    <p v-if="action.error.value" role="alert">{{ action.error.value }}</p>
+
+    <section class="panel">
+      <form class="filter-panel filter-row" aria-label="筛选发票" @submit.prevent="load(1, filters)">
+        <label class="field">
+          <span>抬头 / 单号</span>
+          <input v-model="filters.keyword" type="search" maxlength="128" placeholder="请输入发票抬头或单号" />
+        </label>
+        <label class="field">
+          <span>业务类型</span>
+          <select v-model="filters.businessType">
+            <option :value="undefined">全部类型</option>
+            <option v-for="(label, code) in labels.business" :key="code" :value="code">{{ label }}</option>
+          </select>
+        </label>
+        <label class="field">
+          <span>发票类型</span>
+          <select v-model="filters.invoiceType">
+            <option :value="undefined">全部类型</option>
+            <option v-for="(label, code) in labels.type" :key="code" :value="code">{{ label }}</option>
+          </select>
+        </label>
+        <div class="filter-actions">
+          <button class="btn btn-primary" type="submit" :disabled="listing.busy.value">查询</button>
+          <button class="btn" type="button" :disabled="listing.busy.value" @click="reset">重置</button>
+        </div>
+      </form>
+    </section>
+
+    <section class="panel" :aria-busy="listing.busy.value">
+      <nav class="tabs" aria-label="发票业务分组">
+        <button v-for="tab in tabs" :key="tab.code ?? 'all'" class="tab" type="button"
+          :class="{ 'is-active': applied.businessType === tab.code }" :aria-pressed="applied.businessType === tab.code"
+          :disabled="listing.busy.value" @click="changeTab(tab.code)">
+          {{ tab.label }}<span v-if="tab.count != null" class="tab-count">{{ tab.count }}</span>
+        </button>
+      </nav>
+      <div class="panel-heading">
+        <div><span class="eyebrow">DATA LIST</span><h2>{{ statusText(labels.status, status) }}列表清单</h2></div>
+        <div class="right">
+          <span class="count-badge">共 {{ listing.error.value ? '—' : table?.total ?? '—' }} 条</span>
+          <button v-if="canExport" class="btn btn-sm" type="button" :disabled="blocked" @click="download">导出列表</button>
+        </div>
+      </div>
+      <p v-if="listing.busy.value" class="empty-state" role="status">正在加载发票…</p>
+      <div v-else-if="listing.error.value" class="empty-state" role="alert">
+        <p>{{ listing.error.value }}</p>
+        <button class="btn btn-sm" type="button" @click="load(1, filters)">重试</button>
+      </div>
+      <template v-else-if="table?.items.length">
+        <div class="table-wrap">
+          <table class="data-table invoice-table">
+            <thead>
+              <tr>
+                <th scope="col">序号</th><th scope="col">发票申请单</th><th scope="col">业务类型</th>
+                <th scope="col">申请方</th><th scope="col">关联单号</th><th scope="col">发票抬头</th>
+                <th scope="col">纳税人识别号</th><th scope="col">开票金额</th><th scope="col">发票类型</th>
+                <th scope="col">税率</th><th scope="col">发票号码</th><th scope="col">状态</th>
+                <th scope="col" class="op-cell">操作</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr v-for="(row, index) in table.items" :key="row.requestNo">
+                <td class="idx">{{ (table.page - 1) * table.size + index + 1 }}</td>
+                <td><b>{{ row.requestNo }}</b><small class="cell-sub">{{ formatCatalogTime(row.createdAt) }}</small></td>
+                <td><span class="chip" :class="row.businessType === 'MERCHANT_ORDER' ? 'chip-brand' : 'chip-cyan'">
+                  {{ statusText(labels.business, row.businessType) }}
+                </span></td>
+                <td>{{ row.applicant || '—' }}</td>
+                <td>
+                  <div v-if="row.payableNo" class="related">
+                    <button v-if="can('payables')" class="link-btn" type="button" @click="payableNo = row.payableNo">{{ row.payableNo }}</button>
+                    <span v-else>{{ row.payableNo }}</span>
+                  </div>
+                  <div v-else-if="row.orderNos?.length" class="related">
+                    <template v-for="no in row.orderNos" :key="no">
+                      <button v-if="can('orders')" class="link-btn" type="button" :disabled="action.busy.value" @click="viewOrder(no)">{{ no }}</button>
+                      <span v-else>{{ no }}</span>
+                    </template>
+                  </div>
+                  <span v-else>—</span>
+                </td>
+                <td class="wrap-cell">{{ row.title || '—' }}</td>
+                <td>{{ row.taxNo || '—' }}</td>
+                <td class="money">{{ formatOrderAmount(row.totalAmount) }}</td>
+                <td>{{ statusText(labels.type, row.invoiceType) }}</td>
+                <td>{{ statusText(labels.tax, row.taxRate) }}</td>
+                <td>{{ row.invoiceNo || '—' }}</td>
+                <td><span class="chip" :class="chipTone(row.status)">{{ statusText(labels.status, row.status) }}</span></td>
+                <td class="op-cell">
+                  <div class="op-group">
+                    <button v-if="can(menu)" class="op-btn" type="button" @click="selected = { requestNo: row.requestNo, mode: 'view' }">查看</button>
+                    <button v-if="canOperateInvoice(row, 'invoicePending.edit', can)" class="op-btn" type="button"
+                      @click="selected = { requestNo: row.requestNo, mode: 'edit' }">编辑</button>
+                    <button v-if="canOperateInvoice(row, 'invoicePending.delete', can)" class="op-btn danger" type="button"
+                      @click="selected = { requestNo: row.requestNo, mode: 'delete' }">删除</button>
+                    <button v-if="canOperateInvoice(row, pending ? 'invoicePending.issue' : 'invoiceDone.replace', can)" class="op-btn" type="button"
+                      @click="selected = { requestNo: row.requestNo, mode: 'upload' }">{{ pending || !row.hasFile ? '上传发票' : '替换原件' }}</button>
+                    <InvoiceFileActions v-if="row.hasFile && canOperateInvoice(row, 'invoiceDone.preview', can)" :request-no="row.requestNo" preview-only />
+                  </div>
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <Pager :page="table.page" :size="table.size" :total="table.total" @change="load($event)" />
+      </template>
+      <p v-else class="empty-state" role="status">暂无符合条件的发票。</p>
+    </section>
+
+    <InvoiceDialog v-if="selected" v-bind="selected" :stage="status" :labels="labels" @saved="saved" @close="selected = undefined" />
+    <OrderDetailDialog v-if="order" :order-no="order.no" :labels="order.labels" @close="order = undefined" />
+    <LedgerDialog v-if="payableNo" :payable-no="payableNo" @close="payableNo = ''" />
+  </div>
+</template>
+
+<style scoped>
+.invoice-page > [role='status'] { color: var(--success); }
+[role='alert'] { color: var(--danger); }
+.invoice-table { min-width: 1200px; }
+.invoice-table .wrap-cell { overflow-wrap: anywhere; }
+.related { display: grid; gap: 5px; justify-items: start; }
+.stat-value { overflow-wrap: anywhere; }
+@media (max-width: 960px) {
+  .stat-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .stat-value { font-size: 20px; }
+  .panel-heading { flex-wrap: wrap; }
+}
+</style>

@@ -1,0 +1,146 @@
+import assert from 'node:assert/strict'
+import test from 'node:test'
+import {
+  exportLedger, getLedger, getLedgerDetail, ledgerDicts, ledgerWriter, uploadVoucher,
+} from '../src/api/ledgers.ts'
+import { ledgerForm, validateBatch, validateConfirmation } from '../src/views/ledgerForm.ts'
+
+const credit = { receivableNo: 'AR01', status: 'OPEN', canConfirm: true, payMode: 'CREDIT', unpaidAmount: 4.07, version: 7 }
+const cash = { ...credit, receivableNo: 'AR02', payMode: 'CASH', transactionNo: 'WX02', transactionAmount: 4.07 }
+const supplier = { payableNo: 'AP01', status: 'PARTIAL_PAID', canConfirm: true, unpaidAmount: 1280.50, version: 2 }
+const form = { ...ledgerForm(credit), transactionNo: 'BANK01' }
+
+test('账期单只能一次收齐未核销余额，不覆盖已核实的流水', () => {
+  assert.equal(ledgerForm(credit).transactionNo, '')
+  assert.deepEqual(validateConfirmation(credit, form), { version: 7, transactionNo: 'BANK01', amount: 4.07, fileKeys: [] })
+  assert.throws(() => validateConfirmation(credit, { ...form, amount: '4.06' }), /一次全额/)
+  assert.throws(() => validateConfirmation(credit, { ...form, amount: '4.08' }), /剩余金额/)
+  const withChannel = { ...cash, payMode: 'CREDIT' }
+  assert.equal(ledgerForm(withChannel).transactionNo, cash.transactionNo)
+  assert.throws(() => validateConfirmation(withChannel, form), /流水号/)
+})
+
+test('现金收款须与渠道流水、到账金额、应收余额同时一致', () => {
+  assert.equal(validateConfirmation(cash, ledgerForm(cash)).transactionNo, 'WX02')
+  assert.throws(() => validateConfirmation(cash, form), /流水号/)
+  assert.throws(() => validateConfirmation({ ...cash, transactionAmount: null }, ledgerForm(cash)), /流水号/)
+  assert.throws(() => validateConfirmation(cash, { ...ledgerForm(cash), amount: '2' }), /全额/)
+  assert.throws(() => validateConfirmation({ ...cash, canConfirm: false }, ledgerForm(cash)), /不可确认/)
+  for (const status of ['PAID', 'CLOSED']) {
+    assert.throws(() => validateConfirmation({ ...cash, status }, ledgerForm(cash)), /不可确认/)
+  }
+})
+
+test('供应商可多次付款，精确到分，不超过余额，拒绝负数、指数和超精度', () => {
+  for (const amount of ['0.01', '0.10', '67', '1280.50']) {
+    assert.equal(validateConfirmation(supplier, { ...form, amount }).amount, Number(amount))
+  }
+  for (const amount of ['', '-1', '0', '0.00', '0.009', '1280.51', '1e2', 'NaN', 'Infinity', '90071992547409.93']) {
+    assert.throws(() => validateConfirmation(supplier, { ...form, amount }), /金额/)
+  }
+  for (const transactionNo of ['', ' ', 'a\tb', 'A B', 'A\u0000B', 'x'.repeat(129)]) {
+    assert.throws(() => validateConfirmation(supplier, { ...form, transactionNo }), /流水号/)
+  }
+  assert.equal(validateConfirmation(supplier, { ...form, transactionNo: 'z'.repeat(128) }).transactionNo.length, 128)
+})
+
+test('批量核销校验逐单回执、可核销笔数以及重复单据和流水', () => {
+  const a = { account: credit, form }
+  const b = { account: cash, form: ledgerForm(cash) }
+  assert.deepEqual(validateBatch([a, b]).map(x => x.receivableNo), ['AR01', 'AR02'])
+  assert.throws(() => validateBatch([]), /100/)
+  assert.throws(() => validateBatch([a, a]), /编号重复/)
+  assert.throws(() => validateBatch([a, { ...a, account: { ...credit, receivableNo: 'AR03' } }]), /AR03.*流水号重复/)
+  assert.throws(() => validateBatch([a, { ...b, form: { ...b.form, amount: '0.01' } }]), /AR02/)
+  const hundred = Array.from({ length: 100 }, (_, i) => ({
+    account: { ...credit, receivableNo: 'AR' + i }, form: { ...form, transactionNo: 'TX' + i },
+  }))
+  assert.equal(validateBatch(hundred).length, 100)
+  assert.throws(() => validateBatch([...hundred, a]), /100/)
+})
+
+test('应收、应付分组取历史字典，缺项报错，不混用状态', async t => {
+  t.mock.method(globalThis, 'fetch', async path => {
+    const params = new URL(path, 'https://localhost').searchParams
+    assert.equal(params.get('history'), 'true')
+    return Response.json(Object.fromEntries(params.get('codes').split(',').map(k => [k, [{ code: 'X', label: k }]])))
+  })
+  assert.deepEqual(Object.keys(await ledgerDicts('receivables')), ['finance_receivable_status', 'trade_order_pay_mode'])
+  assert.deepEqual(Object.keys(await ledgerDicts('payables')), ['finance_payable_status', 'settlement_mode', 'invoice_type', 'tax_rate', 'finance_invoice_status'])
+  globalThis.fetch.mock.mockImplementation(async () => Response.json({ finance_payable_status: [] }))
+  await assert.rejects(ledgerDicts('payables'), /字典不完整/)
+})
+
+test('分页和导出使用同一筛选条件，导出所有匹配行，详情按业务编号编码', async t => {
+  const paths = []
+  t.mock.method(globalThis, 'fetch', async (path, init) => {
+    paths.push(path)
+    assert.equal(init.cache, 'no-store')
+    return Response.json({ items: [], total: 0 })
+  })
+  const downloads = []
+  globalThis.document = { createElement: () => ({ click() { downloads.push(this.download) } }) }
+  t.after(() => { delete globalThis.document })
+  const filters = { keyword: ' 台呢 & 球 ', status: 'OPEN', payMode: 'CREDIT', settlementMode: 'MONTHLY' }
+  for (const kind of ['receivables', 'payables']) {
+    await getLedger(kind, filters, 2)
+    await exportLedger(kind, filters)
+    await getLedgerDetail(kind, 'A/B?1')
+    const list = new URL(paths.shift(), 'https://localhost')
+    assert.equal(list.searchParams.get('keyword'), '台呢 & 球')
+    assert.equal(list.searchParams.get('page'), '2')
+    assert.equal(list.searchParams.get('size'), '20')
+    assert.equal(list.searchParams.get('status'), 'OPEN')
+    assert.equal(list.searchParams.has('payMode'), kind === 'receivables')
+    assert.equal(list.searchParams.has('settlementMode'), kind === 'payables')
+    list.searchParams.delete('page')
+    list.searchParams.delete('size')
+    assert.equal(paths.shift(), list.pathname + '/export' + list.search)
+    assert.equal(paths.shift(), list.pathname + '/A%2FB%3F1')
+  }
+  assert.deepEqual(downloads, ['订单账款台账.xlsx', '供应商付款台账.xlsx'])
+})
+
+test('网络失败后重试同一笔沿用防重键，更换内容或操作换键，版本冲突保留错误', async t => {
+  const attempts = []
+  t.mock.method(globalThis, 'fetch', async (path, init) => {
+    assert.equal(init.method, 'POST')
+    attempts.push({ path, key: init.headers.get('Idempotency-Key'), body: JSON.parse(init.body) })
+    if (attempts.length === 1) throw new TypeError('网络断开')
+    if (attempts.length === 5) return Response.json({ detail: '版本冲突' }, { status: 409 })
+    return Response.json({ confirmedCount: 1 })
+  })
+  const write = ledgerWriter()
+  const payload = validateConfirmation(supplier, form)
+  await assert.rejects(write.confirm('payables', 'AP01', payload), /网络断开/)
+  assert.equal((await write.confirm('payables', 'AP01', payload)).confirmedCount, 1)
+  await write.confirm('payables', 'AP01', { ...payload, amount: 1 })
+  await write.supplement('AP01', 4, ['finance/test.png'])
+  await assert.rejects(write.batch(validateBatch([{ account: credit, form }])), /版本冲突/)
+  assert.ok(attempts[0].key)
+  assert.equal(attempts[0].key, attempts[1].key)
+  assert.equal(new Set(attempts.map(x => x.key)).size, 4)
+  assert.match(attempts[0].path, /payables\/AP01\/confirm$/)
+  assert.deepEqual(attempts[3].body, { version: 4, fileKeys: ['finance/test.png'] })
+  assert.match(attempts[4].path, /receivables\/batch-confirm$/)
+  assert.equal(attempts[4].body.items[0].receivableNo, 'AR01')
+})
+
+test('账款凭证走私桶专用接口，拒绝空文件、超限、错误类型、无权限和缺失文件键', async t => {
+  const file = new File(['payload'], 'photo.png', { type: 'image/png' })
+  const send = f => uploadVoucher('payables', 'AP01', f)
+  t.mock.method(globalThis, 'fetch', async (path, init) => {
+    assert.equal(path, '/api/admin/v1/finance/payables/AP01/attachments')
+    assert.equal(init.body.get('file').name, 'photo.png')
+    return Response.json({ file_key: 'finance/photo.png', url: 'https://example.test/signed' })
+  })
+  await assert.rejects(send(new File([], 'empty.png', { type: 'image/png' })), /空文件/)
+  await assert.rejects(send(new File(['text'], 'data.txt', { type: 'text/plain' })), /图片/)
+  await assert.rejects(send(new File([new Uint8Array(8388609)], 'big.png', { type: 'image/png' })), /8 MB/)
+  assert.equal(globalThis.fetch.mock.callCount(), 0)
+  assert.equal((await send(file)).file_key, 'finance/photo.png')
+  globalThis.fetch.mock.mockImplementation(async () => Response.json({}, { status: 403 }))
+  await assert.rejects(send(file), /权限/)
+  globalThis.fetch.mock.mockImplementation(async () => Response.json({}))
+  await assert.rejects(send(file), /凭证文件标识/)
+})

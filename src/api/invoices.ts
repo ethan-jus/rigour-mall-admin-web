@@ -1,0 +1,194 @@
+import { dictLabels, loadDicts, type DictMap } from './dicts.ts'
+import { downloadFile, newRequestKey, query, read, request } from './http.ts'
+import type { Page } from './system.ts'
+import type { InvoiceStatus } from './orders.ts'
+
+/** 只有已有有效申请的单据才进入财务发票台账。 */
+export type InvoiceStage = Exclude<InvoiceStatus, 'NOT_APPLIED'>
+
+/** 发票台账筛选条件，业务类型与票种分别使用独立字典。 */
+export interface InvoiceFilters {
+  /** 抬头、申请单号或关联业务单号。 */
+  keyword?: string
+  /** 商户订单或供应商账款。 */
+  businessType?: string
+  /** 增值税普通发票或专用发票。 */
+  invoiceType?: string
+}
+
+const codes = ['finance_invoice_status', 'finance_invoice_type', 'finance_invoice_business_type', 'finance_invoice_document_type', 'tax_rate']
+
+/** 按财务菜单授权读取开票相关字典，不依赖订单列表权限。 */
+export function invoiceLabels(data: DictMap) {
+  return {
+    status: dictLabels(data, 'finance_invoice_status'),
+    type: dictLabels(data, 'finance_invoice_type'),
+    business: dictLabels(data, 'finance_invoice_business_type'),
+    document: dictLabels(data, 'finance_invoice_document_type'),
+    tax: dictLabels(data, 'tax_rate'),
+  }
+}
+
+export type InvoiceLabels = ReturnType<typeof invoiceLabels>
+
+export async function loadInvoiceLabels() {
+  const labels = invoiceLabels(await loadDicts(codes))
+  if (Object.values(labels).some(group => !Object.keys(group).length)) throw new Error('发票字典不完整，请检查系统字典配置。')
+  return labels
+}
+
+/** 待开票申请允许调整的资料。金额和关联单据由服务端核定。 */
+export interface InvoiceEdit {
+  /** 开票抬头。 */
+  title: string
+  /** 纳税人识别号。 */
+  taxNo: string | null
+  /** 电子发票接收邮箱。 */
+  receiveEmail: string | null
+  /** 增值税票种编码。 */
+  invoiceType: string | null
+  /** 公共税率字典编码。 */
+  taxRate: string | null
+  /** 操作时校验的申请版本。 */
+  version: number
+}
+
+/** 发票台账记录，以申请单号关联业务单据和发票原件。 */
+export interface Invoice extends InvoiceEdit {
+  /** 唯一申请编号。 */
+  requestNo: string
+  /** 申请提交时间。 */
+  createdAt: string
+  /** 商户订单为销项、供应商账款为进项。 */
+  businessType: 'MERCHANT_ORDER' | 'SUPPLIER_PAYABLE'
+  /** 申请企业、个人或供应商名称。 */
+  applicant: string | null
+  /** 一张销项发票可关联多张销售订单。 */
+  orderNos: string[]
+  /** 进项发票关联的供应商账款编号。 */
+  payableNo: string | null
+  /** 含税开票金额，单位元。 */
+  totalAmount: number
+  /** 申请所在的开票阶段。 */
+  status: InvoiceStage
+  /** 发票原件上的号码，未登记时为空。 */
+  invoiceNo: string | null
+  /** 实际开票日期。 */
+  issuedAt: string | null
+  /** 是否已登记当前原件。 */
+  hasFile: boolean
+  /** 服务端按授权和单据状态给出的可用操作码。 */
+  actions: string[]
+}
+
+export interface InvoicePage extends Page<Invoice> {
+  /** 按开票状态及查询条件汇总的全量统计。 */
+  stats: {
+    /** 商户订单发票数。 */
+    orderCount: number
+    /** 供应商进项发票数。 */
+    supplierCount: number
+    /** 累计含税金额，单位元。 */
+    totalAmount: number
+    /** 税率编码及对应发票张数。 */
+    taxRates: { taxRate: string; count: number }[]
+  }
+}
+
+export interface InvoiceFile {
+  /** 当前申请下的原件版本序号。 */
+  versionNo: number
+  /** 原始文件名。 */
+  fileName: string
+  /** 本次读取的私桶临时链接，不持久化。 */
+  url: string | null
+  /** 原件登记时间。 */
+  uploadedAt: string
+  /** 是否为当前生效的原件。 */
+  current: boolean
+}
+
+export interface InvoiceDetail extends Invoice {
+  /** 当前原件与历史替换记录。 */
+  files: InvoiceFile[]
+}
+
+const base = '/api/admin/v1/finance/invoices'
+const invoicePath = (no: string) => base + '/' + encodeURIComponent(no)
+
+function params(status: InvoiceStage, filters: InvoiceFilters, page?: number) {
+  return query({ status, keyword: filters.keyword?.trim(), businessType: filters.businessType,
+    invoiceType: filters.invoiceType, page, size: page ? 20 : undefined })
+}
+
+export function getInvoices(status: InvoiceStage, filters: InvoiceFilters, page: number) {
+  return read<InvoicePage>(base + '?' + params(status, filters, page))
+}
+
+export function exportInvoices(status: InvoiceStage, filters: InvoiceFilters) {
+  return downloadFile(base + '/export?' + params(status, filters), '发票台账.xlsx')
+}
+
+export async function getInvoice(no: string) {
+  const result = await read<InvoiceDetail>(invoicePath(no))
+  if (result.requestNo !== no) throw new Error('发票申请编号不匹配，请刷新列表。')
+  return result
+}
+
+/** 通过受控接口读取特定版本原件，不把后台令牌发给对象存储。 */
+export async function getInvoiceFile(no: string, versionNo: number) {
+  const response = await request(invoicePath(no) + '/files/' + versionNo)
+  const body = await response.blob()
+  if (!body.size) throw new Error('未取到发票原件，请稍后重试。')
+  return body
+}
+
+export function canOperateInvoice(row: Invoice, code: string, can: (permission: string) => boolean) {
+  const page = row.status === 'ISSUED' ? 'invoiceDone' : 'invoicePending'
+  return code.startsWith(page + '.') && can(page) && can(code) && row.actions.includes(code)
+}
+
+/** 同一表单完全相同的失败请求沿用原防重键，变更登记信息或重选文件时另取新键。 */
+export function invoiceWriter() {
+  let last: { signature: string; file?: File; key: string } | undefined
+
+  async function send(path: string, method: string, data?: object, file?: File) {
+    const signature = JSON.stringify([path, method, data])
+    if (!last || signature !== last.signature || file !== last.file) last = { signature, file, key: newRequestKey() }
+    const headers = new Headers({ 'Idempotency-Key': last.key })
+    let body: BodyInit | undefined
+    if (file) {
+      const form = new FormData()
+      form.set('file', file)
+      for (const [name, value] of Object.entries(data ?? {})) {
+        if (value != null && value !== '') form.set(name, String(value))
+      }
+      body = form
+    } else if (data) {
+      headers.set('Content-Type', 'application/json')
+      body = JSON.stringify(data)
+    }
+    const response = await request(path, { method, headers, body })
+    return response.json() as Promise<{ requestNo: string }>
+  }
+
+  return {
+    edit: (no: string, data: InvoiceEdit) => send(invoicePath(no), 'PUT', data),
+    remove: (no: string, version: number) => send(invoicePath(no) + '?' + query({ version }), 'DELETE'),
+    issue: (no: string, version: number, file: File, invoiceNo: string, issuedAt: string) =>
+      send(invoicePath(no) + '/issue', 'POST', { version, invoiceNo: invoiceNo.trim(), issuedAt }, file),
+    replace: (no: string, version: number, file: File) => send(invoicePath(no) + '/file', 'POST', { version }, file),
+    supplier: (no: string, version: number, file: File, invoiceNo: string, issuedAt: string) =>
+      send(base + '/supplier/' + encodeURIComponent(no), 'POST', { version, invoiceNo: invoiceNo.trim(), issuedAt }, file),
+  }
+}
+
+/** 预览时核对最新版本与权限，已打开的预览下载同一版本，避免换件后下载另一份文件。 */
+export async function invoiceOriginal(no: string, versionNo?: number) {
+  const detail = await getInvoice(no)
+  if (detail.status !== 'ISSUED' || !detail.actions.includes('invoiceDone.preview')) throw new Error('该申请当前不可查看发票原件。')
+  const file = detail.files.find(f => versionNo == null ? f.current : f.versionNo === versionNo)
+  if (!file) throw new Error('未找到对应版本的发票原件，请刷新后重试。')
+  const body = await getInvoiceFile(no, file.versionNo)
+  return { body, file }
+}

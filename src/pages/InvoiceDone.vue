@@ -1,3 +1,7 @@
+<script setup lang="ts">
+import InvoiceList from '../views/InvoiceList.vue'
+</script>
+
 <template>
-  <div />
+  <InvoiceList status="ISSUED" />
 </template>

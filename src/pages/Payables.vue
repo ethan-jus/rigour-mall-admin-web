@@ -1,3 +1,87 @@
+<script setup lang="ts">
+import { computed, ref, shallowRef } from 'vue'
+import { dictLabel } from '../api/dicts'
+import { statusGroup, type Payable } from '../api/ledgers'
+import { formatOrderAmount as money } from '../api/orderDisplay'
+import EditorDialog from '../components/EditorDialog.vue'
+import { hasGlobalPermission as can } from '../router'
+import InvoiceDialog from '../views/InvoiceDialog.vue'
+import LedgerDialog from '../views/LedgerDialog.vue'
+import LedgerHeader from '../views/LedgerHeader.vue'
+import LedgerList from '../views/LedgerList.vue'
+import { useLedger } from '../views/useLedger'
+
+const { table, labels, query, notice, load, busy, error, downloadList, exporting, exportError } = useLedger('payables')
+const dialog = ref<{ no: string; mode: 'view' | 'confirm' | 'supplement' }>()
+const invoice = shallowRef<Payable>()
+const choosing = ref(false)
+const payableRows = computed(() => table.value?.items.filter(item => item.canConfirm) ?? [])
+
+function openPayment(row: Payable) {
+  if (can('payables.confirm') && row.canConfirm) {
+    choosing.value = false
+    dialog.value = { no: row.payableNo, mode: 'confirm' }
+  }
+}
+
+function saved(message: string) {
+  invoice.value = undefined
+  dialog.value = undefined
+  void load(undefined, undefined, message)
+}
+</script>
+
 <template>
-  <div />
+  <template v-if="can('payables')">
+    <LedgerHeader kind="payables" :labels="labels" :summary="table?.summary" :applied="query" :busy="busy"
+      :exporting="exporting" :error="exportError" :notice="notice" @search="load(1, $event)" @download="downloadList">
+      <button v-if="can('payables.confirm')" class="btn btn-primary" type="button" :disabled="!payableRows.length" @click="choosing = true">
+        ＋ 登记付款
+      </button>
+    </LedgerHeader>
+    <LedgerList kind="payables" :table="table" :busy="busy" :error="error" :exporting="exporting"
+      @retry="load()" @page="load($event)" @download="downloadList">
+      <template v-if="table">
+        <thead><tr>
+          <th scope="col">序号</th><th scope="col">账款编号</th><th scope="col">供应商</th><th scope="col">采购商品</th>
+          <th scope="col">应付金额</th><th scope="col">已付金额</th><th scope="col">未付金额</th><th scope="col">结算方式</th>
+          <th scope="col">付款到期日</th><th scope="col">税率</th><th scope="col">付款状态</th><th scope="col" class="op-cell">操作</th>
+        </tr></thead>
+        <tbody>
+          <tr v-for="(row, index) in table.items" :key="row.payableNo">
+            <td class="idx">{{ (table.page - 1) * table.size + index + 1 }}</td>
+            <td><strong>{{ row.payableNo }}</strong><small v-if="row.purchaseNo">{{ row.purchaseNo }}</small></td>
+            <td class="wrap-cell"><strong>{{ row.supplierShortName || row.supplierName || row.supplierCode }}</strong>
+              <small v-if="row.supplierShortName && row.supplierName && row.supplierShortName !== row.supplierName">{{ row.supplierName || row.supplierCode }}</small>
+            </td>
+            <td class="wrap-cell">{{ row.goods || '—' }}</td>
+            <td class="money">{{ money(row.amount) }}</td><td class="money">{{ money(row.paidAmount) }}</td><td class="money">{{ money(row.unpaidAmount) }}</td>
+            <td>{{ dictLabel(labels, 'settlement_mode', row.settlementMode) || '—' }}</td><td>{{ row.dueDate || '—' }}</td>
+            <td>{{ dictLabel(labels, 'tax_rate', row.taxRate) || '—' }}</td>
+            <td><span class="chip" :class="row.status === 'PAID' ? 'chip-success' : row.status === 'CLOSED' ? 'chip-muted' : 'chip-warn'">{{ dictLabel(labels, statusGroup.payables, row.status) }}</span></td>
+            <td class="op-cell">
+              <button type="button" class="link-btn" @click="dialog = { no: row.payableNo, mode: 'view' }">查看</button>
+              <button v-if="can('payables.confirm') && row.canConfirm" type="button" class="link-btn" @click="openPayment(row)">确认付款</button>
+              <button v-if="can('payables.supplement') && row.canSupplement" type="button" class="link-btn" @click="dialog = { no: row.payableNo, mode: 'supplement' }">补传付款凭证</button>
+              <button v-if="can('payables.invoice') && row.status !== 'CLOSED'" type="button" class="link-btn" @click="invoice = row">
+                {{ row.invoiceStatus === 'ISSUED' ? '重新上传发票' : '上传发票' }}
+              </button>
+            </td>
+          </tr>
+        </tbody>
+      </template>
+    </LedgerList>
+    <EditorDialog v-if="choosing && can('payables.confirm')" title="登记付款 · 选择本页账款" eyebrow="SUPPLIER PAYMENT" size="lg" @close="choosing = false">
+      <div class="table-wrap"><table class="data-table">
+        <thead><tr><th scope="col">账款编号</th><th scope="col">供应商</th><th scope="col">未付金额</th><th scope="col">操作</th></tr></thead>
+        <tbody><tr v-for="row in payableRows" :key="row.payableNo">
+          <td>{{ row.payableNo }}</td><td>{{ row.supplierName || row.supplierCode }}</td><td class="money">{{ money(row.unpaidAmount) }}</td>
+          <td><button type="button" class="link-btn" @click="openPayment(row)">选择</button></td>
+        </tr></tbody>
+      </table></div>
+      <template #footer><button class="btn" type="button" @click="choosing = false">取消</button></template>
+    </EditorDialog>
+    <LedgerDialog v-if="dialog" :payable-no="dialog.no" :mode="dialog.mode" :labels="labels" @saved="saved" @close="dialog = undefined" />
+    <InvoiceDialog v-if="invoice && can('payables.invoice')" :payable="invoice" mode="upload" @close="invoice = undefined" @saved="saved('供应商发票已保存。')" />
+  </template>
 </template>

@@ -6,6 +6,7 @@ import {
   chipTone, formatOrderAmount, formatOrderDiscount, invoiceStatusCode, safeFileUrl, shippingWarehouses, statusText, type OrderLabels,
 } from '../api/orderDisplay'
 import { exportOrders, getOrder, saveOrderPrice, type OrderDetail, type OrderPriceAdjustment } from '../api/orders'
+import InvoiceFileActions from './InvoiceFileActions.vue'
 import OrderContractDialog from './OrderContractDialog.vue'
 import EditorDialog from '../components/EditorDialog.vue'
 import { hasGlobalPermission as can } from '../router'
@@ -80,8 +81,6 @@ const paymentFacts = computed(() => {
 const contractUrl = computed(() => {
   return detail.value?.order.settlementMode === 'CREDIT' ? safeFileUrl(detail.value.contractFile?.url) : ''
 })
-const invoicePreview = computed(() => safeFileUrl(detail.value?.invoice?.previewRef?.url))
-const invoiceDownload = computed(() => safeFileUrl(detail.value?.invoice?.downloadRef?.url))
 const editing = computed(() => mode.value !== 'view')
 const actions = computed(() => detail.value?.order.allowedActions ?? [])
 const canExport = computed(() => canOutputOrder(actions.value, can))
@@ -313,12 +312,9 @@ onMounted(loadDetail)
             <div><dt>申请时间</dt><dd>{{ formatCatalogTime(detail.invoice?.appliedAt) }}</dd></div>
             <div><dt>开票时间</dt><dd>{{ formatCatalogTime(detail.invoice?.issuedAt) }}</dd></div>
             <div v-if="detail.invoice?.blockedReason"><dt>暂缓原因</dt><dd>{{ detail.invoice.blockedReason }}</dd></div>
-            <div v-if="invoicePreview || invoiceDownload">
-              <dt>发票查看</dt>
-              <dd class="invoice-links">
-                <a v-if="invoicePreview" :href="invoicePreview" class="link-btn" target="_blank" rel="noopener noreferrer">查看发票</a>
-                <a v-if="invoiceDownload" :href="invoiceDownload" class="link-btn" target="_blank" rel="noopener noreferrer">下载发票</a>
-              </dd>
+            <div v-if="detail.invoice?.status === 'ISSUED' && detail.invoice.requestNo && detail.invoice.hasFile && can('invoiceDone') && can('invoiceDone.preview')">
+              <dt>发票原件</dt>
+              <dd class="invoice-links"><InvoiceFileActions :request-no="detail.invoice.requestNo" /></dd>
             </div>
           </dl>
         </section>

@@ -1,0 +1,61 @@
+<script setup lang="ts">
+import { reactive, ref } from 'vue'
+import { dictLabel, type DictMap } from '../api/dicts'
+import { ledgerWriter, type Receivable } from '../api/ledgers'
+import { formatOrderAmount as money } from '../api/orderDisplay'
+import EditorDialog from '../components/EditorDialog.vue'
+import { hasGlobalPermission as can } from '../router'
+import { useTask } from '../task'
+import { ledgerForm, validateBatch } from './ledgerForm'
+import VoucherImages from './VoucherImages.vue'
+
+const props = defineProps<{ items: Receivable[]; labels: DictMap }>()
+const emit = defineEmits<{ close: []; saved: [message: string] }>()
+const lines = ref(props.items.map(account => ({ account, form: ledgerForm(account) })))
+const blocked = reactive(new Set<string>())
+const uploading = reactive(new Set<string>())
+const writer = ledgerWriter()
+const { busy, error, run } = useTask()
+
+function confirm() {
+  if (blocked.size || !can('receivables') || !can('receivables.batchConfirm')) return
+  void run(async () => {
+    const result = await writer.batch(validateBatch(lines.value))
+    emit('saved', '已确认收款 ' + result.confirmedCount + ' 笔。')
+  })
+}
+</script>
+
+<template>
+  <EditorDialog size="xl" title="批量确认收款" eyebrow="BATCH CONFIRM" @close="!busy && !uploading.size && emit('close')">
+    <section v-for="{ account, form } in lines" :key="account.receivableNo" class="batch-line">
+      <h3>{{ account.receivableNo }} · {{ account.clubName || account.buyerName }} · {{ dictLabel(labels, 'trade_order_pay_mode', account.payMode) }}</h3>
+      <p>订单编号 {{ account.orderNo }}　未收金额 {{ money(account.unpaidAmount) }}</p>
+      <div class="form-grid">
+        <label class="field"><span>本次收款金额（元）</span><input v-model="form.amount" readonly /></label>
+        <label class="field"><span>交易流水号 *</span>
+          <input v-model="form.transactionNo" :readonly="account.payMode === 'CASH' || !!account.transactionNo" :disabled="busy" maxlength="128" placeholder="请输入本单交易流水号" required />
+        </label>
+      </div>
+      <VoucherImages v-model="form.fileKeys" kind="receivables" :no="account.receivableNo" :disabled="busy"
+        @uploading="$event ? uploading.add(account.receivableNo) : uploading.delete(account.receivableNo)"
+        @blocked="$event ? blocked.add(account.receivableNo) : blocked.delete(account.receivableNo)" />
+    </section>
+    <template #footer>
+      <span v-if="error" class="error" role="alert">{{ error }}</span>
+      <button type="button" class="btn" :disabled="busy || !!uploading.size" @click="emit('close')">取消</button>
+      <button v-if="can('receivables.batchConfirm')" type="button" class="btn btn-primary" :disabled="busy || !!blocked.size" @click="confirm">
+        {{ busy ? '正在确认…' : '确认收款（' + lines.length + ' 笔）' }}
+      </button>
+    </template>
+  </EditorDialog>
+</template>
+
+<style scoped>
+.batch-line { padding: 14px; border-radius: 12px; border: 1px solid var(--line); font-size: 13px; }
+.batch-line + .batch-line { margin-top: 14px; }
+.batch-line h3 { margin: 0; font-size: 14px; }
+.batch-line p { color: var(--text-2); }
+.form-grid { margin: 12px 0; }
+@media (max-width: 620px) { .form-grid { grid-template-columns: 1fr; } }
+</style>
