@@ -15,7 +15,7 @@ server {
     root /usr/share/nginx/html;
     access_log /var/log/nginx/access.log mall_upstream;
 
-    location ~ ^/api/admin/v1/(?:catalog/listings/imports|master-media/(?:public-image|supplier-cert|club-license)|master-data/(?:suppliers|categories|products)/import)$ {
+    location ~ ^/api/admin/v1/(?:catalog/listings/imports|banners(?:/[0-9]+)?|master-media/(?:public-image|supplier-cert|club-license)|master-data/(?:suppliers|categories|products)/import)$ {
         # 单文件上限 8 MiB，预留表单开销。
         client_max_body_size 9m;
         proxy_pass http://mall_nodes;

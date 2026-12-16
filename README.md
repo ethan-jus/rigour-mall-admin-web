@@ -71,11 +71,21 @@ npm run dev
 
 页面按钮和操作范围由服务端授权。采购需 `stockPlans.purchase` 及相应页面，导出加 `stockPlans.export`，发货加 `arrivals` 和 `arrivals.ship`。仓管按批验收需 `arrivals.receive`。删除误建仓、审批下载、备货列表导出和到货列表导出分别需要 `warehouses.delete`、`stockPlans.reviewExport`、`stockPlans.listExport`、`arrivals.export`。下载待审单还需 `stockPlans.review`。自定义角色还要分配所属页面。完整授权矩阵和迁移说明见后端仓库的 `docs/architecture/仓库与备货.md`。
 
+## 首页 Banner 设置
+
+「小程序管理 → 首页 Banner 设置」通过动态菜单加载 [Banners.vue](src/pages/Banners.vue)。上线前先应用后端迁移 `V202612161101`，全部后端节点升级后再应用 `V202612161102`。全局 `banners` 权限可查看配置。新增、编辑、上下架、排序、删除、调整轮播时间分别由 `banners.create`、`banners.edit`、`banners.visibility`、`banners.reorder`、`banners.delete`、`banners.interval` 授权。选品使用 Banner 专用接口，仅提供公开品类和在售商品。
+
+- 管理状态、展示阶段、跳转类型通过 `GET /api/admin/v1/system/dicts` 一次读取。具备字典编辑及 Banner 全局查看权限的员工可在系统管理调整名称与排序。进页、切回前台或手动刷新同步，加载失败可重试。缺失的类型不可选，已上架活动仍可下架。回退时字典查询与维护请求不得落到缺少该权限保护的旧后端。
+- 新增默认待上架，先下架再编辑或删除。跨页移动使用服务端给出的相邻记录和双方版本。发生冲突或保存结果不明确时，请刷新列表核对结果。
+- 排期按上海时间录入，开始时刻生效，截止时刻隐藏。左侧预览读取公开轮播，按最近排期边界、切回前台及最长 60 秒刷新。点击轮播图查看详情，再次核对目标后预览公开目录，无交易操作。编辑窗口可单独预览未发布内容。
+- 保存时上传单张 JPEG、PNG 或 WebP，最大 8 MiB。解码保护上限为 3200 万像素。编辑时未换图会保留原图。服务端需启用 `banner` 公桶业务域、通用素材前缀及 HTTPS 图片域。浏览器直接读取公开图片，不发送员工令牌。请勿上传保密资料。
+- [Nginx 配置](nginx.conf)和[生产网关示例](deploy/nginx.production.conf.example)对 `/api/admin/v1/banners` 和其数字 ID 路径将请求体上限设置为 9 MiB。前置代理也需允许完整表单。回退时先下架受影响活动，再回退 Web 与后端，保留增量迁移。
+
 ## 业务页面开发入口
 
 12 月 4 日原型侧栏的 23 个固定入口分属 12 个目录，系统管理另外保留「角色与授权」「菜单管理」。仓库名称随员工获授权的仓库生成。在下表中找到负责的菜单，直接编辑对应的 Vue 文件即可，菜单分组、路径、面包屑和页面权限均已接通。
 
-例如，「订单管理 → 订单列表」的初始路径是 `/modules/orders`，对应 `Orders.vue`。菜单管理员可以修改显示名称和访问路径，页面仍按后端的 `viewKey` 加载同一组件。下表的备货计划、到货情况已接通，其他占位页面由各业务模块维护。
+例如，「订单管理 → 订单列表」的初始路径是 `/modules/orders`，对应 `Orders.vue`。菜单管理员可以修改显示名称和访问路径，页面仍按后端的 `viewKey` 加载同一组件。下表的备货计划、到货情况及首页 Banner 设置已接通，其他占位页面由各业务模块维护。
 
 | 侧栏目录 | 菜单与页面文件 |
 |---|---|

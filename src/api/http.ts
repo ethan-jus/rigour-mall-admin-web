@@ -28,7 +28,7 @@ export function clearAccessToken() {
 }
 
 export class ApiError extends Error {
-  constructor(readonlyStatus: number, message?: string) {
+  constructor(readonlyStatus: number, message?: string, code?: string) {
     super(
       message ||
         ({
@@ -41,28 +41,33 @@ export class ApiError extends Error {
           '请求未完成'),
     )
     this.status = readonlyStatus
+    this.code = code
   }
   readonly status: number
+  readonly code?: string
 }
 
 export async function request(path: string, init?: RequestInit) {
   const headers = new Headers(init?.headers)
-  const token = getAccessToken()
+  // 公开的小程序预览与员工会话隔离。旧节点未开放入口时，401 也不能清掉员工令牌。
+  const mini = path.startsWith('/api/mini/v1/')
+  const token = mini ? null : getAccessToken()
   if (token && !headers.has('Authorization')) {
     headers.set('Authorization', `Bearer ${token}`)
   }
   const response = await fetch(path, {
-    credentials: 'same-origin',
+    credentials: mini ? 'omit' : 'same-origin',
     cache: 'no-store',
     ...init,
     headers,
   })
   if (response.ok) return response
   const problem = await response.json().catch(() => null)
-  if (response.status === 401 && !path.includes('/auth/login')) {
+  if (!mini && response.status === 401 && !path.includes('/auth/login')) {
     clearAccessToken()
   }
   if (
+    !mini &&
     typeof window !== 'undefined' &&
     [401, 403].includes(response.status) &&
     !path.includes('/auth/') &&
@@ -70,7 +75,7 @@ export async function request(path: string, init?: RequestInit) {
   ) {
     window.dispatchEvent(new CustomEvent('staff-access-changed', { detail: response.status }))
   }
-  throw new ApiError(response.status, problem?.detail)
+  throw new ApiError(response.status, problem?.detail, problem?.code)
 }
 
 export async function write(path: string, method: string, body?: BodyInit, type?: string) {
