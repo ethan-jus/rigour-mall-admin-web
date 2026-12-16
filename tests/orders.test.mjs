@@ -43,6 +43,10 @@ test('订单页分开查询支付方式、实际支付状态和履约状态，�
 test('订单四套字典合并读取，履约和明细使用各自标签，缺失值不回退到旧的展示状态', async t => {
   const options = labels => Object.entries(labels).map(([code, label], sortOrder) => ({ code, label, sortOrder }))
   const records = {
+    finance_invoice_status: options({ PENDING: '等待财务开票', ISSUED: '已出票' }),
+    finance_invoice_business_type: options({ MERCHANT_ORDER: '订单销项' }),
+    finance_invoice_type: options({ VAT_NORMAL: '普票', VAT_SPECIAL: '专票' }),
+    trade_order_contract_status: options({ PENDING: '等待签约' }),
     trade_order_status: options({ PENDING_OUTBOUND: '订单待出库', PARTIAL_OUTBOUND: '部分出库', PENDING_SIGN: '订单待签收', COMPLETED: '已完成' }),
     trade_order_pay_mode: options({ CASH: '现金支付', CREDIT: '账期结算' }),
     trade_order_payment_status: options({ UNPAID: '待结清', PAID: '已结清', CANCELED: '已取消' }),
@@ -55,7 +59,18 @@ test('订单四套字典合并读取，履约和明细使用各自标签，缺�
     return Response.json(records)
   })
   const labels = await loadOrderLabels()
-  assert.deepEqual(calls, [['GET', '/api/admin/v1/system/dicts', { codes: Object.keys(records).join(',') }]])
+  assert.equal(calls.length, 1)
+  assert.deepEqual(calls[0].slice(0, 2), ['GET', '/api/admin/v1/system/dicts'])
+  const requested = calls[0][2].codes.split(',')
+  assert.equal(new Set(requested).size, 26)
+  for (const code of [...Object.keys(records), 'trade_cash_rule_status', 'trade_cash_region_mode', 'trade_order_price_action']) {
+    assert.ok(requested.includes(code))
+  }
+  assert.equal(statusText(labels.invoiceStatus, 'PENDING'), '等待财务开票')
+  assert.equal(statusText(labels.contractStatus, 'PENDING'), '等待签约')
+  assert.equal(statusText(labels.invoiceBusiness, 'MERCHANT_ORDER'), '订单销项')
+  assert.equal(statusText(labels.invoiceType, 'VAT_SPECIAL'), '专票')
+  for (const code of [null, 'NOT_APPLIED', 'BLOCKED']) assert.equal(statusText(labels.invoiceStatus, code), '—')
   assert.deepEqual(Object.keys(labels.orderStatus), ['PENDING_OUTBOUND', 'PARTIAL_OUTBOUND', 'PENDING_SIGN', 'COMPLETED'])
   assert.equal(statusText(labels.orderStatus, 'PENDING_SIGN'), '订单待签收')
   assert.equal(statusText(labels.itemStatus, 'PENDING_SIGN'), '商品待签收')

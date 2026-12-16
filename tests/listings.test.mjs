@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { newRequestKey } from '../src/api/http.ts'
 import { exportListings, listingUnit } from '../src/api/listingExport.ts'
+import { listingImportOptions, listingLabels, listingStatusOptions, loadListingLabels, promotionUnitLabel } from '../src/api/listingDisplay.ts'
 import { canKeepEmptyListingImages, changeListingStatus, createListing, deleteListing, downloadListingTemplate, getListingSupplierOptions, getListings, importListings, updateListing, uploadListingImages } from '../src/api/listings.ts'
 
 test('listing writes preserve the request key and send the backend version contract', async (t) => {
@@ -66,12 +67,68 @@ test('listing writes preserve the request key and send the backend version contr
   ])
 })
 
+test('在售与促销每次进入页面只读一批字典，使用最新标签并按功能隔离同名编码', async (t) => {
+  const dictionaries = {
+    catalog_listing_status: { ON_SALE: '上架中', PENDING: '新草稿' },
+    catalog_listing_publishing_status: { PUBLISHED: '上架成功' },
+    catalog_listing_unit_mode: { CASE: '按整箱', SINGLE: '单件' },
+    catalog_listing_import_mode: { CREATE_ONLY: '添加', CREATE_OR_UPDATE: '添加或更新' },
+    catalog_listing_duplicate_strategy: { SKIP: '忽略', OVERWRITE: '替换' },
+    catalog_promotion_status: { DISABLED: '已停用' },
+    catalog_promotion_type: { PRODUCT_GIFT: '指定品赠送' },
+    catalog_promotion_enabled: { DISABLED: '未打开' },
+    catalog_promotion_unit_mode: { CASE: '箱', SINGLE: '件' },
+  }
+  const requests = []
+  t.mock.method(globalThis, 'fetch', async (path) => {
+    const url = new URL(path, 'http://localhost')
+    assert.equal(url.pathname, '/api/admin/v1/system/dicts')
+    requests.push(url.searchParams.get('codes').split(','))
+    return Response.json(Object.fromEntries(Object.entries(dictionaries).map(([key, items]) =>
+      [key, Object.entries(items).map(([code, label], sortOrder) => ({ code, label, sortOrder }))])))
+  })
+  const labels = await loadListingLabels()
+  assert.equal(labels.status.ON_SALE, '上架中')
+  assert.equal(labels.publishing.PUBLISHED, '上架成功')
+  assert.equal(labels.unit.CASE, '按整箱')
+  assert.equal(labels.promotionStatus.DISABLED, '已停用')
+  assert.equal(labels.promotionEnabled.DISABLED, '未打开')
+  assert.equal(labels.promotionType.PRODUCT_GIFT, '指定品赠送')
+  assert.equal(promotionUnitLabel(labels.promotionUnit, 'CASE', '卷'), '箱')
+  assert.equal(promotionUnitLabel(labels.promotionUnit, 'SINGLE', '卷'), '卷')
+  assert.equal(promotionUnitLabel(labels.promotionUnit, 'SINGLE'), '件')
+  assert.equal(promotionUnitLabel({}, 'SINGLE', '卷'), '—')
+  dictionaries.catalog_listing_status.ON_SALE = '可下单'
+  assert.equal((await loadListingLabels()).status.ON_SALE, '可下单')
+  assert.deepEqual(requests, [Object.keys(dictionaries), Object.keys(dictionaries)])
+})
+
+test('在售编辑、导入选项取字典与权限交集，缺失或禁用的选项不会回填', () => {
+  const labels = listingLabels({
+    catalog_listing_status: [{ code: 'ON_SALE', label: '上架' }, { code: 'PENDING', label: '草稿' }],
+    catalog_listing_import_mode: [{ code: 'CREATE_ONLY', label: '添加' }, { code: 'CREATE_OR_UPDATE', label: '更新' }],
+    catalog_listing_duplicate_strategy: [{ code: 'SKIP', label: '忽略' }, { code: 'OVERWRITE', label: '替换' }],
+  })
+  const row = { status: 'ON_SALE', allowedActions: ['OFF_SHELF'] }
+  assert.deepEqual(listingStatusOptions(labels, null, false), [['PENDING', '草稿']])
+  assert.deepEqual(listingStatusOptions(labels, null, true), [['ON_SALE', '上架'], ['PENDING', '草稿']])
+  assert.deepEqual(listingStatusOptions(labels, row, true), [['ON_SALE', '上架']])
+  assert.deepEqual(listingStatusOptions(listingLabels({}), row, true), [])
+  assert.deepEqual(listingImportOptions(labels, false), { modes: [['CREATE_ONLY', '添加']], strategies: [['SKIP', '忽略']] })
+  assert.deepEqual(listingImportOptions(labels, true), {
+    modes: [['CREATE_ONLY', '添加'], ['CREATE_OR_UPDATE', '更新']],
+    strategies: [['SKIP', '忽略'], ['OVERWRITE', '替换']],
+  })
+  assert.deepEqual(listingImportOptions(listingLabels({}), true), { modes: [], strategies: [] })
+})
+
 test('listing unit displays the saved case quantity and can read older responses', () => {
   const single = { baseUnit: '个', saleUnitMode: 'SINGLE', boxQty: 1, defaultPackQty: 6 }
 
-  assert.equal(listingUnit({ ...single, casePackQty: 24 }), '个 / 整箱 24 个')
-  assert.equal(listingUnit(single), '个 / 整箱 6 个')
-  assert.equal(listingUnit({ ...single, saleUnitMode: 'CASE', boxQty: 12 }), '个 / 整箱 12 个')
+  assert.equal(listingUnit({ ...single, casePackQty: 24 }, '整箱'), '个 / 整箱 24 个')
+  assert.equal(listingUnit(single, '按箱'), '个 / 按箱 6 个')
+  assert.equal(listingUnit({ ...single, saleUnitMode: 'CASE', boxQty: 12 }, '整箱'), '个 / 整箱 12 个')
+  assert.equal(listingUnit(single), '个')
   assert.equal(listingUnit({ ...single, defaultPackQty: null }), '个')
 })
 

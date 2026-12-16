@@ -1,8 +1,9 @@
 <script setup lang="ts">
 import { ElAutocomplete } from 'element-plus'
 import 'element-plus/es/components/autocomplete/style/css'
-import { computed, ref, useId } from 'vue'
+import { ref, useId } from 'vue'
 import { getProductOptions, type ProductOption } from '../api/listings'
+import { promotionUnitLabel, type ListingLabels } from '../api/listingDisplay'
 import type { PromotionItem, PromotionItemDraft } from '../api/promotions'
 
 const props = defineProps<{
@@ -11,6 +12,7 @@ const props = defineProps<{
   placeholder: string
   quantityHint?: string
   initial: PromotionItem | null
+  units: ListingLabels['promotionUnit']
   busy: boolean
 }>()
 const item = defineModel<PromotionItemDraft>({ required: true })
@@ -19,7 +21,6 @@ const selected = ref<Pick<ProductOption, 'skuCode' | 'baseUnit'> | null>(props.i
 const pickedLabel = ref(props.initial ? `${props.initial.productName} · ${props.initial.skuCode}` : '')
 const product = ref(pickedLabel.value)
 const error = ref('')
-const baseUnit = computed(() => selected.value?.baseUnit || '个')
 let searchSequence = 0
 
 type Suggestion = ProductOption & { value: string }
@@ -80,9 +81,8 @@ function select(option: Record<string, unknown>) {
     <span>{{ quantityLabel }}</span>
     <span class="quantity-controls">
       <input v-model.number="item.quantity" :aria-label="quantityLabel" type="number" min="1" max="2147483647" step="1" required :disabled="busy" />
-      <select v-model="item.unitMode" :aria-label="`${quantityLabel}单位`" :disabled="busy">
-        <option value="CASE">箱</option>
-        <option value="SINGLE">{{ baseUnit }}</option>
+      <select v-model="item.unitMode" :aria-label="`${quantityLabel}单位`" required :disabled="busy">
+        <option v-for="code in Object.keys(units)" :key="code" :value="code">{{ promotionUnitLabel(units, code, selected?.baseUnit) }}</option>
       </select>
     </span>
     <small v-if="quantityHint">{{ quantityHint }}</small>

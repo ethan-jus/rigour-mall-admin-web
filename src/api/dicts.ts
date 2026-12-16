@@ -50,3 +50,8 @@ export async function saveDictionary(groupId: string | undefined, id: string | u
   const response = await mutate(id ? base + '/' + encodeURIComponent(id) : base, id ? 'PUT' : 'POST', body)
   return (await response.json() as { id: string }).id
 }
+
+/** 只展示当前功能启用的字典项，不跨字典复用同名编码。 */
+export function dictLabels(dicts: DictMap, code: string): Record<string, string> {
+  return Object.fromEntries((dicts[code] ?? []).filter(item => item.enabled !== false).map(item => [item.code, item.label]))
+}

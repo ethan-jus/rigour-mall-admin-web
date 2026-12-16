@@ -3,7 +3,7 @@ import { computed, onMounted, ref } from 'vue'
 import { formatCatalogTime } from '../api/catalogTime'
 import { ApiError, newRequestKey } from '../api/http'
 import {
-  afterSaleLabels, chipTone, formatOrderAmount, formatOrderDiscount, invoiceLabels, safeFileUrl, statusText, type OrderLabels,
+  chipTone, formatOrderAmount, formatOrderDiscount, safeFileUrl, statusText, type OrderLabels,
 } from '../api/orderDisplay'
 import { exportOrders, getOrder, saveOrderPrice, type OrderDetail, type OrderPriceAdjustment } from '../api/orders'
 import OrderContractDialog from './OrderContractDialog.vue'
@@ -26,16 +26,8 @@ const stale = ref(false)
 const contractOpen = ref(false)
 let saveAttempt: { payload: string; key: string } | undefined
 
-const nodeLabels = { DONE: '已完成', CURRENT: '当前节点', WAITING: '待处理', PROCESSING: '处理中', BLOCKED: '暂缓', REJECTED: '已驳回' }
 const nodeTones: Readonly<Record<string, string>> = { DONE: 'done', CURRENT: 'current', PROCESSING: 'processing', BLOCKED: 'processing', REJECTED: 'rejected' }
 const nodeIcons: Readonly<Record<string, string>> = { DONE: '✓', CURRENT: '•', PROCESSING: '!', BLOCKED: '!', REJECTED: '×' }
-const signLabels = { WAITING: '待签收', PART_SIGNED: '部分签收', SIGNED: '已签收' }
-const deliveryLabels = { EXPRESS: '快递配送', SELF: '自送' }
-const legLabels = { WAREHOUSE_TRANSFER: '仓间调拨', CUSTOMER_DELIVERY: '客户配送' }
-const financeLabels = { NOT_CONFIRMED: '待财务确认', CONFIRMED: '已财务确认' }
-const afterSaleTypes = { RETURN: '退货', EXCHANGE: '换货' }
-const afterSaleStages = { PENDING: '待售后', DONE: '已售后', REJECTED: '已驳回' }
-const afterSaleResults = { RETURN: '已登记退货', EXCHANGE: '已登记换货' }
 
 const buyerFacts = computed(() => {
   const buyer = detail.value?.buyerAndShipping
@@ -68,7 +60,7 @@ const logisticsFacts = computed(() => {
   const data = detail.value?.logistics
   return [
     ['发货路径', data?.routeName], ['履约单号', data?.taskNo], ['发货仓', joinNames(data?.warehouseNames)],
-    ['总部仓流向单号', data?.flowNo], ['签收状态', statusText(signLabels, data?.signStatus)],
+    ['总部仓流向单号', data?.flowNo], ['签收状态', statusText(props.labels.signStatus, data?.signStatus)],
     ['签收时间', formatCatalogTime(data?.signedAt)], ['签收台账编号', data?.signatureNo], ['处理人', data?.handlerName],
   ] as const
 })
@@ -78,7 +70,8 @@ const paymentFacts = computed(() => {
   const facts = [
     ['支付方式', statusText(props.labels.payMode, order?.settlementMode)],
     ['支付状态', statusText(props.labels.paymentStatus, order?.paymentStatus)],
-    ['财务确认', statusText(financeLabels, payment?.financialStatus)],
+    ['财务确认', statusText(props.labels.financialStatus, payment?.financialStatus)],
+    ['退款状态', statusText(props.labels.refundStatus, payment?.refundStatus)],
   ]
   if (order?.settlementMode === 'CREDIT') facts.push(['账期到期日', formatCatalogTime(payment?.dueAt)])
   return facts
@@ -163,7 +156,7 @@ onMounted(loadDetail)
       <button class="btn btn-sm" type="button" @click="loadDetail">重试</button>
     </div>
     <div v-else-if="detail" class="order-detail">
-      <OrderSalesPanel
+      <OrderSalesPanel :labels="props.labels"
         v-if="mode === 'discount' && showSales" ref="salesPanel" :detail="detail" editing
         :writable="writable" :pending="action.busy.value" @save="save"
       />
@@ -173,7 +166,7 @@ onMounted(loadDetail)
           <p>
             下单时间 {{ formatCatalogTime(detail.order.createdAt) }}
             <span>· 订单来源 {{ detail.order.sourceName || '—' }}</span>
-            <span>· 订单类型 {{ detail.order.orderTypeName || '—' }}</span>
+            <span>· 订单类型 {{ statusText(props.labels.orderType, detail.order.orderType) }}</span>
           </p>
           <p v-if="detail.order.closedAt">关单时间 {{ formatCatalogTime(detail.order.closedAt) }}</p>
         </div>
@@ -201,7 +194,7 @@ onMounted(loadDetail)
                 <small v-if="node.occurredAt">{{ formatCatalogTime(node.occurredAt) }}</small>
                 <small v-if="node.summary">{{ node.summary }}</small>
               </div>
-              <span class="node-status">{{ statusText(nodeLabels, node.status) }}</span>
+              <span class="node-status">{{ statusText(props.labels.nodeStatus, node.status) }}</span>
             </li>
           </ol>
         </div>
@@ -240,9 +233,9 @@ onMounted(loadDetail)
                   </td>
                   <td class="wrap-cell">
                     <b>{{ item.productName }}</b>
-                    <span v-if="item.itemKind === 'GIFT'" class="chip chip-brand gift-tag">赠品</span>
+                    <span v-if="item.itemKind === 'GIFT'" class="chip chip-brand gift-tag">{{ statusText(props.labels.itemKind, item.itemKind) }}</span>
                     <small class="cell-sub">{{ item.categoryName || '—' }}</small>
-                    <span v-if="item.afterSaleStatus" class="chip" :class="chipTone(item.afterSaleStatus)">{{ statusText(afterSaleLabels, item.afterSaleStatus) }}</span>
+                    <span v-if="item.afterSaleStatus" class="chip" :class="chipTone(item.afterSaleStatus)">{{ statusText(props.labels.afterSaleStatus, item.afterSaleStatus) }}</span>
                   </td>
                   <td><b>{{ item.skuCode || '—' }}</b><small class="cell-sub">{{ item.skuSpec || '—' }}</small></td>
                   <td><span class="chip" :class="chipTone(item.itemStatus)">{{ statusText(props.labels.itemStatus, item.itemStatus) }}</span></td>
@@ -274,10 +267,10 @@ onMounted(loadDetail)
             </dl>
             <ol v-if="detail.logistics.legs?.length" class="detail-list">
               <li v-for="(leg, index) in detail.logistics.legs" :key="leg.shipmentNo || index">
-                <header><b>{{ statusText(legLabels, leg.legType) }}</b><span>{{ leg.statusName || '—' }}</span></header>
+                <header><b>{{ statusText(props.labels.legType, leg.legType) }}</b><span>{{ statusText(props.labels.shipmentStatus, leg.status) }}</span></header>
                 <p v-if="leg.fromName || leg.toName">{{ leg.fromName || '—' }} → {{ leg.toName || '—' }}</p>
                 <dl class="detail-facts">
-                  <div><dt>配送方式</dt><dd>{{ statusText(deliveryLabels, leg.deliveryMethod) }}</dd></div>
+                  <div><dt>配送方式</dt><dd>{{ statusText(props.labels.deliveryMethod, leg.deliveryMethod) }}</dd></div>
                   <div><dt>承运公司 / 单号</dt><dd>{{ leg.carrierName || '—' }} / {{ leg.trackingNo || '—' }}</dd></div>
                   <div><dt>发货时间</dt><dd>{{ formatCatalogTime(leg.outboundAt) }}</dd></div>
                   <div><dt>到仓时间</dt><dd>{{ formatCatalogTime(leg.arrivedAt) }}</dd></div>
@@ -300,8 +293,11 @@ onMounted(loadDetail)
           <dl class="detail-facts">
             <div>
               <dt>发票状态</dt>
-              <dd><span v-if="detail.invoice?.status" class="chip" :class="chipTone(detail.invoice.status)">{{ statusText(invoiceLabels, detail.invoice.status) }}</span><template v-else>—</template></dd>
+              <dd><span v-if="detail.invoice?.status" class="chip" :class="chipTone(detail.invoice.status)">{{ statusText(props.labels.invoiceStatus, detail.invoice.status) }}</span><template v-else>—</template></dd>
             </div>
+            <div v-if="detail.invoice?.businessType"><dt>业务类型</dt><dd>{{ statusText(props.labels.invoiceBusiness, detail.invoice.businessType) }}</dd></div>
+            <div><dt>发票类型</dt><dd>{{ statusText(props.labels.invoiceType, detail.invoice?.invoiceType) }}</dd></div>
+            <div v-if="detail.invoice?.documentType"><dt>票据方向</dt><dd>{{ statusText(props.labels.documentType, detail.invoice.documentType) }}</dd></div>
             <div><dt>申请时间</dt><dd>{{ formatCatalogTime(detail.invoice?.appliedAt) }}</dd></div>
             <div><dt>开票时间</dt><dd>{{ formatCatalogTime(detail.invoice?.issuedAt) }}</dd></div>
             <div v-if="detail.invoice?.blockedReason"><dt>暂缓原因</dt><dd>{{ detail.invoice.blockedReason }}</dd></div>
@@ -319,7 +315,7 @@ onMounted(loadDetail)
           <h3><span class="section-index" aria-hidden="true">06</span>操作日志</h3>
           <ol v-if="detail.logs?.length" class="detail-list">
             <li v-for="(entry, index) in detail.logs" :key="index">
-              <header><b>{{ entry.title }}</b><span>{{ statusText(nodeLabels, entry.status) }}</span></header>
+              <header><b>{{ entry.title }}</b><span>{{ statusText(props.labels.nodeStatus, entry.status) }}</span></header>
               <p v-if="entry.summary">{{ entry.summary }}</p>
               <small v-if="entry.occurredAt || entry.actorName">{{ formatCatalogTime(entry.occurredAt) }}<template v-if="entry.actorName"> · {{ entry.actorName }}</template></small>
             </li>
@@ -333,13 +329,13 @@ onMounted(loadDetail)
             <li v-for="row in detail.afterSales" :key="row.afterSaleNo">
               <header>
                 <b>{{ row.afterSaleNo }}</b>
-                <span class="chip" :class="chipTone(row.status)">{{ statusText(afterSaleLabels, row.status) }}</span>
+                <span class="chip" :class="chipTone(row.status)">{{ statusText(props.labels.afterSaleStatus, row.status) }}</span>
               </header>
               <dl class="detail-facts">
                 <div><dt>售后商品</dt><dd>{{ row.goods || '—' }}<template v-if="row.qty != null"> × {{ row.qty }}</template></dd></div>
-                <div><dt>售后类型</dt><dd>{{ statusText(afterSaleTypes, row.requestedType) }}</dd></div>
-                <div><dt>售后阶段</dt><dd>{{ statusText(afterSaleStages, row.stage) }}</dd></div>
-                <div><dt>处理结果</dt><dd>{{ statusText(afterSaleResults, row.result) }}</dd></div>
+                <div><dt>售后类型</dt><dd>{{ statusText(props.labels.afterSaleType, row.requestedType) }}</dd></div>
+                <div><dt>售后阶段</dt><dd>{{ statusText(props.labels.afterSaleStage, row.stage) }}</dd></div>
+                <div><dt>处理结果</dt><dd>{{ statusText(props.labels.afterSaleResult, row.result) }}</dd></div>
                 <div v-if="row.logistics"><dt>售后快递单号</dt><dd>{{ row.logistics }}</dd></div>
                 <div v-if="row.taskNo"><dt>关联履约单</dt><dd>{{ row.taskNo }}</dd></div>
               </dl>
@@ -348,7 +344,7 @@ onMounted(loadDetail)
           <p v-else class="detail-placeholder">暂无售后记录。</p>
         </section>
       </div>
-      <OrderSalesPanel
+      <OrderSalesPanel :labels="props.labels"
         v-if="mode !== 'discount' && showSales" ref="salesPanel" :detail="detail" :editing="editing"
         :writable="writable" :pending="action.busy.value" @save="save" @configure="configureDiscount"
       />
@@ -372,7 +368,7 @@ onMounted(loadDetail)
       </template>
     </template>
   </EditorDialog>
-  <OrderContractDialog v-if="contractOpen" :order-no="orderNo"
+  <OrderContractDialog :labels="props.labels" v-if="contractOpen" :order-no="orderNo"
     @loaded="detail && contractOpen && (detail.contractFile = $event.contractFile)" @close="contractOpen = false" />
 </template>
 

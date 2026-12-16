@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { ref, useId } from 'vue'
+import { computed, ref, useId } from 'vue'
+import { listingImportOptions, type ListingLabels } from '../api/listingDisplay'
 import { newRequestKey, saveDownload } from '../api/http'
 import {
   downloadListingTemplate,
@@ -13,7 +14,8 @@ import EditorDialog from '../components/EditorDialog.vue'
 import { hasGlobalPermission as can } from '../router'
 import { useTask } from '../task'
 
-const props = defineProps<{ canEdit: boolean }>()
+const props = defineProps<{ canEdit: boolean; labels: ListingLabels }>()
+const options = computed(() => listingImportOptions(props.labels, props.canEdit))
 const emit = defineEmits<{ close: []; imported: [] }>()
 
 const maxFileBytes = 8 * 1024 * 1024
@@ -69,6 +71,11 @@ function submit() {
     error.value ||= '请先选择或拖拽要导入的文件。'
     return
   }
+  if (!options.value.modes.some(([code]) => code === importMode.value)
+    || !options.value.strategies.some(([code]) => code === duplicateStrategy.value)) {
+    error.value = '请选择有效的导入方式和重复数据处理方式。'
+    return
+  }
   void run(async () => {
     const draft = {
       file: workbook,
@@ -122,16 +129,14 @@ function close() {
       <div class="form-grid">
         <label class="field">
           <span>导入方式</span>
-          <select v-model="importMode" :disabled="busy" @change="resetResult">
-            <option value="CREATE_ONLY">仅新增</option>
-            <option v-if="props.canEdit" value="CREATE_OR_UPDATE">新增并更新已有数据</option>
+          <select v-model="importMode" required :disabled="busy" @change="resetResult">
+            <option v-for="[code, label] in options.modes" :key="code" :value="code">{{ label }}</option>
           </select>
         </label>
         <label class="field">
           <span>重复数据处理</span>
-          <select v-model="duplicateStrategy" :disabled="busy" @change="resetResult">
-            <option value="SKIP">跳过</option>
-            <option v-if="props.canEdit" value="OVERWRITE">覆盖</option>
+          <select v-model="duplicateStrategy" required :disabled="busy" @change="resetResult">
+            <option v-for="[code, label] in options.strategies" :key="code" :value="code">{{ label }}</option>
           </select>
         </label>
       </div>
@@ -142,10 +147,10 @@ function close() {
         原 SKU 模板覆盖须填写当前版本。
       </p>
       <p v-else-if="duplicateStrategy === 'OVERWRITE'" class="import-version-note">
-        仅新增时跳过已有商品，同一文件中重复的 SKU 取最后一条有效记录。
+        {{ labels.importMode.CREATE_ONLY }}时跳过已有商品，同一文件中重复的 SKU 取最后一条有效记录。
       </p>
       <p v-else-if="importMode === 'CREATE_OR_UPDATE'" class="import-version-note">
-        已有商品将跳过。如需更新，请将重复数据处理改为「覆盖」。
+        已有商品将跳过。<template v-if="labels.duplicate.OVERWRITE">如需更新，请将重复数据处理改为「{{ labels.duplicate.OVERWRITE }}」。</template>
       </p>
       <p v-if="error" class="error" role="alert">{{ error }}</p>
     </form>

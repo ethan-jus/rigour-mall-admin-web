@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, defineAsyncComponent, onMounted, ref } from 'vue'
 import { newRequestKey } from '../api/http'
+import { listingLabels, loadListingLabels } from '../api/listingDisplay'
 import {
   changeListingStatus,
   createListing,
@@ -24,10 +25,8 @@ import {
   exportListings,
   listingProductName,
   listingProductStatus,
-  listingPublishingLabels,
   listingPublishingStatus,
   listingQuantity,
-  listingStatusLabels,
   listingUnit,
 } from '../api/listingExport'
 import EditorDialog from '../components/EditorDialog.vue'
@@ -70,6 +69,7 @@ const pageSize = 10
 const emptyFilters: ListingFilters = { productName: '', categoryCode: '', status: '', supplierCode: '' }
 const filters = ref<ListingFilters>({ ...emptyFilters })
 const table = ref<ListingPage | null>(null)
+const labels = ref(listingLabels({}))
 const categories = ref<CategoryOption[]>([])
 const suppliers = ref<SupplierOption[]>([])
 const dialog = ref<Dialog | null>(null)
@@ -83,6 +83,7 @@ let appliedFilters = { ...emptyFilters }
 let attempt: { payload: string; key: string } | undefined
 
 const { busy: loading, error: listError, run: runList } = useTask()
+const { busy: dictLoading, error: dictError, run: runDicts } = useTask()
 const { busy: categoryLoading, error: categoryError, run: runCategories } = useTask()
 const { busy: supplierLoading, error: supplierError, run: runSuppliers } = useTask()
 const { busy: dialogBusy, error: dialogError, notice, run: runDialog } = useTask()
@@ -102,7 +103,7 @@ const cards = computed(() => {
       unit: '个',
       tone: 'orange',
       icon: '○',
-      foot: '停售 / 待发布',
+      foot: [labels.value.status.OFF_SHELF, labels.value.status.PENDING].filter(Boolean).join(' / ') || '—',
     },
   ]
 })
@@ -148,6 +149,15 @@ function loadPage(page = table.value?.page ?? 1, nextFilters = appliedFilters) {
 function loadCategories() {
   return runCategories(async () => {
     categories.value = (await getCategoryOptions()).items
+  })
+}
+
+function loadLabels() {
+  return runDicts(async () => {
+    labels.value = await loadListingLabels()
+    if (Object.values(labels.value).some(group => !Object.keys(group).length)) {
+      throw new Error('部分字典未配置有效选项，请联系管理员检查配置。')
+    }
   })
 }
 
@@ -252,7 +262,7 @@ function listingSkuContext(row: Listing) {
 }
 
 function actionsFor(row: Listing) {
-  return operations.filter((operation) => row.allowedActions.includes(operation.action))
+  return operations.filter((operation) => labels.value.status[operation.target] && row.allowedActions.includes(operation.action))
 }
 
 function publishAction(row: Listing) {
@@ -267,6 +277,7 @@ function changePublication(row: Listing) {
 }
 
 onMounted(() => {
+  void loadLabels()
   void loadPage()
   void loadCategories()
   void loadSuppliers()
@@ -274,7 +285,7 @@ onMounted(() => {
 </script>
 
 <template>
-  <PromotionManager v-if="showPromotions && can('onSale.promotions')" @back="showPromotions = false" />
+  <PromotionManager v-if="showPromotions && can('onSale.promotions')" :labels="labels" @back="showPromotions = false" />
     <PageTitle />
     <div class="stat-grid">
       <component
@@ -292,13 +303,13 @@ onMounted(() => {
       <div class="toolbar listing-toolbar">
         <span class="toolbar-title">OPERATIONS · 操作区</span>
         <span class="spacer" aria-hidden="true"></span>
-        <button v-if="can('onSale.promotions')" type="button" class="btn btn-soft" @click="showPromotions = true">促销规则设置</button>
+        <button v-if="can('onSale.promotions')" type="button" class="btn btn-soft" :disabled="dictLoading" @click="showPromotions = true">促销规则设置</button>
         <button
           v-if="canImport" type="button" class="btn" :disabled="downloadBusy"
           @click="downloadTemplate"
         >在售商品模板下载</button>
-        <button v-if="canImport" type="button" class="btn" @click="showImport = true">批量导入在售商品</button>
-        <button v-if="can('onSale.create')" type="button" class="btn btn-primary" @click="openDialog({ kind: 'create' })">
+        <button v-if="canImport" type="button" class="btn" :disabled="dictLoading" @click="showImport = true">批量导入在售商品</button>
+        <button v-if="can('onSale.create')" type="button" class="btn btn-primary" :disabled="dictLoading" @click="openDialog({ kind: 'create' })">
           新增在售商品
         </button>
       </div>
@@ -320,10 +331,10 @@ onMounted(() => {
         </label>
         <label class="field">
           <span>商品状态</span>
-          <select v-model="filters.status">
+          <select v-model="filters.status" :disabled="dictLoading || !Object.keys(labels.status).length">
             <option value="">全部状态</option>
-            <option v-for="status in ['ON_SALE', 'OFF_SHELF', 'PENDING'] as const" :key="status" :value="status">
-              {{ listingStatusLabels[status] }}
+            <option v-for="(label, status) in labels.status" :key="status" :value="status">
+              {{ label }}
             </option>
           </select>
         </label>
@@ -343,6 +354,9 @@ onMounted(() => {
       </form>
     </section>
 
+    <p v-if="dictError" class="error" role="alert">
+      在售商品或促销字典加载失败。{{ dictError }} <button class="btn btn-sm" @click="loadLabels">重试</button>
+    </p>
     <p v-if="categoryError" class="error" role="alert">
       品类加载失败。{{ categoryError }} <button class="btn btn-sm" @click="loadCategories">重试</button>
     </p>
@@ -400,7 +414,7 @@ onMounted(() => {
               <td>{{ row.categoryName }}</td>
               <td class="money">{{ currency.format(row.baseSalePrice) }}</td>
               <td class="money">{{ row.costPrice == null ? '—' : currency.format(row.costPrice) }}</td>
-              <td>{{ listingUnit(row) }}</td>
+              <td>{{ listingUnit(row, labels.unit.CASE) }}</td>
               <td>{{ row.supplierName || '—' }}</td>
               <td>
                   <b :class="{ 'listing-stock-low': row.stockWarning && row.stockQuantity != null }">{{ listingQuantity(row.stockQuantity) }}</b>
@@ -409,10 +423,10 @@ onMounted(() => {
               <td>{{ row.totalSalesQuantity == null ? '—' : `${listingQuantity(row.totalSalesQuantity)} 件` }}</td>
               <td>
                 <span :class="`chip chip-${listingPublishingStatus(row) === 'PUBLISHED' ? 'success' : 'warn'}`">
-                  {{ listingPublishingLabels[listingPublishingStatus(row)] }}
+                  {{ labels.publishing[listingPublishingStatus(row)] ?? '—' }}
                 </span>
               </td>
-              <td class="state-cell"><span :class="`chip chip-${statusMeta[listingProductStatus(row)]}`">{{ listingStatusLabels[listingProductStatus(row)] }}</span></td>
+              <td class="state-cell"><span :class="`chip chip-${statusMeta[listingProductStatus(row)]}`">{{ labels.status[listingProductStatus(row)] ?? '—' }}</span></td>
               <td class="op-cell">
                 <div class="op-group">
                   <button type="button" class="op-btn" @click="openDialog({ kind: 'detail', row })">查看</button>
@@ -451,7 +465,7 @@ onMounted(() => {
       </nav>
     </section>
 
-    <ListingImportDialog v-if="showImport && canImport" :can-edit="can('onSale.edit')" @close="showImport = false" @imported="loadPage()" />
+    <ListingImportDialog v-if="showImport && canImport" :labels="labels" :can-edit="can('onSale.edit')" @close="showImport = false" @imported="loadPage()" />
     <EditorDialog
       v-if="dialog" :size="dialog.kind === 'delete' || dialog.kind === 'status' ? 'sm' : 'lg'"
       :title="dialogTitle" :eyebrow="dialogEyebrow"
@@ -461,6 +475,7 @@ onMounted(() => {
       <ListingEditor
         v-if="dialog.kind === 'create' || (dialog.kind === 'edit' && detail)"
         :listing="dialog.kind === 'create' ? null : detail"
+        :labels="labels"
         :busy="dialogBusy"
         @cancel="closeDialog"
         @save="save"
@@ -474,7 +489,7 @@ onMounted(() => {
         <p><strong>{{ dialog.row.productName }}</strong> · {{ dialog.row.skuCode }}</p>
         <p>{{ dialog.operation.consequence }}</p>
       </template>
-      <ListingDetail v-else-if="detail" :listing="detail" />
+      <ListingDetail v-else-if="detail" :listing="detail" :labels="labels" />
       <p v-else-if="dialogBusy" role="status">正在加载商品详情…</p>
       <button v-else-if="dialogError" type="button" class="btn" @click="loadDetail">重试</button>
       <template #footer>

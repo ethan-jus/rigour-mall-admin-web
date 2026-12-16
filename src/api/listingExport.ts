@@ -1,8 +1,5 @@
 import { request, saveDownload } from './http.ts'
-import { listingCasePackQty, type Listing, type ListingPublishingStatus, type ListingStatus } from './listings.ts'
-
-export const listingStatusLabels: Record<ListingStatus, string> = { PENDING: '待发布', ON_SALE: '在售', OFF_SHELF: '停售' }
-export const listingPublishingLabels: Record<ListingPublishingStatus, string> = { PUBLISHED: '已发布', UNPUBLISHED: '待发布' }
+import { listingCasePackQty, type Listing, type ListingPublishingStatus } from './listings.ts'
 
 const number = new Intl.NumberFormat('zh-CN')
 const excelMime = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
@@ -11,9 +8,9 @@ export function listingProductName(row: Listing) {
   return row.spec && !row.productName.includes(row.spec) ? `${row.productName} · ${row.spec}` : row.productName
 }
 
-export function listingUnit(row: Listing) {
+export function listingUnit(row: Listing, caseLabel?: string) {
   const packQty = listingCasePackQty(row)
-  return packQty == null ? row.baseUnit : `${row.baseUnit} / 整箱 ${packQty} ${row.baseUnit}`
+  return packQty == null || !caseLabel ? row.baseUnit : `${row.baseUnit} / ${caseLabel} ${packQty} ${row.baseUnit}`
 }
 
 export function listingQuantity(quantity: number | string | null | undefined) {

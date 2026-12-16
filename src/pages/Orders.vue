@@ -3,7 +3,7 @@ import { computed, onMounted, ref, shallowRef } from 'vue'
 import { formatCatalogTime } from '../api/catalogTime'
 import { newRequestKey } from '../api/http'
 import {
-  chipTone, formatOrderAmount, formatOrderDiscount, invoiceLabels, loadOrderLabels, orderLabels, statusText,
+  chipTone, formatOrderAmount, formatOrderDiscount, loadOrderLabels, orderLabels, statusText,
 } from '../api/orderDisplay'
 import { deleteOrder, exportOrders, getOrders, type OrderFilters, type OrderPage, type OrderSummary, type OrderPaymentStatus, type SettlementMode } from '../api/orders'
 import { daysUntilDue, getAccountRules, warningTier, type AccountRules } from '../api/orderSettings'
@@ -307,9 +307,9 @@ onMounted(() => {
                 </td>
                 <td>
                   <b :class="{ 'order-discount': order.discountRateBps != null && order.discountRateBps < 10000 }">
-                    {{ order.discountSource === 'NONE' ? '无折扣' : formatOrderDiscount(order.discountRateBps) }}
+                    {{ order.discountSource === 'NONE' ? statusText(labels.discountSource, order.discountSource) : formatOrderDiscount(order.discountRateBps) }}
                   </b>
-                  <small v-if="order.discountSource === 'SALES_OVERRIDE'" class="order-cell-note">销售设置</small>
+                  <small v-if="order.discountSource === 'SALES_OVERRIDE'" class="order-cell-note">{{ statusText(labels.discountSource, order.discountSource) }}</small>
                 </td>
                 <td class="money">{{ formatOrderAmount(order.payableAmount) }}</td>
                 <td class="order-tags">
@@ -321,7 +321,7 @@ onMounted(() => {
                 </td>
                 <td><span class="chip" :class="chipTone(order.displayStatus)">{{ statusText(labels.orderStatus, order.displayStatus) }}</span></td>
                 <td>
-                  <span v-if="order.invoiceStatus" class="chip" :class="chipTone(order.invoiceStatus)">{{ statusText(invoiceLabels, order.invoiceStatus) }}</span>
+                  <span v-if="order.invoiceStatus" class="chip" :class="chipTone(order.invoiceStatus)">{{ statusText(labels.invoiceStatus, order.invoiceStatus) }}</span>
                   <template v-else>—</template>
                 </td>
                 <td class="op-cell">
@@ -345,7 +345,7 @@ onMounted(() => {
       v-if="selectedOrder" :key="selectedOrder.orderNo" :order-no="selectedOrder.orderNo" :mode="selectedOrder.mode" :labels="labels"
       @close="selectedOrder = undefined" @saved="onPriceSaved"
     />
-    <CashDiscountDialog v-if="settings === 'cash' && can('orders.cashRules')" @close="settings = undefined" @changed="loadPage()" />
+    <CashDiscountDialog :labels="labels" v-if="settings === 'cash' && can('orders.cashRules')" @close="settings = undefined" @changed="loadPage()" />
     <OrderAccountSettingsDialog v-if="settings === 'account' && (can('orders.accountRules') || can('orders.contractTemplates'))"
       @close="settings = undefined" @saved="accountRules = $event" />
     <EditorDialog v-if="removing" title="删除订单" eyebrow="ORDER DELETE" size="sm" @close="closeDelete">

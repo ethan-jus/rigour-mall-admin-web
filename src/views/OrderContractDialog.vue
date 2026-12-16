@@ -1,15 +1,14 @@
 <script setup lang="ts">
 import { onMounted, ref } from 'vue'
-import { formatOrderAmount, safeFileUrl } from '../api/orderDisplay'
+import { formatOrderAmount, safeFileUrl, statusText, type OrderLabels } from '../api/orderDisplay'
 import { getOrderContract, type OrderContract } from '../api/orderSettings'
 import EditorDialog from '../components/EditorDialog.vue'
 import { useTask } from '../task'
 
-const props = defineProps<{ orderNo: string }>()
+const props = defineProps<{ orderNo: string; labels: OrderLabels }>()
 const emit = defineEmits<{ close: []; loaded: [contract: OrderContract] }>()
 const contract = ref<OrderContract>()
 const { busy, error, run } = useTask()
-const contractLabels = { PENDING: '待签署', PENDING_SIGN: '待签署', UNSIGNED: '待签署', SIGNED: '已签署', CANCELED: '已取消', CANCELLED: '已取消' }
 
 onMounted(() => run(async () => {
   const current = await getOrderContract(props.orderNo)
@@ -25,7 +24,7 @@ onMounted(() => run(async () => {
     <p v-else-if="error" class="sales-error" role="alert">{{ error }}</p>
     <article v-else-if="contract" class="contract-document">
       <h3>{{ contract.title }}</h3>
-      <p>{{ contract.contractNo }} · {{ contractLabels[contract.status as keyof typeof contractLabels] ?? contract.status }}</p>
+      <p>{{ contract.contractNo }} · {{ statusText(props.labels.contractStatus, contract.status) }}</p>
       <p>订单 {{ contract.orderNo }} · {{ contract.creditDays ?? '—' }} 天 · 到期 {{ contract.dueDate || '—' }} · {{ formatOrderAmount(contract.amount) }}</p>
       <a v-if="safeFileUrl(contract.contractFile?.url)" :href="safeFileUrl(contract.contractFile?.url)"
         class="btn" target="_blank" rel="noopener noreferrer">电子合同文件</a>

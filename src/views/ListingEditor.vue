@@ -15,13 +15,14 @@ import {
 } from '../api/listings'
 import { getSaleableProducts, type SaleableProduct } from '../api/products'
 import { listingChoices, type ListingChoice } from './listingSelection'
-import { listingProductName, listingStatusLabels } from '../api/listingExport'
+import { listingProductName } from '../api/listingExport'
+import { listingStatusOptions, type ListingLabels } from '../api/listingDisplay'
 import ListingImagePreview from '../components/ListingImagePreview.vue'
 import { hasGlobalPermission as can } from '../router'
 import { imageTypes } from '../api/media'
 import { useTask } from '../task'
 
-const props = defineProps<{ listing: Listing | null; busy: boolean }>()
+const props = defineProps<{ listing: Listing | null; busy: boolean; labels: ListingLabels }>()
 const emit = defineEmits<{ save: [draft: ListingDraft]; uploading: [active: boolean] }>()
 const productInputId = useId()
 const fileInputId = useId()
@@ -48,17 +49,8 @@ const disableFields = computed(() => props.busy || !product.value)
 const { busy: uploading, error: uploadError, notice: uploadNotice, run: runUpload } = useTask()
 watch(uploading, (active) => emit('uploading', active), { flush: 'sync' })
 
-const statusChoices = computed(() => {
-  const allowed = new Set<ListingStatus>([props.listing?.status ?? 'PENDING'])
-  const actions = props.listing?.allowedActions ?? ['PUBLISH']
-  if (can('onSale.status')) {
-    if (actions.includes('PUBLISH')) allowed.add('ON_SALE')
-    if (actions.includes('UNPUBLISH')) allowed.add('PENDING')
-    if (actions.includes('OFF_SHELF')) allowed.add('OFF_SHELF')
-  }
-  const order: ListingStatus[] = ['PENDING', 'ON_SALE', 'OFF_SHELF']
-  return order.filter((value) => allowed.has(value))
-})
+const statusChoices = computed(() => listingStatusOptions(props.labels, props.listing, can('onSale.status')))
+const validStatus = computed(() => statusChoices.value.some(([code]) => code === status.value))
 const drafts = new Map<string, {
   saleUnitMode: SaleUnitMode
   casePackQty: number | null
@@ -171,6 +163,10 @@ function save() {
     void showValidation('请从商品库搜索并选择商品名称及规格。')
     return
   }
+  if (!validStatus.value || !props.labels.unit[saleUnitMode.value]) {
+    void showValidation('请选择有效的商品状态和单位方式。')
+    return
+  }
   const quantity = casePackQty.value
   if (quantity == null || !Number.isInteger(quantity) || quantity < 1) {
     void showValidation('整箱数量须为大于 0 的整数。')
@@ -256,8 +252,7 @@ function save() {
         <label class="sale-field">
           <span>单位方式<b class="sale-required">*</b></span>
           <select v-model="saleUnitMode" required :disabled="disableFields">
-            <option value="SINGLE">单个</option>
-            <option value="CASE">整箱</option>
+            <option v-for="(label, code) in labels.unit" :key="code" :value="code">{{ label }}</option>
           </select>
         </label>
         <label class="sale-field">
@@ -268,8 +263,8 @@ function save() {
         </label>
         <label class="sale-field">
           <span>商品状态<b class="sale-required">*</b></span>
-          <select v-model="status" required :disabled="disableFields || statusChoices.length < 2">
-            <option v-for="value in statusChoices" :key="value" :value="value">{{ listingStatusLabels[value] }}</option>
+          <select v-model="status" required :disabled="disableFields || (validStatus && statusChoices.length === 1)">
+            <option v-for="[code, label] in statusChoices" :key="code" :value="code">{{ label }}</option>
           </select>
         </label>
         <p class="sale-unit-note sale-wide">

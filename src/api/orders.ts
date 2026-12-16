@@ -97,7 +97,7 @@ export interface OrderSummary {
   /** 订单履约状态，尚未放行或已取消时为空。 */
   displayStatus: OrderDisplayStatus | null
   /** 订单已有开票记录对应的展示状态。 */
-  invoiceStatus?: string | null
+  invoiceStatus?: 'PENDING' | 'ISSUED' | null
   /** 待支付或授权、已放行。关闭或取消订单可为空。 */
   paymentStage?: PaymentStage | null
   /** 成交时锁定的账期档位。 */
@@ -173,6 +173,8 @@ interface OrderDeliveryLeg {
   toName?: string | null
   /** 该配送段的状态名称。 */
   statusName?: string | null
+  /** 配送状态字典编码。 */
+  status?: string | null
   /** 配送方式编码。 */
   deliveryMethod?: string | null
   /** 承运方名称。 */
@@ -326,6 +328,8 @@ export interface OrderDetail {
     sourceName?: string | null
     /** 个人采购或俱乐部采购的显示名称。 */
     orderTypeName?: string | null
+    /** 下单主体类型编码。 */
+    orderType?: string | null
     /** 订单履约状态，尚未放行或已取消时为空。 */
     displayStatus: OrderDisplayStatus | null
     /** 下单选择的现金或账期方式。 */
@@ -439,8 +443,14 @@ export interface OrderDetail {
   contractFile?: OrderFileReference | null
   /** 发票申请和开具展示事实。 */
   invoice?: {
-    /** 当前记录的业务状态编码。 */
-    status: string
+    /** 有效申请待开票，已开有效蓝票为已开票，其余为空。 */
+    status?: 'PENDING' | 'ISSUED' | null
+    /** 订单下有效发票对应的业务来源。 */
+    businessType?: 'MERCHANT_ORDER' | null
+    /** 开票申请中的销项发票类型。 */
+    invoiceType?: string | null
+    /** 有效发票的票据方向。 */
+    documentType?: string | null
     /** 已有开票申请的申请时点。 */
     appliedAt?: string | null
     /** 对应票据的开具时点。 */

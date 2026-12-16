@@ -1,12 +1,13 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 import { formatCatalogTime } from '../api/catalogTime'
-import { formatOrderAmount as money, formatOrderDiscount as rate } from '../api/orderDisplay'
+import { formatOrderAmount as money, formatOrderDiscount as rate, statusText, type OrderLabels } from '../api/orderDisplay'
 import type { OrderDetail, OrderPriceAdjustment } from '../api/orders'
 import { staff } from '../router'
-import { rateKey, salesChange, salesChoices } from './orderSales'
+import { rateKey, salesChange, salesChoices, salesRateText } from './orderSales'
 
 const props = defineProps<{
+  labels: OrderLabels
   detail: OrderDetail
   editing: boolean
   writable: boolean
@@ -40,7 +41,7 @@ defineExpose({ canSubmit })
     <div class="sales-meta">
       <span>{{ detail.order.settlementMode === 'CASH' ? '现金订单原价' : '订单原价' }} <b>{{ money(detail.amounts.goodsAmount) }}</b></span>
       <span>当前应付 <b>{{ money(detail.amounts.payableAmount) }}</b></span>
-      <span v-if="detail.order.settlementMode === 'CASH'">可选区间 <b>9.5–9.9 折</b></span>
+      <span v-if="choices.options.length">可选折扣 <b>{{ salesRateText(choices.options) }}</b></span>
     </div>
     <div class="sales-current">
       已保存设置
@@ -85,7 +86,7 @@ defineExpose({ canSubmit })
       <summary>折扣设置记录（最近{{ history.length }}次）</summary>
       <p v-for="(record, index) in history" :key="index">
         {{ formatCatalogTime(record.occurredAt) }} · {{ record.operator || '—' }} ·
-        {{ record.action === 'SALES_RESTORE' ? '恢复原订单折扣' : '设置订单销售折扣' }}
+        {{ statusText(labels.priceAction, record.action) }}
         {{ rate(record.beforeRateBps) }} / {{ money(record.beforePayableAmount) }} →
         {{ rate(record.afterRateBps) }} / {{ money(record.afterPayableAmount) }}
       </p>

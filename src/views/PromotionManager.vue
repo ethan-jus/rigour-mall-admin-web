@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, useId } from 'vue'
 import { newRequestKey } from '../api/http'
+import { promotionUnitLabel, type ListingLabels } from '../api/listingDisplay'
 import {
   changePromotionStatus,
   createPromotionRule,
@@ -24,6 +25,7 @@ import PromotionEditor from './PromotionEditor.vue'
 
 type View = { kind: 'list' | 'create' } | { kind: 'edit' | 'delete'; rule: PromotionRule }
 
+const props = defineProps<{ labels: ListingLabels }>()
 const emit = defineEmits<{ back: [] }>()
 const pageSize = 20
 const ruleFormId = `promotion-rule-${useId()}`
@@ -57,9 +59,13 @@ const defaultActionAllowed = computed(() => {
   return !!rule?.enabled && canOperate(rule, defaultActive.value ? 'DEACTIVATE' : 'ACTIVATE', 'onSale.status')
 })
 const defaultStatus = computed(() => {
-  if (defaultActive.value) return { text: '已生效', tone: 'on' }
-  if (defaultVisible.value) return { text: '已开启 · 未生效', tone: 'pending' }
-  return { text: '未开启', tone: 'off' }
+  const { promotionStatus, promotionEnabled } = props.labels
+  if (defaultActive.value) return { text: promotionStatus.ACTIVE ?? '—', tone: 'on' }
+  if (defaultVisible.value) {
+    const code = defaultPromotion.value?.enabled ? defaultPromotion.value.status : 'DRAFT'
+    return { text: [promotionEnabled.ENABLED, promotionStatus[code]].filter(Boolean).join(' · ') || '—', tone: 'pending' }
+  }
+  return { text: promotionEnabled.DISABLED ?? '—', tone: 'off' }
 })
 const title = computed(() => {
   switch (view.value.kind) {
@@ -174,7 +180,7 @@ function canOperate(rule: PromotionRule, action: PromotionAction, permission: st
 }
 
 function quantityLabel(item: PromotionItem) {
-  return `${item.quantity}${item.unitMode === 'CASE' ? '箱' : item.baseUnit}`
+  return `${item.quantity}${promotionUnitLabel(props.labels.promotionUnit, item.unitMode, item.baseUnit)}`
 }
 
 onMounted(() => { void loadPage() })
@@ -200,21 +206,21 @@ onMounted(() => { void loadPage() })
         </div>
         <div class="promotion-default-card">
           <div class="promotion-default-head">
-            <div><b>默认促销设置</b><span v-if="data" :class="`promotion-chip ${defaultStatus.tone}`">{{ defaultStatus.text }}</span></div>
+            <div><b>{{ labels.promotionType.DEFAULT_GIFT ?? '—' }}</b><span v-if="data" :class="`promotion-chip ${defaultStatus.tone}`">{{ defaultStatus.text }}</span></div>
             <button
               v-if="data" type="button" class="promotion-switch" :class="{ 'is-on': defaultVisible }" role="switch"
               aria-label="默认促销设置" :aria-checked="defaultVisible" :disabled="pending || !canToggleDefault"
               @click="toggleDefault"
             >
               <span class="promotion-switch-track" aria-hidden="true"></span>
-              <span>{{ defaultVisible ? '已开启' : '关闭' }}</span>
+              <span>{{ labels.promotionEnabled[defaultVisible ? 'ENABLED' : 'DISABLED'] ?? '—' }}</span>
             </button>
           </div>
           <template v-if="data && defaultVisible">
             <div class="promotion-default-fields">
               <PromotionEditor
                 :key="defaultPromotion?.version ?? 0" :form-id="defaultFormId" :rule="defaultPromotion"
-                rule-type="DEFAULT_GIFT" :busy="pending || !canSaveDefault" @save-default="saveDefault"
+                rule-type="DEFAULT_GIFT" :units="labels.promotionUnit" :busy="pending || !canSaveDefault" @save-default="saveDefault"
               />
             </div>
             <div class="promotion-default-foot">
@@ -236,8 +242,8 @@ onMounted(() => { void loadPage() })
       <section class="form-section" :aria-busy="loading">
         <div class="form-section-head">
           <span class="sec-no" aria-hidden="true">§</span>
-          <h4>促销规则列表<span v-if="data">（共 {{ data.total }} 条 · 已生效 {{ data.activeCount }} 条）</span></h4>
-          <small>每条新增规则默认不生效</small>
+          <h4>促销规则列表<span v-if="data">（共 {{ data.total }} 条 · {{ labels.promotionStatus.ACTIVE ?? '—' }} {{ data.activeCount }} 条）</span></h4>
+          <small>{{ labels.promotionType.PRODUCT_GIFT ?? '—' }} · 每条新增规则默认不生效</small>
         </div>
         <div v-if="data?.items.length" class="table-wrap promotion-table-wrap">
           <table class="data-table promotion-table">
@@ -254,7 +260,7 @@ onMounted(() => { void loadPage() })
                   <span v-if="rule.minOrderAmount > 0"> · ¥{{ decimal.format(rule.minOrderAmount) }}</span>
                 </td>
                 <td>{{ rule.gift ? `${rule.gift.productName} × ${quantityLabel(rule.gift)}` : '—' }}</td>
-                <td><span :class="`promotion-chip ${rule.status === 'ACTIVE' ? 'on' : 'off'}`">{{ rule.status === 'ACTIVE' ? '已生效' : '未生效' }}</span></td>
+                <td><span :class="`promotion-chip ${rule.status === 'ACTIVE' ? 'on' : 'off'}`">{{ labels.promotionStatus[rule.status] ?? '—' }}</span></td>
                 <td class="op-cell">
                   <div class="op-group">
                     <button v-if="canOperate(rule, 'EDIT', 'onSale.edit')" type="button" class="op-btn" :disabled="pending" @click="open({ kind: 'edit', rule })">编辑</button>
@@ -279,7 +285,7 @@ onMounted(() => { void loadPage() })
     <PromotionEditor
       v-else-if="view.kind === 'create' || (view.kind === 'edit' && detail)"
       :form-id="ruleFormId" :rule="view.kind === 'edit' ? detail : null"
-      rule-type="PRODUCT_GIFT" :busy="busy" @save="saveRule"
+      rule-type="PRODUCT_GIFT" :units="labels.promotionUnit" :busy="busy" @save="saveRule"
     />
     <template v-else-if="view.kind === 'delete'">
       <p><strong>{{ view.rule.name }}</strong> · {{ view.rule.ruleNo }}</p>

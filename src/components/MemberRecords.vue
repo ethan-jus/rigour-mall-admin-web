@@ -1,8 +1,9 @@
 <script setup lang="ts">
-import { computed, ref, shallowRef } from 'vue'
+import { computed, onMounted, ref, shallowRef } from 'vue'
 import { getClubDetail, type ClubDetail } from '../api/clubs'
 import { getUserDetail, type UserDetail } from '../api/users'
-import { afterSaleLabels, invoiceLabels, formatOrderAmount, loadOrderLabels, type OrderLabels } from '../api/orderDisplay'
+import { dictLabels, loadDicts } from '../api/dicts'
+import { formatOrderAmount, loadOrderLabels, statusText, type OrderLabels } from '../api/orderDisplay'
 import { when } from '../api/system'
 import { hasGlobalPermission } from '../router'
 import { useTask } from '../task'
@@ -29,17 +30,52 @@ const total = computed(() => {
     after: owner.afterSaleCount, invoice: owner.invoiceCount,
   }[props.tab]
 })
-const workflow: Record<string, string> = {
-  PENDING_PAY: '待付款', PENDING_SIGN: '待签约', TO_SHIP: '待出库',
-  PARTIAL_SHIPPED: '部分出库', SHIPPED: '待签收', COMPLETED: '已完成',
+
+// 用户和俱乐部以页签为组件 key，仅读取当前记录所需的字典。
+const relatedOrders = ['member_order_status', 'member_payment_status', 'member_sign_status']
+const tabCodes = {
+  browse: [], paid: relatedOrders, account: relatedOrders,
+  after: ['member_after_sale_status', 'member_after_sale_type'],
+  invoice: ['finance_invoice_status', 'finance_invoice_type'],
 }
-const after: Record<string, string> = {
-  ...afterSaleLabels, APPROVED: '已通过', RETURNING: '退回中', INSPECTING: '验收中', COMPLETED: '已完成', CANCELLED: '已取消',
+const dictionary = useTask()
+const tabLabels = shallowRef<Record<string, Record<string, string>>>({})
+
+function loadTabLabels() {
+  const codes = tabCodes[props.tab]
+  if (!codes.length) return
+  void dictionary.run(async () => {
+    const dicts = await loadDicts(codes)
+    tabLabels.value = Object.fromEntries(codes.map(code => [code, dictLabels(dicts, code)]))
+    if (codes.some(code => !Object.keys(tabLabels.value[code]).length)) throw new Error('当前页签的字典配置不完整。')
+  })
 }
-const invoices: Record<string, string> = {
-  ...invoiceLabels, NEED_SUPPLEMENT: '待补充', REJECTED: '已驳回', CANCELLED: '已取消',
+onMounted(loadTabLabels)
+
+function display(group: string, code: string | null) {
+  return statusText(tabLabels.value[group] ?? {}, code)
 }
-const types: Record<string, string> = { VAT_NORMAL: '普票', VAT_SPECIAL: '专票', RETURN_REFUND: '退货退款', EXCHANGE: '换货' }
+
+type MemberOrder = UserDetail['paidOrders'][number] | ClubDetail['paidOrders'][number]
+
+function paymentStatus(order: MemberOrder) {
+  if (order.status === 'CANCELLED' || order.status === 'CLOSED') return 'CANCELED'
+  return order.paid ? 'PAID' : 'UNPAID'
+}
+
+// 账期签约放行后可先履约再付款，现金订单未付款时不展示履约状态。
+function workflow(order: MemberOrder) {
+  if (!order.paid && order.payMode === 'CASH') return '—'
+  if (!['TO_SHIP', 'PARTIAL_SHIPPED', 'SHIPPED', 'COMPLETED'].includes(order.status)) return '—'
+  return display('member_order_status', order.status)
+}
+
+function signStatus(order: MemberOrder) {
+  if (!order.lastAcceptedAt) return display('member_sign_status', 'WAITING')
+  if (!order.fullyAccepted) return display('member_sign_status', 'PART_SIGNED')
+  const label = display('member_sign_status', 'SIGNED')
+  return label === '—' ? label : label + ' · ' + when(order.lastAcceptedAt)
+}
 
 function changePage(next: number) {
   void run(async () => {
@@ -49,17 +85,22 @@ function changePage(next: number) {
     page.value = next
   })
 }
-function view(no: string) {
+function view(no: string, target: 'order' | 'contract' = 'order') {
   if (!allowOrder.value) return
   void run(async () => {
     labels.value ??= await loadOrderLabels()
-    orderNo.value = no
+    if (!allowOrder.value) return
+    if (target === 'contract') contractOrder.value = no
+    else orderNo.value = no
   })
 }
 </script>
 
 <template>
   <p v-if="error" role="alert" class="error">{{ error }}</p>
+  <p v-if="dictionary.error.value" role="alert" class="error">
+    {{ dictionary.error.value }} <button type="button" class="link-btn" @click="loadTabLabels">重新加载字典</button>
+  </p>
   <p v-if="tab === 'account'">
     账期订单 {{ account.accountOrderCount }} 单 · 电子合同 {{ account.contractCount }} 份 · 账期未付 {{ formatOrderAmount(account.accountUnpaidAmount) }}
   </p>
@@ -81,11 +122,11 @@ function view(no: string) {
         <tr v-if="!orders.length"><td :colspan="allowOrder ? (tab === 'account' ? 9 : 8) : 7" class="sub-empty">暂无相关订单记录</td></tr>
         <tr v-for="o in orders" :key="o.orderNo">
           <td>{{ o.orderNo }}</td><td>{{ o.goodsSummary }}</td><td class="money">{{ formatOrderAmount(o.payableAmount) }}</td>
-          <td>{{ o.paid ? '已结清' : '未结清' }}</td><td>{{ workflow[o.status] || o.status }}</td>
-          <td>{{ when(o.createdAt) }}</td><td>{{ !o.lastAcceptedAt ? '未签收' : o.fullyAccepted ? '已签收 · ' + when(o.lastAcceptedAt) : '部分签收' }}</td>
+          <td>{{ display('member_payment_status', paymentStatus(o)) }}</td><td>{{ workflow(o) }}</td>
+          <td>{{ when(o.createdAt) }}</td><td>{{ signStatus(o) }}</td>
           <td v-if="allowOrder"><button class="link-btn" :disabled="busy" @click="view(o.orderNo)">查看明细</button></td>
           <td v-if="allowOrder && tab === 'account'">
-            <button v-if="o.hasContract" class="link-btn" :disabled="busy" @click="contractOrder = o.orderNo">查看条款</button>
+            <button v-if="o.hasContract" class="link-btn" :disabled="busy" @click="view(o.orderNo, 'contract')">查看条款</button>
             <span v-else>暂无有效合同</span>
           </td>
         </tr>
@@ -98,8 +139,8 @@ function view(no: string) {
         <tr v-for="a in records.afterSales" :key="a.aftersaleNo">
           <td>{{ a.aftersaleNo }}</td><td>{{ a.goodsSummary || '—' }}</td>
           <td><button v-if="allowOrder" class="link-btn" :disabled="busy" @click="view(a.orderNo)">{{ a.orderNo }}</button><span v-else>{{ a.orderNo }}</span></td>
-          <td>{{ types[a.aftersaleType] || a.aftersaleType }}</td><td>{{ a.reasonDetail || '—' }}</td><td>{{ a.returnTrackingNo || '—' }}</td>
-          <td class="money">{{ formatOrderAmount(a.refundAmount) }}</td><td>{{ after[a.status] || a.status }}</td><td>{{ when(a.createdAt) }}</td>
+          <td>{{ display('member_after_sale_type', a.aftersaleType) }}</td><td>{{ a.reasonDetail || '—' }}</td><td>{{ a.returnTrackingNo || '—' }}</td>
+          <td class="money">{{ formatOrderAmount(a.refundAmount) }}</td><td>{{ display('member_after_sale_status', a.status) }}</td><td>{{ when(a.createdAt) }}</td>
         </tr>
       </tbody>
     </table>
@@ -109,7 +150,7 @@ function view(no: string) {
         <tr v-if="!records.invoices.length"><td colspan="7" class="sub-empty">暂无开票申请记录</td></tr>
         <tr v-for="iv in records.invoices" :key="iv.requestNo">
           <td>{{ iv.requestNo }}</td><td>{{ iv.title }}</td><td class="money">{{ formatOrderAmount(iv.totalAmount) }}</td>
-          <td>{{ types[iv.invoiceType] || iv.invoiceType }}</td><td>{{ invoices[iv.status] || iv.status }}</td><td>{{ when(iv.createdAt) }}</td>
+          <td>{{ display('finance_invoice_type', iv.invoiceType) }}</td><td>{{ display('finance_invoice_status', iv.status) }}</td><td>{{ when(iv.createdAt) }}</td>
           <td>
             <template v-if="iv.orderNos && allowOrder">
               <button v-for="no in iv.orderNos.split(',')" :key="no" class="link-btn" :disabled="busy" @click="view(no)">{{ no }}</button>
@@ -121,6 +162,6 @@ function view(no: string) {
     </table>
   </div>
   <Pager v-if="total > 50 || page > 1" :page="page" :total="total" :size="50" @change="changePage" />
-  <OrderContractDialog v-if="contractOrder && allowOrder" :order-no="contractOrder" @close="contractOrder = ''" />
-  <OrderDetailDialog v-if="orderNo && labels" :order-no="orderNo" :labels="labels" mode="view" @close="orderNo = ''" />
+  <OrderContractDialog v-if="contractOrder && allowOrder && labels" :labels="labels" :order-no="contractOrder" @close="contractOrder = ''" />
+  <OrderDetailDialog v-if="orderNo && allowOrder && labels" :order-no="orderNo" :labels="labels" mode="view" @close="orderNo = ''" />
 </template>

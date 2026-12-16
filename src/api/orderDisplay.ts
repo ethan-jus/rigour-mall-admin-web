@@ -1,34 +1,45 @@
-import { loadDicts, type DictMap } from './dicts.ts'
+import { dictLabels, loadDicts, type DictMap } from './dicts.ts'
 
-/** 订单、支付方式、支付状态、明细使用四份独立字典，同名编码不跨域取值。 */
-const orderDictCodes = [
-  'trade_order_status', 'trade_order_pay_mode', 'trade_order_payment_status', 'trade_order_item_status',
-] as const
+/** 订单列表、详情、规则和打印共用一次请求，业务含义不同的同名项独立展示。 */
+const orderDictCodes = {
+  orderStatus: 'trade_order_status',
+  payMode: 'trade_order_pay_mode',
+  paymentStatus: 'trade_order_payment_status',
+  itemStatus: 'trade_order_item_status',
+  orderType: 'trade_order_type',
+  itemKind: 'trade_order_item_kind',
+  nodeStatus: 'trade_order_node_status',
+  signStatus: 'trade_order_sign_status',
+  deliveryMethod: 'trade_order_delivery_method',
+  legType: 'trade_order_leg_type',
+  shipmentStatus: 'trade_order_shipment_status',
+  financialStatus: 'trade_order_financial_status',
+  contractStatus: 'trade_order_contract_status',
+  refundStatus: 'trade_order_refund_status',
+  afterSaleStatus: 'trade_order_after_sale_status',
+  afterSaleType: 'trade_order_after_sale_type',
+  afterSaleStage: 'trade_order_after_sale_stage',
+  afterSaleResult: 'trade_order_after_sale_result',
+  discountSource: 'trade_order_discount_source',
+  cashRuleStatus: 'trade_cash_rule_status',
+  cashRegionMode: 'trade_cash_region_mode',
+  priceAction: 'trade_order_price_action',
+  invoiceStatus: 'finance_invoice_status',
+  invoiceType: 'finance_invoice_type',
+  invoiceBusiness: 'finance_invoice_business_type',
+  documentType: 'finance_invoice_document_type',
+} as const
 
-/** 从服务端给出的有效选项构建按编码查找的展示文案，保留选项顺序。 */
-export function orderLabels(dicts: DictMap) {
-  const labels = (code: typeof orderDictCodes[number]) =>
-    Object.fromEntries((dicts[code] ?? []).map(option => [option.code, option.label]))
-  return {
-    orderStatus: labels('trade_order_status'),
-    payMode: labels('trade_order_pay_mode'),
-    paymentStatus: labels('trade_order_payment_status'),
-    itemStatus: labels('trade_order_item_status'),
-  }
+export type OrderLabels = Record<keyof typeof orderDictCodes, Record<string, string>>
+
+export function orderLabels(dicts: DictMap): OrderLabels {
+  return Object.fromEntries(
+    Object.entries(orderDictCodes).map(([name, code]) => [name, dictLabels(dicts, code)]),
+  ) as OrderLabels
 }
 
-export type OrderLabels = ReturnType<typeof orderLabels>
-
-/** 每次进入订单页批量获取一次，筛选、列表、弹窗和打印复用本次数据。 */
 export async function loadOrderLabels() {
-  return orderLabels(await loadDicts(orderDictCodes))
-}
-
-export const invoiceLabels: Readonly<Record<string, string>> = {
-  NOT_APPLIED: '未申请', PENDING: '开票中', ISSUED: '已开票', BLOCKED: '暂缓开票',
-}
-export const afterSaleLabels: Readonly<Record<string, string>> = {
-  PENDING_REVIEW: '待审核', PROCESSING: '处理中', REJECTED: '已驳回', RETURNED: '已退货', EXCHANGED: '已换货',
+  return orderLabels(await loadDicts(Object.values(orderDictCodes)))
 }
 
 const tones: Readonly<Record<string, string>> = {

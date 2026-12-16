@@ -75,8 +75,10 @@ export interface UserInvoiceItem {
   requestNo: string
   title: string
   totalAmount: number
+  /** 销项发票类型编码，使用 finance_invoice_type 字典。 */
   invoiceType: string
-  status: string
+  /** 待开票、已开票，其他申请无可展示的发票状态。 */
+  status: 'PENDING' | 'ISSUED' | null
   createdAt: string
 }
 

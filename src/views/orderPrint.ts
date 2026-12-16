@@ -17,7 +17,7 @@ export function printFields({ order, buyerAndShipping: buyer, items, amounts }: 
     ],
     headers: ['商品名称', 'SKU 编码 / 规格', '商品状态', '单价', '数量', '折扣', '小计'],
     rows: items.map(item => [
-      (item.itemKind === 'GIFT' ? '赠品 · ' : '') + item.productName,
+      (item.itemKind === 'GIFT' ? statusText(labels.itemKind, item.itemKind) + ' · ' : '') + item.productName,
       [item.skuCode, item.skuSpec].filter(Boolean).join(' / '),
       statusText(labels.itemStatus, item.itemStatus),
       money(item.unitPrice), String(item.quantity) + (item.saleUnitName ?? ''),

@@ -37,6 +37,12 @@ export function salesChoices(detail: OrderDetail) {
   return { options, rules, canRestore }
 }
 
+/** 仅列出通过规则筛选的实际档位，多条规则的授权可能不连续。 */
+export function salesRateText(options: SalesDiscountOption[]) {
+  const rates = [...new Set(options.map(option => option.rateBps))].sort((a, b) => a - b)
+  return rates.length ? rates.map(bps => bps / 1000).join('、') + ' 折' : '—'
+}
+
 /** 保留当前报价时不产生改价记录，撤销时只提交 RESTORE，不回传旧规则或客户金额。 */
 export function salesChange(detail: OrderDetail, selection: string, reason: string) {
   const { options, canRestore } = salesChoices(detail)
