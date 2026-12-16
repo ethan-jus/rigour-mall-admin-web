@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { RouterLink, RouterView, useRoute } from 'vue-router'
-import { clearSession, home, linkFor, reconcile, router, staff } from './router'
+import { clearSession, home, linkFor, pendingRoute, reconcile, router, staff } from './router'
 import { logout } from './api/http'
 import { setTheme, theme } from './theme'
 import NavigationBranch from './components/NavigationBranch.vue'
@@ -99,6 +99,7 @@ onUnmounted(() => {
         >
           ☰
         </button>
+        <div v-if="pendingRoute" class="navigation-progress" role="status">正在打开{{ pendingRoute.meta.title || '页面' }}…</div>
         <div class="breadcrumb">
           <RouterLink :to="home()">运营管理</RouterLink
           ><span v-for="(c, i) in crumbs" :key="i"> / {{ c }}</span>
@@ -158,3 +159,17 @@ onUnmounted(() => {
     </div>
   </div>
 </template>
+
+<style scoped>
+.navigation-progress {
+  position: absolute;
+  top: 100%;
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 6px 14px;
+  background: var(--topbar-bg);
+  border: 1px solid var(--line);
+  border-radius: 0 0 8px 8px;
+  pointer-events: none;
+}
+</style>

@@ -23,7 +23,8 @@ import {
 import { loadDicts, type DictMap } from '../api/dicts'
 import { signClubLicenseUrl, uploadClubLicense, uploadPublicImage } from '../api/media'
 import { when, type Page } from '../api/system'
-import { can } from '../router'
+import { can, hasGlobalPermission } from '../router'
+import MasterBatch from '../components/MasterBatch.vue'
 import { useTask } from '../task'
 import PageTitle from '../components/PageTitle.vue'
 import StatStrip from '../components/StatStrip.vue'
@@ -144,8 +145,8 @@ function formatMoney(val: number | null | undefined): string {
 
 const cards = computed(() => [
   { label: '俱乐部数', value: summary.value?.totalClubs, unit: '家', tone: 'violet', icon: '◫', foot: '全部已建档俱乐部' },
-  { label: '下单俱乐部数', value: summary.value?.orderedClubs, unit: '家', tone: 'green', icon: '↗', foot: '近 12 个月有已付款订单' },
-  { label: '未下单俱乐部数', value: summary.value?.unorderedClubs, unit: '家', tone: 'orange', icon: '○', foot: '建议销售跟进转化' },
+  { label: '下单俱乐部数', value: summary.value?.orderedClubs, unit: '家', tone: 'green', icon: '↗', foot: '近 12 个月有已结清订单' },
+  { label: '未下单俱乐部数', value: summary.value?.unorderedClubs, unit: '家', tone: 'orange', icon: '○', foot: '近 12 个月无已结清订单' },
 ])
 
 async function refreshReferences() {
@@ -163,7 +164,9 @@ async function load(page = 1, updateFilters = false) {
     listClubs(params, page, data.value.size),
     clubSummary(),
   ])
-  data.value = rows
+  // 状态或归属变更可能使筛选结果的末页消失，只回查一次新的末页。
+  const last = Math.max(1, Math.ceil(rows.total / rows.size))
+  data.value = page > last ? await listClubs(params, last, rows.size) : rows
   summary.value = totals
   applied.value = params
 }
@@ -179,6 +182,7 @@ function openCreate() {
     current.value = undefined
     currentDetail.value = undefined
     Object.assign(draft, emptyDraft())
+    addManager()
     error.value = ''
     dialogMode.value = 'edit'
   })
@@ -368,10 +372,16 @@ onMounted(() =>
     eyebrow="MODULE 03 · CLUB MANAGEMENT"
     description="俱乐部档案、负责人与店长采购授权、等级权益与订单账款统一管理；可配置各等级的门槛与折扣。"
   />
-  <StatStrip :cards="cards" />
+  <StatStrip class="cols-3" :cards="cards" />
 
-  <section v-if="can('clubs.create') || can('clubs.levelConfig')" class="panel supply-operations">
+  <section v-if="can('clubs.create') || can('clubs.levelConfig') || hasGlobalPermission('clubs.export')" class="panel supply-operations">
     <div class="supply-actions">
+      <MasterBatch
+        module="clubs" title="俱乐部" state="启用" :filters="{ ...applied }" :disabled="busy"
+        template-label="导出俱乐部模板" import-label="批量导入俱乐部" export-label="导出列表"
+        hint="每行一个新编码，最多填一位店长。请核对采购身份和手机号，已有编码不会被覆盖。"
+        @imported="run(() => load(1))"
+      />
       <button v-if="can('clubs.levelConfig')" class="btn btn-soft" :disabled="busy" @click="openLevelConfig">
         ★ 等级配置
       </button>
@@ -384,8 +394,8 @@ onMounted(() =>
   <form class="panel filter-panel" @submit.prevent="run(() => load(1, true))">
     <div class="filter-row">
       <label class="field">
-        <span>俱乐部名称 / 负责人</span>
-        <input v-model.trim="filters.keyword" placeholder="请输入名称、编号或负责人" maxlength="80" />
+        <span>俱乐部 / 负责人 / 店长</span>
+        <input v-model.trim="filters.keyword" placeholder="输入名称、编号、姓名或手机号" maxlength="80" />
       </label>
       <label class="field">
         <span>俱乐部等级</span>
@@ -395,11 +405,11 @@ onMounted(() =>
         </select>
       </label>
       <label class="field">
-        <span>下单情况</span>
+        <span>成交情况</span>
         <select v-model="filters.ordered">
           <option value="">全部</option>
-          <option value="true">已下单</option>
-          <option value="false">未下单</option>
+          <option value="true">近 12 个月有成交</option>
+          <option value="false">近 12 个月无成交</option>
         </select>
       </label>
       <label class="field">
@@ -409,6 +419,14 @@ onMounted(() =>
           <optgroup v-for="{ province, cities } in cityGroups" :key="province.code" :label="province.name">
             <option v-for="city in cities" :key="city.code" :value="city.code">{{ city.name }}</option>
           </optgroup>
+        </select>
+      </label>
+      <label class="field">
+        <span>俱乐部状态</span>
+        <select v-model="filters.status">
+          <option value="">全部状态</option>
+          <option value="ENABLED">启用</option>
+          <option value="DISABLED">停用</option>
         </select>
       </label>
       <div class="filter-actions">
@@ -511,7 +529,7 @@ onMounted(() =>
     size="xl"
     eyebrow="MODULE 03 · CLUB FORM"
     :title="current ? '编辑俱乐部档案' : '新增俱乐部'"
-    description="录入俱乐部主体信息、负责人与多位店长采购授权、证照与门店照片；保存后对应手机号的小程序用户可直接以该俱乐部身份下单。"
+    description="标星项必填。负责人和店长手机号用于核验采购身份，请核对后再保存。"
     @close="closeDialog"
   >
     <form id="club-edit-form" @submit.prevent="submitEdit">
@@ -531,32 +549,32 @@ onMounted(() =>
             <input v-model.trim="draft.coordCode" maxlength="64" placeholder="经纬度坐标或定位编码（可选）" />
           </div>
           <div class="form-item">
-            <label>俱乐部负责人<span v-if="draft.ownerName || draft.ownerPhone" class="req">*</span></label>
-            <input v-model.trim="draft.ownerName" :required="!!(draft.ownerName || draft.ownerPhone)" maxlength="80" placeholder="负责人姓名" />
+            <label>俱乐部负责人<span class="req">*</span></label>
+            <input v-model.trim="draft.ownerName" required maxlength="80" placeholder="负责人姓名" />
           </div>
           <div class="form-item">
-            <label>负责人电话<span v-if="draft.ownerName || draft.ownerPhone" class="req">*</span></label>
-            <input v-model.trim="draft.ownerPhone" :required="!!(draft.ownerName || draft.ownerPhone)" pattern="1[3-9][0-9]{9}" maxlength="11" placeholder="用于小程序绑定负责人身份" />
+            <label>负责人电话<span class="req">*</span></label>
+            <input v-model.trim="draft.ownerPhone" required pattern="1[3-9][0-9]{9}" maxlength="11" placeholder="用于小程序绑定负责人身份" />
           </div>
         </div>
         <div class="form-grid cols-3" style="margin-top: 13px">
           <div class="form-item">
-            <label>所在省份</label>
-            <select v-model="draft.provinceCode" @change="onProvinceChange">
+            <label>所在省份<span class="req">*</span></label>
+            <select v-model="draft.provinceCode" required @change="onProvinceChange">
               <option value="">请选择省 / 直辖市</option>
               <option v-for="p in provinces" :key="p.code" :value="p.code">{{ p.name }}</option>
             </select>
           </div>
           <div class="form-item">
-            <label>所在城市</label>
-            <select v-model="draft.cityCode" :disabled="!draft.provinceCode" @change="onCityChange">
+            <label>所在城市<span class="req">*</span></label>
+            <select v-model="draft.cityCode" required :disabled="!draft.provinceCode" @change="onCityChange">
               <option value="">请选择城市</option>
               <option v-for="c in draftCities" :key="c.code" :value="c.code">{{ c.name }}</option>
             </select>
           </div>
           <div class="form-item">
-            <label>所在区 / 县</label>
-            <select v-model="draft.districtCode" :disabled="!draft.cityCode">
+            <label>所在区 / 县<span class="req">*</span></label>
+            <select v-model="draft.districtCode" required :disabled="!draft.cityCode">
               <option value="">请选择区县</option>
               <option v-for="d in draftDistricts" :key="d.code" :value="d.code">{{ d.name }}</option>
             </select>
@@ -564,11 +582,11 @@ onMounted(() =>
         </div>
         <div class="form-grid" style="margin-top: 13px">
           <div class="form-item span-2">
-            <label>俱乐部详细地址</label>
-            <input v-model.trim="draft.detailAddress" maxlength="255" placeholder="街道、门牌号或商圈楼层" />
+            <label>俱乐部详细地址<span class="req">*</span></label>
+            <input v-model.trim="draft.detailAddress" required maxlength="255" placeholder="街道、门牌号或商圈楼层" />
           </div>
           <div class="form-item">
-            <label>等级</label>
+            <label>等级（默认 0 级）</label>
             <select v-model="draft.levelCode">
               <option v-for="t in tierOptions" :key="t.code" :value="t.code">{{ t.label }}</option>
             </select>
@@ -598,8 +616,8 @@ onMounted(() =>
       <section class="form-section">
         <div class="form-section-head">
           <span class="sec-no">2</span>
-          <h4>店长 / 店长电话（{{ draft.managers.length }}）</h4>
-          <small>可添加多位店长，姓名与电话成对填写，保存后自动生效于小程序下单主体匹配</small>
+          <h4>店长 / 店长电话（选填）</h4>
+          <small>可添加多位店长。姓名和手机号须成对填写，手机号不能与负责人或其他店长重复。</small>
           <button type="button" class="btn btn-soft btn-sm" style="margin-left: auto" @click="addManager">
             ＋ 添加店长
           </button>
@@ -608,8 +626,8 @@ onMounted(() =>
           <table class="sub-table">
             <thead>
               <tr>
-                <th>店长姓名<span v-if="draft.managers.length" class="req">*</span></th>
-                <th>店长电话<span v-if="draft.managers.length" class="req">*</span></th>
+                <th>店长姓名<span v-if="current && draft.managers.length" class="req">*</span></th>
+                <th>店长电话<span v-if="current && draft.managers.length" class="req">*</span></th>
                 <th style="width: 72px">操作</th>
               </tr>
             </thead>
@@ -618,8 +636,8 @@ onMounted(() =>
                 <td colspan="3" class="sub-empty">暂无店长记录，点击右上角「＋ 添加店长」录入</td>
               </tr>
               <tr v-for="(m, i) in draft.managers" :key="i">
-                <td><input v-model.trim="m.memberName" required placeholder="店长姓名" maxlength="80" /></td>
-                <td><input v-model.trim="m.memberPhone" required pattern="1[3-9][0-9]{9}" placeholder="店长手机号" maxlength="11" /></td>
+                <td><input v-model.trim="m.memberName" :required="!!current || !!m.memberPhone" placeholder="店长姓名" maxlength="80" /></td>
+                <td><input v-model.trim="m.memberPhone" :required="!!current || !!m.memberName" pattern="1[3-9][0-9]{9}" placeholder="店长手机号" maxlength="11" /></td>
                 <td><button type="button" class="op-btn danger" @click="draft.managers.splice(i, 1)">移除</button></td>
               </tr>
             </tbody>
@@ -631,11 +649,11 @@ onMounted(() =>
         <div class="form-section-head">
           <span class="sec-no">3</span>
           <h4>证照与门店照片</h4>
-          <small>营业执照走私桶 COS（非必填），门店照片走公桶 COS（最多 5 张）</small>
+          <small>两项均选填。营业执照仅限授权查看，门店照片可公开访问，最多上传 5 张。</small>
         </div>
         <div class="form-grid">
           <div class="form-item">
-            <label>俱乐部营业执照（非必上传项）</label>
+            <label>俱乐部营业执照</label>
             <div class="op-group" style="min-height: 35px">
               <label class="btn btn-soft btn-sm" style="cursor: pointer">
                 {{ licenseUploading ? '上传中…' : (draft.licenseFileKey ? '更换营业执照' : '⇧ 上传营业执照') }}
@@ -849,6 +867,9 @@ onMounted(() =>
 </template>
 
 <style scoped>
+@media (max-width: 580px) {
+  .stat-grid.cols-3 { grid-template-columns: 1fr; }
+}
 .photo-chip {
   display: inline-flex;
   align-items: center;

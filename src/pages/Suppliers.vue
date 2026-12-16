@@ -421,7 +421,7 @@ onMounted(() =>
 
   <section v-if="can('suppliers.create') || can('suppliers.export')" class="panel supply-operations">
     <div class="supply-actions">
-      <MasterBatch module="suppliers" title="供应商" :filters="applied" :disabled="busy" @imported="run(() => load(1))" />
+      <MasterBatch state="待审核" module="suppliers" title="供应商" :filters="{ ...applied }" :disabled="busy" @imported="run(() => load(1))" />
       <button v-if="can('suppliers.create')" class="btn btn-primary" :disabled="busy" @click="openCreate">＋ 新供应商</button>
     </div>
   </section>

@@ -194,8 +194,17 @@ export async function saveClub(draft: ClubDraft, existing?: ClubItem): Promise<C
     if (phones.has(phone.trim())) throw new Error('负责人和店长的手机号不能重复')
     phones.add(phone.trim())
   }
-  if (draft.ownerName || draft.ownerPhone) checkPerson(draft.ownerName, draft.ownerPhone, '负责人')
-  draft.managers.forEach((m, i) => checkPerson(m.memberName, m.memberPhone, '第 ' + (i + 1) + ' 位店长'))
+  checkPerson(draft.ownerName, draft.ownerPhone, '负责人')
+  const managers = draft.managers.filter((m, i) => {
+    if (!existing && !m.memberName.trim() && !m.memberPhone.trim()) return false
+    checkPerson(m.memberName, m.memberPhone, '第 ' + (i + 1) + ' 位店长')
+    return true
+  })
+  if (!draft.provinceCode.trim() || !draft.cityCode.trim() || !draft.districtCode.trim()) {
+    throw new Error('请选择完整的省、市、区县')
+  }
+  if (!draft.detailAddress.trim()) throw new Error('请填写俱乐部详细地址')
+  if (draft.photos.length > 5) throw new Error('俱乐部门店照片最多上传 5 张')
   const attachments: ClubAttachment[] = []
   if (draft.licenseFileKey.trim()) {
     attachments.push({
@@ -219,20 +228,19 @@ export async function saveClub(draft: ClubDraft, existing?: ClubItem): Promise<C
     name: draft.name.trim(),
     status: draft.status,
     levelCode: draft.levelCode || 'NORMAL',
-    provinceCode: draft.provinceCode || null,
-    cityCode: draft.cityCode || null,
-    districtCode: draft.districtCode || null,
-    detailAddress: draft.detailAddress.trim() || null,
-    ownerName: draft.ownerName.trim() || null,
-    ownerPhone: draft.ownerPhone.trim() || null,
+    provinceCode: draft.provinceCode.trim(),
+    cityCode: draft.cityCode.trim(),
+    districtCode: draft.districtCode.trim(),
+    detailAddress: draft.detailAddress.trim(),
+    ownerName: draft.ownerName.trim(),
+    ownerPhone: draft.ownerPhone.trim(),
     invoiceTitle: draft.invoiceTitle.trim() || null,
     taxNo: draft.taxNo.trim() || null,
     remark: draft.remark.trim() || null,
-    managers: draft.managers
-      .map((m) => ({
-        memberName: m.memberName.trim(),
-        memberPhone: m.memberPhone.trim(),
-      })),
+    managers: managers.map((m) => ({
+      memberName: m.memberName.trim(),
+      memberPhone: m.memberPhone.trim(),
+    })),
     attachments,
   }
   const res = await mutate(

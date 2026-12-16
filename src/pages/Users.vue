@@ -4,7 +4,7 @@ import { clubOptions, type ClubOption } from '../api/clubs'
 import { loadDicts, type DictMap } from '../api/dicts'
 import { when, type Page } from '../api/system'
 import {
-  exportUsersCsv,
+  exportUsers,
   getUserDetail,
   listUsers,
   updateUser,
@@ -93,7 +93,9 @@ async function load(page = 1, updateFilters = false) {
     listUsers(params, page, data.value.size),
     userSummary(),
   ])
-  data.value = rows
+  // 状态或归属变更可能使筛选结果的末页消失，只回查一次新的末页。
+  const last = Math.max(1, Math.ceil(rows.total / rows.size))
+  data.value = page > last ? await listUsers(params, last, rows.size) : rows
   summary.value = totals
   applied.value = params
 }
@@ -138,9 +140,13 @@ function closeDialog() {
   error.value = ''
 }
 
+function confirmFreeze(item: UserItem) {
+  return window.confirm('确认冻结「' + (item.displayName || item.userNo) + '」？冻结后该用户将无法提交新订单。')
+}
+
 function submitEdit() {
   const editing = current.value
-  if (!editing) return
+  if (!editing || (editing.status === 'ACTIVE' && draft.status === 'FROZEN' && !confirmFreeze(editing))) return
   void run(async () => {
     await updateUser(draft, editing)
     dialogMode.value = 'closed'
@@ -150,7 +156,7 @@ function submitEdit() {
 }
 
 function toggleFreeze(item: UserItem) {
-  if (item.status === 'ACTIVE' && !window.confirm('确认冻结「' + (item.displayName || item.userNo) + '」？冻结后该用户将无法提交新订单。')) return
+  if (item.status === 'ACTIVE' && !confirmFreeze(item)) return
   const next: UserStatus = item.status === 'ACTIVE' ? 'FROZEN' : 'ACTIVE'
   void run(async () => {
     await updateUserStatus(item, next)
@@ -158,8 +164,9 @@ function toggleFreeze(item: UserItem) {
   }, next === 'FROZEN' ? '用户已冻结' : '用户已恢复正常')
 }
 
+const exportFormat = ref<'xlsx' | 'csv'>('xlsx')
 function handleExport() {
-  void run(() => exportUsersCsv(applied.value), '用户列表 CSV 已开始下载')
+  void run(() => exportUsers(applied.value, exportFormat.value), '用户列表已开始下载')
 }
 
 onMounted(() =>
@@ -178,8 +185,14 @@ onMounted(() =>
 
   <section class="panel supply-operations">
     <div class="supply-actions">
-      <button v-if="can('users.export')" class="btn" :disabled="busy" @click="handleExport">⇩ 导出用户数据</button>
-      <button class="btn btn-soft" :disabled="busy" @click="run(async () => { await refreshReferences(); await load(1, true) }, '已刷新商城用户数据')">
+      <template v-if="can('users.export')">
+        <select v-model="exportFormat" class="btn" aria-label="用户导出格式" :disabled="busy">
+          <option value="xlsx">Excel</option>
+          <option value="csv">CSV</option>
+        </select>
+        <button class="btn" :disabled="busy" @click="handleExport">⇩ 导出用户数据</button>
+      </template>
+      <button class="btn btn-soft" title="重新查询商城已有用户，不会从小程序拉取新账号" :disabled="busy" @click="run(async () => { await refreshReferences(); await load(1, true) }, '已刷新商城用户数据')">
         ⟳ 刷新用户数据
       </button>
     </div>
@@ -195,7 +208,7 @@ onMounted(() =>
         <span>所属俱乐部</span>
         <select v-model="filters.clubId">
           <option value="">全部俱乐部</option>
-          <option v-for="c in clubs" :key="c.id" :value="c.id">{{ c.name }}</option>
+          <option v-for="c in clubs" :key="c.id" :value="c.id">{{ c.name }}（{{ c.clubCode }}）</option>
         </select>
       </label>
       <label class="field">
@@ -339,7 +352,7 @@ onMounted(() =>
             <input v-model.trim="draft.displayName" maxlength="128" placeholder="请输入用户姓名或昵称" />
           </div>
           <div class="form-item">
-            <label>手机号</label>
+            <label>手机号（只读，换号需本人核验）</label>
             <input :value="current.verifiedPhone || '未绑定'" readonly />
           </div>
           <div class="form-item">
@@ -377,7 +390,7 @@ onMounted(() =>
           <h4>备注</h4>
         </div>
         <div class="form-item">
-          <label>用户备注</label>
+          <label>用户备注（选填）</label>
           <textarea v-model.trim="draft.remark" rows="3" maxlength="500" placeholder="可填写客服跟进说明或身份备注" />
         </div>
       </section>
