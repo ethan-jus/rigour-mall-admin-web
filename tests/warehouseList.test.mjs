@@ -126,3 +126,20 @@ test('同仓撤销释放后历史占用流水不再指向不可访问的任务�
   assert.deepEqual(relatedTask({ ...reserve, bizNo: 'CK1' }), { taskNo: 'CK1' })
   assert.deepEqual(relatedTask({ bizNo: 'PS1', bizType: 'ORDER_DEDUCT' }), { shipmentNo: 'PS1' })
 })
+
+test('各状态徽标预告点击后的实际行数，排除即将清除的阶段或商品条件', () => {
+  for (const name of ['在库', '待入库', '申请发票', '待出库', '全部']) {
+    const { data, tab, count, total, filters } = setup()
+    const item = { skuId: '01', shippedQty: 3, qualifiedQty: 0, rejectedQty: 0, damagedQty: 0, shortQty: 0 }
+    data.value = { ...data.value, transfers: [{ toWarehouseId: 'W1', items: [item] }] }
+    Object.assign(filters, { category: 'C', skuId: '01', phase: 'PENDING' })
+    const expected = count(name)
+    tab.value = name
+    assert.equal(total.value, 1, name)
+    assert.equal(expected, total.value, name)
+    if (name === '申请发票') {
+      filters.keyword = '不匹配的申请号'
+      assert.equal(count(name), 0)
+    }
+  }
+})

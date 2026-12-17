@@ -39,15 +39,18 @@ export function useWarehouseList(data: Ref<Inventory>, warehouseId: Ref<string>)
   const skus = computed(() => new Map(data.value.skus.map(s => [s.id, s])))
   const sku = (id: string | null) => id ? skus.value.get(id) : undefined
 
+  function keywordMatches(...values: (string | null | undefined)[]) {
+    if (!filters.keyword) return true
+    const term = filters.keyword.toLowerCase()
+    return values.some(text => text?.toLowerCase().includes(term))
+  }
   function matches(id: string | null, ...other: (string | null | undefined)[]) {
     const product = sku(id)
     if (filters.category && filters.category !== (product?.categoryCode || product?.categoryName)) return false
     if (filters.supplier && filters.supplier !== (product?.supplierCode || product?.supplierName)) return false
     if (filters.skuId && id !== filters.skuId) return false
-    if (!filters.keyword) return true
-    const term = filters.keyword.toLowerCase()
-    return [product?.productName, product?.productCode, product?.skuCode, product?.specSummary, product?.categoryName, ...other]
-      .some(text => text?.toLowerCase().includes(term))
+    return keywordMatches(product?.productName, product?.productCode, product?.skuCode,
+      product?.specSummary, product?.categoryName, ...other)
   }
   function during(time?: string | null) {
     if (!filters.from && !filters.to) return true
@@ -88,10 +91,15 @@ export function useWarehouseList(data: Ref<Inventory>, warehouseId: Ref<string>)
     during(lot?.receivedAt || a?.occurredAt) && matches(skuId, lot?.id, lot?.sourceNo, a?.no, a?.trackingNo,
       a?.orderNo, a?.taskLine?.productName, a?.taskLine?.skuCode)))
   const visible = computed(() => visibleStock(matched.value, filters.phase))
+  // 计数预告目标标签的结果。发票按单据查，切入时清除品类、供应商和规格。
+  const invoices = computed(() => rows.value.filter(({ activity }) => activity?.status === 'INVOICE' &&
+    during(activity.occurredAt) && keywordMatches(activity.no, activity.orderNo, activity.trackingNo)))
   function count(name: Tab) {
-    if (name === '待入库') return filters.phase ? 0 : incoming.value.length
+    if (name === '待入库') return incoming.value.length
     if (name === '全部') return visible.value.length
-    return visible.value.filter(r => r.status === name).length
+    if (name === '申请发票') return invoices.value.length
+    const list = name === '待出库' ? visible.value : matched.value
+    return list.filter(r => r.status === name).length
   }
   const inboundTab = computed(() => view.value === '库存明细' && tab.value === '待入库')
   const stock = computed(() => {
@@ -99,6 +107,7 @@ export function useWarehouseList(data: Ref<Inventory>, warehouseId: Ref<string>)
       return matched.value.filter(({ lot }) => lot && (!filters.source || filters.source === lot.sourceType) &&
         (!filters.remainder || (filters.remainder === 'zero' ? lot.remainingQty === 0 : lot.remainingQty > 0)))
     }
+    if (tab.value === '申请发票') return invoices.value
     return tab.value === '全部' ? visible.value : visible.value.filter(r => r.status === tab.value)
   })
   const total = computed(() => {
