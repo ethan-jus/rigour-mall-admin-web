@@ -22,16 +22,15 @@ test('category api builds filter query, saves drafts, toggles publish and delete
 
   await listCategories({ keyword: '台呢', status: 'ENABLED', published: 'true' }, 2, 10)
   const created = await saveCategory({
-    code: '',
     name: '台呢',
     shortName: '台呢',
     alias: '球台布',
-    iconKey: '▣',
+    iconKey: 'images/cloth.jpg',
     description: '赛事级台呢',
     defaultSupplierId: '126236643139534849',
     sortOrder: 10,
     status: 'ENABLED',
-    published: true,
+    published: false,
   })
   await setCategoryPublished(created, true)
   await deleteCategory({ ...created, version: 2 })
@@ -45,4 +44,40 @@ test('category api builds filter query, saves drafts, toggles publish and delete
   assert.deepEqual(JSON.parse(calls[2].init.body), { version: 1, published: true })
   assert.equal(calls[3].url, '/api/admin/v1/catalog/categories/101?version=2')
   assert.equal(calls[3].init.method, 'DELETE')
+})
+
+test('manual category creation requires all eight fields and leaves generated fields to the server', async (t) => {
+  const draft = {
+    name: '台呢', shortName: '台呢', alias: '球台布', status: 'DRAFT',
+    iconKey: 'images/cloth.jpg', description: '比赛用', sortOrder: 0, defaultSupplierId: '126236643139534849',
+  }
+  const requests = []
+  t.mock.method(globalThis, 'fetch', async (_, init) => {
+    requests.push(JSON.parse(init.body))
+    return Response.json({ id: '101', code: 'CAT101' })
+  })
+  for (const key of Object.keys(draft)) {
+    await assert.rejects(saveCategory({ ...draft, [key]: key === 'sortOrder' ? '' : ' ' }), /请/)
+  }
+  assert.equal(requests.length, 0)
+  await saveCategory({ ...draft, code: 'MANUAL', id: '101', published: true })
+  assert.deepEqual(requests, [draft])
+})
+
+test('editing a historical category keeps its version, publication and hidden references', async (t) => {
+  const item = { id: '101', code: 'CAT101', version: 4, parentId: '12', defaultCreditTermCode: 'NET30' }
+  const draft = {
+    name: '赛事台呢', shortName: '', alias: '', status: 'ENABLED', published: true,
+    iconKey: '', description: '', sortOrder: 0, defaultSupplierId: '',
+  }
+  t.mock.method(globalThis, 'fetch', async (url, init) => {
+    assert.equal(url, '/api/admin/v1/catalog/categories/101')
+    assert.equal(init.method, 'PUT')
+    assert.deepEqual(JSON.parse(init.body), {
+      version: 4, name: '赛事台呢', shortName: null, alias: null, status: 'ENABLED', published: true,
+      iconKey: null, description: null, sortOrder: 0, defaultSupplierId: null, parentId: '12', defaultCreditTermCode: 'NET30',
+    })
+    return Response.json(item)
+  })
+  await saveCategory(draft, item)
 })

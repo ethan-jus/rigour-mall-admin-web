@@ -303,7 +303,7 @@ function submit() {
     title="角色模块权限配置"
     @close="roleDialog = false"
   >
-    <RolePanel ref="rolePanel" :role-counts="roleCounts" in-dialog @changed="run(() => load())" />
+    <RolePanel ref="rolePanel" :role-counts="roleCounts" @changed="run(() => load())" />
     <template #footer>
       <button class="btn" @click="roleDialog = false">关闭</button>
       <button
