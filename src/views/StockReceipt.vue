@@ -29,15 +29,19 @@ function skipDuplicates() {
 }
 const filename = ref('')
 const page = ref(1)
-const size = 8
-const start = computed(() => (page.value - 1) * size)
+const size = ref(8)
+const start = computed(() => (page.value - 1) * size.value)
 const total = computed(() => rows.value.reduce((n, row) => n + receiptQty(row), 0))
 
+function resize(count: number) {
+  size.value = count
+  page.value = 1
+}
 function add(sku: Sku) {
   const previous = props.lots.find(lot => lot.skuId === sku.id)
   rows.value.push({ sku, inputUnit: previous?.inputUnit ?? 'PIECE', inputQty: 1 })
   keyword.value = ''
-  page.value = Math.ceil(rows.value.length / size)
+  page.value = Math.ceil(rows.value.length / size.value)
 }
 function remove(index: number) {
   rows.value.splice(index, 1)
@@ -148,7 +152,9 @@ function save() {
       <template v-else-if="rows.length">
         <div class="table-wrap">
           <table class="data-table">
-            <thead><tr><th>序号</th><th>商品资料 / 规格</th><th>整箱换算</th><th>单位方式</th><th>数量</th><th>折合件数</th><th>操作</th></tr></thead>
+            <thead>
+              <tr><th>序号</th><th>商品资料 / 规格</th><th>整箱换算</th><th>单位方式</th><th>数量</th><th>折合件数</th><th class="op-cell">操作</th></tr>
+            </thead>
             <tbody>
               <tr v-for="(row, index) in rows.slice(start, start + size)" :key="start + index">
                 <td class="idx">{{ start + index + 1 }}<span v-if="duplicates.has(start + index)" class="cell-sub">重复</span></td>
@@ -165,12 +171,13 @@ function save() {
                     step="1" aria-label="入库数量" :disabled="busy" />
                 </label></td>
                 <td><b>{{ receiptQty(row) }}</b> 件</td>
-                <td><button type="button" class="op-btn danger" :disabled="busy" @click="remove(start + index)">移除</button></td>
+                <td class="op-cell"><button type="button" class="op-btn danger" :disabled="busy" @click="remove(start + index)">移除</button></td>
               </tr>
             </tbody>
           </table>
         </div>
-        <Pager v-if="rows.length > size" :page="page" :size="size" :total="rows.length" @change="page = $event" />
+        <Pager selectable :page="page" :size="size" :total="rows.length" :busy="busy"
+          @change="page = $event" @resize="resize" />
       </template>
       <label v-if="!bulk || rows.length" class="field">
         <span>入库说明</span><textarea v-model.trim="reason" maxlength="500" placeholder="如盘点补录、期初库存" :disabled="busy" />
@@ -187,6 +194,7 @@ function save() {
 </template>
 <style scoped>
 .receipt { width: min(950px, 100% - 24px); }
+.receipt .table-wrap { max-height: 50vh; }
 .form-stack { grid-template-columns: minmax(0, 1fr); }
 .data-table { min-width: 740px; }
 td .field { min-width: 0; }

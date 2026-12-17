@@ -33,14 +33,17 @@ onMounted(() => search())
     </form>
     <div v-if="products" class="table-wrap">
       <table class="data-table">
-        <thead><tr><th>商品图</th><th>商品 / 品类</th><th>商品编码 / 规格</th><th>件 / 箱</th><th>操作</th></tr></thead>
+        <thead>
+          <tr><th>序号</th><th>商品图</th><th>商品 / 品类</th><th>商品编码 / 规格</th><th>件 / 箱</th><th class="op-cell">操作</th></tr>
+        </thead>
         <tbody>
-          <tr v-for="sku in products.items" :key="sku.id">
+          <tr v-for="(sku, i) in products.items" :key="sku.id">
+            <td class="idx">{{ (products.page - 1) * products.size + i + 1 }}</td>
             <td><ProductPhoto :src="sku.imageKey" :name="sku.productName" /></td>
-            <td class="wrap-cell"><b>{{ sku.productName }}</b><span class="cell-sub">{{ sku.categoryName }}</span></td>
+            <td class="wrap-cell"><b>{{ sku.productName }}</b><span class="cell-sub">{{ sku.categoryName || '未分类' }}</span></td>
             <td class="wrap-cell">{{ sku.productCode }}<span class="cell-sub">{{ sku.skuCode }} {{ sku.specSummary }}</span></td>
             <td>{{ sku.packQty }}</td>
-            <td>
+            <td class="op-cell">
               <span v-if="selected.includes(sku.id)" class="chip chip-success">已添加</span>
               <button v-else class="op-btn" :disabled="busy || selected.length >= limit" @click="emit('add', sku)">添加</button>
             </td>
@@ -49,12 +52,15 @@ onMounted(() => search())
       </table>
       <p v-if="!products.items.length && !busy" class="empty-state">暂无符合条件的可用商品</p>
     </div>
-    <Pager v-if="products" v-bind="products" :busy="busy" @change="search($event, applied)" />
+    <Pager v-if="products" v-bind="products" selectable :busy="busy"
+      @change="search($event, applied)" @resize="search(1, applied, $event)" />
     <div class="form-actions"><button class="btn btn-primary" :disabled="busy" @click="emit('close')">完成选择（{{ selected.length }} / {{ limit }}）</button></div>
   </EditorDialog>
 </template>
 
 <style scoped>
 .sku-dialog { width: min(760px, calc(100% - 24px)); }
+.sku-dialog .table-wrap { max-height: 50vh; }
+.sku-dialog .wrap-cell { overflow-wrap: anywhere; }
 .sku-dialog table { min-width: 560px; margin-top: 16px; }
 </style>
