@@ -7,7 +7,7 @@ import { getOrder } from '../src/api/orders.ts'
 
 test('订单物流区按明细类型、任务和基础件数展示仓库履约进度', async t => {
   const vite = await createServer({
-    server: { middlewareMode: true, hmr: false, watch: null },
+    server: { middlewareMode: true, hmr: false, ws: false, watch: null },
     optimizeDeps: { noDiscovery: true },
   })
   t.after(() => vite.close())

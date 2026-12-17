@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { contractCopyHtml, contractFacts } from '../src/views/orderContractCopy.ts'
+import { contractCopyHtml, contractFacts, printContractCopy, signedOriginal } from '../src/views/orderContractCopy.ts'
 import { printFields } from '../src/views/orderPrint.ts'
 
 const labels = {
@@ -51,4 +51,35 @@ test('打印支付方式取订单留存档位，按公共字典区分货到付�
   assert.match(printed('CREDIT', 'COD', 1), /货到付款/)
   assert.match(printed('CREDIT', 'APR-60', 60), /账期支付.*60/)
   assert.equal(printed('CASH', null, null), '现金支付')
+})
+
+test('仅已签署合同且本次返回安全私链时才展示原件，缺原件和链接暂不可用分开说明', () => {
+  assert.equal(signedOriginal(contract).url, contract.contractFile.url)
+  assert.equal(signedOriginal({ ...contract, status: 'PENDING_SIGN' }).url, '')
+  assert.match(signedOriginal({ ...contract, contractFile: null }).message, /未关联/)
+  for (const url of [null, 'javascript:alert(1)', 'http://example.invalid', 'https://example:pass@example.invalid']) {
+    const result = signedOriginal({ ...contract, contractFile: { url } })
+    assert.equal(result.url, '')
+    assert.match(result.message, /暂不可用/)
+  }
+})
+
+test('合同打印保留文档到 afterprint，兼容提前返回、超时和浏览器抛错', t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const target = Object.assign(new EventTarget(), { focus() {}, print() {} })
+  let released = 0
+  const release = () => { released++ }
+  const dispose = printContractCopy(target, release)
+  assert.equal(released, 0)
+  target.dispatchEvent(new Event('afterprint'))
+  dispose()
+  assert.equal(released, 1)
+  printContractCopy(target, release)
+  t.mock.timers.tick(60_000)
+  assert.equal(released, 2)
+  target.print = () => { throw new Error('打印不可用') }
+  assert.throws(() => printContractCopy(target, release), /打印不可用/)
+  target.dispatchEvent(new Event('afterprint'))
+  t.mock.timers.tick(60_000)
+  assert.equal(released, 3)
 })

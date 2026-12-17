@@ -1,4 +1,4 @@
-import { downloadFile, query, read, request } from './http.ts'
+import { query, read, request, saveDownload } from './http.ts'
 import type { PlanView } from './stockPlans.ts'
 import type { Page } from './system.ts'
 
@@ -533,17 +533,45 @@ export interface OrderDetail {
 
 const ordersPath = '/api/admin/v1/trade/orders'
 
-export function getOrders(filters: OrderFilters, page: number, size: number) {
-  return read<OrderPage>(`${ordersPath}?${query({ ...filters, keyword: filters.keyword?.trim(), page, size })}`)
+export function getOrders(filters: OrderFilters, page: number, size: number, signal?: AbortSignal) {
+  return read<OrderPage>(`${ordersPath}?${query({ ...filters, keyword: filters.keyword?.trim(), page, size })}`, signal)
+}
+
+type PaymentTab = { mode?: SettlementMode; paymentStatus?: OrderPaymentStatus }
+
+/** 基础筛选与支付页签取交集。冲突页签不可选，不能静默覆盖已查询的支付条件。 */
+export function orderTabMatches(filters: OrderFilters, tab: PaymentTab) {
+  return (!tab.mode || !filters.settlementMode || tab.mode === filters.settlementMode)
+    && (!tab.paymentStatus || !filters.paymentStatus || tab.paymentStatus === filters.paymentStatus)
+}
+
+/** 底部页码只影响明细。五个页签共用未叠加当前分组的统计，不按标签逐个请求。 */
+export async function getOrderList(filters: OrderFilters, tab: PaymentTab, page: number, signal?: AbortSignal) {
+  if (!orderTabMatches(filters, tab)) throw new Error('当前筛选条件与支付分组不一致，请重新查询。')
+  const size = 10
+  const query = { ...filters, settlementMode: tab.mode ?? filters.settlementMode, paymentStatus: tab.paymentStatus ?? filters.paymentStatus }
+  const narrowed = query.settlementMode !== filters.settlementMode || query.paymentStatus !== filters.paymentStatus
+  const [result, base] = await Promise.all([getOrders(query, page, size, signal), narrowed ? getOrders(filters, 1, 1, signal) : null])
+  const lastPage = Math.max(1, Math.ceil(result.total / result.size))
+  const current = page > lastPage ? await getOrders(query, lastPage, size, signal) : result
+  return { result: current, query, tabStats: base?.stats ?? current.stats }
 }
 
 export function getOrder(orderNo: string, signal?: AbortSignal) {
   return read<OrderDetail>(`${ordersPath}/${encodeURIComponent(orderNo)}`, signal)
 }
 
-export function exportOrders(filters: OrderFilters = {}, orderNo?: string) {
+export async function exportOrders(filters: OrderFilters = {}, orderNo?: string) {
   const params = query({ ...filters, keyword: filters.keyword?.trim(), orderNo })
-  return downloadFile(`${ordersPath}/export${params ? `?${params}` : ''}`, orderNo ? `订单明细-${orderNo}.xlsx` : '订单列表.xlsx')
+  const response = await request(`${ordersPath}/export${params ? `?${params}` : ''}`)
+  const type = response.headers.get('Content-Type')?.split(';', 1)[0].trim().toLowerCase()
+  const file = await response.blob()
+  // 订单工作簿为 XLSX（ZIP），避免把空响应或网关错误内容保存为 Excel。
+  if (type !== 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+      || await file.slice(0, 4).text() !== 'PK\x03\x04') {
+    throw new Error('未收到有效的订单 Excel 文件，请重新导出。')
+  }
+  saveDownload(file, orderNo ? `订单明细-${orderNo}.xlsx` : '订单列表.xlsx')
 }
 
 export async function saveOrderPrice(orderNo: string, body: OrderPriceAdjustment, key: string) {

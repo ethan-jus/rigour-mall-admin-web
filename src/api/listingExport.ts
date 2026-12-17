@@ -47,9 +47,10 @@ export async function exportListings() {
   const rawCount = response.headers.get('X-Export-Count')
   const count = Number(rawCount)
   const contentType = response.headers.get('Content-Type')?.split(';', 1)[0]?.trim()
-  if (contentType !== excelMime || rawCount === null || !/^\d+$/.test(rawCount) || !Number.isSafeInteger(count)) {
+  const file = await response.blob()
+  if (contentType !== excelMime || !file.size || rawCount === null || !/^\d+$/.test(rawCount) || !Number.isSafeInteger(count)) {
     throw new Error('未收到有效的在售商品 Excel 文件，请重新导出。')
   }
-  saveDownload(await response.blob(), exportFilename(response.headers.get('Content-Disposition')))
+  saveDownload(file, exportFilename(response.headers.get('Content-Disposition')))
   return count
 }

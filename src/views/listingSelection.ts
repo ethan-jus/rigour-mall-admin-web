@@ -6,6 +6,21 @@ export type ListingChoice = Omit<SaleableProduct, 'skus'> & SaleableSku & {
   value: string
 }
 
+/** 可售主档、启用规格分开统计。已有货架优先计为已录入，避免重复扣除。 */
+export function listingChoiceCounts(products: SaleableProduct[]) {
+  const counts = { products: products.length, skus: 0, listed: 0, unavailable: 0, available: 0, withoutSkus: 0 }
+  for (const product of products) {
+    if (!product.skus.length) counts.withoutSkus++
+    for (const sku of product.skus) {
+      counts.skus++
+      if (sku.alreadyListed) counts.listed++
+      else if (!product.categoryEnabled) counts.unavailable++
+      else counts.available++
+    }
+  }
+  return counts
+}
+
 /** 新增货架排除已添加的规格。促销可选已上架的门槛商品，也可赠送未上架的规格。 */
 export function listingChoices(products: SaleableProduct[], keyword: string, scene: 'LISTING' | 'PROMOTION' = 'LISTING') {
   const query = keyword.trim().toLowerCase()

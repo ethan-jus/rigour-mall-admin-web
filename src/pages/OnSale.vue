@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, defineAsyncComponent, onMounted, ref } from 'vue'
+import { computed, defineAsyncComponent, onBeforeUnmount, onMounted, ref, shallowRef } from 'vue'
 import { newRequestKey } from '../api/http'
 import { listingLabels, listingStatusActions, loadListingLabels, productUnitLabel, type StatusOperation } from '../api/listingDisplay'
 import {
@@ -30,6 +30,7 @@ import {
 import EditorDialog from '../components/EditorDialog.vue'
 import ListingImagePreview from '../components/ListingImagePreview.vue'
 import PageTitle from '../components/PageTitle.vue'
+import Pager from '../components/Pager.vue'
 import { hasGlobalPermission as can, linkFor } from '../router'
 import { useTask } from '../task'
 import { toast } from '../toast'
@@ -59,6 +60,9 @@ const labels = ref(listingLabels({}))
 const categories = ref<CategoryOption[]>([])
 const suppliers = ref<SupplierOption[]>([])
 const dialog = ref<Dialog | null>(null)
+// 每次打开单独跟踪读取，关闭后允许立即重开，旧请求不再回填或报错。
+const detailTask = shallowRef<ReturnType<typeof useTask>>()
+onBeforeUnmount(() => { detailTask.value = undefined })
 const detail = ref<Listing | null>(null)
 const editorUploading = ref(false)
 const showImport = ref(false)
@@ -72,12 +76,13 @@ const { busy: loading, error: listError, run: runList } = useTask()
 const { busy: dictLoading, error: dictError, run: runDicts } = useTask()
 const { busy: categoryLoading, error: categoryError, run: runCategories } = useTask()
 const { busy: supplierLoading, error: supplierError, run: runSuppliers } = useTask()
-const { busy: dialogBusy, error: dialogError, run: runDialog } = useTask()
-const { busy: downloadBusy, run: runDownload } = useTask()
+const { busy: dialogBusy, run: runDialog } = useTask()
+const { busy: exportBusy, run: runDownload } = useTask()
+const { busy: templateBusy, run: runTemplate } = useTask()
 
-const currency = new Intl.NumberFormat('zh-CN', { style: 'currency', currency: 'CNY' })
+const currency = new Intl.NumberFormat('zh-CN', { style: 'currency', currency: 'CNY', maximumFractionDigits: 4 })
 const cards = computed(() => {
-  const stats = table.value?.stats
+  const stats = listError.value ? undefined : table.value?.stats
   return [
     { label: '品类数量', value: stats?.publishedCategoryCount, unit: '个', tone: 'violet', icon: '▣', foot: '小程序在售品类', url: linkFor('categories') },
     { label: '商品数量', value: stats?.totalCount, unit: '个', tone: 'cyan', icon: '◈',
@@ -106,14 +111,6 @@ const dialogEyebrow = computed(() => {
     case 'status': return 'CONFIRM'
     default: return ''
   }
-})
-const totalPages = computed(() => Math.max(1, Math.ceil((table.value?.total ?? 0) / (table.value?.size ?? pageSize))))
-const pageNumbers = computed(() => {
-  const current = table.value?.page ?? 1
-  const last = totalPages.value
-  if (last <= 7) return Array.from({ length: last }, (_, index) => index + 1)
-  const neighbours = Array.from({ length: 5 }, (_, index) => current + index - 2)
-  return [...new Set([1, ...neighbours.filter((n) => n > 1 && n < last), last])]
 })
 
 function loadPage(page = table.value?.page ?? 1, nextFilters = appliedFilters) {
@@ -156,7 +153,7 @@ function downloadExport() {
 
 function downloadTemplate() {
   if (!canImport.value) return
-  void runDownload(downloadListingTemplate, '在售商品模板已下载。')
+  void runTemplate(downloadListingTemplate, '在售商品模板已下载。')
 }
 
 function search() {
@@ -171,12 +168,20 @@ function resetFilters() {
 function loadDetail() {
   const current = dialog.value
   if (current?.kind !== 'detail' && current?.kind !== 'edit') return
-  void runDialog(async () => {
-    detail.value = await getListing(current.row.saleProductNo)
+  const task = detailTask.value ??= useTask()
+  void task.run(async () => {
+    try {
+      const result = await getListing(current.row.saleProductNo)
+      if (detailTask.value === task) detail.value = result
+    } catch (cause) {
+      if (detailTask.value === task) throw cause
+    }
   })
 }
 
 function openDialog(next: Dialog) {
+  if (dialogBusy.value || editorUploading.value) return
+  detailTask.value = undefined
   detail.value = null
   editorUploading.value = false
   attempt = undefined
@@ -185,7 +190,9 @@ function openDialog(next: Dialog) {
 }
 
 function closeDialog() {
-  if (!dialogBusy.value && !editorUploading.value) dialog.value = null
+  if (dialogBusy.value || editorUploading.value) return
+  detailTask.value = undefined
+  dialog.value = null
 }
 
 function keyFor(payload: unknown) {
@@ -273,11 +280,11 @@ onMounted(() => {
         <span class="spacer" aria-hidden="true"></span>
         <button v-if="can('onSale.promotions')" type="button" class="btn btn-soft" :disabled="dictLoading" @click="showPromotions = true">促销规则设置</button>
         <button
-          v-if="canImport" type="button" class="btn" :disabled="downloadBusy"
+          v-if="canImport" type="button" class="btn" :disabled="templateBusy"
           @click="downloadTemplate"
-        >在售商品模板下载</button>
-        <button v-if="canImport" type="button" class="btn" :disabled="dictLoading" @click="showImport = true">批量导入在售商品</button>
-        <button v-if="can('onSale.create')" type="button" class="btn btn-primary" :disabled="dictLoading" @click="openDialog({ kind: 'create' })">
+        >{{ templateBusy ? '正在下载模板…' : '在售商品模板下载' }}</button>
+        <button v-if="canImport" type="button" class="btn" :disabled="dictLoading || loading" @click="showImport = true">批量导入在售商品</button>
+        <button v-if="can('onSale.create')" type="button" class="btn btn-primary" :disabled="dictLoading || loading" @click="openDialog({ kind: 'create' })">
           新增在售商品
         </button>
       </div>
@@ -329,11 +336,11 @@ onMounted(() => {
       <div class="panel-heading">
         <div><span class="eyebrow">DATA LIST</span><h2>在售商品清单</h2></div>
         <div class="right">
-          <span class="count-badge">共 {{ table?.total ?? '—' }} 条</span>
-          <button v-if="can('onSale.export')" class="btn btn-sm" type="button" :disabled="downloadBusy" @click="downloadExport">导出列表</button>
+          <span class="count-badge">共 {{ listError ? '—' : table?.total ?? '—' }} 条</span>
+          <button v-if="can('onSale.export')" class="btn btn-sm" type="button" title="导出全部在售商品，不受当前筛选条件限制" :disabled="exportBusy" @click="downloadExport">{{ exportBusy ? '正在导出…' : '导出全部' }}</button>
         </div>
       </div>
-      <div v-if="table?.items.length" class="table-wrap">
+      <div class="table-wrap">
         <table class="data-table listing-table">
           <thead>
             <tr>
@@ -352,7 +359,7 @@ onMounted(() => {
               <th scope="col" class="op-cell">操作</th>
             </tr>
           </thead>
-          <tbody>
+          <tbody v-if="table && !listError">
             <tr v-for="(row, index) in table.items" :key="row.saleProductNo">
               <td class="idx">{{ (table.page - 1) * table.size + index + 1 }}</td>
               <td>
@@ -361,18 +368,18 @@ onMounted(() => {
                 </div>
               </td>
               <td class="listing-name" :title="listingSkuContext(row)">
-                <b>{{ row.productName }}</b><br />
+                <b>{{ listingProductName(row) }}</b><br />
                 <span class="muted">{{ row.saleProductNo }}</span>
                 <span class="listing-sku-context">{{ listingSkuContext(row) }}</span>
               </td>
               <td>{{ row.categoryName }}</td>
-              <td class="money">{{ currency.format(row.baseSalePrice) }}</td>
+              <td class="money">{{ currency.format(row.baseSalePrice) }} / {{ productUnitLabel(labels.productUnit, row.baseUnit) || '—' }}</td>
               <td class="money">{{ row.costPrice == null ? '—' : currency.format(row.costPrice) }}</td>
               <td>{{ listingUnit(row, labels.unit.CASE, labels.productUnit) }}</td>
               <td>{{ row.supplierName || '—' }}</td>
               <td>
                   <b :class="{ 'listing-stock-low': row.stockWarning && row.stockQuantity != null }">{{ listingQuantity(row.stockQuantity) }}</b>
-                  <span v-if="row.stockWarning && row.stockQuantity != null" class="listing-stock-low" title="低于库存安全量" aria-label="低库存"> ⚠</span>
+                  <span v-if="row.stockWarning && row.stockQuantity != null" class="listing-stock-low" title="达到或低于安全库存" aria-label="低库存"> ⚠</span>
               </td>
               <td>{{ row.totalSalesQuantity == null ? '—' : `${listingQuantity(row.totalSalesQuantity)} ${productUnitLabel(labels.productUnit, row.baseUnit) || ''}` }}</td>
               <td>
@@ -383,19 +390,19 @@ onMounted(() => {
               <td class="state-cell"><span :class="`chip chip-${statusMeta[listingProductStatus(row)]}`">{{ labels.status[listingProductStatus(row)] ?? '—' }}</span></td>
               <td class="op-cell">
                 <div class="op-group">
-                  <button v-if="row.allowedActions.includes('VIEW')" type="button" class="op-btn" @click="openDialog({ kind: 'detail', row })">查看</button>
+                  <button v-if="row.allowedActions.includes('VIEW')" :disabled="loading" type="button" class="op-btn" @click="openDialog({ kind: 'detail', row })">查看</button>
                   <button
                     v-if="can('onSale.edit') && row.allowedActions.includes('EDIT')"
-                    type="button" class="op-btn" @click="openDialog({ kind: 'edit', row })"
+                    type="button" class="op-btn" :disabled="loading" @click="openDialog({ kind: 'edit', row })"
                   >编辑</button>
                   <button
                     v-if="can('onSale.delete') && row.allowedActions.includes('DELETE')"
-                    type="button" class="op-btn danger" title="删除未发布草稿"
+                    type="button" class="op-btn danger" :disabled="loading" title="删除未发布草稿"
                     @click="openDialog({ kind: 'delete', row })"
                   >删除</button>
                   <button
                     v-for="operation in actionsFor(row)" :key="operation.action"
-                    type="button" class="op-btn" :class="{ danger: operation.action === 'OFF_SHELF' }"
+                    type="button" class="op-btn" :disabled="loading" :class="{ danger: operation.action === 'OFF_SHELF' }"
                     @click="openDialog({ kind: 'status', row, operation })"
                   >{{ operation.label }}</button>
                 </div>
@@ -404,22 +411,19 @@ onMounted(() => {
           </tbody>
         </table>
       </div>
-      <p v-else-if="loading" class="empty-state" role="status">正在加载在售商品…</p>
-      <p v-else-if="table && !listError" class="empty-state">没有符合条件的在售商品。</p>
-      <nav v-if="table && !loading" class="pagination" aria-label="在售商品分页">
-        <span>共 <b>{{ table.total }}</b> 条 · 每页 {{ table.size }} 条</span>
-        <span class="pages">
-          <button type="button" class="page-btn" aria-label="上一页" :disabled="table.page <= 1" @click="loadPage(table.page - 1)">‹</button>
-          <button v-for="page in pageNumbers" :key="page" type="button" class="page-btn"
-            :class="{ 'is-active': page === table.page }" :aria-current="page === table.page ? 'page' : undefined"
-            @click="page !== table.page && loadPage(page)"
-          >{{ page }}</button>
-          <button type="button" class="page-btn" aria-label="下一页" :disabled="table.page >= totalPages" @click="loadPage(table.page + 1)">›</button>
-        </span>
-      </nav>
+      <p v-if="listError" class="empty-state">清单加载失败，请重新查询。</p>
+      <p v-else-if="loading && !table?.items.length" class="empty-state" role="status">正在加载在售商品…</p>
+      <p v-else-if="!table?.items.length" class="empty-state">没有符合条件的在售商品。</p>
+      <Pager
+        v-if="table && !listError" numbered aria-label="在售商品分页"
+        :page="table.page" :size="table.size" :total="table.total" :busy="loading" @change="loadPage"
+      />
     </section>
 
-    <ListingImportDialog v-if="showImport && canImport" :labels="labels" :can-edit="can('onSale.edit')" @close="showImport = false" @imported="loadPage()" />
+    <ListingImportDialog
+      v-if="showImport && canImport" :labels="labels" :can-edit="can('onSale.edit')"
+      :template-busy="templateBusy" @download="downloadTemplate" @close="showImport = false" @imported="loadPage()"
+    />
     <EditorDialog
       v-if="dialog" :size="dialog.kind === 'delete' || dialog.kind === 'status' ? 'sm' : 'lg'"
       :title="dialogTitle" :eyebrow="dialogEyebrow"
@@ -443,8 +447,8 @@ onMounted(() => {
         <p>{{ dialog.operation.consequence }}</p>
       </template>
       <ListingDetail v-else-if="detail" :listing="detail" :labels="labels" />
-      <p v-else-if="dialogBusy" role="status">正在加载商品详情…</p>
-      <button v-else-if="dialogError" type="button" class="btn" @click="loadDetail">重试</button>
+      <p v-else-if="detailTask?.busy.value" role="status">正在加载商品详情…</p>
+      <button v-else-if="detailTask?.error.value" type="button" class="btn" @click="loadDetail">重试</button>
       <template #footer>
         <template v-if="dialog.kind === 'detail'">
           <button type="button" class="btn" @click="closeDialog">关闭</button>
@@ -488,6 +492,9 @@ onMounted(() => {
 .listing-sku-context { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .listing-table .op-cell { width: 212px; min-width: 212px; }
 .listing-table .state-cell { --pin-right: 212px; }
+@media (max-width: 620px) {
+  .listing-table .state-cell { position: static; }
+}
 .listing-stock-low { color: var(--danger); }
 .listing-cover { width: 38px; height: 38px; }
 .listing-stat-value { display: block; }

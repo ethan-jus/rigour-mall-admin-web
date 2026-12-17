@@ -6,8 +6,10 @@ import {
   baseTerm, getAccountRules, saveAccountRules, saveRisk, validateTerms,
   type AccountRules, type RiskSettings, type TermOption,
 } from '../api/orderSettings'
+import { useOrderRead } from './useOrderRead'
 import EditorDialog from '../components/EditorDialog.vue'
 import OrderTemplateSettings from './OrderTemplateSettings.vue'
+import { accountChanges } from './orderSettingsForm'
 import { hasGlobalPermission as can } from '../router'
 import { useTask } from '../task'
 
@@ -15,7 +17,9 @@ const props = defineProps<{ labels: OrderLabels }>()
 const emit = defineEmits<{ close: []; saved: [rules: AccountRules] }>()
 const tab = ref<'rules' | 'contracts' | 'risk'>(can('orders.accountRules') ? 'rules' : 'contracts')
 const contracts = ref<InstanceType<typeof OrderTemplateSettings>>()
-const { run, busy, error } = useTask()
+const { run: read, busy: loading, error } = useTask()
+const { run, busy } = useTask()
+const confirmDiscard = ref(false)
 const saved = ref<AccountRules>()
 const modes = ref<TermOption[]>([])
 const preferred = ref(-1)
@@ -25,11 +29,12 @@ const removing = ref<number>()
 const replacement = ref<number>()
 const pending = computed(() => adding.value || removing.value !== undefined)
 const enabled = computed(() => modes.value.filter(m => m.enabled))
-const locked = computed(() => busy.value || !!contracts.value?.busy)
-const changed = computed(() => saved.value && (pending.value
-  || saved.value.defaultTermCode !== modes.value[preferred.value]?.termCode
-  || JSON.stringify(saved.value.modes) !== JSON.stringify(modes.value)
-  || JSON.stringify(saved.value.risk) !== JSON.stringify(risk.value)))
+const locked = computed(() => busy.value || !!contracts.value?.saving)
+const changes = computed(() => {
+  const account = saved.value && can('orders.accountRules')
+    ? accountChanges(saved.value, modes.value, preferred.value, risk.value, adding.value) : []
+  return account.concat(contracts.value?.unsaved ?? [])
+})
 
 function resetModes(value: AccountRules) {
   modes.value = value.modes.map(item => ({ ...item }))
@@ -46,10 +51,14 @@ function templateFor(mode: TermOption) {
 
 function templateState(mode: TermOption) {
   if (mode.termCode === 'CASH') return '无需合同'
-  if (!mode.templateCode) return '保存后生成合同模板'
+  if (!mode.templateCode) return mode.termCode ? '未关联合同模板' : '保存后生成合同模板'
   const item = templateFor(mode)
-  if (!item) return mode.templateCode
+  if (!item) return mode.templateCode + (contracts.value?.templates ? ' · 未找到模板' : ' · 生效状态未核实')
   return item.active ? '合同已生效 · V' + item.active.versionNo : item.candidate ? '已确认 · 待生效' : '待配置合同'
+}
+
+function missingContract(mode: TermOption) {
+  return mode.termCode !== 'CASH' && (!mode.templateCode || !!contracts.value?.templates && !templateFor(mode)?.active)
 }
 
 function openTemplate(code: string) {
@@ -57,18 +66,29 @@ function openTemplate(code: string) {
   contracts.value?.selectTemplate(code)
 }
 
+const rulesRead = useOrderRead()
+
 function load() {
-  if (!can('orders.accountRules')) return
-  void run(async () => {
-    const value = await getAccountRules()
+  // 合同维护人员也可按订单查看权限读取已保存的档位，配置和风控仍需各自的管理权限。
+  if (!can('orders.accountRules') && !(can('orders') && can('orders.contractTemplates'))) return
+  void read(async () => {
+    const value = await rulesRead.load(getAccountRules)
+    if (!value) return
     saved.value = value
-    resetModes(value)
-    risk.value = { ...value.risk }
+    if (can('orders.accountRules')) {
+      resetModes(value)
+      risk.value = { ...value.risk }
+    }
   })
 }
 
 function close() {
-  if (!locked.value && (!(changed.value || contracts.value?.dirty) || window.confirm('还有未保存的修改，确定放弃并关闭？'))) emit('close')
+  if (locked.value) {
+    toast('正在保存，请稍后关闭。', 'info')
+    return
+  }
+  if (changes.value.length) confirmDiscard.value = true
+  else emit('close')
 }
 
 function addMode() {
@@ -101,8 +121,8 @@ function confirmDelete() {
 
 function save() {
   const current = saved.value
-  if (!current || !can('orders.accountRules') || pending.value || locked.value) return
   const isRisk = tab.value === 'risk'
+  if (!current || !can('orders.accountRules') || (!isRisk && pending.value) || locked.value) return
   void run(async () => {
     const next = isRisk ? await saveRisk(current.version, risk.value!)
       : await saveAccountRules(current.version, modes.value, preferred.value)
@@ -110,7 +130,7 @@ function save() {
     if (isRisk) risk.value = { ...next.risk }
     else {
       resetModes(next)
-      await contracts.value?.refresh()
+      void contracts.value?.refresh()
     }
     emit('saved', next)
   }, isRisk ? '已保存内部风控设置。' : '已保存支付与账期。')
@@ -123,20 +143,21 @@ onMounted(load)
   <EditorDialog title="账期规则和合同模块配置" eyebrow="ACCOUNT RULES · CONTRACT CONFIGURATION" size="xl"
     description="线上支付与账期最长30天，内部风控单独维护。合同正文与电子章确认保存后再生效。" @close="close">
     <nav class="policy-tabs" aria-label="支付、合同与内部风控配置">
-      <button v-if="can('orders.accountRules')" class="btn policy-tab" :class="{ 'is-active': tab === 'rules' }" @click="tab = 'rules'">支付与账期</button>
-      <button v-if="can('orders.contractTemplates')" class="btn policy-tab" :class="{ 'is-active': tab === 'contracts' }" @click="tab = 'contracts'">合同模块</button>
-      <button v-if="can('orders.accountRules')" class="btn policy-tab" :class="{ 'is-active': tab === 'risk' }" @click="tab = 'risk'">内部风控</button>
+      <button v-if="can('orders.accountRules')" class="btn policy-tab" :disabled="locked" :class="{ 'is-active': tab === 'rules' }" @click="tab = 'rules'">支付与账期</button>
+      <button v-if="can('orders.contractTemplates')" class="btn policy-tab" :disabled="locked" :class="{ 'is-active': tab === 'contracts' }" @click="tab = 'contracts'">合同模块</button>
+      <button v-if="can('orders.accountRules')" class="btn policy-tab" :disabled="locked" :class="{ 'is-active': tab === 'risk' }" @click="tab = 'risk'">内部风控</button>
     </nav>
+    <p v-if="loading && !saved" role="status">正在加载支付方式…</p>
+    <button v-if="error && !saved" class="link-btn" @click="load">重新加载支付方式</button>
     <OrderTemplateSettings v-if="can('orders.contractTemplates')" v-show="tab === 'contracts'" ref="contracts" :labels="labels" :terms="saved?.modes" />
     <template v-if="tab !== 'contracts' && can('orders.accountRules')">
-      <p v-if="busy && !saved" role="status">正在加载配置…</p>
       <fieldset v-if="saved && tab === 'rules'" class="policy" :disabled="locked">
         <header class="intro">
           <div><h3>支付与账期</h3><p>现金与货到付款为基础方式。信用账期可新增、删除，保存后仅对新订单生效。</p></div>
           <span class="chip chip-brand">线上最长30天</span>
         </header>
         <div class="toolbar">
-          <p>信用账期可配置 1–30 天，每个天数保留一个档位。</p>
+          <p>信用账期可配置 1–30 天，每个天数保留一个档位。货到付款和信用账期均从北京时间下单日按自然日起算。</p>
           <button class="btn btn-primary" :disabled="!!pending || modes.length >= 32" @click="adding = { name: '' }">＋ 新增账期</button>
         </div>
         <form v-if="adding" class="draft" @submit.prevent="addMode">
@@ -173,20 +194,21 @@ onMounted(load)
               <input v-if="mode.termCode === 'COD'" v-model.number="mode.days" type="number" min="1" max="30" aria-label="货到付款天数" />
               <template v-else>{{ mode.days }}</template><small>天</small>
             </div>
-            <p>{{ mode.termCode === 'CASH' ? '下单即时付款，不产生延期应付账期。' : mode.termCode === 'COD' ? '收货后付款，默认7天，可设置1至30天。' : '信用账期档位，可删除，线上账期最长30天。' }}</p>
-            <label><input v-model="mode.enabled" type="checkbox" :disabled="!!pending" @change="!modes[preferred]?.enabled && (preferred = modes.findIndex(m => m.enabled))" />在小程序提供此选项</label>
+            <p>{{ mode.termCode === 'CASH' ? '下单即时付款，不产生延期应付账期。' : mode.termCode === 'COD' ? '默认7天，可设置1至30天，从下单日起算。' : '信用账期档位，可删除，线上账期最长30天。' }}</p>
+            <label><input v-model="mode.enabled" type="checkbox" :disabled="!!pending" @change="!modes[preferred]?.enabled && (preferred = modes.findIndex(m => m.enabled))" />启用此支付方式</label>
             <label><input v-model="preferred" type="radio" :value="i" name="ptDefault" :disabled="!!pending || !mode.enabled" />设为默认选项</label>
             <div class="contract-state">
               <small :class="{ pending: mode.termCode !== 'CASH' && !templateFor(mode)?.active }">{{ templateState(mode) }}</small>
-              <button v-if="mode.templateCode && can('orders.contractTemplates')" class="btn btn-sm btn-soft" @click="openTemplate(mode.templateCode)">配置合同</button>
+              <small v-if="mode.enabled && missingContract(mode)" class="pending">无生效合同，小程序暂不可选</small>
+              <button v-if="mode.termCode !== 'CASH' && mode.templateCode && can('orders.contractTemplates')" class="btn btn-sm btn-soft" @click="openTemplate(mode.templateCode)">配置合同</button>
             </div>
           </article>
         </div>
         <section class="preview">
-          <h4>小程序支付选项预览</h4>
+          <h4>已勾选的支付方式</h4>
           <div class="options">
-            <div v-for="row in enabled" :key="row.termCode || 'draft-' + row.days" :class="{ active: modes[preferred] === row }">
-              <i /><div><strong>{{ title(row) }}</strong><small>{{ row.days }}天{{ modes[preferred] === row ? ' · 默认' : '' }}{{ row.termCode === 'CASH' ? ' · 即时付款' : ' · ' + templateState(row) }}</small></div>
+            <div v-for="row in enabled" :key="row.termCode || 'draft-' + row.days" :class="{ active: modes[preferred] === row && !missingContract(row) }">
+              <i /><div><strong>{{ title(row) }}</strong><small>{{ row.days }}天{{ modes[preferred] === row ? ' · 默认' : '' }}{{ row.termCode === 'CASH' ? ' · 即时付款' : missingContract(row) ? ' · 暂不可选' : ' · ' + templateState(row) }}</small></div>
             </div>
           </div>
           <p>实际可选项还需核对采购资格、授信及合同版本。个人用户仅支持微信即时支付。</p>
@@ -215,16 +237,23 @@ onMounted(load)
         </div>
       </fieldset>
       <p v-if="saved" class="status">当前生效配置 · 版本 {{ saved.version }}{{ tab === 'risk' && !risk?.basisConfirmed ? ' · 计算口径待业务确认' : '' }}</p>
-      <button v-if="error && !saved" class="link-btn" @click="load">重试</button>
     </template>
     <template #footer>
-      <span class="hint">{{ tab === 'risk' ? '风险配置不延长账期' : tab === 'rules' ? '仅对新订单生效' : '确认后需单独生效' }}</span>
+      <span class="hint">{{ tab === 'risk' ? '风险配置不延长账期' : tab === 'rules' ? '仅对新订单生效' : contracts?.hint }}</span>
       <button class="btn" :disabled="locked" @click="close">{{ tab === 'contracts' ? '关闭' : '取消' }}</button>
       <template v-if="tab === 'contracts' && can('orders.contractTemplates')">
-        <button class="btn btn-soft" :disabled="!contracts?.canConfirm" @click="contracts?.confirmTemplate()">确认（保存待生效）</button>
-        <button class="btn btn-primary" :disabled="!contracts?.canPublish" @click="contracts?.publishTemplate()">生效</button>
+        <button class="btn btn-soft" :disabled="!contracts?.canConfirm" @click="contracts?.confirmTemplate()">{{ contracts?.saving === 'confirm' ? '正在确认…' : '确认（保存待生效）' }}</button>
+        <button class="btn btn-primary" :disabled="!contracts?.canPublish" @click="contracts?.publishTemplate()">{{ contracts?.saving === 'publish' ? '正在生效…' : '生效' }}</button>
       </template>
-      <button v-else-if="can('orders.accountRules')" class="btn btn-primary" :disabled="!saved || locked || !!pending" @click="save">{{ tab === 'rules' ? '保存支付与账期' : '保存内部风控' }}</button>
+      <button v-else-if="tab !== 'contracts' && can('orders.accountRules')" class="btn btn-primary" :disabled="!saved || locked || (tab === 'rules' && !!pending)" @click="save">{{ busy ? '正在保存…' : tab === 'rules' ? '保存支付与账期' : '保存内部风控' }}</button>
+    </template>
+  </EditorDialog>
+  <EditorDialog v-if="confirmDiscard" title="放弃未保存的修改？" size="sm" @close="confirmDiscard = false">
+    <p>以下修改尚未保存，关闭后将丢失。</p>
+    <ul class="changes"><li v-for="item in changes" :key="item">{{ item }}</li></ul>
+    <template #footer>
+      <button type="button" class="btn" @click="confirmDiscard = false">继续编辑</button>
+      <button type="button" class="btn btn-primary" @click="emit('close')">放弃并关闭</button>
     </template>
   </EditorDialog>
 </template>
@@ -269,6 +298,8 @@ input[type="checkbox"], input[type="radio"] { width: 15px; height: 15px; margin:
 .options small { display: block; }
 .legal { border-color: var(--danger); }
 .hint { margin-right: auto; }
+.changes { padding-left: 20px; font-size: 13px; line-height: 1.9; overflow-wrap: anywhere; }
+button:disabled { cursor: not-allowed; opacity: .6; }
 .danger, [role="alert"] { color: var(--danger); }
 [role="status"] { color: var(--success); }
 @media (max-width:1200px) { .cards { grid-template-columns: repeat(2,minmax(0,1fr)); } .legal { grid-column: 1/-1; } }

@@ -6,7 +6,7 @@ import { renderToString } from 'vue/server-renderer'
 
 test('财务对话框按各自权限渲染，供应商换件回填实际票面信息，WebKit 预览 PDF 首页', async t => {
   const vite = await createServer({
-    server: { middlewareMode: true, hmr: false, watch: null },
+    server: { middlewareMode: true, hmr: false, ws: false, watch: null },
     optimizeDeps: { noDiscovery: true },
     plugins: [{
       name: 'finance-test-permissions',

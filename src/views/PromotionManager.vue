@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, useId } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, shallowRef, useId } from 'vue'
 import { newRequestKey } from '../api/http'
 import { promotionUnitLabel, type ListingLabels } from '../api/listingDisplay'
 import {
@@ -27,17 +27,20 @@ type View = { kind: 'list' | 'create' } | { kind: 'edit' | 'delete'; rule: Promo
 
 const props = defineProps<{ labels: ListingLabels }>()
 const emit = defineEmits<{ back: [] }>()
-const pageSize = 20
+const pageSize = 10
 const ruleFormId = `promotion-rule-${useId()}`
 const defaultFormId = `promotion-default-${useId()}`
 const data = ref<PromotionPage | null>(null)
 const view = ref<View>({ kind: 'list' })
+// 每次打开单独跟踪读取，关闭后允许立即重开，旧请求不再回填或报错。
+const detailTask = shallowRef<ReturnType<typeof useTask>>()
+onBeforeUnmount(() => { detailTask.value = undefined })
 const detail = ref<PromotionRule | null>(null)
 const defaultFormOpen = ref(false)
 let attempt: { payload: string; key: string } | undefined
 
 const { busy: loading, error: listError, run: runList } = useTask()
-const { busy, error, run } = useTask()
+const { busy, run } = useTask()
 const pending = computed(() => loading.value || busy.value)
 const decimal = new Intl.NumberFormat('zh-CN', { maximumFractionDigits: 4 })
 
@@ -95,6 +98,7 @@ function loadPage(page = data.value?.page ?? 1) {
 
 function open(next: View) {
   if (pending.value) return
+  detailTask.value = undefined
   detail.value = null
   attempt = undefined
   view.value = next
@@ -110,8 +114,14 @@ function close() {
 function loadDetail() {
   const current = view.value
   if (!can('onSale.promotions') || current.kind !== 'edit') return
-  void run(async () => {
-    detail.value = await getPromotionRule(current.rule.ruleNo)
+  const task = detailTask.value ??= useTask()
+  void task.run(async () => {
+    try {
+      const result = await getPromotionRule(current.rule.ruleNo)
+      if (detailTask.value === task) detail.value = result
+    } catch (cause) {
+      if (detailTask.value === task) throw cause
+    }
   })
 }
 
@@ -272,7 +282,7 @@ onMounted(() => { void loadPage() })
         </div>
         <p v-else-if="loading" class="promotion-empty" role="status">正在查询促销规则…</p>
         <p v-else-if="data && !listError" class="promotion-empty">暂无促销规则<span v-if="can('onSale.create')">，点击「新增规则」创建第一条</span>。</p>
-        <Pager v-if="data && !loading && data.total > data.size" :page="data.page" :size="data.size" :total="data.total" @change="loadPage" />
+        <Pager v-if="data && data.total > data.size" numbered :busy="pending" :page="data.page" :size="data.size" :total="data.total" @change="loadPage" />
       </section>
     </template>
 
@@ -285,8 +295,8 @@ onMounted(() => { void loadPage() })
       <p><strong>{{ view.rule.name }}</strong> · {{ view.rule.ruleNo }}</p>
       <p>确认删除这条从未生效的促销规则？</p>
     </template>
-    <p v-else-if="busy" role="status">正在读取规则详情…</p>
-    <button v-else-if="error" type="button" class="btn" @click="loadDetail">重试</button>
+    <p v-else-if="detailTask?.busy.value" role="status">正在读取规则详情…</p>
+    <button v-else-if="detailTask?.error.value" type="button" class="btn" @click="loadDetail">重试</button>
 
     <template #footer>
       <template v-if="view.kind === 'list'">

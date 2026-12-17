@@ -1,6 +1,36 @@
 import { formatCatalogTime } from '../api/catalogTime.ts'
-import { formatOrderAmount, statusText, type OrderLabels } from '../api/orderDisplay.ts'
+import { formatOrderAmount, safeFileUrl, statusText, type OrderLabels } from '../api/orderDisplay.ts'
 import type { OrderContract } from '../api/orderSettings.ts'
+
+/** 仅签署原件可作签名核验依据。文件已登记但暂时无法签发链接时，保留其登记事实。 */
+export function signedOriginal(contract: OrderContract) {
+  if (contract.status !== 'SIGNED') return { url: '', message: '尚未提供签署原件' }
+  if (!contract.contractFile) return { url: '', message: '记录为已签署，未关联签署原件' }
+  const url = safeFileUrl(contract.contractFile.url)
+  return { url, message: url ? '签名请查阅签署原件' : '已关联签署原件，访问链接暂不可用' }
+}
+
+/** 部分浏览器的 print() 会提前返回。保留打印文档至 afterprint，未发送该事件则限时释放。 */
+export function printContractCopy(target: Window, release: () => void) {
+  let released = false
+  const finish = () => {
+    if (released) return
+    released = true
+    clearTimeout(timer)
+    target.removeEventListener('afterprint', finish)
+    release()
+  }
+  const timer = setTimeout(finish, 60_000)
+  try {
+    target.addEventListener('afterprint', finish, { once: true })
+    target.focus()
+    target.print()
+  } catch (cause) {
+    finish()
+    throw cause
+  }
+  return finish
+}
 
 /** 订单合同、HTML 留存副本和打印件共用生成时的模板版本。未知变量保留原文。 */
 export function contractFacts(contract: OrderContract, labels: OrderLabels) {

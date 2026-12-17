@@ -1,28 +1,28 @@
 <script setup lang="ts">
-import { computed, ref, shallowRef, watch } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { formatCatalogTime } from '../api/catalogTime'
 import { choices, dictLabel } from '../api/dicts'
 import { statusGroup, type LedgerStatus } from '../api/ledgers'
-import { formatOrderAmount as money, loadOrderLabels, type OrderLabels } from '../api/orderDisplay'
+import { formatOrderAmount as money } from '../api/orderDisplay'
 import { hasGlobalPermission as can } from '../router'
-import { useTask } from '../task'
 import BatchCollectionDialog from '../views/BatchCollectionDialog.vue'
 import LedgerDialog from '../views/LedgerDialog.vue'
 import LedgerHeader from '../views/LedgerHeader.vue'
 import LedgerList from '../views/LedgerList.vue'
+import { useFinanceOrder } from '../views/useFinanceOrder'
 import OrderDetailDialog from '../views/OrderDetailDialog.vue'
-import { canCollect } from '../views/ledgerForm'
+import { canCollect, collectionBlockReason, collectionTotal } from '../views/ledgerForm'
 import { useLedger } from '../views/useLedger'
 
 const { table, labels, query, load, busy, error, downloadList, exporting } = useLedger('receivables')
 const dialog = ref<{ no: string; mode: 'view' | 'confirm' }>()
-const order = shallowRef<{ no: string; labels: OrderLabels }>()
-const orderTask = useTask()
 const chosen = ref<string[]>([])
 const batch = ref(false)
+const canBatch = computed(() => can('receivables.batchConfirm'))
 const available = computed(() => table.value?.items.filter(canCollect) ?? [])
 const selected = computed(() => available.value.filter(row => chosen.value.includes(row.receivableNo)))
-watch(table, () => { chosen.value = [] })
+const total = computed(() => collectionTotal(selected.value))
+watch([table, canBatch], () => { chosen.value = [] })
 
 const group = statusGroup.receivables
 const tabs = computed(() => {
@@ -39,11 +39,9 @@ const tabs = computed(() => {
     })]
 })
 
-function showOrder(no: string) {
-  if (can('orders')) void orderTask.run(async () => {
-    order.value = { no, labels: await loadOrderLabels() }
-  })
-}
+const { order, openingOrder, showOrder, closeOrder } = useFinanceOrder(() =>
+  can('receivables') && can('orders') && !busy.value && !dialog.value && !batch.value,
+)
 
 function saved(message: string) {
   dialog.value = undefined
@@ -56,9 +54,12 @@ function saved(message: string) {
   <template v-if="can('receivables')">
     <LedgerHeader kind="receivables" :labels="labels" :summary="table?.summary" :applied="query" :busy="busy"
       :exporting="exporting" @search="load(1, $event)" @download="downloadList">
-      <button v-if="can('receivables.batchConfirm') && available.length" class="btn btn-primary" type="button" :disabled="!selected.length" @click="batch = true">
-        ✓ 批量确认收款{{ selected.length ? '（' + selected.length + '）' : '' }}
-      </button>
+      <template v-if="canBatch">
+        <span class="batch-total" role="status">本页已选 {{ selected.length }} 笔 · 合计 {{ money(total) }}</span>
+        <button class="btn btn-primary" type="button" :disabled="busy || !selected.length" @click="batch = true">
+          ✓ 批量确认收款
+        </button>
+      </template>
     </LedgerHeader>
     <LedgerList kind="receivables" :table="table" :busy="busy" :error="error" :exporting="exporting"
       @retry="load()" @page="load($event)" @download="downloadList">
@@ -72,10 +73,11 @@ function saved(message: string) {
       </template>
       <template v-if="table">
         <thead><tr>
-          <th v-if="can('receivables.batchConfirm') && available.length" scope="col">
-            <input type="checkbox" aria-label="全选本页可确认的账期订单" :checked="available.length > 0 && selected.length === available.length"
+          <th v-if="canBatch" class="selection" scope="col" :title="available.length ? '全选本页可确认的账期订单' : '本页暂无可确认的账期订单'">
+            <input type="checkbox" aria-label="全选本页可确认的账期订单" :disabled="!available.length"
+              :checked="available.length > 0 && selected.length === available.length"
               :indeterminate="selected.length > 0 && selected.length < available.length"
-              @change="chosen = chosen.length === available.length ? [] : available.map(row => row.receivableNo)" />
+              @change="chosen = selected.length === available.length ? [] : available.map(row => row.receivableNo)" />
           </th>
           <th scope="col">序号</th><th scope="col">账款编号</th><th scope="col">订单编号</th><th scope="col">俱乐部</th>
           <th scope="col">下单用户</th><th scope="col">支付方式</th><th scope="col">应收金额</th><th scope="col">已收金额</th>
@@ -83,14 +85,19 @@ function saved(message: string) {
           <th scope="col" title="最近一次收款确认时间">付款时间</th><th scope="col" class="op-cell">操作</th>
         </tr></thead>
         <tbody>
+          <tr v-if="!table.items.length"><td :colspan="canBatch ? 15 : 14"><div class="empty-state" role="status">暂无符合条件的账款</div></td></tr>
           <tr v-for="(row, index) in table.items" :key="row.receivableNo">
-            <td v-if="can('receivables.batchConfirm') && available.length">
-              <input v-if="canCollect(row)" v-model="chosen" type="checkbox" :aria-label="'选择 ' + row.receivableNo" :value="row.receivableNo" />
+            <td v-if="canBatch" class="selection" :title="collectionBlockReason(row)">
+              <input v-model="chosen" type="checkbox" :disabled="!canCollect(row)" :value="row.receivableNo"
+                :aria-label="canCollect(row) ? '选择 ' + row.receivableNo : row.receivableNo + ' · ' + collectionBlockReason(row)" />
             </td>
             <td class="idx">{{ (table.page - 1) * table.size + index + 1 }}</td>
             <td><strong>{{ row.receivableNo }}</strong></td>
             <td>
-              <button v-if="can('orders')" class="link-btn" type="button" :disabled="orderTask.busy.value" @click="showOrder(row.orderNo)">{{ row.orderNo }}</button>
+              <button v-if="can('orders')" class="link-btn" type="button" :disabled="openingOrder === row.orderNo"
+                :aria-busy="openingOrder === row.orderNo" @click="showOrder(row.orderNo)">
+                {{ row.orderNo }}<span v-if="openingOrder === row.orderNo" role="status"> · 正在打开…</span>
+              </button>
               <span v-else>{{ row.orderNo }}</span>
               <small v-if="row.transactionNo">流水号 {{ row.transactionNo }}</small>
             </td>
@@ -110,7 +117,7 @@ function saved(message: string) {
     </LedgerList>
     <LedgerDialog v-if="dialog" :receivable-no="dialog.no" :mode="dialog.mode" :labels="labels" @saved="saved" @close="dialog = undefined" />
     <BatchCollectionDialog v-if="batch && can('receivables.batchConfirm')" :items="selected" :labels="labels" @close="batch = false" @saved="saved" />
-    <OrderDetailDialog v-if="order && can('orders')" :order-no="order.no" :labels="order.labels" @close="order = undefined" @saved="order = undefined; load()" />
+    <OrderDetailDialog v-if="order && can('orders')" :order-no="order.no" :labels="order.labels" @close="closeOrder" @saved="closeOrder(); load()" />
   </template>
 </template>
 
@@ -120,5 +127,8 @@ function saved(message: string) {
   .data-table th, .data-table td { padding-inline: 7px; }
   .data-table .confirmed-at { min-width: 84px; max-width: 98px; line-height: 1.5; white-space: normal; }
 }
-input[type=checkbox] { accent-color: var(--brand); cursor: pointer; }
+.batch-total { font-size: 12px; color: var(--text-2); font-variant-numeric: tabular-nums; }
+.data-table .selection { width: 44px; text-align: center; }
+.selection input { width: 16px; height: 16px; margin: 0; vertical-align: middle; accent-color: var(--brand); cursor: pointer; }
+.selection input:disabled { cursor: not-allowed; }
 </style>

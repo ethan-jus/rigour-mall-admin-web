@@ -15,7 +15,7 @@ import {
   type SaleUnitMode,
 } from '../api/listings'
 import { getSaleableProducts, type SaleableProduct } from '../api/products'
-import { listingChoices, type ListingChoice } from './listingSelection'
+import { listingChoiceCounts, listingChoices, type ListingChoice } from './listingSelection'
 import { listingProductName } from '../api/listingExport'
 import { productUnitLabel, listingStatusOptions, type ListingLabels } from '../api/listingDisplay'
 import ListingImagePreview from '../components/ListingImagePreview.vue'
@@ -60,6 +60,7 @@ const drafts = new Map<string, {
   images: EditorPhoto[]
 }>()
 let products: SaleableProduct[] = []
+const counts = ref<ReturnType<typeof listingChoiceCounts>>()
 let candidateChoices = new Map<string, ListingChoice>()
 
 // 弹窗关闭即卸载，每次新增只读一次，编辑已有货架直接使用详情。
@@ -68,14 +69,13 @@ if (!props.listing) loadProducts()
 function loadProducts() {
   void loadOptions(async () => {
     products = await getSaleableProducts()
+    counts.value = listingChoiceCounts(products)
     searchProducts(keyword.value)
   })
 }
 
 function searchProducts(query: string) {
-  const recorded = selectedProduct.value
-  if (recorded?.value === query) return [recorded]
-  const { choices, message, match } = listingChoices(products, query)
+  const { choices, message, match } = listingChoices(products, selectedProduct.value?.value === query ? '' : query)
   matchMessage.value = message
   candidateChoices = new Map(choices.map(option => [option.skuCode, option]))
   if (match && query === keyword.value) selectProduct(match.skuCode)
@@ -146,7 +146,14 @@ function save() {
   if (props.busy || uploading.value) return
   attempted.value = true
   const chosen = product.value
-  if (!chosen || (imageRequired.value && !images.value.length)) return
+  if (!chosen) {
+    toast(optionsError.value || matchMessage.value || '请先选择可新增的商品规格。', 'error')
+    return
+  }
+  if (imageRequired.value && !images.value.length) {
+    toast('请至少添加一张商品效果图。', 'error')
+    return
+  }
   if (!validStatus.value || !props.labels.unit[saleUnitMode.value]) {
     toast('请选择有效的商品状态和单位方式。', 'error')
     return
@@ -185,7 +192,16 @@ function save() {
   <form id="listing-edit-form" class="sale-editor" @invalid.capture="attempted = true" @submit.prevent="save">
     <section class="sale-section">
       <h3>选择商品并完善信息</h3>
-      <p class="sale-note">按商品名称、商品编码或 SKU 编码选择规格，自动带出品类、售价、供应商、单位、描述和效果图。</p>
+      <p v-if="listing" class="sale-note">已绑定 {{ listing.productCode }} · {{ listing.skuCode }}</p>
+      <p v-else-if="counts" class="sale-note">
+        可售商品 {{ counts.products }} 款，共 {{ counts.skus }} 个启用规格，<strong>可新增 {{ counts.available }} 个</strong>。
+        <template v-if="counts.listed">
+          已录入 {{ counts.listed }} 个规格，不能重复新增。
+          <template v-if="labels.status.PENDING && labels.status.OFF_SHELF">{{ labels.status.PENDING }}和{{ labels.status.OFF_SHELF }}的规格也算已录入。</template>
+        </template>
+        <template v-if="counts.unavailable">另有 {{ counts.unavailable }} 个规格所属品类未启用。</template>
+        <template v-if="counts.withoutSkus">{{ counts.withoutSkus }} 款商品暂无启用规格。</template>
+      </p>
       <div class="sale-grid">
         <label class="sale-field sale-wide" :for="productInputId">
           <span>商品名称<b class="sale-required">*</b></span>
@@ -225,7 +241,7 @@ function save() {
           <input :value="product?.categoryName ?? ''" readonly />
         </label>
         <label class="sale-field">
-          <span>售卖价格（元）<em>自动带出</em></span>
+          <span>售卖价格（元{{ product ? '/' + unitLabel : '' }}）<em>自动带出</em></span>
           <input :value="product ? priceFormat.format(product.baseSalePrice) : ''" readonly />
         </label>
         <label class="sale-field">
@@ -324,6 +340,9 @@ function save() {
   --el-input-placeholder-color: var(--text-3);
   --el-input-hover-border-color: var(--line-strong);
   --el-input-focus-border-color: var(--brand);
+}
+.sale-field :deep(.el-autocomplete-suggestion li) {
+  white-space: normal; overflow-wrap: anywhere; line-height: 1.6; padding: 7px 12px;
 }
 .sale-field :deep(.el-input__wrapper) { padding: 4px 12px; }
 .sale-field :deep(.el-input__inner) { height: 32px; }

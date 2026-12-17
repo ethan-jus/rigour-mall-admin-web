@@ -5,7 +5,7 @@ import {
   canOperateInvoice, exportInvoices, getInvoices, invoiceLabels, loadInvoiceLabels,
   type InvoiceFilters, type InvoicePage, type InvoiceStage,
 } from '../api/invoices'
-import { chipTone, formatOrderAmount, loadOrderLabels, statusText, type OrderLabels } from '../api/orderDisplay'
+import { chipTone, formatOrderAmount, statusText } from '../api/orderDisplay'
 import PageTitle from '../components/PageTitle.vue'
 import Pager from '../components/Pager.vue'
 import { hasGlobalPermission as can } from '../router'
@@ -14,6 +14,7 @@ import { toast } from '../toast'
 import InvoiceDialog from './InvoiceDialog.vue'
 import InvoiceFileActions from './InvoiceFileActions.vue'
 import LedgerDialog from './LedgerDialog.vue'
+import { useFinanceOrder } from './useFinanceOrder'
 import OrderDetailDialog from './OrderDetailDialog.vue'
 
 const props = defineProps<{ status: InvoiceStage }>()
@@ -24,10 +25,10 @@ const ready = ref(false)
 const filters = ref<InvoiceFilters>({})
 const applied = shallowRef<InvoiceFilters>({})
 const table = shallowRef<InvoicePage>()
+let requested = { page: 1, filters: applied.value }
 const listing = useTask()
 const action = useTask()
 const selected = ref<{ requestNo: string; mode: 'view' | 'edit' | 'upload' | 'delete' }>()
-const order = shallowRef<{ no: string; labels: OrderLabels }>()
 const payableNo = ref('')
 const canExport = computed(() => can(menu) && can(menu + '.export'))
 const blocked = computed(() => !table.value || listing.busy.value || !!listing.error.value || action.busy.value)
@@ -38,8 +39,8 @@ const cards = computed(() => {
   return [
     { tone: 'violet', label: statusText(groups.business, 'MERCHANT_ORDER'), icon: '▧', value: data?.orderCount, unit: '张', foot: '销项发票' },
     { tone: 'cyan', label: statusText(groups.business, 'SUPPLIER_PAYABLE'), icon: '◈', value: data?.supplierCount, unit: '张', foot: '进项发票' },
-    { tone: 'green', label: '发票金额合计', icon: '¥', value: formatOrderAmount(data?.totalAmount), foot: '含税金额' },
-    { tone: 'orange', label: '税率分布', icon: '%', foot: '按商品与供应商',
+    { tone: 'green', label: '发票金额合计', icon: '¥', value: formatOrderAmount(data?.totalAmount), foot: '当前筛选的含税金额' },
+    { tone: 'orange', label: '税率分布', icon: '%', foot: '当前筛选的发票',
       value: data?.taxRates.map(r => `${statusText(groups.taxHistory, r.taxRate)}（${r.count} 张）`).join(' / ') || '—' },
   ]
 })
@@ -62,6 +63,7 @@ function load(page = 1, draft = applied.value) {
   if (!can(menu) || listing.busy.value) return
   table.value = undefined
   const search = { ...draft, keyword: draft.keyword?.trim() }
+  requested = { page, filters: search }
   return listing.run(async () => {
     const [result, dict] = await Promise.all([
       getInvoices(props.status, search, page),
@@ -85,13 +87,9 @@ function changeTab(businessType?: string) {
   void load(1, filters.value)
 }
 
-function viewOrder(no: string) {
-  if (!can('orders')) return
-  void action.run(async () => {
-    const data = await loadOrderLabels()
-    if (can('orders')) order.value = { no, labels: data }
-  })
-}
+const { order, openingOrder, showOrder, closeOrder } = useFinanceOrder(() =>
+  can(menu) && can('orders') && !listing.busy.value && !selected.value && !payableNo.value,
+)
 
 async function saved() {
   const mode = selected.value?.mode
@@ -167,9 +165,9 @@ onMounted(() => load())
       </div>
       <p v-if="listing.busy.value" class="empty-state" role="status">正在加载发票…</p>
       <div v-else-if="listing.error.value" class="empty-state" role="alert">
-        <button class="btn btn-sm" type="button" @click="load(1, filters)">重试</button>
+        <button class="btn btn-sm" type="button" @click="load(requested.page, requested.filters)">重试</button>
       </div>
-      <template v-else-if="table?.items.length">
+      <template v-else-if="table">
         <div class="table-wrap">
           <table class="data-table invoice-table">
             <thead>
@@ -177,11 +175,12 @@ onMounted(() => load())
                 <th scope="col">序号</th><th scope="col">发票申请单</th><th scope="col">业务类型</th>
                 <th scope="col">申请方</th><th scope="col">关联单号</th><th scope="col">发票抬头</th>
                 <th scope="col">纳税人识别号</th><th scope="col">开票金额</th><th scope="col">发票类型</th>
-                <th scope="col">税率</th><th scope="col">发票号码</th><th scope="col">状态</th>
+                <th scope="col">税率</th><th scope="col">发票号码</th><th scope="col" class="state-cell">状态</th>
                 <th scope="col" class="op-cell">操作</th>
               </tr>
             </thead>
             <tbody>
+              <tr v-if="!table.items.length"><td colspan="13"><div class="empty-state" role="status">暂无符合条件的发票。</div></td></tr>
               <tr v-for="(row, index) in table.items" :key="row.requestNo">
                 <td class="idx">{{ (table.page - 1) * table.size + index + 1 }}</td>
                 <td><b>{{ row.requestNo }}</b><small class="cell-sub">{{ formatCatalogTime(row.createdAt) }}</small></td>
@@ -196,7 +195,10 @@ onMounted(() => load())
                   </div>
                   <div v-else-if="row.orderNos?.length" class="related">
                     <template v-for="no in row.orderNos" :key="no">
-                      <button v-if="can('orders')" class="link-btn" type="button" :disabled="action.busy.value" @click="viewOrder(no)">{{ no }}</button>
+                      <button v-if="can(menu) && can('orders')" class="link-btn" type="button" :disabled="openingOrder === no"
+                        :aria-busy="openingOrder === no" @click="showOrder(no)">
+                        {{ no }}<span v-if="openingOrder === no" role="status"> · 正在打开…</span>
+                      </button>
                       <span v-else>{{ no }}</span>
                     </template>
                   </div>
@@ -208,7 +210,7 @@ onMounted(() => load())
                 <td>{{ statusText(labels.type, row.invoiceType) }}</td>
                 <td>{{ statusText(labels.taxHistory, row.taxRate) }}</td>
                 <td>{{ row.invoiceNo || '—' }}</td>
-                <td><span class="chip" :class="chipTone(row.status)">{{ statusText(labels.status, row.status) }}</span></td>
+                <td class="state-cell"><span class="chip" :class="chipTone(row.status)">{{ statusText(labels.status, row.status) }}</span></td>
                 <td class="op-cell">
                   <div class="op-group">
                     <button v-if="can(menu)" class="op-btn" type="button" @click="selected = { requestNo: row.requestNo, mode: 'view' }">查看</button>
@@ -225,20 +227,25 @@ onMounted(() => load())
             </tbody>
           </table>
         </div>
-        <Pager :page="table.page" :size="table.size" :total="table.total" @change="load($event)" />
+        <Pager numbered :busy="listing.busy.value" :page="table.page" :size="table.size" :total="table.total" @change="load($event)" />
       </template>
-      <p v-else class="empty-state" role="status">暂无符合条件的发票。</p>
     </section>
 
     <InvoiceDialog v-if="selected" v-bind="selected" :stage="status" :labels="labels" @saved="saved" @close="selected = undefined" />
-    <OrderDetailDialog v-if="order" :order-no="order.no" :labels="order.labels" @close="order = undefined" />
+    <OrderDetailDialog v-if="order && can(menu) && can('orders')" :order-no="order.no" :labels="order.labels" @close="closeOrder" />
     <LedgerDialog v-if="payableNo" :payable-no="payableNo" @close="payableNo = ''" />
   </div>
 </template>
 
 <style scoped>
 [role='alert'] { color: var(--danger); }
-.invoice-table { min-width: 1200px; }
+.invoice-table { min-width: 1200px; --pin-right: 168px; }
+.invoice-table .op-cell { width: var(--pin-right); min-width: var(--pin-right); max-width: var(--pin-right); }
+.invoice-table .op-group { flex-wrap: wrap; gap: 2px; }
+@media (max-width: 800px) {
+  .invoice-table .state-cell { position: static; box-shadow: none; }
+}
+.invoice-table .empty-state { position: sticky; left: 0; width: fit-content; }
 .invoice-table .wrap-cell { overflow-wrap: anywhere; }
 .related { display: grid; gap: 5px; justify-items: start; }
 .stat-value { overflow-wrap: anywhere; }

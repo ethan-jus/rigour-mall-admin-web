@@ -126,3 +126,24 @@ test('多页打印预览保留全部订单明细、单位、字典折扣和服�
   assert.equal(fields.rows[81][fields.headers.indexOf('折扣')], '原价销售')
   assert.match(fields.totals.at(-1)[1], /810\.00/)
 })
+
+test('打印整箱成交保留成交和基础单价，赠品、旧快照及多仓逐行核对', () => {
+  const line = { itemKind: 'SALE', productName: '体验款', unitPrice: 12, saleUnitName: '件', quantity: 20,
+    sale: { unit: 'CASE', quantity: 2, unitPrice: 120, unitName: '箱' },
+    warehouseNames: ['一仓', '二仓'], discountRateBps: 9800, subtotal: 235.2 }
+  const fields = printFields({
+    ...order(), logistics: { warehouseNames: ['一仓', '二仓', '三仓'] },
+    items: [line, { ...line, itemKind: 'GIFT', unitPrice: 0, quantity: 1, warehouseNames: ['三仓'], subtotal: 0 },
+      { ...line, sale: { ...line.sale, unit: 'PIECE' }, warehouseNames: [] }],
+  }, { ...labels, itemKind: { GIFT: '赠送品' } })
+  const values = column => fields.rows.map(row => row[fields.headers.indexOf(column)])
+  assert.equal(Object.fromEntries(fields.facts)['发货仓'], '一仓、二仓、三仓')
+  assert.deepEqual(values('发货仓'), ['一仓、二仓', '三仓', '-'])
+  assert.deepEqual(values('数量'), ['2 箱\n折合 20 件', '1件', '20件'])
+  assert.match(values('单价')[0], /120\.00\n基础 .*12\.00/)
+  assert.match(values('单价')[1], /0\.00\n基础单价/)
+  assert.match(values('单价')[2], /12\.00\n基础单价/)
+  assert.equal(values('商品名称')[1], '赠送品 · 体验款')
+  assert.equal(values('折扣')[0], '9.8 折')
+  assert.match(values('小计')[0], /235\.20/)
+})
