@@ -40,6 +40,8 @@ npm run dev
 
 `npm test` 运行客户端测试，`npm run build` 先执行类型检查，再把静态文件输出到 `dist/`。Docker 多阶段构建以相同的锁文件和 Node 版本生成 Nginx 镜像。生产网关需挂载真实证书、设置域名和两台应用主机的私网地址。
 
+小程序账期下单在 `POST /api/mini/v1/trade/orders` 提交本次手签。手签 PNG 最多 2 MiB，Base64 编码后连同订单 JSON 控制在 3 MiB 内。仅提交路径放宽至 `3m`，预结算、验证码及其他接口维持原上限。先同步[网关](nginx.conf)、[生产示例](deploy/nginx.production.conf.example)及实际前置代理限制，再启用小程序签署。访问日志不记录查询参数和请求体。遇到 413 先核对各层限制及请求大小，不能丢弃手签直接下账期单。回退前先停止签署入口，保留历史合同查询。
+
 ## 全局操作提示
 
 保存、启停、导出等操作统一使用 `useTask().run(work, '已保存')`，请求成功后在视口顶部居中显示 3 秒。新提示替换上一条，普通查询成功时不触发提示。需要使用接口返回的数量等动态内容时，成功后直接调用 [toast](src/toast.ts)，同一操作只提示一次。提示类型为 `success`、`info` 和 `error`。不要在页面或弹窗内插入临时提示条。任务失败自动显示红点 Toast。独立操作可调用 `toast(message, 'error')`，需要保留错误状态时用 `useToastError()`。
