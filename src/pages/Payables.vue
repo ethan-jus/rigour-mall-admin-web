@@ -17,6 +17,16 @@ const invoice = shallowRef<Payable>()
 const choosing = ref(false)
 const payableRows = computed(() => table.value?.items.filter(item => item.canConfirm) ?? [])
 
+const registrationHint = computed(() => {
+  if (!table.value || busy.value || payableRows.value.length) return ''
+  const { items, total } = table.value
+  if (!items.length) return '当前筛选无可登记的账款'
+  if (items.every(row => row.status === 'PAID')) {
+    return total === items.length ? '当前筛选的账款均已付清' : '本页账款均已付清，可翻页或筛选待付款'
+  }
+  return '本页无可登记的账款，请检查付款状态或调整筛选'
+})
+
 function openPayment(row: Payable) {
   if (can('payables.confirm') && row.canConfirm) {
     choosing.value = false
@@ -35,13 +45,20 @@ function saved(message: string) {
   <template v-if="can('payables')">
     <LedgerHeader kind="payables" :labels="labels" :summary="table?.summary" :applied="query" :busy="busy"
       :exporting="exporting" @search="load(1, $event)" @download="downloadList">
-      <button v-if="can('payables.confirm')" class="btn btn-primary" type="button" :disabled="!payableRows.length" @click="choosing = true">
+      <span v-if="can('payables.confirm') && registrationHint" id="payment-hint" role="status" class="payment-hint">{{ registrationHint }}</span>
+      <button v-if="can('payables.confirm')" class="btn btn-primary" type="button" :disabled="busy || !payableRows.length"
+        :aria-describedby="registrationHint ? 'payment-hint' : undefined" @click="choosing = true">
         ＋ 登记付款
       </button>
     </LedgerHeader>
     <LedgerList kind="payables" :table="table" :busy="busy" :error="error" :exporting="exporting"
       @retry="load()" @page="load($event)" @download="downloadList">
       <template v-if="table">
+        <colgroup>
+          <col style="width: 38px" /><col /><col /><col />
+          <col span="3" style="width: 84px" /><col style="width: 80px" /><col style="width: 88px" />
+          <col style="width: 62px" /><col style="width: 80px" /><col style="width: var(--pin-right)" />
+        </colgroup>
         <thead><tr>
           <th scope="col">序号</th><th scope="col">账款编号</th><th scope="col">供应商</th><th scope="col">采购商品</th>
           <th scope="col">应付金额</th><th scope="col">已付金额</th><th scope="col">未付金额</th><th scope="col">结算方式</th>
@@ -51,7 +68,7 @@ function saved(message: string) {
           <tr v-if="!table.items.length"><td colspan="12"><div class="empty-state" role="status">暂无符合条件的账款</div></td></tr>
           <tr v-for="(row, index) in table.items" :key="row.payableNo">
             <td class="idx">{{ (table.page - 1) * table.size + index + 1 }}</td>
-            <td><strong>{{ row.payableNo }}</strong><small v-if="row.purchaseNo">{{ row.purchaseNo }}</small></td>
+            <td><strong>{{ row.payableNo }}</strong><small v-if="row.purchaseNo">采购验收单号 {{ row.purchaseNo }}</small></td>
             <td class="wrap-cell"><strong>{{ row.supplierShortName || row.supplierName || row.supplierCode }}</strong>
               <small v-if="row.supplierShortName && row.supplierName && row.supplierShortName !== row.supplierName">{{ row.supplierName || row.supplierCode }}</small>
             </td>
@@ -86,3 +103,7 @@ function saved(message: string) {
     <InvoiceDialog v-if="invoice && can('payables.invoice')" :payable="invoice" mode="upload" @close="invoice = undefined" @saved="saved('供应商发票已保存。')" />
   </template>
 </template>
+
+<style scoped>
+.payment-hint { font-size: 12px; color: var(--text-2); }
+</style>

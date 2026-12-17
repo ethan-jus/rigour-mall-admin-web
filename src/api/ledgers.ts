@@ -29,6 +29,8 @@ interface Account {
 }
 
 export interface Receivable extends Account {
+  /** 服务端核对放行、权限、金额和到账流水后的不可确认原因。 */
+  confirmBlockReason?: string | null
   /** 应收单号。 */
   receivableNo: string
   /** 商城订单编号。 */
@@ -50,7 +52,7 @@ export interface Receivable extends Account {
 export interface Payable extends Account {
   /** 供应商应付单号。 */
   payableNo: string
-  /** 关联采购单号。 */
+  /** 关联采购验收单号。 */
   purchaseNo: string | null
   /** 供应商编码。 */
   supplierCode: string

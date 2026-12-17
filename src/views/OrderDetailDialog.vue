@@ -399,7 +399,7 @@ onMounted(loadDetail)
             <div v-for="[label, value, tone] in paymentFacts" :key="label">
               <dt>{{ label }}</dt><dd><span class="chip" :class="tone">{{ value }}</span></dd>
             </div>
-            <div v-if="deferred"><dt>账期到期日</dt><dd>{{ formatCatalogTime(detail.payment?.dueAt).split(' ')[0] }}</dd></div>
+            <div v-if="deferred"><dt>账期到期日</dt><dd>{{ formatCatalogTime(detail.payment?.dueAt ?? detail.receivable?.dueAt).split(' ')[0] }}</dd></div>
             <div v-if="detail.payment?.refundNo"><dt>退款单号</dt><dd>{{ detail.payment.refundNo }}</dd></div>
           </dl>
           <h4 class="detail-subheading">发票确认</h4>

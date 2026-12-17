@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { canOperateInvoice, exportInvoices, getInvoices, invoiceOriginal, invoiceWriter, loadInvoiceLabels } from '../src/api/invoices.ts'
+import { canOperateInvoice, exportInvoices, getInvoices, invoiceOriginal, invoiceTaxLabel, invoiceTaxSummary, invoiceWriter, loadInvoiceLabels } from '../src/api/invoices.ts'
 import { checkInvoiceFile, invoiceAccept } from '../src/views/invoiceFile.ts'
 
 const pdf = (value = '%PDF-1.7\n%%EOF\n', name = '发票.PDF') => new File([value], name, { type: 'application/pdf' })
@@ -158,4 +158,19 @@ test('私桶原件按次核验申请及权限，指定历史版本不串件，�
   await assert.rejects(invoiceOriginal('FP01'), /不可查看/)
   row.requestNo = 'FP02'
   await assert.rejects(invoiceOriginal('FP01'), /编号不匹配/)
+})
+
+test('发票税率卡片区分未登记和未知编码，税率去重且不虚构默认税率', () => {
+  const labels = { A: '13%', B: '9%', C: '13%', Z: '0%' }
+  assert.equal(invoiceTaxLabel(labels, null), '未登记')
+  assert.equal(invoiceTaxLabel(labels, 'Z'), '0%')
+  assert.equal(invoiceTaxSummary(labels).value, '—')
+  const rates = [{ taxRate: '—', count: 5 }, { taxRate: 'A', count: 2 }]
+  assert.deepEqual(invoiceTaxSummary(labels, rates), {
+    value: '13%', foot: '未登记 5 张', detail: '未登记 5 张 · 13% 2 张',
+  })
+  const summary = invoiceTaxSummary(labels, [...rates, { taxRate: 'B', count: 1 }, { taxRate: 'C', count: 3 }, { taxRate: 'OLD', count: 2 }])
+  assert.equal(summary.value, '13% / 9%')
+  assert.match(summary.detail, /13% 5 张/)
+  assert.match(summary.foot, /未识别 2 张/)
 })

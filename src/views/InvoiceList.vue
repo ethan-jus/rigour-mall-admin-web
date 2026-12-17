@@ -2,7 +2,7 @@
 import { computed, onMounted, ref, shallowRef } from 'vue'
 import { formatCatalogTime } from '../api/catalogTime'
 import {
-  canOperateInvoice, exportInvoices, getInvoices, invoiceLabels, loadInvoiceLabels,
+  canOperateInvoice, exportInvoices, getInvoices, invoiceLabels, invoiceTaxLabel, invoiceTaxSummary, loadInvoiceLabels,
   type InvoiceFilters, type InvoicePage, type InvoiceStage,
 } from '../api/invoices'
 import { chipTone, formatOrderAmount, statusText } from '../api/orderDisplay'
@@ -40,8 +40,7 @@ const cards = computed(() => {
     { tone: 'violet', label: statusText(groups.business, 'MERCHANT_ORDER'), icon: '▧', value: data?.orderCount, unit: '张', foot: '销项发票' },
     { tone: 'cyan', label: statusText(groups.business, 'SUPPLIER_PAYABLE'), icon: '◈', value: data?.supplierCount, unit: '张', foot: '进项发票' },
     { tone: 'green', label: '发票金额合计', icon: '¥', value: formatOrderAmount(data?.totalAmount), foot: '当前筛选的含税金额' },
-    { tone: 'orange', label: '税率分布', icon: '%', foot: '当前筛选的发票',
-      value: data?.taxRates.map(r => `${statusText(groups.taxHistory, r.taxRate)}（${r.count} 张）`).join(' / ') || '—' },
+    { tone: 'orange', label: '税率分布', icon: '%', ...invoiceTaxSummary(groups.taxHistory, data?.taxRates) },
   ]
 })
 const tabs = computed(() => {
@@ -106,19 +105,20 @@ onMounted(() => load())
   <div class="invoice-page">
     <PageTitle :eyebrow="pending ? 'MODULE 16 · INVOICE' : 'MODULE 17 · INVOICE'" />
     <div class="stat-grid">
-      <article v-for="card in cards" :key="card.tone" class="stat-card" :class="'tone-' + card.tone">
-        <div class="stat-head">
+      <button v-for="card in cards" :key="card.tone" class="stat-card is-clickable" :class="'tone-' + card.tone"
+        type="button" title="按当前筛选刷新并返回第一页" :disabled="listing.busy.value || !table" @click="load(1)">
+        <span class="stat-head">
           <span class="stat-label">{{ card.label }}</span>
           <span class="stat-icon" aria-hidden="true">{{ card.icon }}</span>
-        </div>
-        <div class="stat-value">{{ card.value ?? '—' }}<small v-if="card.unit" class="unit">{{ card.unit }}</small></div>
-        <div class="stat-foot">{{ card.foot }}</div>
-      </article>
+        </span>
+        <span class="stat-value" :title="'detail' in card ? card.detail : undefined">{{ card.value ?? '—' }}<small v-if="card.unit" class="unit">{{ card.unit }}</small></span>
+        <span class="stat-foot">{{ card.foot }}</span>
+      </button>
     </div>
     <section v-if="canExport" class="panel toolbar">
       <span class="toolbar-title">OPERATIONS · 操作区</span>
       <span class="spacer"></span>
-      <button class="btn" type="button" :disabled="blocked" @click="download">⇩ 导出发票台账</button>
+      <button class="btn" type="button" :disabled="blocked" @click="download">{{ action.busy.value ? '正在导出…' : '⇩ 导出发票台账' }}</button>
     </section>
 
     <section class="panel">
@@ -148,7 +148,7 @@ onMounted(() => load())
       </form>
     </section>
 
-    <section class="panel" :aria-busy="listing.busy.value">
+    <section class="panel invoice-panel" :aria-busy="listing.busy.value">
       <nav class="tabs" aria-label="发票业务分组">
         <button v-for="tab in tabs" :key="tab.code ?? 'all'" class="tab" type="button"
           :class="{ 'is-active': applied.businessType === tab.code }" :aria-pressed="applied.businessType === tab.code"
@@ -168,8 +168,14 @@ onMounted(() => load())
         <button class="btn btn-sm" type="button" @click="load(requested.page, requested.filters)">重试</button>
       </div>
       <template v-else-if="table">
-        <div class="table-wrap">
+        <p v-if="table.items.length" class="scroll-hint">左右滚动查看全部列</p>
+        <div class="table-wrap" tabindex="0" role="region" :aria-label="pending ? '待开票清单' : '已开票清单'">
           <table class="data-table invoice-table">
+            <colgroup>
+              <col style="width: 38px" /><col /><col style="width: 86px" /><col span="4" />
+              <col style="width: 86px" /><col style="width: 96px" /><col style="width: 54px" />
+              <col /><col style="width: 70px" /><col style="width: var(--pin-right)" />
+            </colgroup>
             <thead>
               <tr>
                 <th scope="col">序号</th><th scope="col">发票申请单</th><th scope="col">业务类型</th>
@@ -208,8 +214,11 @@ onMounted(() => load())
                 <td>{{ row.taxNo || '—' }}</td>
                 <td class="money">{{ formatOrderAmount(row.totalAmount) }}</td>
                 <td>{{ statusText(labels.type, row.invoiceType) }}</td>
-                <td>{{ statusText(labels.taxHistory, row.taxRate) }}</td>
-                <td>{{ row.invoiceNo || '—' }}</td>
+                <td>{{ invoiceTaxLabel(labels.taxHistory, row.taxRate) }}</td>
+                <td>
+                  {{ row.invoiceNo || (pending ? '—' : '未登记') }}
+                  <small v-if="!pending && row.issuedAt" class="cell-sub">开票日期 {{ formatCatalogTime(row.issuedAt).slice(0, 10) }}</small>
+                </td>
                 <td class="state-cell"><span class="chip" :class="chipTone(row.status)">{{ statusText(labels.status, row.status) }}</span></td>
                 <td class="op-cell">
                   <div class="op-group">
@@ -239,16 +248,25 @@ onMounted(() => load())
 
 <style scoped>
 [role='alert'] { color: var(--danger); }
-.invoice-table { min-width: 1200px; --pin-right: 168px; }
+.invoice-panel { container-type: inline-size; }
+.scroll-hint { display: none; font-size: 12px; color: var(--text-2); margin: 0 16px 8px; }
+@container (width < 950px) {
+  .scroll-hint { display: block; }
+}
+.invoice-table { min-width: 950px; --pin-right: 134px; table-layout: fixed; }
+.invoice-table th, .invoice-table td { padding-inline: 5px; white-space: normal; overflow-wrap: anywhere; }
+.invoice-table .chip { padding-inline: 5px; white-space: normal; }
+.invoice-table .related .link-btn { max-width: 100%; text-align: left; overflow-wrap: anywhere; }
+.invoice-table .wrap-cell { min-width: 0; }
 .invoice-table .op-cell { width: var(--pin-right); min-width: var(--pin-right); max-width: var(--pin-right); }
 .invoice-table .op-group { flex-wrap: wrap; gap: 2px; }
 @media (max-width: 800px) {
   .invoice-table .state-cell { position: static; box-shadow: none; }
 }
 .invoice-table .empty-state { position: sticky; left: 0; width: fit-content; }
-.invoice-table .wrap-cell { overflow-wrap: anywhere; }
+.tone-orange .stat-value { font-size: clamp(18px, 1.55vw, 27px); }
 .related { display: grid; gap: 5px; justify-items: start; }
-.stat-value { overflow-wrap: anywhere; }
+.stat-value { display: block; color: var(--text-1); overflow-wrap: anywhere; }
 @media (max-width: 960px) {
   .stat-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .stat-value { font-size: 20px; }

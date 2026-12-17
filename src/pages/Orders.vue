@@ -11,7 +11,7 @@ import { useOrderRead } from '../views/useOrderRead'
 import EditorDialog from '../components/EditorDialog.vue'
 import PageTitle from '../components/PageTitle.vue'
 import Pager from '../components/Pager.vue'
-import { hasGlobalPermission as can } from '../router'
+import { hasGlobalPermission as can, linkFor } from '../router'
 import { useTask } from '../task'
 import { toast } from '../toast'
 import OrderDetailDialog from '../views/OrderDetailDialog.vue'
@@ -73,6 +73,8 @@ const tabStats = shallowRef<OrderPage['stats']>()
 let lastPage = 1
 let exportFilters: OrderFilters = {}
 
+const orderPanel = ref<HTMLElement>()
+const review = ref<{ orderNo: string; overdueDays: number }>()
 const cards = computed(() => {
   const stats = overview.value
   const { paymentStatus, payMode } = labels.value
@@ -80,7 +82,7 @@ const cards = computed(() => {
     { label: '订单总数', value: stats?.orderCount, unit: '单', tone: 'violet', icon: '▧', foot: paymentStatus.UNPAID ? '含' + paymentStatus.UNPAID : '' },
     { label: '订单总金额', value: stats && formatOrderAmount(stats.totalPayableAmount), unit: '', tone: 'cyan', icon: '¥', foot: '折后应付' },
     { label: paymentStatus.UNPAID ? paymentStatus.UNPAID + '订单' : '—', value: stats?.pendingPaymentOrderCount, unit: '单', tone: 'orange', icon: '○', foot: Object.values(payMode).join(' / ') },
-    { label: paymentStatus.PAID ? paymentStatus.PAID + '订单' : '—', value: stats?.paidOrderCount, unit: '单', tone: 'green', icon: '✓', foot: '按实际结清统计' },
+    { label: paymentStatus.PAID ? paymentStatus.PAID + '订单' : '—', value: stats?.paidOrderCount, unit: '单', tone: 'green', icon: '✓', foot: '按实际结清统计', ledger: true, url: can('receivables') ? linkFor('receivables') : undefined },
   ]
 })
 
@@ -126,6 +128,11 @@ function loadPage(page = lastPage, refresh = false) {
       }
     }
   })
+}
+
+function jumpToOrders() {
+  if (lastPage !== 1) void loadPage(1)
+  orderPanel.value?.scrollIntoView({ block: 'start' })
 }
 
 function applyFilters() {
@@ -196,28 +203,33 @@ function downloadList() {
 }
 
 function creditWarning(order: OrderSummary) {
-  if (order.settlementMode !== 'CREDIT' || !order.dueDate || order.paymentStatus === 'CANCELED') return null
+  if (order.settlementMode !== 'CREDIT' || order.creditDays === 0 || order.paymentStatus === 'CANCELED') return null
   const dueStatus = labels.value.creditDueStatus
   if (order.paymentStatus === 'PAID') return { label: statusText(dueStatus, 'SETTLED') }
-  const remaining = daysUntilDue(order.dueDate)
-  if (!Number.isFinite(remaining)) return null
+  const remaining = daysUntilDue(order.dueDate ?? '')
+  if (!Number.isFinite(remaining)) return { label: '到期日待核验' }
   const ordered = formatCatalogTime(order.createdAt).split(' ')[0]
   const stage = riskStage(accountRules.value?.risk, remaining, -daysUntilDue(ordered))
   return {
     label: statusText(dueStatus, stage),
+    overdueDays: stage === 'LEGAL_REVIEW' ? -remaining : undefined,
     color: stage === 'LEGAL_REVIEW' || stage === 'CONTROL' ? '#ba2640' : remaining < 0 || stage === 'FOLLOW_UP' ? '#e99b22' : '#387fed',
     days: remaining < 0 ? `逾期 ${Math.abs(remaining)} 天` : `剩 ${remaining} 天`,
   }
+}
+
+function loadRules() {
+  void accountTask.run(async () => {
+    const initial = await initialRules.load(getAccountRules)
+    if (initial && !accountRules.value) accountRules.value = initial
+  })
 }
 
 onMounted(() => {
   if (!can('orders')) return
   loadLabels()
   void loadPage()
-  void accountTask.run(async () => {
-    const initial = await initialRules.load(getAccountRules)
-    if (initial && !accountRules.value) accountRules.value = initial
-  })
+  loadRules()
 })
 </script>
 
@@ -226,13 +238,19 @@ onMounted(() => {
     <PageTitle eyebrow="MODULE 11 · ORDER CENTER" />
 
     <div class="stat-grid">
-      <article v-for="card in cards" :key="card.tone" :class="['stat-card', 'tone-' + card.tone]">
-        <div class="stat-head">
+      <component
+        v-for="card in cards" :key="card.tone" :is="card.url ? 'RouterLink' : card.ledger ? 'article' : 'button'"
+        :to="card.url" :type="card.ledger ? undefined : 'button'"
+        :title="card.url ? '查看订单账款' : card.ledger ? undefined : '查看订单清单'"
+        :class="['stat-card', 'tone-' + card.tone, { 'is-clickable': card.url || !card.ledger }]"
+        @click="!card.ledger && jumpToOrders()"
+      >
+        <span class="stat-head">
           <span class="stat-label">{{ card.label }}</span><span class="stat-icon" aria-hidden="true">{{ card.icon }}</span>
-        </div>
-        <div class="stat-value">{{ card.value ?? '—' }}<small v-if="card.unit" class="unit">{{ card.unit }}</small></div>
-        <div class="stat-foot">{{ card.foot }}</div>
-      </article>
+        </span>
+        <span class="stat-value">{{ card.value ?? '—' }}<small v-if="card.unit" class="unit">{{ card.unit }}</small></span>
+        <span class="stat-foot">{{ card.foot }}</span>
+      </component>
     </div>
 
     <section v-if="can('orders.export') || can('orders.cashRules') || can('orders.accountRules') || can('orders.contractTemplates')"
@@ -248,6 +266,7 @@ onMounted(() => {
     </section>
 
     <section class="panel">
+      <button v-if="accountTask.error.value" class="btn btn-sm" type="button" @click="loadRules">重新加载账期预警规则</button>
       <button v-if="dictTask.error.value" class="btn btn-sm" type="button" @click="loadLabels">重新加载订单字典</button>
       <form class="filter-panel filter-row" aria-label="筛选订单" @submit.prevent="applyFilters">
         <label class="field">
@@ -286,7 +305,7 @@ onMounted(() => {
       </form>
     </section>
 
-    <section class="panel" :aria-busy="loading" aria-labelledby="order-list-title">
+    <section ref="orderPanel" class="panel order-panel" :aria-busy="loading" aria-labelledby="order-list-title">
       <nav class="tabs" aria-label="订单支付分组">
         <button
           v-for="tab in tabs" :key="tab.total" type="button" class="tab" :class="{ 'is-active': activeTab === tab }"
@@ -352,6 +371,10 @@ onMounted(() => {
                       <i v-if="warning.color" aria-hidden="true" />{{ warning.label }} <small v-if="warning.days">{{ warning.days }}</small>
                     </span>
                     <span v-else class="order-warning">—</span>
+                    <button v-if="warning?.overdueDays && canRun(order, 'VIEW_ORDER')" type="button" class="link-btn review-link"
+                      @click="review = { orderNo: order.orderNo, overdueDays: warning.overdueDays }">
+                      内部 · 逾期90天人工法务评估
+                    </button>
                   </template>
                 </td>
                 <td>
@@ -387,6 +410,13 @@ onMounted(() => {
       </template>
     </section>
 
+    <EditorDialog v-if="review && can('orders')" :title="'人工法务评估 · ' + review.orderNo" eyebrow="MANUAL REVIEW ONLY" @close="review = undefined">
+      <p>此订单已逾期 {{ review.overdueDays }} 天。此处仅提供人工核对说明，不创建诉讼、扣款或自动法务任务。</p>
+      <p>请由授权人员核对合同版本、签收履约凭证、应收及回款记录和沟通记录，再决定后续处理方式。</p>
+      <template #footer>
+        <button class="btn btn-primary" type="button" @click="review = undefined">关闭</button>
+      </template>
+    </EditorDialog>
     <OrderDetailDialog
       v-if="selectedOrder" :key="selectedOrder.orderNo" :order-no="selectedOrder.orderNo" :mode="selectedOrder.mode" :labels="labels"
       @close="selectedOrder = undefined" @saved="onPriceSaved"
@@ -407,6 +437,9 @@ onMounted(() => {
 </template>
 
 <style scoped>
+.order-panel { scroll-margin-top: 76px; }
+.stat-value, .review-link { display: block; }
+.review-link { margin-top: 4px; }
 .stat-value { overflow-wrap: anywhere; }
 @media (max-width: 1120px) { .stat-card.tone-cyan .stat-value { font-size: 20px; } }
 .order-list-table { min-width: 1280px; --pin-right: 238px; }

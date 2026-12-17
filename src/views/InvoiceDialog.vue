@@ -4,7 +4,7 @@ import { formatCatalogTime } from '../api/catalogTime'
 import { dictLabel, loadDicts } from '../api/dicts'
 import { ApiError } from '../api/http'
 import {
-  canOperateInvoice, getInvoice, invoiceLabels, invoiceWriter, loadInvoiceLabels,
+  canOperateInvoice, invoiceTaxLabel, getInvoice, invoiceLabels, invoiceWriter, loadInvoiceLabels,
   type InvoiceDetail, type InvoiceEdit, type InvoiceLabels, type InvoiceStage,
 } from '../api/invoices'
 import { statusGroup, type Payable } from '../api/ledgers'
@@ -74,7 +74,7 @@ const facts = computed(() => {
     ['当前状态', statusText(groups.status, entry.status)],
   ]
   if (props.mode === 'view') data.push(
-    ['纳税人识别号', entry.taxNo], ['税率', statusText(groups.taxHistory, entry.taxRate)],
+    ['纳税人识别号', entry.taxNo], ['税率', invoiceTaxLabel(groups.taxHistory, entry.taxRate)],
     ['接收邮箱', entry.receiveEmail], ['申请时间', formatCatalogTime(entry.createdAt)],
     ['发票号码', entry.invoiceNo], ['开票日期', formatCatalogTime(entry.issuedAt).slice(0, 10)],
   )

@@ -277,6 +277,9 @@ export function getOrderContract(orderNo: string, signal?: AbortSignal) {
 
 /** 按北京时间自然日计算到期差，避免部署主机或浏览器时区影响。 */
 export function daysUntilDue(date: string, now: Date = new Date()) {
+  // Date.parse 会把 2 月 30 日顺延到 3 月，异常到期日不能参与预警。
+  const day = new Date(date + 'T00:00:00Z')
+  if (!Number.isFinite(day.valueOf()) || day.toISOString().slice(0, 10) !== date) return NaN
   const deadline = Date.parse(`${date}T00:00:00+08:00`)
   const today = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Shanghai' }).format(now)
   return (deadline - Date.parse(`${today}T00:00:00+08:00`)) / 86_400_000

@@ -62,7 +62,11 @@ const suppliers = ref<SupplierOption[]>([])
 const dialog = ref<Dialog | null>(null)
 // 每次打开单独跟踪读取，关闭后允许立即重开，旧请求不再回填或报错。
 const detailTask = shallowRef<ReturnType<typeof useTask>>()
-onBeforeUnmount(() => { detailTask.value = undefined })
+onBeforeUnmount(() => {
+  detailTask.value = undefined
+  pending?.controller.abort()
+  pending = undefined
+})
 const detail = ref<Listing | null>(null)
 const editorUploading = ref(false)
 const showImport = ref(false)
@@ -84,7 +88,7 @@ const currency = new Intl.NumberFormat('zh-CN', { style: 'currency', currency: '
 const cards = computed(() => {
   const stats = listError.value ? undefined : table.value?.stats
   return [
-    { label: '品类数量', value: stats?.publishedCategoryCount, unit: '个', tone: 'violet', icon: '▣', foot: '小程序在售品类', url: linkFor('categories') },
+    { label: '品类数量', value: stats?.publishedCategoryCount, unit: '个', tone: 'violet', icon: '▣', foot: '小程序在售品类', categories: true, url: can('categories') ? linkFor('categories') : undefined },
     { label: '商品数量', value: stats?.totalCount, unit: '个', tone: 'cyan', icon: '◈',
       foot: stats && labels.value.status.PENDING ? `其中${labels.value.status.PENDING} ${stats.pendingCount} 个` : '—' },
     { label: '在售商品数量', value: stats?.onSaleCount, unit: '个', tone: 'green', icon: '↗', foot: '按货架状态统计' },
@@ -113,13 +117,37 @@ const dialogEyebrow = computed(() => {
   }
 })
 
-function loadPage(page = table.value?.page ?? 1, nextFilters = appliedFilters) {
+let pending: { page: number; filters: typeof appliedFilters; controller: AbortController } | undefined
+
+function loadPage(page = table.value?.page ?? 1, nextFilters = appliedFilters, searchOnly = false) {
+  // 查询可被新条件替换，重复点击相同查询复用在途读取，保存后则始终强制刷新。
+  if (searchOnly && pending?.page === page && JSON.stringify(pending.filters) === JSON.stringify(nextFilters)) return
+  pending?.controller.abort()
+  pending = { page, filters: nextFilters, controller: new AbortController() }
+  if (loading.value) return
   return runList(async () => {
-    const result = await getListings(nextFilters, page, pageSize)
-    const lastPage = Math.max(1, Math.ceil(result.total / result.size))
-    table.value = page > lastPage ? await getListings(nextFilters, lastPage, pageSize) : result
-    appliedFilters = nextFilters
+    while (pending) {
+      const { page, filters, controller: { signal } } = pending
+      try {
+        const result = await getListings(filters, page, pageSize, signal)
+        if (signal.aborted) continue
+        const lastPage = Math.max(1, Math.ceil(result.total / result.size))
+        const current = page > lastPage ? await getListings(filters, lastPage, pageSize, signal) : result
+        if (signal.aborted) continue
+        table.value = current
+        appliedFilters = filters
+      } catch (cause) {
+        if (!signal.aborted) throw cause
+      } finally {
+        if (!signal.aborted) pending = undefined
+      }
+    }
   })
+}
+
+function jumpToCatalogue() {
+  if (!loading.value && table.value && table.value.page !== 1) void loadPage(1)
+  cataloguePanel.value?.scrollIntoView({ block: 'start' })
 }
 
 function loadCategories() {
@@ -157,7 +185,7 @@ function downloadTemplate() {
 }
 
 function search() {
-  void loadPage(1, { ...filters.value, productName: filters.value.productName.trim() })
+  void loadPage(1, { ...filters.value, productName: filters.value.productName.trim() }, true)
 }
 
 function resetFilters() {
@@ -264,10 +292,10 @@ onMounted(() => {
     <PageTitle />
     <div class="stat-grid">
       <component
-        :is="card.url ? 'RouterLink' : 'button'" v-for="card in cards" :key="card.label"
-        :to="card.url" :type="card.url ? undefined : 'button'"
-        :class="['stat-card is-clickable', 'tone-' + card.tone]"
-        @click="!card.url && cataloguePanel?.scrollIntoView({ block: 'start' })"
+        :is="card.url ? 'RouterLink' : card.categories ? 'article' : 'button'" v-for="card in cards" :key="card.label"
+        :to="card.url" :type="card.categories ? undefined : 'button'"
+        :class="['stat-card', 'tone-' + card.tone, { 'is-clickable': card.url || !card.categories }]"
+        @click="!card.categories && jumpToCatalogue()"
       >
         <span class="stat-head"><span class="stat-label">{{ card.label }}</span><span class="stat-icon" aria-hidden="true">{{ card.icon }}</span></span>
         <span class="stat-value listing-stat-value">{{ card.value ?? '—' }}<small class="unit">{{ card.unit }}</small></span>
@@ -326,8 +354,8 @@ onMounted(() => {
           </select>
         </label>
         <div class="filter-actions">
-          <button class="btn btn-primary" :disabled="loading">{{ listError ? '重新查询' : '查询' }}</button>
-          <button type="button" class="btn" :disabled="loading" @click="resetFilters">重置</button>
+          <button class="btn btn-primary" :aria-busy="loading">{{ listError ? '重新查询' : '查询' }}</button>
+          <button type="button" class="btn" @click="resetFilters">重置</button>
         </div>
       </form>
     </section>
@@ -336,7 +364,7 @@ onMounted(() => {
       <div class="panel-heading">
         <div><span class="eyebrow">DATA LIST</span><h2>在售商品清单</h2></div>
         <div class="right">
-          <span class="count-badge">共 {{ listError ? '—' : table?.total ?? '—' }} 条</span>
+          <span class="count-badge">共 {{ loading || listError ? '—' : table?.total ?? '—' }} 条</span>
           <button v-if="can('onSale.export')" class="btn btn-sm" type="button" title="导出全部在售商品，不受当前筛选条件限制" :disabled="exportBusy" @click="downloadExport">{{ exportBusy ? '正在导出…' : '导出全部' }}</button>
         </div>
       </div>
@@ -359,7 +387,7 @@ onMounted(() => {
               <th scope="col" class="op-cell">操作</th>
             </tr>
           </thead>
-          <tbody v-if="table && !listError">
+          <tbody v-if="table && !loading && !listError">
             <tr v-for="(row, index) in table.items" :key="row.saleProductNo">
               <td class="idx">{{ (table.page - 1) * table.size + index + 1 }}</td>
               <td>
@@ -412,7 +440,7 @@ onMounted(() => {
         </table>
       </div>
       <p v-if="listError" class="empty-state">清单加载失败，请重新查询。</p>
-      <p v-else-if="loading && !table?.items.length" class="empty-state" role="status">正在加载在售商品…</p>
+      <p v-else-if="loading" class="empty-state" role="status">正在加载在售商品…</p>
       <p v-else-if="!table?.items.length" class="empty-state">没有符合条件的在售商品。</p>
       <Pager
         v-if="table && !listError" numbered aria-label="在售商品分页"
