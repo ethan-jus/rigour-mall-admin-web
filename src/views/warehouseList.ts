@@ -1,6 +1,6 @@
 import { computed, reactive, ref, watch, type Ref } from 'vue'
 import {
-  inventoryRows, pendingLines, stockTime, visibleStock, type Balance, type Inventory,
+  inventoryRows, pendingLines, stockTime, visibleStock, type Balance, type Entry, type Inventory,
 } from '../api/inventory.ts'
 
 export const views = ['库存明细', '库存汇总', '入库批次', '调拨记录', '库存流水'] as const
@@ -61,6 +61,12 @@ export function useWarehouseList(data: Ref<Inventory>, warehouseId: Ref<string>)
     const { keyword, category, supplier, skuId, lotId, from, to, bizType, operatorName, transitOnly } = filters
     return { keyword, category, supplier, skuId, lotId, from, to, bizType, operatorName, transitOnly }
   })
+  // 整单撤销保留原预占流水，任务列表已不再提供办理入口。始终用全仓流水核对。
+  const released = computed(() => new Set(data.value.ledger.flatMap(e => e.bizType === 'ORDER_RELEASE' ? [e.bizNo] : [])))
+  function relatedTask(entry: Entry) {
+    if (entry.bizType === 'ORDER_RESERVE' && !released.value.has(entry.bizNo)) return { taskNo: entry.bizNo }
+    if (entry.bizType === 'ORDER_DEDUCT') return { shipmentNo: entry.bizNo }
+  }
   const entries = computed(() => data.value.ledger.filter(e =>
     (!filters.lotId || e.lotId === filters.lotId) && (!filters.bizType || e.bizType === filters.bizType) &&
     (!filters.operatorName || e.operatorName === filters.operatorName) && (!filters.transitOnly || !!e.deltaInTransit) &&
@@ -158,6 +164,6 @@ export function useWarehouseList(data: Ref<Inventory>, warehouseId: Ref<string>)
   }
   return {
     view, tab, filters, page, size, selected, previous, skus, sku, balances, entries, ledgerQuery, transfers,
-    pendingRows, incoming, count, inboundTab, stock, total, offset, current, reset, go, back, switchView, clampPage,
+    released, relatedTask, pendingRows, incoming, count, inboundTab, stock, total, offset, current, reset, go, back, switchView, clampPage,
   }
 }

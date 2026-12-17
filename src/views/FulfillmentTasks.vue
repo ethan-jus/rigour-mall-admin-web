@@ -188,7 +188,10 @@ function submit(task: FulfillmentTask) {
           </tr>
         </tbody>
       </table>
-      <p v-if="!data.items.length" class="empty-state">暂无符合条件的本仓任务。缺少订单行的历史任务，请返回「出库跟踪」查看记录。</p>
+      <p v-if="!data.items.length" class="empty-state">
+        <template v-if="target.taskNo || target.shipmentNo">未找到匹配的本仓任务，可能已撤销、状态已变更或缺少历史明细。可关闭弹窗返回原记录。</template>
+        <template v-else>暂无符合条件的本仓任务。</template>
+      </p>
     </div>
     <p v-else-if="busy" class="empty-state" role="status">正在加载出库任务…</p>
     <Pager v-if="data" v-bind="data" selectable :busy="busy"

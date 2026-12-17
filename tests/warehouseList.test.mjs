@@ -114,3 +114,15 @@ test('导出按当前仓和已筛流水查询，不带翻页信息，服务端�
   })
   await assert.rejects(exportLedger('W1', ledgerQuery.value), error => error.status === 403)
 })
+
+test('同仓撤销释放后历史占用流水不再指向不可访问的任务，其他任务保持可用', () => {
+  const { data, relatedTask } = setup()
+  const reserve = { bizNo: 'CK11', bizType: 'ORDER_RESERVE' }
+  const release = { ...reserve, bizType: 'ORDER_RELEASE' }
+  data.value = { ...data.value, ledger: [reserve] }
+  assert.deepEqual(relatedTask(reserve), { taskNo: 'CK11' })
+  data.value = { ...data.value, ledger: [release, reserve] }
+  assert.equal(relatedTask(reserve), undefined)
+  assert.deepEqual(relatedTask({ ...reserve, bizNo: 'CK1' }), { taskNo: 'CK1' })
+  assert.deepEqual(relatedTask({ bizNo: 'PS1', bizType: 'ORDER_DEDUCT' }), { shipmentNo: 'PS1' })
+})

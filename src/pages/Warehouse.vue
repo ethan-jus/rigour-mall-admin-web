@@ -38,7 +38,7 @@ const data = shallowRef<Inventory>({ skus: [], balances: [], ledger: [], lots: [
 const can = (action: string) => warehouse.value?.actions.includes('warehouseDetail.' + action)
 const {
   view, tab, filters, page, size, selected, previous, skus, sku, balances, entries, ledgerQuery, transfers,
-  pendingRows, incoming, count, inboundTab, stock, total, offset, current, reset, go, back, switchView, clampPage,
+  released, relatedTask, pendingRows, incoming, count, inboundTab, stock, total, offset, current, reset, go, back, switchView, clampPage,
 } = useWarehouseList(data, computed(() => warehouse.value?.id ?? ''))
 const sums = computed(() => inventoryTotals(data.value))
 const cards = computed(() => {
@@ -98,10 +98,6 @@ const byLot = computed(() => new Map(data.value.lots.map(lot => [lot.id, lot])))
 function relatedTransfer(entry: Entry) {
   if (entry.bizType === 'TRANSFER_IN') return byReceipt.value.get(entry.bizNo)
   if (entry.bizType === 'TRANSFER_OUT' || entry.bizType === 'TRANSFER_TRANSIT') return byTransfer.value.get(entry.bizNo)
-}
-function relatedTask(entry: Entry) {
-  if (entry.bizType === 'ORDER_RESERVE') return { taskNo: entry.bizNo }
-  if (entry.bizType === 'ORDER_DEDUCT') return { shipmentNo: entry.bizNo }
 }
 const taskCount = computed(() => pendingTaskCount(stock.value))
 const movable = (lot: Lot) => lot.remainingQty > 0 && (available.value.get(lot.skuId) ?? 0) > 0
@@ -493,6 +489,7 @@ onMounted(() => load())
                   @click="transfer = { transfer: relatedTransfer(e)! }">调拨详情</button>
                 <button v-else-if="relatedTask(e)" class="op-btn" :disabled="busy"
                   @click="taskSearch = relatedTask(e)">{{ e.bizType === 'ORDER_DEDUCT' ? '签收任务' : '出库任务' }}</button>
+                <span v-else-if="e.bizType === 'ORDER_RESERVE' && released.has(e.bizNo)" class="muted">已释放占用</span>
                 <button v-else-if="mayViewPlan && e.sourcePlanNo" class="op-btn" :disabled="busy"
                   @click="planNo = e.sourcePlanNo">来源计划</button>
                 <span v-else-if="!e.lotId || !byLot.has(e.lotId)" class="muted">—</span>
