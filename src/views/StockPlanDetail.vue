@@ -8,6 +8,7 @@ import { useTask } from '../task'
 import EditorDialog from '../components/EditorDialog.vue'
 import EvidencePhotos from '../components/EvidencePhotos.vue'
 import CopyNumber from '../components/CopyNumber.vue'
+import StockApplicant from './StockApplicant.vue'
 import StockBatchForm from './StockBatchForm.vue'
 import StockOrderSource from './StockOrderSource.vue'
 import StockProduct from './StockProduct.vue'
@@ -111,7 +112,7 @@ function download(selection?: { itemId?: string; categoryName?: string }) {
     <dl class="overview">
       <div><dt>计划编号</dt><dd>{{ plan.planNo }}</dd></div>
       <div><dt>计划月份</dt><dd>{{ plan.planMonth }}</dd></div>
-      <div><dt>申请人</dt><dd>{{ plan.applicantName }} · {{ timestamp(plan.submittedAt) }}</dd></div>
+      <div><dt>申请人</dt><dd><StockApplicant :plan="plan" /> · {{ timestamp(plan.submittedAt) }}</dd></div>
       <div><dt>审批状态</dt><dd>{{ statuses[plan.status] }}{{ plan.revision ? ' · 第 ' + plan.revision + ' 版' : '' }}</dd></div>
       <div v-if="plan.warehouseName"><dt>计划仓库</dt><dd>{{ plan.warehouseName }}</dd></div>
       <div v-if="plan.deliveryAddress"><dt>收货地址</dt><dd>{{ plan.deliveryAddress }}</dd></div>

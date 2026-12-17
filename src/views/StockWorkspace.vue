@@ -15,6 +15,7 @@ import PageTitle from '../components/PageTitle.vue'
 import Pager from '../components/Pager.vue'
 import StatStrip from '../components/StatStrip.vue'
 import OrderDetailDialog from './OrderDetailDialog.vue'
+import StockApplicant from './StockApplicant.vue'
 import StockOrderSource from './StockOrderSource.vue'
 import StockPlanEditor from './StockPlanEditor.vue'
 import StockPlanDetail from './StockPlanDetail.vue'
@@ -267,7 +268,7 @@ onMounted(() => search())
               <StockOrderSource v-if="r.sourceOrderNo" :plan="r" :openable="canViewOrder"
                 :disabled="busy" @open="showOrder(r)" />
               <span v-else class="cell-sub">{{ r.planMonth }} 月度计划</span>
-              <span v-if="arrivals" class="cell-sub">申请人 {{ r.applicantName || '—' }}</span>
+              <span v-if="arrivals" class="cell-sub">申请人 <StockApplicant :plan="r" /></span>
             </td>
             <td class="wrap-cell">
               <button class="link-btn" :disabled="busy" @click="open(r, 'items')">{{ r.productName }}</button>
@@ -291,7 +292,10 @@ onMounted(() => search())
             </template>
             <template v-else>
               <td><b>{{ r.requestedQty }}</b> 件</td>
-              <td class="wrap-cell">{{ r.applicantName || '—' }}<span class="cell-sub">{{ timestamp(r.submittedAt) }}</span></td>
+              <td class="wrap-cell">
+                <StockApplicant :plan="r" />
+                <span class="cell-sub">{{ timestamp(r.submittedAt) }}</span>
+              </td>
             </template>
             <td>
               {{ r.expectedFrom || '—' }}<span v-if="r.expectedTo && r.expectedTo !== r.expectedFrom" class="cell-sub">至 {{ r.expectedTo }}</span>

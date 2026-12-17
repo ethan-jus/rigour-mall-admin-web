@@ -65,6 +65,33 @@ test('旧申请缺少品类快照，不能将同仓的未分类商品合并发�
   }
 })
 
+test('申请人按来源区分自动与手动提报，草稿和缺少依据的历史记录不误标', async t => {
+  const vite = await createServer({
+    server: { middlewareMode: true, ws: false, hmr: false, watch: null },
+    optimizeDeps: { noDiscovery: true },
+  })
+  t.after(() => vite.close())
+  const { default: Dialog } = await vite.ssrLoadModule('/src/views/StockPlanDetail.vue')
+  async function applicant(fields) {
+    const plan = { status: 'PENDING_REVIEW', actions: [], ...fields }
+    const detail = { plan, items: [], reviews: [], deliveries: [], deliveryItems: [], receipts: [], receiptItems: [] }
+    const html = await renderToString(createSSRApp(Dialog, { detail, mode: 'view', arrivals: false }))
+    return html.match(/<dt[^>]*>申请人<\/dt><dd[^>]*>(.*?)<\/dd>/s)[1]
+  }
+  const auto = await applicant({ sourceOrderNo: 'DD1', applicantId: null, applicantName: '系统自动提报' })
+  assert.match(auto, /chip-info[^>]*>系统自动提报</)
+  assert.equal(auto.match(/系统自动提报/g).length, 1)
+  const manual = await applicant({ applicantId: '8', applicantName: '系统自动提报', status: 'REJECTED' })
+  assert.match(manual, /chip-cyan[^>]*>手动提报<.*系统自动提报/s)
+  assert.doesNotMatch(manual, /chip-info/)
+  const draft = await applicant({ applicantId: '8', applicantName: '测试员', status: 'DRAFT' })
+  assert.match(draft, /chip-muted[^>]*>草稿<.*测试员/s)
+  assert.doesNotMatch(draft, /手动提报/)
+  const history = await applicant({ applicantName: '历史申请人' })
+  assert.match(history, /历史申请人/)
+  assert.doesNotMatch(history, /系统自动提报|手动提报/)
+})
+
 test('到货查看与批次验收分开，已到齐的计划只能查阅采购记录', async t => {
   const vite = await createServer({
     server: { middlewareMode: true, ws: false, hmr: false, watch: null },
