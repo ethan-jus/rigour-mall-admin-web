@@ -167,18 +167,18 @@ onMounted(() => load())
         调拨待收 {{ pendingRows.reduce((n, row) => n + pending(row.item), 0) }} 件
       </button>
     </div>
-    <section v-if="can('receive')" class="panel supply-operations">
-      <div class="supply-actions">
-        <button class="btn" :disabled="busy" @click="run(() => downloadReceiptTemplate(warehouse!.id), '入库商品模板已下载')">⇩ 下载入库商品模板</button>
-        <button class="btn btn-soft" :disabled="busy" @click="receipt = 'bulk'">⇧ 批量导入入库商品</button>
-        <button class="btn btn-primary" :disabled="busy" @click="receipt = 'manual'">＋ 新增入库商品</button>
+    <div class="stock-controls">
+      <nav class="button-row view-tabs" aria-label="库存管理视图">
+        <button v-for="name in views" :key="name" :class="['btn btn-sm', { 'btn-primary': view === name }]"
+          :aria-pressed="view === name" @click="switchView(name)">{{ name }}</button>
+        <button v-if="previous" class="btn btn-sm btn-soft" @click="back">← 返回{{ previous }}</button>
+      </nav>
+      <div v-if="can('receive')" class="supply-actions">
+        <button class="btn btn-sm" :disabled="busy" @click="run(() => downloadReceiptTemplate(warehouse!.id), '入库商品模板已下载')">⇩ 下载入库商品模板</button>
+        <button class="btn btn-sm btn-soft" :disabled="busy" @click="receipt = 'bulk'">⇧ 批量导入入库商品</button>
+        <button class="btn btn-sm btn-primary" :disabled="busy" @click="receipt = 'manual'">＋ 新增入库商品</button>
       </div>
-    </section>
-    <nav class="button-row view-tabs" aria-label="库存管理视图">
-      <button v-for="name in views" :key="name" :class="['btn btn-sm', { 'btn-primary': view === name }]"
-        :aria-pressed="view === name" @click="switchView(name)">{{ name }}</button>
-      <button v-if="previous" class="btn btn-sm btn-soft" @click="back">← 返回{{ previous }}</button>
-    </nav>
+    </div>
     <form class="panel toolbar" @submit.prevent="page = 1; load()">
       <label class="field">
         <span>关键词</span>
@@ -271,14 +271,16 @@ onMounted(() => load())
         <label><input v-model="filters.transitOnly" type="checkbox" /> 仅在途变动</label>
       </template>
       <template v-if="view !== '库存汇总'">
-        <label class="field date">
-          <span>{{ inboundTab || view === '调拨记录' ? '转出' : view === '入库批次' ? '入库' : '记录' }}日期从</span>
-          <input type="date" v-model="filters.from" :max="filters.to || '9999-12-31'" />
-        </label>
-        <label class="field date">
-          <span>至（北京时间）</span>
-          <input type="date" v-model="filters.to" :min="filters.from" max="9999-12-31" />
-        </label>
+        <div class="date-range">
+          <label class="field date">
+            <span>{{ inboundTab || view === '调拨记录' ? '转出' : view === '入库批次' ? '入库' : '记录' }}日期从</span>
+            <input type="date" v-model="filters.from" :max="filters.to || '9999-12-31'" />
+          </label>
+          <label class="field date">
+            <span>至（北京时间）</span>
+            <input type="date" v-model="filters.to" :min="filters.from" max="9999-12-31" />
+          </label>
+        </div>
         <span v-if="reversed" role="alert">结束日期不能早于开始日期</span>
       </template>
       <button v-if="filters.skuId" type="button" class="role-chip is-active" @click="filters.skuId = ''">
@@ -592,18 +594,31 @@ onMounted(() => load())
 </template>
 <style scoped>
 .stock-overview { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 18px; color: var(--text-2); font-size: 12px; }
-.view-tabs { margin-block: 14px 8px; flex-wrap: wrap; }
-.toolbar .field.date { min-width: 142px; }
+.page-heading { margin-bottom: 10px; }
+.page-heading :deep(.eyebrow) { margin-bottom: 3px; }
+.page-heading :deep(p) { margin-top: 3px; }
+.stat-grid { margin-bottom: 8px; }
+.stat-grid :deep(.stat-card) { padding: 9px 13px; }
+.stat-grid :deep(.stat-value) { margin-block: 4px; overflow-wrap: anywhere; }
+.stock-controls { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px; margin-block: 10px; }
+.view-tabs, .supply-actions { gap: 8px; padding: 0; }
+.supply-actions::before, .supply-heading h2::before { content: none; }
+.supply-heading { padding-block: 9px; overflow-wrap: anywhere; }
+.supply-heading > div:first-child { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 16px; }
+.supply-heading p { margin: 0; }
+.tabs { padding-top: 4px; }
+.date-range { display: flex; flex-wrap: wrap; gap: 10px; width: min(100%, 310px); }
+.date-range .field.date { min-width: 142px; flex: 1 1 142px; }
 .toolbar select { max-width: 100%; }
 .toolbar .role-chip { white-space: normal; overflow-wrap: anywhere; }
 .data-table .op-cell { position: sticky; right: 0; }
 .data-table td:has(.copy-no) { max-width: 180px; }
 summary { cursor: pointer; color: var(--brand); }
-.selection { background: var(--surface-2); padding: 12px 18px; border-bottom: 1px solid var(--line); font-size: 12px; }
+.selection { background: var(--surface-2); padding: 6px 18px; border-bottom: 1px solid var(--line); font-size: 12px; }
 .selection span { margin-right: auto; color: var(--text-2); }
-.toolbar { align-items: end; background: var(--surface); border: 1px solid var(--line); padding: 15px 18px; gap: 12px; }
+.toolbar { align-items: end; background: var(--surface); border: 1px solid var(--line); padding: 10px 18px; gap: 10px; margin-bottom: 10px; }
 .toolbar .field { min-width: 122px; flex: 1 1 134px; }
-.toolbar .field:first-child { flex: 1.5 1 180px; }
+.toolbar > .field:first-child { flex: 1.5 1 180px; }
 .toolbar .btn { min-height: 36px; }
 .wrap-cell { overflow-wrap: anywhere; }
 .stock-table .stock-name { white-space: normal; overflow-wrap: anywhere; min-width: 6.5em; line-height: 1.5; }
