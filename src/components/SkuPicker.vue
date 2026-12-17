@@ -14,8 +14,12 @@ const emit = defineEmits<{ close: []; add: [sku: Sku] }>()
 const { busy, run } = useTask()
 const keyword = ref(searchTerm)
 const products = ref<Page<Sku>>()
-function search(page = 1) {
-  void run(async () => { products.value = await searchSkus(keyword.value, page) })
+let applied = searchTerm
+function search(page = 1, term = keyword.value, size = products.value?.size ?? 20) {
+  void run(async () => {
+    products.value = await searchSkus(term, page, size)
+    applied = term
+  })
 }
 onMounted(() => search())
 </script>
@@ -25,6 +29,7 @@ onMounted(() => search())
     <form class="filter-row" @submit.prevent="search()">
       <label class="field"><input v-model.trim="keyword" maxlength="128" aria-label="搜索商品" placeholder="商品名称或编码" /></label>
       <button class="btn btn-primary" :disabled="busy">查询</button>
+      <button type="button" class="btn" :disabled="busy" @click="keyword = ''; search()">重置</button>
     </form>
     <div v-if="products" class="table-wrap">
       <table class="data-table">
@@ -43,8 +48,8 @@ onMounted(() => search())
         </tbody>
       </table>
       <p v-if="!products.items.length && !busy" class="empty-state">暂无符合条件的可用商品</p>
-      <Pager v-bind="products" @change="search" />
     </div>
+    <Pager v-if="products" v-bind="products" :busy="busy" @change="search($event, applied)" />
     <div class="form-actions"><button class="btn btn-primary" :disabled="busy" @click="emit('close')">完成选择（{{ selected.length }} / {{ limit }}）</button></div>
   </EditorDialog>
 </template>
