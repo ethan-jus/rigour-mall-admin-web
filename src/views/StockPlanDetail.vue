@@ -7,20 +7,21 @@ import { newRequestKey } from '../api/supply'
 import { useTask } from '../task'
 import EditorDialog from '../components/EditorDialog.vue'
 import EvidencePhotos from '../components/EvidencePhotos.vue'
+import CopyNumber from '../components/CopyNumber.vue'
 import StockBatchForm from './StockBatchForm.vue'
 import StockOrderSource from './StockOrderSource.vue'
 import StockProduct from './StockProduct.vue'
 import StockQuantity from './StockQuantity.vue'
 import StockReceiptHistory from './StockReceiptHistory.vue'
 import {
-  batchDetails, modeTitles, progress, purchaseRows, saveIfCurrent,
+  batchDetails, modeTitles, progress, purchaseAction, purchaseRows, saveIfCurrent,
   statuses, timestamp, type BatchDetails, type PlanMode,
 } from './stockPlan'
 
 const { detail, arrivals, mode, canViewOrder } = defineProps<{
   detail: PlanDetail
   arrivals: boolean
-  mode: PlanMode | 'linked'
+  mode: PlanMode | 'linked' | 'source'
   canViewOrder?: boolean
 }>()
 const emit = defineEmits<{
@@ -34,7 +35,7 @@ const emit = defineEmits<{
 const { busy, run } = useTask()
 const missingComment = ref(false)
 const { plan } = detail
-const linked = mode === 'linked'
+const linked = mode === 'linked' || mode === 'source'
 const approved = plan.status === 'APPROVED'
 const reviewing = mode === 'review' && plan.actions.includes('stockPlans.review')
 const purchasing = mode === 'purchase'
@@ -48,9 +49,17 @@ const batchList = receiving || (arrivals && mode === 'view')
 const exportCode = approved ? 'stockPlans.export' : 'stockPlans.reviewExport'
 const exporting = !linked && !arrivals && plan.actions.includes(exportCode) &&
   items.some(row => row.actions.includes(exportCode))
-const shipping = purchasing && items.some(row => row.actions.includes('arrivals.ship'))
-const title = mode === 'linked' ? '加急备货详情' : mode === 'view' && arrivals ? '到货情况详情' : modeTitles[mode]
+const shipping = purchasing && items.some(row => row.actions.includes('arrivals.ship') && row.remainingQty > 0)
+const canReceive = plan.actions.includes('arrivals.receive') && plan.pendingQty > 0
+function dialogTitle() {
+  if (mode === 'source') return '来源备货计划'
+  if (mode === 'linked') return '加急备货详情'
+  if (purchasing && !shipping) return '采购明细与记录'
+  if (batchList && !(receiving && canReceive)) return '到货批次与验收记录'
+  return modeTitles[mode]
+}
 const eyebrow = {
+  source: '入库批次关联 · 只读',
   linked: '订单关联 · 只读',
   view: arrivals ? 'RECORD DETAIL · 到货情况' : 'RECORD DETAIL · 备货计划',
   items: 'STOCK PLAN · LIVE ITEMS', review: 'STOCK PLAN APPROVAL',
@@ -66,7 +75,7 @@ const groups = [...new Set(items.map(row => row.categoryName))].map(category => 
   const rows = items.filter(row => row.categoryName === category)
   return {
     category, rows,
-    exportable: exporting && rows.some(row => row.actions.includes(exportCode)),
+    exportable: exporting && !!category?.trim() && rows.some(row => row.actions.includes(exportCode)),
     batches: batches.filter(({ lines }) => lines[0]?.item?.categoryName === category),
   }
 })
@@ -91,7 +100,7 @@ function download(selection?: { itemId?: string; categoryName?: string }) {
 
 <template>
   <EditorDialog
-    class="supply-dialog plan-detail" :eyebrow="eyebrow[mode]" :title="title + ' · ' + plan.planNo"
+    class="supply-dialog plan-detail" :eyebrow="eyebrow[mode]" :title="dialogTitle() + ' · ' + plan.planNo"
     @close="!busy && emit('close')"
   >
     <StockOrderSource v-if="plan.sourceOrderNo" :plan="plan" :item="items.length === 1 ? items[0] : undefined" expanded
@@ -116,7 +125,9 @@ function download(selection?: { itemId?: string; categoryName?: string }) {
     </p>
     <div class="toolbar">
       <span v-if="linked">仅展示当前授权范围内的商品、审批与采购记录。</span>
-      <span v-else-if="batchList">可按批分次验收。仅合格件入库，拒收后按剩余可发件数补发。</span>
+      <span v-else-if="batchList && receiving && canReceive">选择待验批次办理。仅合格件入库，拒收后按剩余可发件数补发。</span>
+      <span v-else-if="batchList">查看各批次的发货和验收记录。批次已处理也可能包含拒收件。</span>
+      <span v-else-if="purchasing && !shipping">当前没有可登记发货的明细，可查看采购数量和历史批次。</span>
       <span v-else-if="purchasing">仅显示采购授权范围内的明细及批次。同品类、同收货仓的商品可合并发货，拒收后按剩余可发件数补发。</span>
       <span v-else-if="plan.sourceCancelled">原单履约已撤销，本计划保留原审批和到货记录。</span>
       <span v-else-if="plan.sourceOrderNo">加急计划按原订单行的缺货件数自动提交，批准后才可登记采购发货。</span>
@@ -127,7 +138,7 @@ function download(selection?: { itemId?: string; categoryName?: string }) {
     <template v-if="!batchList">
       <section v-for="group in groups" :key="group.category" class="panel">
         <div class="panel-heading">
-          <h2>{{ group.category }}</h2><span class="count-badge">{{ group.rows.length }} 项商品</span>
+          <h2>{{ group.category?.trim() || '未记录品类' }}</h2><span class="count-badge">{{ group.rows.length }} 项商品</span>
           <div v-if="group.exportable" class="right">
             <button class="btn btn-sm" :disabled="busy" @click="download({ categoryName: group.category })">下载此类Excel</button>
           </div>
@@ -169,20 +180,20 @@ function download(selection?: { itemId?: string; categoryName?: string }) {
     </template>
     <template v-if="approved && (purchasing || batchList || linked)">
       <h3>采购发货与到货批次</h3>
-      <p v-if="!batches.length" class="inline-note">暂无发货批次，登记发货后可按批验收。</p>
+      <p v-if="!batches.length" class="inline-note">暂无发货批次。</p>
       <template v-for="group in groups" :key="group.category">
-        <h4 v-if="group.batches.length">{{ group.category }} · {{ group.batches.length }} 个批次</h4>
+        <h4 v-if="group.batches.length">{{ group.category?.trim() || '未记录品类' }} · {{ group.batches.length }} 个批次</h4>
         <section v-for="entry in group.batches" :key="entry.batch.id" class="panel">
           <div class="panel-heading">
             <div>
-              <h2>批次 {{ entry.batch.deliveryNo }} <span class="chip chip-info">{{ batchStatus[entry.batch.status] }}</span></h2>
-              <p>{{ entry.batch.carrierName }} · {{ entry.batch.trackingNo }} · {{ entry.batch.shippedOn }} 发货</p>
+              <h2>批次 <CopyNumber :value="entry.batch.deliveryNo" /> <span class="chip chip-info">{{ batchStatus[entry.batch.status] }}</span></h2>
+              <p>{{ entry.batch.carrierName || '未记录承运商' }} · <CopyNumber :value="entry.batch.trackingNo" /> · {{ entry.batch.shippedOn || '—' }} 发货</p>
               <p>登记人 {{ entry.batch.createdByName || entry.batch.createdBy }} · {{ timestamp(entry.batch.createdAt) }}</p>
               <p v-if="entry.batch.remark">{{ entry.batch.remark }}</p>
             </div>
             <div class="right">
               <span v-if="!entry.lines.some(line => line.pendingQty)" class="chip chip-success">已全部处理</span>
-              <button v-else-if="receiving && entry.lines.some(line => line.pendingQty && line.item?.actions.includes('arrivals.receive'))"
+              <button v-else-if="receiving && canReceive && entry.lines.some(line => line.pendingQty && line.item?.actions.includes('arrivals.receive'))"
                 class="btn btn-primary btn-sm" :disabled="busy" @click="operation = { receive: entry }">到货验收</button>
             </div>
           </div>
@@ -231,20 +242,24 @@ function download(selection?: { itemId?: string; categoryName?: string }) {
     <div class="form-actions">
       <small v-if="reviewing" class="muted">审批针对本次提交的整张计划</small>
       <small v-else-if="exporting" class="muted">Excel 只包含有导出权限的明细</small>
-      <button class="btn" :disabled="busy" @click="emit('close')">{{ linked ? '返回订单' : reviewing ? '取消' : '关闭' }}</button>
+      <button class="btn" :disabled="busy" @click="emit('close')">
+        {{ mode === 'source' ? '返回库存详情' : linked ? '返回订单' : reviewing ? '取消' : '关闭' }}
+      </button>
       <button v-if="mode === 'view' && !arrivals && plan.actions.includes('stockPlans.submit')" class="btn btn-primary" :disabled="busy"
         @click="emit('open', plan, 'edit')">编辑该记录</button>
-      <button v-if="!linked && !purchasing && plan.actions.includes('stockPlans.purchase')" class="btn btn-primary" :disabled="busy"
-        @click="emit('open', plan, 'purchase')">{{ receiving ? '返回商品采购' : '采购分批发货' }}</button>
-      <button v-if="!linked && !receiving && (arrivals || plan.actions.includes('arrivals')) && approved" class="btn btn-soft" :disabled="busy"
-        @click="emit('open', plan, 'arrival')">查看分批到货</button>
+      <button v-if="!linked && !purchasing && purchaseAction(plan)" class="btn btn-primary" :disabled="busy"
+        @click="emit('open', plan, 'purchase')">{{ purchaseAction(plan) }}</button>
+      <button v-if="!linked && !receiving && approved && (arrivals || plan.actions.includes('arrivals')) && (!batchList || canReceive)"
+        class="btn btn-soft" :disabled="busy" @click="emit('open', plan, 'arrival')">
+        {{ canReceive ? '分批验收' : '查看分批到货' }}
+      </button>
       <template v-if="reviewing">
         <button class="btn btn-danger" :disabled="busy" @click="review('REJECTED')">驳回</button>
         <button class="btn btn-primary" :disabled="busy" @click="review('APPROVED')">整单批准</button>
       </template>
     </div>
   </EditorDialog>
-  <StockBatchForm v-if="operation" :detail="detail" :operation="operation" @close="operation = undefined" @cancel="emit('close')"
+  <StockBatchForm v-if="operation" :detail="detail" :operation="operation" @close="operation = undefined"
     @saved="emit('saved', $event)" @invalidate="emit('invalidate', $event)" />
 </template>
 
@@ -258,7 +273,9 @@ function download(selection?: { itemId?: string; categoryName?: string }) {
 .overview dt, .overview dd { margin: 0; padding: 10px; font-size: 12px; }
 .overview dt { color: var(--text-2); background: var(--surface-2); }
 .panel { margin-bottom: 14px; border: 1px solid var(--line); }
-.panel-heading { background: var(--surface-2); }
+.panel-heading { background: var(--surface-2); flex-wrap: wrap; }
+.panel-heading > div { min-width: 0; }
+.panel-heading .right, .form-actions { flex-wrap: wrap; }
 .panel-heading h2 { font-size: 13px; }
 .op-cell button { display: block; margin: 3px auto; }
 h3 { margin-top: 20px; font-size: 15px; }

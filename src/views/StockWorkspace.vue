@@ -10,6 +10,7 @@ import { can, hasGlobalPermission } from '../router'
 import { useTask } from '../task'
 import { toast } from '../toast'
 import EditorDialog from '../components/EditorDialog.vue'
+import CopyNumber from '../components/CopyNumber.vue'
 import PageTitle from '../components/PageTitle.vue'
 import Pager from '../components/Pager.vue'
 import StatStrip from '../components/StatStrip.vue'
@@ -19,14 +20,19 @@ import StockPlanEditor from './StockPlanEditor.vue'
 import StockPlanDetail from './StockPlanDetail.vue'
 import { useLinkedDetail } from './urgentPlan'
 import {
-  completion, detailView, progress, saveIfCurrent, statuses, timestamp, today, type PlanMode,
+  completion, detailView, progress, purchaseAction, saveIfCurrent, statuses, timestamp, today, type PlanMode,
 } from './stockPlan'
 
 const { view } = defineProps<{ view: PlanView }>()
 const arrivals = view === 'arrivals'
 const { busy, error, run } = useTask()
-const initial = { keyword: '', planMonth: '', warehouseId: '', status: '', progress: '' }
+const arrivalFilters = { progress: '', pendingOnly: '', remainingOnly: '', shippedFrom: '', shippedTo: '', inspectedFrom: '', inspectedTo: '' }
+const initial = { keyword: '', planMonth: '', warehouseId: '', status: '', source: '', applicant: '', ...arrivalFilters }
 const filters = reactive({ ...initial }), applied = ref({ ...initial })
+const filtersChanged = computed(() => (Object.keys(initial) as (keyof typeof initial)[])
+  .some(key => filters[key] !== applied.value[key]))
+const nonApproved = computed(() => !!filters.status && filters.status !== 'APPROVED')
+const dateFilters = ref(false)
 const data = ref<Page<Plan>>({ items: [], page: 1, size: 20, total: 0 })
 const warehouses = ref<WarehouseOption[]>([])
 const detail = ref<PlanDetail>(), editor = ref<PlanDetail | 'new'>(), deleting = ref<Plan>()
@@ -41,6 +47,13 @@ watch(canViewOrder, allowed => {
 const canExport = computed(() => can(arrivals ? 'arrivals.export' : 'stockPlans.listExport'))
 const month = today().slice(0, 7)
 const summary = ref<PlanSummary>()
+function shortcut(count: number | undefined, patch: Partial<typeof initial>) {
+  if (!count || busy.value || filtersChanged.value) return
+  return () => {
+    Object.assign(filters, patch)
+    search()
+  }
+}
 const cards = computed(() => {
   const metrics = summary.value
   const plans = { label: arrivals ? '跟踪计划数' : '备货计划数', value: data.value.total,
@@ -48,30 +61,32 @@ const cards = computed(() => {
   return arrivals ? [
     plans,
     { label: '含待验商品', value: metrics?.awaitingCount, unit: '条', tone: 'orange',
-      icon: '○', foot: '含部分到货后仍需验收的计划' },
+      icon: '○', foot: '含部分到货后仍需验收的计划', onClick: shortcut(metrics?.awaitingCount, { pendingOnly: 'true' }) },
     { label: '已到齐', value: metrics?.completedCount, unit: '条', tone: 'green',
-      icon: '✓', foot: '全部合格入库的计划' },
+      icon: '✓', foot: '全部合格入库的计划', onClick: shortcut(metrics?.completedCount, { progress: 'COMPLETED' }) },
     { label: '到货完成率', value: metrics && completion(metrics.qualifiedQty, metrics.approvedQty), unit: '%', tone: 'cyan',
       icon: '↗', foot: '合格件数 ÷ 批准件数' },
   ] : [
     plans,
     { label: '本月普通计划', value: metrics?.monthCount, unit: '条', tone: 'cyan',
-      icon: '▤', foot: month + ' · 不含订单加急' },
+      icon: '▤', foot: month + ' · 不含订单加急', onClick: shortcut(metrics?.monthCount, { planMonth: month, source: 'MONTHLY' }) },
     { label: '待审批', value: metrics?.pendingCount, unit: '条', tone: 'orange',
-      icon: '○', foot: '已提交的待审计划' },
+      icon: '○', foot: '已提交的待审计划', onClick: shortcut(metrics?.pendingCount, { status: 'PENDING_REVIEW', ...arrivalFilters }) },
     { label: '计划商品总量', value: metrics?.requestedQty, unit: '件', tone: 'green', icon: '▣',
       foot: '按折合件数汇总' },
   ]
 })
-async function load(page = data.value.page, params = applied.value) {
+async function load(page = data.value.page, params = applied.value, size = data.value.size) {
+  if (params.shippedTo && params.shippedFrom > params.shippedTo) throw new Error('发货开始日不能晚于结束日')
+  if (params.inspectedTo && params.inspectedFrom > params.inspectedTo) throw new Error('验收开始日不能晚于结束日')
   const [result, metrics, options] = await Promise.all([
-    listPlans(view, { ...params, page, size: data.value.size }),
+    listPlans(view, { ...params, page, size }),
     getPlanSummary(view, params),
     listWarehouseOptions(arrivals ? 'ARRIVAL' : 'PLAN'),
   ])
   const last = Math.max(1, Math.ceil(result.total / result.size))
   if (page > last) {
-    await load(last, params)
+    await load(last, params, size)
     return
   }
   applied.value = params
@@ -80,9 +95,15 @@ async function load(page = data.value.page, params = applied.value) {
   warehouses.value = options
 }
 function search(reset = false) {
-  if (reset) Object.assign(filters, initial)
+  if (reset) {
+    Object.assign(filters, initial)
+    dateFilters.value = false
+  }
   const params = { ...filters }
   void run(() => load(1, params))
+}
+function resize(size: number) {
+  void run(() => load(1, applied.value, size))
 }
 function download() {
   void run(() => exportPlans(view, applied.value), arrivals ? '到货情况已导出' : '备货计划已导出')
@@ -144,19 +165,28 @@ onMounted(() => search())
       : '普通备货按月提报，订单缺货自动提交加急计划。审批通过后可登记采购发货。'"
   />
   <StatStrip :cards="cards" />
-  <section v-if="!arrivals && (canExport || can('stockPlans.submit'))" class="panel supply-operations">
+  <section v-if="!arrivals && can('stockPlans.submit')" class="panel supply-operations">
     <div class="supply-actions">
-      <button v-if="canExport" class="btn" :disabled="busy || !summary" @click="download">导出备货计划</button>
-      <button v-if="can('stockPlans.submit')" class="btn btn-primary" :disabled="busy" @click="editor = 'new'">
+      <button class="btn btn-primary" :disabled="busy" @click="editor = 'new'">
         ＋ 提交备货申请
       </button>
     </div>
   </section>
   <section class="panel">
-    <form class="filter-panel filter-row" @submit.prevent="search()">
+    <form class="filter-panel plan-search" @submit.prevent="search()">
       <label class="field"><span>计划月份</span><input v-model="filters.planMonth" type="month" min="1000-01" max="9999-12" /></label>
-      <label class="field"><span>关键词</span>
-        <input v-model.trim="filters.keyword" maxlength="128" placeholder="订单号 / 计划编号 / 商品" />
+      <label class="field"><span>计划来源</span>
+        <select v-model="filters.source">
+          <option value="">全部来源</option>
+          <option value="MONTHLY">普通月度</option>
+          <option value="URGENT">订单加急</option>
+        </select>
+      </label>
+      <label class="field"><span>申请人</span>
+        <input v-model.trim="filters.applicant" maxlength="128" placeholder="申请人姓名" />
+      </label>
+      <label class="field keyword"><span>关键词</span>
+        <input v-model.trim="filters.keyword" maxlength="128" placeholder="订单、计划、商品、品类、批次或运单号" />
       </label>
       <label class="field"><span>收货仓库</span>
         <select v-model="filters.warehouseId">
@@ -164,33 +194,51 @@ onMounted(() => search())
           <option v-for="w in warehouses" :key="w.id" :value="w.id">{{ w.name }}</option>
         </select>
       </label>
-      <label v-if="arrivals" class="field"><span>到货状态</span>
-        <select v-model="filters.progress">
-          <option value="">全部状态</option>
-          <option v-for="(name, key) in progress" :key="key" :value="key">{{ name }}</option>
-        </select>
-      </label>
-      <label v-else class="field"><span>审批状态</span>
-        <select v-model="filters.status">
+      <label v-if="!arrivals" class="field"><span>审批状态</span>
+        <select v-model="filters.status" @change="nonApproved && Object.assign(filters, arrivalFilters)">
           <option value="">全部状态</option>
           <option v-for="(name, key) in statuses" :key="key" :value="key">{{ name }}</option>
         </select>
       </label>
+      <label class="field"><span>到货状态</span>
+        <select v-model="filters.progress" :disabled="nonApproved">
+          <option value="">全部状态</option>
+          <option v-for="(name, key) in progress" :key="key" :value="key">{{ name }}</option>
+        </select>
+      </label>
+      <div class="conditions">
+        <label><input v-model="filters.pendingOnly" type="checkbox" true-value="true" false-value="" :disabled="nonApproved" /> 含待验商品</label>
+        <label><input v-model="filters.remainingOnly" type="checkbox" true-value="true" false-value="" :disabled="nonApproved" /> 有可发量（含补发）</label>
+        <button type="button" class="link-btn" :disabled="nonApproved" :aria-expanded="dateFilters" @click="dateFilters = !dateFilters">
+          {{ dateFilters ? '收起日期' : '发货 / 验收日期' }}{{ filters.shippedFrom || filters.shippedTo || filters.inspectedFrom || filters.inspectedTo ? ' · 已选' : '' }}
+        </button>
+      </div>
+      <template v-if="dateFilters && !nonApproved">
+        <label class="field"><span>发货开始日</span><input v-model="filters.shippedFrom" type="date" /></label>
+        <label class="field"><span>发货结束日</span><input v-model="filters.shippedTo" type="date" /></label>
+        <label class="field"><span>验收开始日</span><input v-model="filters.inspectedFrom" type="date" /></label>
+        <label class="field"><span>验收结束日</span><input v-model="filters.inspectedTo" type="date" /></label>
+      </template>
       <div class="filter-actions">
         <button class="btn btn-primary" :disabled="busy">查询</button>
         <button type="button" class="btn" :disabled="busy" @click="search(true)">重置</button>
       </div>
     </form>
+    <p v-if="filtersChanged && !busy" class="filter-note" role="status">
+      条件已变更，请点击查询。<template v-if="summary">列表、统计和导出仍沿用上次成功查询的条件。</template>
+    </p>
   </section>
   <section class="panel" :aria-busy="busy">
     <div class="panel-heading supply-heading">
       <div>
         <h2>{{ arrivals ? '到货跟踪' : '备货计划清单' }}</h2>
-        <p>列表展示首项商品和收货仓，数量按授权范围内的计划明细汇总。</p>
+        <p>{{ applied.warehouseId ? '展示所选仓的匹配商品和收货仓。' : '展示首项匹配商品和收货仓。' }}数量、进度和最新记录按整张计划的全部已授权明细汇总。</p>
       </div>
       <div class="right">
         <span class="count-badge">共 {{ data.total }} 条</span>
-        <button v-if="canExport" class="btn btn-sm" :disabled="busy || !summary" @click="download">导出列表</button>
+        <button v-if="canExport" class="btn btn-sm" :disabled="busy || !summary" @click="download">
+          {{ arrivals ? '导出到货情况' : '导出备货计划' }}
+        </button>
         <button class="btn btn-sm" :disabled="busy" @click="run(() => load())">刷新</button>
       </div>
     </div>
@@ -206,8 +254,9 @@ onMounted(() => search())
             <template v-else>
               <th>备货数量</th><th>申请人 / 申请时间</th>
             </template>
-            <th>期望到货日<span v-if="arrivals" class="cell-sub">实际到货日</span></th>
-            <th>最新物流单号</th><th>{{ arrivals ? '到货状态' : '审批 / 到货状态' }}</th><th class="op-cell">操作</th>
+            <th>期望到货日<span v-if="arrivals" class="cell-sub">最近验收日</span></th>
+            <th>最新物流单号<span class="cell-sub">发货批次</span></th>
+            <th>{{ arrivals ? '到货状态' : '审批 / 到货状态' }}</th><th class="op-cell">操作</th>
           </tr>
         </thead>
         <tbody>
@@ -218,14 +267,14 @@ onMounted(() => search())
               <StockOrderSource v-if="r.sourceOrderNo" :plan="r" :openable="canViewOrder"
                 :disabled="busy" @open="showOrder(r)" />
               <span v-else class="cell-sub">{{ r.planMonth }} 月度计划</span>
-              <span v-if="arrivals && r.deliveryNo" class="cell-sub" title="最近发货批次">{{ r.deliveryNo }}</span>
+              <span v-if="arrivals" class="cell-sub">申请人 {{ r.applicantName || '—' }}</span>
             </td>
             <td class="wrap-cell">
               <button class="link-btn" :disabled="busy" @click="open(r, 'items')">{{ r.productName }}</button>
-              <span class="cell-sub">{{ r.categoryName }}{{ r.categoryCount > 1 ? '等 ' + r.categoryCount + ' 类' : '' }} · 共 {{ r.itemCount }} 项</span>
+              <span class="cell-sub">{{ r.categoryName?.trim() || '未记录品类' }}{{ r.categoryCount > 1 ? '等 ' + r.categoryCount + ' 类' : '' }} · 共 {{ r.itemCount }} 项</span>
             </td>
-            <td :class="{ 'wrap-cell': !arrivals }">
-              {{ r.receivingWarehouseName || r.warehouseName }}
+            <td class="wrap-cell">
+              {{ r.receivingWarehouseName || r.warehouseName || '—' }}
               <span v-if="!arrivals" class="cell-sub">{{ r.receivingAddress || r.deliveryAddress }}</span>
               <span v-if="r.warehouseCount > 1" class="cell-sub">共 {{ r.warehouseCount }} 个仓</span>
             </td>
@@ -242,13 +291,19 @@ onMounted(() => search())
             </template>
             <template v-else>
               <td><b>{{ r.requestedQty }}</b> 件</td>
-              <td>{{ r.applicantName }}<span class="cell-sub">{{ timestamp(r.submittedAt) }}</span></td>
+              <td class="wrap-cell">{{ r.applicantName || '—' }}<span class="cell-sub">{{ timestamp(r.submittedAt) }}</span></td>
             </template>
             <td>
               {{ r.expectedFrom || '—' }}<span v-if="r.expectedTo && r.expectedTo !== r.expectedFrom" class="cell-sub">至 {{ r.expectedTo }}</span>
-              <span v-if="arrivals" class="cell-sub" title="按最近一次验收时间展示">实际 {{ timestamp(r.inspectedAt).slice(0, 10) }}</span>
+              <span v-if="arrivals" class="cell-sub" :title="timestamp(r.inspectedAt)">
+                {{ r.inspectedAt ? '验收 ' + timestamp(r.inspectedAt).slice(0, 10) : '—' }}
+              </span>
             </td>
-            <td class="tracking">{{ r.trackingNo || '—' }}<span v-if="r.trackingNo" class="cell-sub">{{ r.carrierName }}</span></td>
+            <td class="tracking">
+              <CopyNumber :value="r.trackingNo" />
+              <span v-if="r.carrierName" class="cell-sub">{{ r.carrierName }}</span>
+              <span v-if="r.deliveryNo" class="cell-sub"><CopyNumber :value="r.deliveryNo" /></span>
+            </td>
             <td>
               <div v-if="!arrivals">
                 <span :class="['chip', { APPROVED: 'chip-success', REJECTED: 'chip-danger', DRAFT: 'chip-muted', PENDING_REVIEW: 'chip-warn', CLOSED: 'chip-muted' }[r.status]]">
@@ -258,15 +313,15 @@ onMounted(() => search())
               <span v-if="r.status === 'APPROVED'" :class="['chip', { WAITING: 'chip-muted', SHIPPED: 'chip-warn', PARTIAL: 'chip-info', COMPLETED: 'chip-success' }[r.progress]]">
                 {{ progress[r.progress] }}
               </span>
+              <span v-if="r.pendingQty > 0 && !arrivals" class="cell-sub">待验 {{ r.pendingQty }} 件</span>
+              <span v-if="r.remainingQty > 0" class="cell-sub">可发 {{ r.remainingQty }} 件</span>
             </td>
             <td class="op-cell">
               <div class="op-group">
-                <button class="op-btn" :disabled="busy" @click="open(r, 'view')">查看</button>
-                <button v-if="arrivals" class="op-btn" :disabled="busy" @click="open(r, 'arrival')">收货单</button>
-                <button v-else class="op-btn" :disabled="busy" @click="open(r, 'items')">查看明细</button>
+                <button class="op-btn" :disabled="busy" @click="open(r, 'view')">{{ arrivals ? '查看收货单' : '查看明细' }}</button>
                 <button v-if="!arrivals && r.actions.includes('stockPlans.review')" class="op-btn" :disabled="busy" @click="open(r, 'review')">审批</button>
-                <button v-if="r.actions.includes('stockPlans.purchase')" class="op-btn" :disabled="busy" @click="open(r, 'purchase')">{{ arrivals ? '去采购' : '采购' }}</button>
-                <button v-if="r.actions.includes('arrivals.receive')" class="op-btn" :disabled="busy" @click="open(r, 'arrival')">分批验收</button>
+                <button v-if="purchaseAction(r)" class="op-btn" :disabled="busy" @click="open(r, 'purchase')">{{ purchaseAction(r) }}</button>
+                <button v-if="r.pendingQty > 0 && r.actions.includes('arrivals.receive')" class="op-btn" :disabled="busy" @click="open(r, 'arrival')">分批验收</button>
                 <template v-if="!arrivals && r.actions.includes('stockPlans.submit')">
                   <button class="op-btn" :disabled="busy" @click="open(r, 'edit')">{{ r.status === 'REJECTED' ? '修改重提' : '编辑' }}</button>
                   <button v-if="r.status === 'DRAFT'" class="op-btn danger" :disabled="busy" @click="error = ''; deleting = r">删除</button>
@@ -280,7 +335,7 @@ onMounted(() => search())
     <p v-if="!data.items.length && !busy && !error" class="empty-state">
       {{ arrivals ? '暂无符合条件的已批准计划' : '暂无符合条件的备货计划' }}
     </p>
-    <Pager v-bind="data" @change="p => run(() => load(p))" />
+    <Pager v-bind="data" selectable :busy="busy" @change="p => run(() => load(p))" @resize="resize" />
   </section>
   <StockPlanEditor v-if="editor" :original="editor === 'new' ? undefined : editor" @close="editor = undefined" @saved="saved" @invalidate="invalidate" />
   <StockPlanDetail v-if="detail" :detail="detail" :mode="mode" :arrivals="detailView(mode, view) === 'arrivals'"
@@ -298,11 +353,21 @@ onMounted(() => search())
 </template>
 
 <style scoped>
+.plan-search { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(145px, 100%), 1fr)); gap: 12px; align-items: end; }
+.plan-search .field, .plan-search input, .plan-search select { min-width: 0; }
+.plan-search .keyword { grid-column: span 2; }
+.conditions, .supply-heading, .supply-heading .right { flex-wrap: wrap; }
+.conditions { display: flex; grid-column: span 3; align-items: center; gap: 12px; min-height: 34px; font-size: 12px; }
+.conditions input { accent-color: var(--brand); vertical-align: middle; }
+.filter-note { margin: 0; padding: 0 18px 14px; font-size: 12px; color: var(--brand-ink); }
 .data-table th, .data-table td { padding-inline: 8px; }
-.plan-ref .cell-sub { max-width: 158px; white-space: normal; overflow-wrap: anywhere; }
+.data-table .plan-ref { min-width: 124px; max-width: 158px; white-space: normal; overflow-wrap: anywhere; }
 .data-table .wrap-cell { min-width: 108px; max-width: 154px; overflow-wrap: anywhere; }
 .data-table .tracking { max-width: 112px; white-space: normal; overflow-wrap: anywhere; }
 .data-table .bar-cell { min-width: 92px; }
 .op-group { max-width: 176px; flex-wrap: wrap; gap: 3px; }
 .chip { margin-block: 2px; }
+@media (max-width: 900px) {
+  .plan-search .keyword, .conditions { grid-column: 1 / -1; }
+}
 </style>

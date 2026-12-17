@@ -1,8 +1,47 @@
 import { ApiError } from '../api/http.ts'
-import type { Delivery, Plan, PlanDetail, PlanItem, PlanLine, PlanView, ReceiptLine } from '../api/stockPlans.ts'
+import {
+  getPlan, listPlans, type Delivery, type Plan, type PlanDetail, type PlanItem, type PlanLine, type PlanView, type ReceiptLine,
+} from '../api/stockPlans.ts'
 
 export const statuses = { DRAFT: '草稿', PENDING_REVIEW: '待审批', APPROVED: '已批准', REJECTED: '已驳回', CLOSED: '已停止' }
 export const progress = { WAITING: '待发货', SHIPPED: '待验收', PARTIAL: '部分到货', COMPLETED: '已到齐' }
+
+export function purchaseAction(plan: Plan) {
+  if (!plan.actions.includes('stockPlans.purchase')) return ''
+  if (plan.remainingQty === 0) return '查看采购记录'
+  return plan.actions.includes('arrivals.ship') ? '采购发货' : '查看采购明细'
+}
+
+export function sourcePlanViews(can: (permission: string) => boolean) {
+  const views: PlanView[] = []
+  if (can('stockPlans') && ['stockPlans.submit', 'stockPlans.review', 'stockPlans.purchase'].some(can)) {
+    views.push('stock-plans')
+  }
+  if (can('arrivals')) views.push('arrivals')
+  return views
+}
+
+// 入库来源只有计划编号，关键词还可能命中其他商品或运单。打开前核对详情中的原计划和实际收货仓。
+export async function loadSourcePlan(warehouseId: string, planNo: string, views: PlanView[], signal: AbortSignal) {
+  if (!warehouseId || !planNo?.trim()) throw new Error('缺少收货仓或来源计划编号')
+  for (const view of views) {
+    for (let page = 1; ; page++) {
+      const result = await listPlans(view, { warehouseId, keyword: planNo, status: 'APPROVED', page, size: 20 }, signal)
+      const match = result.items.find(row => row.planNo === planNo)
+      if (match) {
+        const detail = await getPlan(view, match.id, signal)
+        const { plan, items } = detail
+        if (plan.id !== match.id || plan.planNo !== planNo || plan.status !== 'APPROVED' ||
+            !items.some(row => row.receivingWarehouseId === warehouseId)) {
+          throw new Error('来源计划或收货仓与当前批次不匹配，请重新打开库存详情')
+        }
+        return { detail, arrivals: view === 'arrivals' }
+      }
+      if (!result.items.length || page * result.size >= result.total) break
+    }
+  }
+  throw new Error('未查到本仓可见的来源备货计划，请核对单号和查看权限')
+}
 
 export function orderSource(plan: Plan) {
   if (!plan.sourceOrderNo) return ''
@@ -87,6 +126,7 @@ export function batchDetails(detail: PlanDetail, batch: Delivery) {
 }
 export type BatchDetails = ReturnType<typeof batchDetails>
 export function shipmentOptions(primary: PlanItem, items: PlanItem[]) {
+  if (!primary.categoryName?.trim()) return []
   return items.filter(row =>
     row.id !== primary.id && row.receivingWarehouseId === primary.receivingWarehouseId &&
     row.categoryName === primary.categoryName && row.remainingQty > 0 && row.actions.includes('arrivals.ship'),
@@ -103,12 +143,34 @@ export function receiptRows(lines: BatchDetails['lines']) {
       qualifiedQty: enabled ? line.pendingQty : 0, rejectedQty: 0 }
   })
 }
-export function receiptLines(rows: (ReceiptLine & { pendingQty: number })[], remark: string): ReceiptLine[] {
+type PendingLine = ReceiptLine & { pendingQty: number }
+
+function receiptError({ qualifiedQty, rejectedQty, pendingQty }: PendingLine) {
+  if (![qualifiedQty, rejectedQty].every(qty => Number.isInteger(qty) && qty >= 0)) return '合格和拒收件数须为非负整数'
+  if (qualifiedQty + rejectedQty > pendingQty) return '合格与拒收合计不能超过本批待验件数'
+}
+
+export function receiptSummary(rows: ReturnType<typeof receiptRows>) {
+  let qualified = 0
+  let refused = 0
+  let pending = 0
+  for (const row of rows) {
+    if (!row.enabled) continue
+    const error = receiptError(row)
+    if (error) return error
+    qualified += row.qualifiedQty
+    refused += row.rejectedQty
+    pending += row.pendingQty
+  }
+  return `本次合格 ${qualified} 件，拒收 ${refused} 件，余下待验 ${pending - qualified - refused} 件`
+}
+
+export function receiptLines(rows: PendingLine[], remark: string): ReceiptLine[] {
   const lines: ReceiptLine[] = []
-  for (const { deliveryItemId, qualifiedQty, rejectedQty, pendingQty } of rows) {
-    if (![qualifiedQty, rejectedQty].every(qty => Number.isInteger(qty) && qty >= 0))
-      throw new Error('合格和拒收件数须为非负整数')
-    if (qualifiedQty + rejectedQty > pendingQty) throw new Error('合格与拒收合计不能超过本批待验件数')
+  for (const row of rows) {
+    const error = receiptError(row)
+    if (error) throw new Error(error)
+    const { deliveryItemId, qualifiedQty, rejectedQty } = row
     if (rejectedQty && !remark.trim()) throw new Error('有拒收商品时请填写拒收原因')
     if (qualifiedQty + rejectedQty > 0) lines.push({ deliveryItemId, qualifiedQty, rejectedQty })
   }

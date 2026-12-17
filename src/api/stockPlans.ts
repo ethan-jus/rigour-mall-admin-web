@@ -142,8 +142,8 @@ export interface PlanDetail {
 
 const root = '/api/admin/v1/'
 const path = (id: string, view: PlanView = 'stock-plans') => root + view + '/' + encodeURIComponent(id)
-export const listPlans = (view: PlanView, filters: Record<string, string | number>) =>
-  read<Page<Plan>>(root + view + '?' + query(filters))
+export const listPlans = (view: PlanView, filters: Record<string, string | number>, signal?: AbortSignal) =>
+  read<Page<Plan>>(root + view + '?' + query(filters), signal)
 export const getPlanSummary = (view: PlanView, filters: Record<string, string>) =>
   read<PlanSummary>(root + view + '/summary?' + query(filters))
 export const getPlan = (view: PlanView, id: string, signal?: AbortSignal) => read<PlanDetail>(path(id, view), signal)
