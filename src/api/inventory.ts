@@ -126,6 +126,20 @@ export const activityStatus = {
 } as const
 
 export interface StockActivity {
+  orderNo?: string | null
+  lineId?: string | null
+  itemKind?: 'SALE' | 'GIFT' | null
+  taskLine?: {
+    skuCode: string
+    productName: string
+    quantity: number
+    reservedQty: number
+    shortageQty: number
+    shippedQty: number
+    taskAvailable: boolean
+  } | null
+  carrierName?: string | null
+  shippedAt?: string | null
   status: keyof typeof activityStatus
   no: string
   skuId: string | null
@@ -137,6 +151,26 @@ export interface StockActivity {
 // 旧接口的 SIGNED 也由物流状态推断，没有逐行实签依据。
 export function needsVerification(activity: StockActivity) {
   return activity.status === 'UNVERIFIED' || activity.status === 'SIGNED'
+}
+
+export function quantityLabel(activity: StockActivity) {
+  switch (activity.status) {
+    case 'PENDING': return '需求'
+    case 'SHIPPED':
+    case 'UNVERIFIED':
+    case 'SIGNED': return '实发'
+    case 'AFTERSALE': return '申请数量'
+    case 'RETURNED': return '已回仓'
+    case 'INVOICE': return ''
+  }
+}
+
+export function currentPrice(sku?: Sku) {
+  if (sku?.salePrice == null) return '—'
+  const price = '¥' + sku.salePrice
+  if (sku.saleUnitMode === 'SINGLE') return price + '/件'
+  if (sku.saleUnitMode === 'CASE') return price + '/箱' + (sku.saleUnitQty ? '（' + sku.saleUnitQty + ' 件）' : '')
+  return price
 }
 
 export type StockRow = {
@@ -153,19 +187,31 @@ export function inventoryRows(data: Inventory): StockRow[] {
   }))
   const activities = data.activities.map((activity) => ({
     status: activity.status === 'SHIPPED' ? '待出库' : activityStatus[activity.status],
-    skuId: activity.skuId, qty: activity.qty, activity,
+    skuId: activity.skuId, qty: activity.taskLine?.quantity ?? activity.qty, activity,
   }))
   return [...lots, ...activities]
+}
+
+export function pendingTaskCount(rows: StockRow[]) {
+  const numbers = rows.flatMap(({ activity }) => activity?.status === 'PENDING' ? [activity.no] : [])
+  return new Set(numbers).size
 }
 
 // 售后、发票与签收可能关联同一件商品。总件数只统计在库实物和已发出的商品。
 export function inventoryTotals(data: Inventory) {
   const stored = data.balances.reduce((n, b) => n + b.availableQty + b.reservedQty, 0)
-  const sum = (status: StockActivity['status']) =>
-    data.activities.reduce((n, a) => n + (a.status === status ? a.qty ?? 0 : 0), 0)
+  function sum(...statuses: StockActivity['status'][]) {
+    let count = 0
+    for (const row of data.activities) {
+      if (!statuses.includes(row.status)) continue
+      if (row.qty == null) return undefined
+      count += row.qty
+    }
+    return count
+  }
   const sold = data.activities.some(needsVerification) ? undefined : 0
-  const shipped = sum('SHIPPED') + sum('UNVERIFIED') + sum('SIGNED')
-  return { stored, sold, returned: sum('RETURNED'), total: stored + shipped }
+  const shipped = sum('SHIPPED', 'UNVERIFIED', 'SIGNED')
+  return { stored, sold, returned: sum('RETURNED'), total: shipped == null ? undefined : stored + shipped }
 }
 
 const path = (id: string) => warehouses + '/' + encodeURIComponent(id)

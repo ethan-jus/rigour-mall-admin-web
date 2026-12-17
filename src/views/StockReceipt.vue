@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 import {
-  downloadReceiptTemplate, duplicateReceiptRows, previewReceipt, receiptLines, receiptQty, receiveStock,
+  currentPrice, downloadReceiptTemplate, duplicateReceiptRows, previewReceipt, receiptLines, receiptQty, receiveStock,
   type Lot, type ReceiptPreview,
 } from '../api/inventory'
 import { newRequestKey, type Sku } from '../api/supply'
@@ -118,10 +118,10 @@ function save() {
           <label class="field"><span>商品编码</span><input readonly :value="sku?.productCode" placeholder="自动带出" /></label>
           <label class="field"><span>商品类型</span><input readonly :value="sku?.categoryName" placeholder="自动带出" /></label>
           <label class="field"><span>默认供应商</span>
-            <input readonly :value="sku && (sku.supplierName || '未设置')" placeholder="自动带出" />
+            <input readonly :value="sku && (sku.supplierName || sku.supplierCode || '未设置')" placeholder="自动带出" />
           </label>
           <label class="field"><span>售卖价格</span>
-            <input readonly :value="sku && (sku.salePrice == null ? '—' : '¥' + sku.salePrice)" placeholder="自动带出" />
+            <input readonly :value="sku && currentPrice(sku)" placeholder="自动带出" />
           </label>
         </div>
         <section>

@@ -7,13 +7,47 @@ import {
 } from '../src/api/warehouses.ts'
 import {
   adjustLot, downloadReceiptTemplate, duplicateReceiptRows, exportChecklist, exportPending, getInventory, getLotSource, inventoryRows,
-  inventoryTotals, listFulfillmentTasks, needsVerification, pendingLines, pendingTotal, previewReceipt, printableChecklist,
-  receiptLines, receiptQty, receiveStock, sendTransfer, shipTask, signTransfer,
+  currentPrice, inventoryTotals, listFulfillmentTasks, needsVerification, pendingLines, pendingTaskCount, pendingTotal,
+  previewReceipt, printableChecklist, quantityLabel, receiptLines, receiptQty, receiveStock, sendTransfer, shipTask, signTransfer,
 } from '../src/api/inventory.ts'
 
 const base = '/api/admin/v1/supply/warehouses'
 const warehouseId = '9007199254740993'
 const unitId = '25'
+
+test('库存明细保留同任务同规格的实购和赠品，需求和累计实发不叠加进库存', () => {
+  const pending = { status: 'PENDING', no: 'CK1', orderNo: 'DD1', skuId: '1', qty: null }
+  const data = {
+    balances: [{ availableQty: 2, reservedQty: 3 }],
+    lots: [{ id: 'L1', skuId: '1', remainingQty: 2 }],
+    activities: [
+      { ...pending, lineId: '9007199254740993', itemKind: 'SALE',
+        taskLine: { quantity: 6, reservedQty: 2, shortageQty: 3, shippedQty: 1 } },
+      { ...pending, lineId: '9007199254740994', itemKind: 'GIFT',
+        taskLine: { quantity: 1, reservedQty: 1, shortageQty: 0, shippedQty: 0 } },
+      { status: 'SHIPPED', no: 'PS1', skuId: '1', qty: 1 },
+      { status: 'PENDING', no: 'CK2', skuId: null, qty: null },
+      { status: 'INVOICE', no: 'FP1', skuId: null, qty: null },
+    ],
+  }
+  const rows = inventoryRows(data)
+  assert.deepEqual(rows.map(r => r.qty), [2, 6, 1, 1, null, null])
+  assert.equal(pendingTaskCount(rows), 2)
+  assert.deepEqual(rows.slice(1).map(r => quantityLabel(r.activity)), ['需求', '需求', '实发', '需求', ''])
+  assert.deepEqual(rows.slice(1, 3).map(r => r.activity.itemKind), ['SALE', 'GIFT'])
+  assert.deepEqual(inventoryTotals(data), { stored: 5, sold: 0, returned: 0, total: 6 })
+})
+
+test('当前标价带售卖单位，历史缺失值不按零或按件推断', () => {
+  assert.equal(currentPrice({ salePrice: 60, saleUnitMode: 'CASE', saleUnitQty: 6, packQty: 12 }), '¥60/箱（6 件）')
+  assert.equal(currentPrice({ salePrice: 0, saleUnitMode: 'SINGLE' }), '¥0/件')
+  assert.equal(currentPrice({ salePrice: 60 }), '¥60')
+  assert.equal(currentPrice({ salePrice: null }), '—')
+  assert.equal(quantityLabel({ status: 'AFTERSALE' }), '申请数量')
+  assert.equal(quantityLabel({ status: 'RETURNED' }), '已回仓')
+  const data = { balances: [], activities: [{ status: 'SIGNED', qty: null }, { status: 'RETURNED', qty: null }] }
+  assert.deepEqual(inventoryTotals(data), { stored: 0, sold: undefined, returned: undefined, total: undefined })
+})
 
 test('出库任务按业务仓查询，同号实购与赠品按行保留，预占和出库不重复计入商品总数', async t => {
   const lines = [

@@ -52,7 +52,10 @@ function download(print: boolean) {
         <tbody>
           <tr v-for="{ transfer: t, item } in rows" :key="t.id + '-' + item.id">
             <td>{{ t.transferNo }}<span class="cell-sub">{{ t.carrierName }} · {{ t.trackingNo }}</span></td>
-            <td class="wrap-cell"><StockSku :id="item.skuId" :sku="skus.get(item.skuId)" /></td>
+            <td class="wrap-cell">
+              <StockSku :id="item.skuId" :sku="skus.get(item.skuId)" />
+              <span class="cell-sub">来源批次 {{ item.lotId || '—' }}</span>
+            </td>
             <td>{{ t.fromName }}</td><td>{{ item.packQty ? item.packQty + ' 件 / 箱' : '—' }}</td>
             <td>{{ item.shippedQty }} 件</td><td><b>{{ pending(item) }}</b> 件</td>
             <td>{{ pending(item) ? '核对商品、数量及包装' : '已核清' }}</td>
