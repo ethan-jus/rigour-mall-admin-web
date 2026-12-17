@@ -4,7 +4,7 @@ import {
   type RouteLocationNormalized, type RouteRecordRaw,
 } from 'vue-router'
 import { ApiError, clearAccessToken, getAccessToken, request } from './api/http'
-import { shouldReloadMenu } from './menu-navigation'
+import { navigationMenus, shouldReloadMenu } from './menu-navigation'
 import { type Session } from './api/system'
 import Login from './views/LoginView.vue'
 import State from './views/RouteState.vue'
@@ -48,6 +48,7 @@ export function refreshSession() {
       // 所有菜单共享本次权限查询，连接挂起时须释放 loading，让下一次导航可以重试。
       const response = await request('/api/admin/v1/auth/me', { signal: AbortSignal.timeout(10_000) })
       const s: Session = await response.json()
+      s.menus = navigationMenus(s.menus)
       const routes = s.menus.filter((m) => m.path && m.viewKey)
       const next = JSON.stringify(routes)
       if (signature !== next) {

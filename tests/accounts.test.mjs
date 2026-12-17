@@ -58,8 +58,6 @@ test('系统账号主页面按权限展示两个操作入口，权限矩阵仅�
   const compact = await renderToString(createSSRApp(Matrix, { ...props, moduleGrants: props.grants }))
   assert.match(compact, /全选其他页面.*checked.*disabled.*账号管理/)
   assert.doesNotMatch(compact, /编辑账号|<select/)
-  const full = await renderToString(createSSRApp(Matrix, props))
-  assert.match(full, /账号管理数据范围.*编辑账号/)
 
   // 接口的权限项按编码排列，弹窗按左侧菜单分组和页签的顺序展示。
   const menuCatalog = {

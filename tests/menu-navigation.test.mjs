@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { shouldReloadMenu } from '../src/menu-navigation.ts'
+import { navigationMenus, shouldReloadMenu } from '../src/menu-navigation.ts'
 
 const url = 'https://mall.test/modules/users?club=1#details'
 const failure = new TypeError('Failed to fetch dynamically imported module: https://mall.test/assets/Users-old.js')
@@ -18,4 +18,25 @@ test('首次打开失败时停止重载，普通业务错误与站外地址不�
   for (const path of ['//outside.test/', '/\\outside.test/', 'https://outside.test', 'javascript:alert(1)']) {
     assert.equal(shouldReloadMenu(failure, path, url, false), false)
   }
+})
+
+test('独立角色入口和别名不参与导航，保留账号入口并去掉空目录', () => {
+  const system = { id: '1', parentId: null }
+  const account = { id: '2', parentId: '1', permissionCode: 'accounts', path: '/users', viewKey: 'Accounts' }
+  const role = { id: '3', parentId: '1', permissionCode: 'roles', path: '/system/roles', viewKey: 'Roles' }
+  const alias = { ...role, id: '4', path: '/other', parentId: '5' }
+  const group = { id: '5', parentId: '1' }
+  assert.deepEqual(navigationMenus([system, role, account, group, alias]), [system, account])
+  assert.deepEqual(navigationMenus([system, group, alias]), [])
+})
+
+test('菜单管理与权限弹窗不再列出角色页，保留其他页面及操作', async t => {
+  const { getCatalog } = await import('../src/api/system.ts')
+  const menus = [{ permissionCode: 'accounts' }, { permissionCode: 'roles' }]
+  const capabilities = [
+    { code: 'accounts' }, { code: 'accounts.edit', pageCode: 'accounts' },
+    { code: 'roles' }, { code: 'roles.create', pageCode: 'roles' },
+  ]
+  t.mock.method(globalThis, 'fetch', async () => Response.json({ menus, capabilities }))
+  assert.deepEqual(await getCatalog(), { menus: menus.slice(0, 1), capabilities: capabilities.slice(0, 2) })
 })
