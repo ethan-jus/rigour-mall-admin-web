@@ -36,7 +36,7 @@ function load() {
       if (current.orderNo !== props.orderNo || !current.contractNo) throw new Error('合同与当前订单不匹配，请重新打开')
       contract.value = current
     } catch (cause) {
-      if (cause instanceof ApiError && cause.status === 404) throw new Error('未查到该订单的独立合同，请核对订单编号或合同权限。')
+      if (cause instanceof ApiError && cause.status === 404 && !cause.detail) throw new Error('未查到该订单的独立合同，请核对订单编号或合同权限。')
       throw cause
     }
   })

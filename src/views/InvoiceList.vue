@@ -97,6 +97,7 @@ async function saved() {
   const mode = selected.value?.mode
   selected.value = undefined
   await load(table.value?.page)
+  if (listing.error.value) return
   toast(mode === 'delete' ? '已删除发票申请。' : mode === 'upload' ? '发票原件已保存。' : '已保存发票信息。')
 }
 
