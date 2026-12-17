@@ -151,7 +151,7 @@ npm run dev
 
 先阅读 [CONTRIBUTING.md](CONTRIBUTING.md) 和 [AGENTS.md](AGENTS.md)。使用功能分支提交 PR；远端只允许 Squash 合并，合并后自动删除源分支。
 
-GitHub 的 `main` 已启用分支保护。PR 需要另一位有写权限的同事批准，并通过 `repository-policy` 和 `web-verify` 两项检查后才能合并。管理员同样受约束。详细规则见 [CONTRIBUTING.md](CONTRIBUTING.md)。
+日常任务从 `develop` 建分支，向 `develop` 提 PR。两项 CI 通过后可合并，无需人工批准。合并后自动部署共享开发环境。验收通过后才向 `main` 提发布 PR，生产发布单独审批。GitHub 的 `main` 已启用分支保护。PR 需要另一位有写权限的同事批准，并通过 `repository-policy` 和 `web-verify` 两项检查后才能合并。管理员同样受约束。详细规则见 [CONTRIBUTING.md](CONTRIBUTING.md)。
 
 ## 成员邀请
 

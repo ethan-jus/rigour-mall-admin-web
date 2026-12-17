@@ -9,8 +9,8 @@ root = Path(__file__).resolve().parents[1]
 required = (
     "README.md", "CONTRIBUTING.md", "AGENTS.md", ".editorconfig",
     ".gitattributes", ".gitignore", ".github/CODEOWNERS",
-    ".github/pull_request_template.md", ".github/workflows/repository-policy.yml",
-    ".github/branch-protection.json",
+    ".github/pull_request_template.md", ".github/workflows/web-verify.yml",
+    ".github/branch-protection.json", ".github/develop-protection.json",
 )
 errors = []
 for name in required:

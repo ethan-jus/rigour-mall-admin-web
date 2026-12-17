@@ -1,60 +1,49 @@
-# 多人协作流程
+# 商城协同开发与发布
 
-## 分支与合并
+开发人员与 AI 助手使用相同流程。日常 PR 目标选 `develop`。GitHub 默认分支为 `main`，创建 PR 时请核对目标。
 
-默认分支为 main。每项任务从最新 main 创建短期分支，例如 feat/order-query、fix/payment-callback、chore/update-ci；多人或 AI 并行任务分别使用分支或 worktree。
+| 目标 | 允许的变更 | 合并条件 | 合并后 |
+|---|---|---|---|
+| `develop` | 从最新 `develop` 建立的短期任务分支 | PR、两项 CI 通过、解决讨论、与目标分支同步。无需人工批准 | 重新检查，自动构建并发布至共享开发环境 |
+| `main` | 从已验收的 `develop` 发起的发布 PR | 同样的 CI 和讨论要求，另需至少一位有写权限的同事批准，最后一次推送由他人审核 | 再跑 CI。生产发布须单独授权，目前没有自动生产部署 |
+
+## 一次变更如何交付
+
+1. 开始前确认工作区干净。每项任务一个分支或独立工作树，禁止混入其他任务、凭证或真实业务数据。
+2. 提交时说明目的和范围，例如 `fix(catalog): 修复品类校验`。跨仓库变更互链 PR，注明兼容顺序、迁移、配置、验证和回退方法。新旧版本须能短时间并存，先合并兼容的一侧并等待开发环境健康，再合并依赖侧。
+3. PR 创建、更新时自动执行 `repository-policy` 和 `web-verify`。失败则在原分支修复并重新推送。维护者使用 Squash and merge，合并后清理短期分支，保留 `develop` 和 `main`。
+4. 在 Actions 确认合并提交的 `deploy` 成功后，产品和测试人员在开发环境验收。记录两个仓库的提交号、验收项、结果和遗留问题。发现问题走新的 `fix/*` PR。
+5. 验收通过后由维护者发起 `develop → main` 的发布 PR，附验收记录、发布清单和回退方案。生产发布审批、健康检查和异常回退单独执行。
 
 ```sh
-git switch main
-git pull --ff-only
-git switch -c feat/your-task
+git fetch origin
+git switch -c feat/order-query origin/develop
+# 完成修改和本地验证后，提交当前任务的文件
+git push -u origin HEAD
+gh pr create --base develop
 ```
 
-提交后创建 PR，由另一位具有仓库写权限的同事审核。作者不能批准自己的 PR，多人不得共用账号代替独立审核。处理讨论并通过检查后，由维护者使用 Squash and merge 合并；源分支自动删除。暂不引入长期 develop 分支，也不把合并 main 自动等同于生产部署。
+## 检查与部署
 
-PR 标题描述最终变更，可使用 feat:、fix:、chore:、docs: 前缀。一个 PR 聚焦一个可评审任务，不提交无关格式化。通过合并 main 更新自己的共享分支；仅对自己独占的功能分支整理历史，不强推 main。
-
-## 当前检查范围
-
-repository-policy 检查必要协作文件、意外提交的敏感配置/构建文件、合并冲突标记及 Git 空白问题。它不是全面的密钥扫描，也不证明应用已构建或测试通过。
-
-本地运行：
+[工作流](.github/workflows/web-verify.yml)将仓库规范和应用验证作为两个独立的必需检查。前者只检查协作文件、敏感文件名、冲突标记和空白。应用验证按 README 的版本执行。手动 Run workflow 只做检查。
 
 ```sh
 python3 scripts/repository_policy.py
 git diff --check
 git diff --cached --check
-```
-
-Actions 使用 Ubuntu 24.04 托管运行器、只读 GITHUB_TOKEN 和固定提交 SHA 的 checkout；不运行 pull_request_target，不允许 Actions 自动批准 PR。
-
-## 应用验证
-
-本仓库的应用检查名为 `web-verify`，在 PR 和 main 推送时运行。本地使用 README 列出的运行时版本执行同一组命令。
-
-```sh
 npm ci
 npm test
 npm run build
 ```
 
-2026-12-07 已在 GitHub Actions 验证并启用 `repository-policy` 和 `web-verify` 两项必需检查。
+只有原仓库 `develop` 的 push 能进入发布任务。CI 成功后构建 Linux amd64 镜像，按完整提交号推送 GHCR，使用不可变摘要部署。PR、其他分支和 `main` 不接触开发环境凭证。两个仓库各自只更新自己的服务，服务器串行切换，并拒绝过期的提交。
 
-## 审核人与访问权限
+后端先备份商城开发库并校验压缩文件，再运行 Flyway。迁移失败即停止，需排查是否有部分 DDL 已生效。切换后检查 API、首页、静态资源、未登录接口。失败时尝试恢复上一版应用并重新检查，数据库不会自动还原。禁止将不兼容的迁移直接合入 `develop`。Compose 变更需维护者先在服务器核对并安装。
 
-CODEOWNERS 暂由 @ethan-jus 维护，成员到位后分配模块负责人。初始目标规则要求一位同事批准，暂不强制所有 PR 必须由 CODEOWNERS 批准，以免唯一负责人提交自己的 PR 时无人可审。不要在 CODEOWNERS 中填写没有仓库权限的人。
+检查 Actions 中的 `image` 和 `deploy`、GitHub 的 `development` 部署记录。修复外部故障后可重跑最新 `develop` push 的失败作业。代码问题走修复 PR。发布失败时不得以 CI 成功代替验收。[运维说明](https://github.com/ethan-jus/rigour-mall-backend/blob/develop/deploy/README.md)
 
-仓库已经公开，任何人都可阅读代码；协作写入权限按 GitHub 用户名或邮箱定向邀请，接受后获得。公司组织建立后再迁移，并分配后端、Web 和维护者团队。
+## 保护与权限
 
-## 分支保护状态
+[develop 规则](.github/develop-protection.json)和 [main 规则](.github/branch-protection.json)由维护者通过 GitHub 分支保护设置应用并回读。两项必需检查绑定 GitHub Actions，管理员同样受约束。禁止直接推送、强推、删除长线分支、临时降低保护或自批生产 PR。`main` 新提交撤销旧批准。
 
-公开仓库的 main 由 GitHub 服务端保护。PR 必须获得至少一位有写权限的同事批准，与最新 main 对齐，通过 `repository-policy`、`web-verify` 并解决讨论后方可 Squash 合并。新提交撤销旧批准，最后一次推送须由其他人批准。管理员同样受约束，禁止强推和删除 main。
-
-两项检查均绑定 GitHub Actions（app_id=15368）。保护配置记录在 `.github/branch-protection.json`，维护者可用下面的命令更新并核对。
-
-```sh
-gh api --method PUT repos/{owner}/{repo}/branches/main/protection   --input .github/branch-protection.json
-gh api repos/{owner}/{repo}/branches/main/protection
-```
-
-修改协作文件也必须走 PR，不得为了合并自己的 PR 临时关闭保护或降低审核人数。仓库所有者仍有修改设置的能力，保护不是不可撤销的权限隔离。
+仓库公开，代码和 Actions 日志可见。仅向可信成员授予写权限，他们可通过合并触发开发环境发布。不要把密钥粘贴到代码、PR、日志或聊天中。工作流及部署权限变更建议请另一位维护者复核。
