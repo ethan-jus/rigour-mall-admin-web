@@ -23,15 +23,22 @@ import {
   loadLinkedPlan, locateSource, planLink, scrollToSource, useLinkedDetail, useSourceOrder, type FulfillmentLine, type OrderSource,
 } from './urgentPlan'
 
-const props = defineProps<{ orderNo: string; labels: OrderLabels; mode?: OrderMode; source?: OrderSource }>()
+const props = defineProps<{
+  orderNo: string
+  labels: OrderLabels
+  mode?: OrderMode
+  source?: OrderSource
+  readonly?: boolean
+}>()
 const emit = defineEmits<{ close: []; saved: [] }>()
 const detail = ref<OrderDetail | null>(null)
 const unviewableImages = ref(new Set<string>())
 const itemKey = (item: OrderDetail['items'][number]) => `${item.itemKind}:${item.orderItemId}`
 const { busy, error, run } = useTask()
 const action = useTask()
-const sourceOrder = props.source ? useSourceOrder(props.orderNo) : undefined
-const mode = ref<OrderMode>(props.source ? 'view' : props.mode ?? 'view')
+const readOnly = computed(() => props.readonly || !!props.source)
+const sourceOrder = readOnly.value ? useSourceOrder(props.orderNo) : undefined
+const mode = ref<OrderMode>(readOnly.value ? 'view' : props.mode ?? 'view')
 const focus = computed(() => detail.value && props.source ? locateSource(detail.value, props.source) : undefined)
 const detailBody = ref<HTMLElement>()
 watch(detailBody, element => {
@@ -116,15 +123,20 @@ const paymentFacts = computed(() => {
     ['退款状态', statusText(props.labels.refundStatus, payment?.refundStatus), chipTone(payment?.refundStatus)],
   ] as const
 })
-const editing = computed(() => mode.value !== 'view')
+const editing = computed(() => !readOnly.value && mode.value !== 'view')
+const title = computed(() => {
+  if (props.source) return '原销售订单（只读）'
+  if (props.readonly) return '订单详情（只读）'
+  return editing.value ? '编辑订单' : '订单详情'
+})
 const actions = computed(() => detail.value?.order.allowedActions ?? [])
-const canExport = computed(() => !props.source && canOutputOrder(actions.value, can))
+const canExport = computed(() => !readOnly.value && canOutputOrder(actions.value, can))
 const previewOpen = ref(false)
 const printable = computed(() => previewOpen.value && canExport.value && !stale.value && detail.value
   ? printFields(detail.value, props.labels) : null)
 const printError = useToastError()
-const showSales = computed(() => !props.source && can('orders.priceAdjust') && !!detail.value?.salesDiscount)
-const writable = computed(() => !props.source && !stale.value && !!detail.value?.salesDiscount &&
+const showSales = computed(() => !readOnly.value && can('orders.priceAdjust') && !!detail.value?.salesDiscount)
+const writable = computed(() => !readOnly.value && !stale.value && !!detail.value?.salesDiscount &&
   (detail.value.salesDiscount.eligible || detail.value.salesDiscount.canRestore) &&
   canOpenOrder(mode.value === 'edit' ? 'edit' : 'discount', actions.value, can))
 
@@ -134,7 +146,7 @@ function joinNames(names?: string[] | null) {
 
 function canOpenPlan(line: FulfillmentLine) {
   const link = planLink(line)
-  return !props.source && canSeePlans.value && !!link && (link.view === 'stock-plans' || !!staff.value?.permissions.arrivals)
+  return !readOnly.value && canSeePlans.value && !!link && (link.view === 'stock-plans' || !!staff.value?.permissions.arrivals)
 }
 
 function openPlan(line: FulfillmentLine) {
@@ -207,7 +219,7 @@ onMounted(loadDetail)
 </script>
 
 <template>
-  <EditorDialog :title="`${source ? '原销售订单（只读）' : editing ? '编辑订单' : '订单详情'} · ${orderNo}`"
+  <EditorDialog :title="title + ' · ' + orderNo"
     eyebrow="ORDER DETAIL · 电商后台视图" size="xl" @close="close">
     <p v-if="busy" class="empty-state" role="status">正在加载订单详情…</p>
     <div v-else-if="error" class="order-detail-error" role="alert">
@@ -263,7 +275,7 @@ onMounted(loadDetail)
         <p v-if="!orderTimeline.length" class="detail-placeholder">暂无状态节点。</p>
       </section>
 
-      <OrderContractDialog v-if="deferred" ref="contractCard" embedded :order-no="orderNo"
+      <OrderContractDialog v-if="deferred && !readonly" ref="contractCard" embedded :order-no="orderNo"
         :buyer-name="detail.buyerAndShipping?.buyerName" :labels="props.labels" :allow-export="canExport && !stale" />
 
       <section class="detail-section">
@@ -396,7 +408,8 @@ onMounted(loadDetail)
             <div><dt>申请时间</dt><dd>{{ formatCatalogTime(detail.invoice?.appliedAt) }}</dd></div>
             <div><dt>开票时间</dt><dd>{{ formatCatalogTime(detail.invoice?.issuedAt) }}</dd></div>
             <div v-if="detail.invoice?.blockedReason"><dt>暂缓原因</dt><dd>{{ detail.invoice.blockedReason }}</dd></div>
-            <div v-if="detail.invoice?.status === 'ISSUED' && detail.invoice.requestNo && detail.invoice.hasFile && can('invoiceDone') && can('invoiceDone.preview')">
+            <div v-if="!readonly && detail.invoice?.status === 'ISSUED' && detail.invoice.requestNo && detail.invoice.hasFile
+              && can('invoiceDone') && can('invoiceDone.preview')">
               <dt>发票原件</dt>
               <dd class="invoice-links"><InvoiceFileActions :request-no="detail.invoice.requestNo" /></dd>
             </div>
@@ -461,7 +474,7 @@ onMounted(loadDetail)
       <template v-else>
         <button class="btn" type="button" :disabled="action.busy.value" @click="close">{{ source ? '返回备货' : '关闭' }}</button>
       </template>
-      <button v-if="deferred" class="btn btn-soft" type="button" :disabled="action.busy.value" @click="contractCard?.open()">电子合同</button>
+      <button v-if="deferred && !readonly" class="btn btn-soft" type="button" :disabled="action.busy.value" @click="contractCard?.open()">电子合同</button>
     </template>
   </EditorDialog>
   <StockPlanDetail v-if="linkedPlan" mode="linked" :detail="linkedPlan.detail" :arrivals="linkedPlan.arrivals"
