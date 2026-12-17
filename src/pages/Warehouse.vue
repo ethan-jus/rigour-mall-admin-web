@@ -4,8 +4,8 @@ import { useRoute } from 'vue-router'
 import {
   activityStatus, currentPrice, downloadReceiptTemplate, exportInventory, getInventory, inventoryRows,
   inventoryTotals, ledgerLabel, needsVerification, pending, pendingLines, pendingTaskCount, pendingTotal,
-  quantityLabel, sourceNames, stockTime, transferDifference, transferStatus, visibleStock,
-  type Inventory, type Lot, type StockActivity, type Transfer,
+  quantityLabel, sourceNames, stockTime, taskTarget, transferDifference, transferStatus, visibleStock,
+  type Inventory, type Lot, type StockActivity, type TaskTarget, type Transfer,
 } from '../api/inventory'
 import { listRegions, locationText, warehouseByUnit, type Region, type Warehouse } from '../api/warehouses'
 import { useTask } from '../task'
@@ -120,7 +120,7 @@ const receipt = ref<'manual' | 'bulk'>()
 const action = shallowRef<{ adjust: boolean; lots: Lot[] }>()
 const trace = shallowRef<Lot>()
 const activity = shallowRef<StockActivity>()
-const taskSearch = ref<string>()
+const taskSearch = ref<TaskTarget>()
 const transfer = shallowRef<{ transfer: Transfer; itemId?: string; sign?: boolean }>()
 
 function reset() {
@@ -173,7 +173,7 @@ onMounted(() => load())
     <div v-if="warehouse" class="heading-actions">
       <button class="btn" @click="details = true">仓库资料</button>
       <button v-if="can('export')" class="btn" :disabled="busy" @click="run(() => exportInventory(warehouse!.id), '全仓库存汇总已导出')">导出全仓库存汇总</button>
-      <button class="btn btn-primary" :disabled="busy" @click="taskSearch = ''">订单出库与签收</button>
+      <button class="btn btn-primary" :disabled="busy" @click="taskSearch = {}">订单出库与签收</button>
     </div>
   </PageTitle>
   <button v-if="error && !warehouse" class="btn btn-sm" @click="load()">重试</button>
@@ -358,8 +358,9 @@ onMounted(() => load())
                   <button v-if="can('transfer') && movable(lot)" class="op-btn" :disabled="busy" @click="action = { adjust: false, lots: [lot] }">转出</button>
                 </template>
                 <button v-else-if="record" class="op-btn" :disabled="busy" @click="activity = record">查看</button>
-                <button v-if="record?.status === 'PENDING' && (record.taskLine?.taskAvailable || !record.orderNo)"
-                  class="op-btn" :disabled="busy" @click="taskSearch = record.no">出库任务</button>
+                <button v-if="record && taskTarget(record)" class="op-btn" :disabled="busy" @click="taskSearch = taskTarget(record)">
+                  {{ record.status === 'PENDING' ? '出库任务' : '签收任务' }}
+                </button>
               </td>
             </tr>
           </tbody>
@@ -452,7 +453,12 @@ onMounted(() => load())
           </dd>
         </template>
       </dl>
-      <div class="form-actions"><button class="btn" @click="activity = undefined">关闭</button></div>
+      <div class="form-actions">
+        <button class="btn" @click="activity = undefined">关闭</button>
+        <button v-if="taskTarget(activity)" class="btn btn-primary" :disabled="busy" @click="taskSearch = taskTarget(activity)">
+          {{ activity.status === 'PENDING' ? '出库任务' : '签收任务' }}
+        </button>
+      </div>
     </EditorDialog>
     <StockLogistics v-if="logistics && activity" customer :no="activity.no" :tracking-no="activity.trackingNo"
       :carrier-name="activity.carrierName" :dispatched-at="activity.shippedAt"
@@ -470,7 +476,7 @@ onMounted(() => load())
     <StockTransfer v-if="transfer" v-bind="transfer" :warehouse="warehouse" :transfers="data.transfers" :skus="skus"
       @close="transfer = undefined" @saved="saved" />
     <FulfillmentTasks v-if="taskSearch !== undefined" :warehouse="warehouse" :initial="taskSearch" :inventory-busy="busy"
-      @close="taskSearch = undefined" @refresh="load" />
+      @close="taskSearch = undefined" @refresh="activity = undefined; load($event)" />
   </template>
   <p v-else-if="busy" role="status" class="empty-state">正在加载仓库资料和库存…</p>
 </template>

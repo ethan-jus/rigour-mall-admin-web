@@ -254,8 +254,27 @@ export interface FulfillmentTask {
 }
 
 const taskPath = (id: string) => path(id) + '/fulfillment-tasks'
-export const listFulfillmentTasks = (id: string, page: number, keyword: string) =>
-  read<Page<FulfillmentTask>>(taskPath(id) + '?' + query({ page, size: 20, keyword }))
+export type TaskTarget = { taskNo?: string; shipmentNo?: string }
+
+export function taskTarget(row: StockActivity): TaskTarget | undefined {
+  if (!row.no) return
+  if (row.status === 'PENDING' && (row.taskLine?.taskAvailable || !row.orderNo)) return { taskNo: row.no }
+  if (row.status === 'SHIPPED' || needsVerification(row)) return { shipmentNo: row.no }
+}
+
+export async function listFulfillmentTasks(
+  id: string, page: number, keyword: string, options: TaskTarget & { stage?: string; size?: number } = {},
+) {
+  const { size = 20, stage, taskNo, shipmentNo } = options
+  const params = query({ page, size, keyword, stage, taskNo, shipmentNo })
+  const result = await read<Page<FulfillmentTask>>(taskPath(id) + '?' + params)
+  // 旧服务可能忽略精确参数。不能将相似或无关单据当作当前任务办理。
+  if ((taskNo || shipmentNo) && (result.total > 1 || result.items.length !== result.total ||
+      result.items.some(row => (taskNo && row.taskNo !== taskNo) || (shipmentNo && row.shipmentNo !== shipmentNo)))) {
+    throw new Error('无法精确定位本仓任务，请刷新或重置后核对单号')
+  }
+  return result
+}
 
 // 任务按仓整批出库，订单、明细、数量、操作人均由服务端核定。
 export async function shipTask(
