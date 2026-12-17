@@ -27,24 +27,72 @@ export function clearAccessToken() {
   setAccessToken(null)
 }
 
+interface FieldViolation {
+  field?: string
+  code?: string
+  message: string
+}
+
+function userText(value: unknown) {
+  if (typeof value !== 'string') return
+  const text = value.trim()
+  // 代理错误页、技术错误码及签名链接都不能作为用户提示。
+  if (!/\p{Script=Han}/u.test(text) || /<\/?[a-z!]|https?:\/\/|\b\w+(?:Exception|Error):/i.test(text)) return
+  return text
+}
+
+function fallback(status: number, code?: string) {
+  if (status >= 500) return '系统繁忙，请稍后重试'
+  return {
+    400: '请检查填写内容后重试',
+    401: '请重新登录',
+    403: '没有执行此操作的权限',
+    404: '记录不存在或不在授权范围内',
+    409: code === 'VERSION_CONFLICT' ? '记录已更新，请刷新后重试' : '当前状态不允许此操作，请刷新后核对',
+    413: '上传文件过大，请压缩后重试',
+    429: code === 'ACCOUNT_LOCKED' ? '登录失败次数过多，账号已暂时锁定' : '操作过于频繁，请稍后重试',
+  }[status] ?? '请求未完成，请稍后重试'
+}
+
 export class ApiError extends Error {
-  constructor(readonlyStatus: number, message?: string, code?: string) {
-    super(
-      message ||
-        ({
-          401: '请重新登录',
-          403: '没有执行此操作的权限',
-          404: '记录不存在或不在授权范围内',
-          409: '记录已更新，请刷新后重试',
-          429: '登录失败次数过多，账号已暂时锁定',
-        }[readonlyStatus] ??
-          '请求未完成'),
-    )
-    this.status = readonlyStatus
-    this.code = code
-  }
   readonly status: number
   readonly code?: string
+  readonly detail?: string
+  readonly errors: readonly FieldViolation[]
+  readonly traceId?: string
+
+  constructor(status: number, detail?: string, code?: string, errors: FieldViolation[] = [], traceId?: string) {
+    const messages = [...new Set([...(detail ? [detail] : []), ...errors.map(error => error.message)])]
+    // Toast 仅短暂显示，批量校验保留所有错误供表单使用。
+    const text = messages.slice(0, 3).join('。').replace(/。+/g, '。')
+    super(text || fallback(status, code))
+    this.status = status
+    this.code = code
+    this.detail = detail
+    this.errors = errors
+    this.traceId = traceId
+  }
+}
+
+function problemError(status: number, problem: unknown) {
+  const data = problem && typeof problem === 'object' ? problem as Record<string, unknown> : {}
+  const code = typeof data.code === 'string' ? data.code : undefined
+  const traceId = typeof data.traceId === 'string' ? data.traceId : undefined
+  // 仅允许预期业务异常和已有的 503 服务不可用提示。500 内部错误一律不展示原文。
+  const serviceNotice = status === 503 && code !== 'INTERNAL_ERROR' && !code?.startsWith('OBJECT_STORAGE_')
+  const detail = status < 500 || serviceNotice ? userText(data.detail) : undefined
+  const errors: FieldViolation[] = []
+  if (status < 500 && Array.isArray(data.errors)) {
+    for (const error of data.errors) {
+      const message = userText(error?.message)
+      if (message) errors.push({
+        field: typeof error.field === 'string' ? error.field : undefined,
+        code: typeof error.code === 'string' ? error.code : undefined,
+        message,
+      })
+    }
+  }
+  return new ApiError(status, detail, code, errors, traceId)
 }
 
 export async function request(path: string, init?: RequestInit) {
@@ -61,7 +109,10 @@ export async function request(path: string, init?: RequestInit) {
     ...init,
     headers,
   })
-  if (response.ok) return response
+  // 同时保护 JSON、上传和二进制下载，避免将网关错误页当作已保存的单据或原件。
+  const mime = response.headers.get('Content-Type')?.split(';', 1)[0].trim().toLowerCase()
+  if (response.ok && mime === 'text/html') throw new ApiError(502)
+  if (response.ok && mime !== 'application/problem+json') return response
   const problem = await response.json().catch(() => null)
   if (!mini && response.status === 401 && !path.includes('/auth/login')) {
     clearAccessToken()
@@ -75,7 +126,10 @@ export async function request(path: string, init?: RequestInit) {
   ) {
     window.dispatchEvent(new CustomEvent('staff-access-changed', { detail: response.status }))
   }
-  throw new ApiError(response.status, problem?.detail, problem?.code)
+  if (!response.ok) throw problemError(response.status, problem)
+  const status = problem?.status
+  if (!Number.isInteger(status) || status < 400 || status >= 600) throw new ApiError(502)
+  throw problemError(status, problem)
 }
 
 export async function write(path: string, method: string, body?: BodyInit, type?: string) {

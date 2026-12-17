@@ -44,6 +44,8 @@ npm run dev
 
 保存、启停、导出等操作统一使用 `useTask().run(work, '已保存')`，请求成功后在视口顶部居中显示 3 秒。新提示替换上一条，普通查询成功时不触发提示。需要使用接口返回的数量等动态内容时，成功后直接调用 [toast](src/toast.ts)，同一操作只提示一次。提示类型为 `success`、`info` 和 `error`。不要在页面或弹窗内插入临时提示条。任务失败自动显示红点 Toast。独立操作可调用 `toast(message, 'error')`，需要保留错误状态时用 `useToastError()`。
 
+在售商品、订单和财务的查询、提交、上传及下载统一通过 [HTTP 客户端](src/api/http.ts) 接收 `application/problem+json`。页面展示 `detail` 和 `errors[].message` 中的中文原因，去重后最多提示三条。`ApiError` 保留字段明细、`status`、`code` 和 `traceId`，便于程序判断和排查。HTTP 500 统一提示“系统繁忙，请稍后重试”。仅在缺少有效描述时使用操作提示。保存成功后刷新失败，要保留刷新错误提示。
+
 原生表单控件使用 `required`，由 [公共校验](src/fieldValidation.ts) 在控件下方提示必填并在输入后清除。自定义控件复用 `.field-feedback`，避免提示挤动布局。重试入口和批量导入明细保留在对应区域。
 
 ## 在售商品计量单位
