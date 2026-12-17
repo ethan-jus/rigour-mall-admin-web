@@ -84,8 +84,8 @@ export async function write(path: string, method: string, body?: BodyInit, type?
   return request(path, { method, headers, body })
 }
 
-export async function read<T>(path: string): Promise<T> {
-  return (await request(path)).json()
+export async function read<T>(path: string, signal?: AbortSignal): Promise<T> {
+  return (await request(path, { signal })).json()
 }
 
 export async function mutate(path: string, method: string, value?: unknown) {

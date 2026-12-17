@@ -1,5 +1,7 @@
+import { onScopeDispose, shallowRef } from 'vue'
 import type { OrderDetail, OrderFulfillment } from '../api/orders.ts'
 import { getPlan, type Plan } from '../api/stockPlans.ts'
+import { toast } from '../toast.ts'
 
 export type OrderSource = Pick<Plan, 'sourceOrderNo' | 'sourceItemKind' | 'sourceLineId'>
 export type FulfillmentLine = OrderFulfillment['lines'][number]
@@ -32,14 +34,40 @@ export function planLink(line: FulfillmentLine) {
   return { view: urgentPlanView, id: urgentPlanId }
 }
 
-export async function loadLinkedPlan(orderNo: string, line: FulfillmentLine) {
+export async function loadLinkedPlan(orderNo: string, line: FulfillmentLine, signal?: AbortSignal) {
   const link = planLink(line)
   if (!link) throw new Error('缺少加急计划关联信息，请重新打开订单')
-  const detail = await getPlan(link.view, link.id)
+  const detail = await getPlan(link.view, link.id, signal)
   const { plan } = detail
   if (plan.id !== link.id || plan.planNo !== line.urgentPlanNo || !matches(plan, orderNo, line.itemKind, line.lineId) ||
       (link.view === 'arrivals' && plan.status !== 'APPROVED')) {
     throw new Error('加急计划与当前订单行不匹配，请重新打开订单')
   }
   return { detail, arrivals: link.view === 'arrivals' }
+}
+
+/** 关联只读查询不占用父页的提交锁。切换、关闭或卸载后忽略迟到的结果与错误。 */
+export function useLinkedDetail<T>() {
+  const current = shallowRef<T>()
+  let pending: AbortController | undefined
+  function close() {
+    pending?.abort()
+    pending = undefined
+    current.value = undefined
+  }
+  async function open(load: (signal: AbortSignal) => Promise<T>) {
+    close()
+    pending = new AbortController()
+    const { signal } = pending
+    try {
+      const result = await load(signal)
+      if (!signal.aborted) current.value = result
+    } catch (error) {
+      if (!signal.aborted) toast(error instanceof Error ? error.message : '关联查询失败，请重试', 'error')
+    } finally {
+      if (!signal.aborted) pending = undefined
+    }
+  }
+  onScopeDispose(close)
+  return { current, open, close }
 }

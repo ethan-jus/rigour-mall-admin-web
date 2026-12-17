@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { ref, watch } from 'vue'
 import {
   exportPlan, reviewPlan, type Decision, type Plan, type PlanDetail, type PlanItem,
 } from '../api/stockPlans'
@@ -17,12 +17,11 @@ import {
   statuses, timestamp, type BatchDetails, type PlanMode,
 } from './stockPlan'
 
-const { detail, arrivals, mode, canViewOrder, openingOrder } = defineProps<{
+const { detail, arrivals, mode, canViewOrder } = defineProps<{
   detail: PlanDetail
   arrivals: boolean
   mode: PlanMode | 'linked'
   canViewOrder?: boolean
-  openingOrder?: boolean
 }>()
 const emit = defineEmits<{
   close: []
@@ -30,9 +29,9 @@ const emit = defineEmits<{
   invalidate: [message: string]
   open: [row: Plan, mode: PlanMode | 'edit']
   order: [plan: Plan]
+  cancelOrder: []
 }>()
-const { busy: submitting, run } = useTask()
-const busy = computed(() => submitting.value || openingOrder)
+const { busy, run } = useTask()
 const missingComment = ref(false)
 const { plan } = detail
 const linked = mode === 'linked'
@@ -61,6 +60,7 @@ const batchStatus = { SHIPPED: '待验收', PARTIAL_RECEIVED: '部分验收', RE
 const comment = ref('')
 const requestKey = newRequestKey()
 const operation = ref<{ ship: PlanItem } | { receive: BatchDetails }>()
+watch([busy, operation], () => emit('cancelOrder'))
 const batches = deliveries.map(batch => batchDetails(detail, batch))
 const groups = [...new Set(items.map(row => row.categoryName))].map(category => {
   const rows = items.filter(row => row.categoryName === category)
@@ -92,7 +92,7 @@ function download(selection?: { itemId?: string; categoryName?: string }) {
 <template>
   <EditorDialog
     class="supply-dialog plan-detail" :eyebrow="eyebrow[mode]" :title="title + ' · ' + plan.planNo"
-    @close="!submitting && emit('close')"
+    @close="!busy && emit('close')"
   >
     <StockOrderSource v-if="plan.sourceOrderNo" :plan="plan" :item="items.length === 1 ? items[0] : undefined" expanded
       :openable="!linked && canViewOrder" :disabled="busy" @open="emit('order', plan)" />

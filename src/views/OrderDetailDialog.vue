@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, ref, shallowRef, watch } from 'vue'
+import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import { toast, useToastError } from '../toast'
 import { formatCatalogTime } from '../api/catalogTime'
 import { ApiError, newRequestKey } from '../api/http'
@@ -19,7 +19,7 @@ import { canOpenOrder, canOutputOrder, type OrderMode } from './orderSales'
 import { printFields } from './orderPrint'
 import OrderPrintSheet from './OrderPrintSheet.vue'
 import StockPlanDetail from './StockPlanDetail.vue'
-import { loadLinkedPlan, locateSource, planLink, type FulfillmentLine, type OrderSource } from './urgentPlan'
+import { loadLinkedPlan, locateSource, planLink, useLinkedDetail, type FulfillmentLine, type OrderSource } from './urgentPlan'
 
 const props = defineProps<{ orderNo: string; labels: OrderLabels; mode?: OrderMode; source?: OrderSource }>()
 const emit = defineEmits<{ close: []; saved: [] }>()
@@ -30,16 +30,16 @@ const { busy, error, run } = useTask()
 const action = useTask()
 const mode = ref<OrderMode>(props.source ? 'view' : props.mode ?? 'view')
 const focus = computed(() => detail.value && props.source ? locateSource(detail.value, props.source) : undefined)
-const linkedPlan = shallowRef<Awaited<ReturnType<typeof loadLinkedPlan>>>()
+const { current: linkedPlan, open: readPlan, close: closePlan } = useLinkedDetail<Awaited<ReturnType<typeof loadLinkedPlan>>>()
+watch([busy, action.busy], closePlan)
 const canSeePlans = computed(() => can('orders') && can('stockPlans'))
 const planScope = computed(() => {
   const grants = staff.value?.permissions
   return [canSeePlans.value, grants?.arrivals, grants?.['stockPlans.review'], grants?.['stockPlans.purchase']].join('|')
 })
 watch(planScope, () => {
-  if (!linkedPlan.value) return
-  linkedPlan.value = undefined
-  toast('备货权限已变更，请重新打开订单', 'error')
+  if (linkedPlan.value) toast('备货权限已变更，请重新打开订单', 'error')
+  closePlan()
 })
 const salesPanel = ref<InstanceType<typeof OrderSalesPanel>>()
 const stale = ref(false)
@@ -132,12 +132,7 @@ function canOpenPlan(line: FulfillmentLine) {
 
 function openPlan(line: FulfillmentLine) {
   if (!canOpenPlan(line)) return
-  void action.run(async () => {
-    const scope = planScope.value
-    const result = await loadLinkedPlan(props.orderNo, line)
-    if (scope !== planScope.value || !canOpenPlan(line)) throw new Error('备货权限已变更，请重新打开订单')
-    linkedPlan.value = result
-  })
+  void readPlan(signal => loadLinkedPlan(props.orderNo, line, signal))
 }
 
 function loadDetail() {
@@ -194,7 +189,9 @@ function download() {
 }
 
 function close() {
-  if (!action.busy.value) emit('close')
+  if (action.busy.value) return
+  closePlan()
+  emit('close')
 }
 
 onMounted(loadDetail)
@@ -459,7 +456,7 @@ onMounted(loadDetail)
     </template>
   </EditorDialog>
   <StockPlanDetail v-if="linkedPlan" mode="linked" :detail="linkedPlan.detail" :arrivals="linkedPlan.arrivals"
-    @close="linkedPlan = undefined" />
+    @close="closePlan" />
   <template v-if="printable">
     <EditorDialog title="订单打印预览" size="lg" @close="previewOpen = false">
       <OrderPrintSheet :fields="printable" />

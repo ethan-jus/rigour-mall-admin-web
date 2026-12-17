@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref, shallowRef, watch } from 'vue'
+import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { loadOrderLabels, type OrderLabels } from '../api/orderDisplay'
 import {
   deleteDraft, exportPlans, getPlan, getPlanSummary, listPlans, type Plan, type PlanDetail, type PlanSummary, type PlanView,
@@ -17,6 +17,7 @@ import OrderDetailDialog from './OrderDetailDialog.vue'
 import StockOrderSource from './StockOrderSource.vue'
 import StockPlanEditor from './StockPlanEditor.vue'
 import StockPlanDetail from './StockPlanDetail.vue'
+import { useLinkedDetail } from './urgentPlan'
 import {
   completion, detailView, progress, saveIfCurrent, statuses, timestamp, today, type PlanMode,
 } from './stockPlan'
@@ -31,11 +32,11 @@ const warehouses = ref<WarehouseOption[]>([])
 const detail = ref<PlanDetail>(), editor = ref<PlanDetail | 'new'>(), deleting = ref<Plan>()
 const mode = ref<PlanMode>('view')
 const canViewOrder = computed(() => hasGlobalPermission('orders'))
-const order = shallowRef<{ no: string; source: Plan; labels: OrderLabels }>()
+const { current: order, open: readOrder, close: closeOrder } = useLinkedDetail<{ no: string; source: Plan; labels: OrderLabels }>()
+watch([busy, detail, editor, deleting], closeOrder)
 watch(canViewOrder, allowed => {
-  if (allowed || !order.value) return
-  order.value = undefined
-  toast('订单查看权限已变更，请重新核对', 'error')
+  if (!allowed && order.value) toast('订单查看权限已变更，请重新核对', 'error')
+  closeOrder()
 })
 const canExport = computed(() => can(arrivals ? 'arrivals.export' : 'stockPlans.listExport'))
 const month = today().slice(0, 7)
@@ -83,12 +84,7 @@ function download() {
 function showOrder(source: Plan) {
   const no = source.sourceOrderNo
   if (!no || !canViewOrder.value) return
-  const parent = detail.value
-  void run(async () => {
-    const labels = await loadOrderLabels()
-    if (!canViewOrder.value) throw new Error('订单查看权限已变更，请重新核对')
-    if (detail.value === parent) order.value = { no, source, labels }
-  })
+  void readOrder(async signal => ({ no, source, labels: await loadOrderLabels(signal) }))
 }
 function open(row: Plan, next: PlanMode | 'edit') {
   void run(async () => {
@@ -282,10 +278,10 @@ onMounted(() => search())
   </section>
   <StockPlanEditor v-if="editor" :original="editor === 'new' ? undefined : editor" @close="editor = undefined" @saved="saved" @invalidate="invalidate" />
   <StockPlanDetail v-if="detail" :detail="detail" :mode="mode" :arrivals="detailView(mode, view) === 'arrivals'"
-    :can-view-order="canViewOrder" :opening-order="busy" @order="showOrder"
+    :can-view-order="canViewOrder" @order="showOrder" @cancel-order="closeOrder"
     @close="detail = undefined" @saved="saved" @invalidate="invalidate" @open="open" />
   <OrderDetailDialog v-if="order && canViewOrder" :order-no="order.no" :source="order.source" :labels="order.labels"
-    @close="order = undefined" />
+    @close="closeOrder" />
   <EditorDialog v-if="deleting" class="supply-dialog" eyebrow="STOCK PLAN · 草稿" title="删除备货草稿" @close="!busy && (deleting = undefined)">
     <p>确认删除草稿「{{ deleting.planNo }}」及其全部明细？</p>
     <div class="form-actions">

@@ -43,8 +43,8 @@ export function orderLabels(dicts: DictMap): OrderLabels {
   ) as OrderLabels
 }
 
-export async function loadOrderLabels() {
-  return orderLabels(await loadDicts(Object.values(orderDictCodes)))
+export async function loadOrderLabels(signal?: AbortSignal) {
+  return orderLabels(await loadDicts(Object.values(orderDictCodes), false, signal))
 }
 
 const tones: Readonly<Record<string, string>> = {

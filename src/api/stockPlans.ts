@@ -146,7 +146,7 @@ export const listPlans = (view: PlanView, filters: Record<string, string | numbe
   read<Page<Plan>>(root + view + '?' + query(filters))
 export const getPlanSummary = (view: PlanView, filters: Record<string, string>) =>
   read<PlanSummary>(root + view + '/summary?' + query(filters))
-export const getPlan = (view: PlanView, id: string) => read<PlanDetail>(path(id, view))
+export const getPlan = (view: PlanView, id: string, signal?: AbortSignal) => read<PlanDetail>(path(id, view), signal)
 
 export function savePlan(draft: PlanDraft, requestKey: string, original?: Plan) {
   return original

@@ -1,9 +1,11 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { createServer } from 'vite'
-import { createSSRApp } from 'vue'
+import { createSSRApp, effectScope } from 'vue'
 import { renderToString } from 'vue/server-renderer'
-import { loadLinkedPlan, locateSource, planLink } from '../src/views/urgentPlan.ts'
+import { loadOrderLabels } from '../src/api/orderDisplay.ts'
+import { clearToast, currentToast } from '../src/toast.ts'
+import { loadLinkedPlan, locateSource, planLink, useLinkedDetail } from '../src/views/urgentPlan.ts'
 
 const source = { sourceOrderNo: 'DD11', sourceItemKind: 'GIFT', sourceLineId: '9007199254740993' }
 const sale = {
@@ -73,6 +75,54 @@ test('反查仅走授权详情，每次重读，缺失入口、跨仓失效和�
   }
   plan = null
   await assert.rejects(loadLinkedPlan('DD11', gift), error => error.status === 404)
+})
+
+test('退出审批或订单时取消挂起的关联读取，迟到结果不覆盖新单，迟到错误不干扰当前页面', async t => {
+  const scope = effectScope()
+  const dialog = scope.run(() => useLinkedDetail())
+  t.after(() => {
+    scope.stop()
+    clearToast()
+  })
+  const requests = []
+  t.mock.method(globalThis, 'fetch', async (path, { signal }) => {
+    const response = Promise.withResolvers()
+    requests.push({ path, signal, ...response })
+    return response.promise
+  })
+  const labels = dialog.open(loadOrderLabels)
+  assert.match(requests[0].path, /system\/dicts/)
+  dialog.close()
+  assert.ok(requests[0].signal.aborted)
+  await dialog.open(async () => '第二张单')
+  requests[0].resolve(Response.json({}))
+  await labels
+  assert.equal(dialog.current.value, '第二张单')
+  const plan = dialog.open(signal => loadLinkedPlan('DD11', gift, signal))
+  assert.match(requests[1].path, /stock-plans\/9223372036854775807$/)
+  scope.stop()
+  assert.ok(requests[1].signal.aborted)
+  requests[1].reject(new Error('迟到的错误'))
+  await plan
+  assert.equal(dialog.current.value, undefined)
+  assert.equal(currentToast.value, undefined)
+})
+
+test('切换目标只采纳最后一次响应，当前请求失败仍提示并允许重试', async t => {
+  const scope = effectScope()
+  const dialog = scope.run(() => useLinkedDetail())
+  t.after(() => {
+    scope.stop()
+    clearToast()
+  })
+  const first = Promise.withResolvers()
+  const late = dialog.open(() => first.promise)
+  await dialog.open(async () => { throw new Error('当前计划不可见') })
+  assert.equal(currentToast.value.message, '当前计划不可见')
+  await dialog.open(async () => '已重试')
+  first.resolve('旧计划')
+  await late
+  assert.equal(dialog.current.value, '已重试')
 })
 
 test('关联弹窗只读展示准确的来源、批次和分次验收，不逐行请求', async t => {
