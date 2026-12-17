@@ -1,4 +1,5 @@
 import { downloadFile, query, read, request } from './http.ts'
+import type { PlanView } from './stockPlans.ts'
 import type { Page } from './system.ts'
 
 /** 商城后台查询订单的支付方式。 */
@@ -351,6 +352,9 @@ export interface OrderFulfillment {
     shippedQty: number
     /** 加急备货单号，未关联或无备货权限时为空。 */
     urgentPlanNo: string | null
+    /** 有目标详情权限时才提供计划标识及入口，旧版仅返回编号。 */
+    urgentPlanId?: string | null
+    urgentPlanView?: PlanView | null
   }[]
 }
 

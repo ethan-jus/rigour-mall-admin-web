@@ -1,0 +1,45 @@
+import type { OrderDetail, OrderFulfillment } from '../api/orders.ts'
+import { getPlan, type Plan } from '../api/stockPlans.ts'
+
+export type OrderSource = Pick<Plan, 'sourceOrderNo' | 'sourceItemKind' | 'sourceLineId'>
+export type FulfillmentLine = OrderFulfillment['lines'][number]
+
+function validId(id: unknown): id is string {
+  return typeof id === 'string' && /^[1-9]\d*$/.test(id)
+}
+
+// 实购与赠品来自不同表，长整型行号须按原字符串比对。
+function matches(source: OrderSource, orderNo: string, kind: string | null | undefined, id: string) {
+  return !!orderNo && source.sourceOrderNo === orderNo && (kind === 'SALE' || kind === 'GIFT') &&
+    source.sourceItemKind === kind && validId(id) && source.sourceLineId === id
+}
+
+export function locateSource(detail: OrderDetail, source: OrderSource) {
+  const { orderNo } = detail.order
+  const items = detail.items.filter(item => matches(source, orderNo, item.itemKind, item.orderItemId))
+  const lines = detail.fulfillment?.lines?.filter(line => matches(source, orderNo, line.itemKind, line.lineId))
+  const cancelled = detail.fulfillment?.stage === 'CANCELLED'
+  const item = items.length === 1 ? items[0] : undefined
+  const line = !cancelled && lines?.length === 1 ? lines[0] : undefined
+  const message = cancelled ? '原单履约已撤销' : !item || !line ? '本次加急来源行暂无法完整定位，请核对原单。' : ''
+  return { item, line, message }
+}
+
+export function planLink(line: FulfillmentLine) {
+  const { urgentPlanNo, urgentPlanId, urgentPlanView, itemKind, lineId } = line
+  if (!urgentPlanNo || !validId(urgentPlanId) || !validId(lineId) || (itemKind !== 'SALE' && itemKind !== 'GIFT') ||
+      (urgentPlanView !== 'stock-plans' && urgentPlanView !== 'arrivals')) return
+  return { view: urgentPlanView, id: urgentPlanId }
+}
+
+export async function loadLinkedPlan(orderNo: string, line: FulfillmentLine) {
+  const link = planLink(line)
+  if (!link) throw new Error('缺少加急计划关联信息，请重新打开订单')
+  const detail = await getPlan(link.view, link.id)
+  const { plan } = detail
+  if (plan.id !== link.id || plan.planNo !== line.urgentPlanNo || !matches(plan, orderNo, line.itemKind, line.lineId) ||
+      (link.view === 'arrivals' && plan.status !== 'APPROVED')) {
+    throw new Error('加急计划与当前订单行不匹配，请重新打开订单')
+  }
+  return { detail, arrivals: link.view === 'arrivals' }
+}

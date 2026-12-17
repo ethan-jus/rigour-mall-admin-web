@@ -1,20 +1,24 @@
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref } from 'vue'
+import { computed, onMounted, reactive, ref, shallowRef, watch } from 'vue'
+import { loadOrderLabels, type OrderLabels } from '../api/orderDisplay'
 import {
   deleteDraft, exportPlans, getPlan, getPlanSummary, listPlans, type Plan, type PlanDetail, type PlanSummary, type PlanView,
 } from '../api/stockPlans'
 import { listWarehouseOptions, type WarehouseOption } from '../api/supply'
 import type { Page } from '../api/system'
-import { can } from '../router'
+import { can, hasGlobalPermission } from '../router'
 import { useTask } from '../task'
+import { toast } from '../toast'
 import EditorDialog from '../components/EditorDialog.vue'
 import PageTitle from '../components/PageTitle.vue'
 import Pager from '../components/Pager.vue'
 import StatStrip from '../components/StatStrip.vue'
+import OrderDetailDialog from './OrderDetailDialog.vue'
+import StockOrderSource from './StockOrderSource.vue'
 import StockPlanEditor from './StockPlanEditor.vue'
 import StockPlanDetail from './StockPlanDetail.vue'
 import {
-  completion, detailView, orderSource, progress, saveIfCurrent, shortageLabel, statuses, timestamp, today, type PlanMode,
+  completion, detailView, progress, saveIfCurrent, statuses, timestamp, today, type PlanMode,
 } from './stockPlan'
 
 const { view } = defineProps<{ view: PlanView }>()
@@ -26,6 +30,13 @@ const data = ref<Page<Plan>>({ items: [], page: 1, size: 20, total: 0 })
 const warehouses = ref<WarehouseOption[]>([])
 const detail = ref<PlanDetail>(), editor = ref<PlanDetail | 'new'>(), deleting = ref<Plan>()
 const mode = ref<PlanMode>('view')
+const canViewOrder = computed(() => hasGlobalPermission('orders'))
+const order = shallowRef<{ no: string; source: Plan; labels: OrderLabels }>()
+watch(canViewOrder, allowed => {
+  if (allowed || !order.value) return
+  order.value = undefined
+  toast('订单查看权限已变更，请重新核对', 'error')
+})
 const canExport = computed(() => can(arrivals ? 'arrivals.export' : 'stockPlans.listExport'))
 const month = today().slice(0, 7)
 const summary = ref<PlanSummary>()
@@ -68,6 +79,16 @@ function search(reset = false) {
 }
 function download() {
   void run(() => exportPlans(view, applied.value), '备货计划已导出')
+}
+function showOrder(source: Plan) {
+  const no = source.sourceOrderNo
+  if (!no || !canViewOrder.value) return
+  const parent = detail.value
+  void run(async () => {
+    const labels = await loadOrderLabels()
+    if (!canViewOrder.value) throw new Error('订单查看权限已变更，请重新核对')
+    if (detail.value === parent) order.value = { no, source, labels }
+  })
 }
 function open(row: Plan, next: PlanMode | 'edit') {
   void run(async () => {
@@ -192,11 +213,8 @@ onMounted(() => search())
             <td class="idx">{{ (data.page - 1) * data.size + index + 1 }}</td>
             <td class="plan-ref">
               <b>{{ r.planNo }}</b>
-              <template v-if="r.sourceOrderNo">
-                <div><span class="chip" :class="r.sourceCancelled || r.sourceShortageQty === 0 ? 'chip-muted' : 'chip-danger'">订单加急</span></div>
-                <span class="cell-sub">{{ orderSource(r) }}</span>
-                <b>{{ shortageLabel(r) }}</b>
-              </template>
+              <StockOrderSource v-if="r.sourceOrderNo" :plan="r" :openable="canViewOrder"
+                :disabled="busy" @open="showOrder(r)" />
               <span v-else class="cell-sub">{{ r.planMonth }} 月度计划</span>
               <span v-if="arrivals && r.deliveryNo" class="cell-sub" title="最近发货批次">{{ r.deliveryNo }}</span>
             </td>
@@ -264,7 +282,10 @@ onMounted(() => search())
   </section>
   <StockPlanEditor v-if="editor" :original="editor === 'new' ? undefined : editor" @close="editor = undefined" @saved="saved" @invalidate="invalidate" />
   <StockPlanDetail v-if="detail" :detail="detail" :mode="mode" :arrivals="detailView(mode, view) === 'arrivals'"
+    :can-view-order="canViewOrder" :opening-order="busy" @order="showOrder"
     @close="detail = undefined" @saved="saved" @invalidate="invalidate" @open="open" />
+  <OrderDetailDialog v-if="order && canViewOrder" :order-no="order.no" :source="order.source" :labels="order.labels"
+    @close="order = undefined" />
   <EditorDialog v-if="deleting" class="supply-dialog" eyebrow="STOCK PLAN · 草稿" title="删除备货草稿" @close="!busy && (deleting = undefined)">
     <p>确认删除草稿「{{ deleting.planNo }}」及其全部明细？</p>
     <div class="form-actions">

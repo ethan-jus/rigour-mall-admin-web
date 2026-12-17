@@ -6,15 +6,15 @@ export const progress = { WAITING: '待发货', SHIPPED: '待验收', PARTIAL: '
 
 export function orderSource(plan: Plan) {
   if (!plan.sourceOrderNo) return ''
-  if (!plan.sourceItemKind || !plan.sourceLineId) return plan.sourceOrderNo
+  if (!plan.sourceLineId || !['SALE', 'GIFT'].includes(plan.sourceItemKind ?? '')) return plan.sourceOrderNo
   const kind = plan.sourceItemKind === 'GIFT' ? '赠品行' : '实购行'
   return plan.sourceOrderNo + ' · ' + kind + ' ' + plan.sourceLineId
 }
 
 // 调拨也能补占订单缺口，不能用本计划的批准数减去验收数推算。
 export function shortageLabel(plan: Plan) {
-  if (plan.sourceCancelled) return '原单已撤'
-  if (plan.sourceShortageQty == null) return ''
+  if (plan.sourceCancelled) return '原单履约已撤销'
+  if (plan.sourceShortageQty == null) return plan.sourceOrderNo ? '缺口暂无法获取' : ''
   return plan.sourceShortageQty === 0 ? '订单行已补齐' : '订单行还缺 ' + plan.sourceShortageQty + ' 件'
 }
 

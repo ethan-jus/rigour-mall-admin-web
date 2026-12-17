@@ -8,10 +8,11 @@ import { useTask } from '../task'
 import EditorDialog from '../components/EditorDialog.vue'
 import EvidencePhotos from '../components/EvidencePhotos.vue'
 import StockProduct from './StockProduct.vue'
+import StockOrderSource from './StockOrderSource.vue'
 import StockQuantity from './StockQuantity.vue'
 import StockReceiptHistory from './StockReceiptHistory.vue'
 import {
-  boxSummary, checkShipment, orderSource, receiptLines, receiptRows, saveIfCurrent, shipmentOptions, shortageLabel, today, type BatchDetails,
+  boxSummary, checkShipment, receiptLines, receiptRows, saveIfCurrent, shipmentOptions, today, type BatchDetails,
 } from './stockPlan'
 
 const { detail, operation } = defineProps<{ detail: PlanDetail; operation: { ship: PlanItem } | { receive: BatchDetails } }>()
@@ -65,10 +66,7 @@ function submit() {
     :title="item ? '登记采购发货 · ' + item.productName : '本批到货验收 · ' + delivery?.deliveryNo"
     @close="!busy && !uploading && emit('close')">
     <form class="form-stack" @input="error = ''" @submit.prevent="submit">
-      <div v-if="detail.plan.sourceOrderNo" class="button-row">
-        <span class="chip" :class="detail.plan.sourceCancelled ? 'chip-muted' : 'chip-danger'">订单加急</span>{{ orderSource(detail.plan) }}
-        <b>{{ shortageLabel(detail.plan) }}</b>
-      </div>
+      <StockOrderSource :plan="detail.plan" />
       <template v-if="item">
         <StockProduct :item="item" />
         <dl class="facts">
