@@ -115,7 +115,7 @@ onMounted(() => run(() => load()))
   <StatStrip :cards="cards" />
   <section v-if="can('warehouses.export') || can('warehouses.create')" class="panel supply-operations">
     <div class="supply-actions">
-      <button v-if="can('warehouses.export')" class="btn" :disabled="busy"
+      <button v-if="can('warehouses.export')" class="btn" :disabled="busy || !summary"
         @click="run(() => exportWarehouses(applied), '仓库清单已导出')">⇩ 导出仓库清单</button>
       <button v-if="can('warehouses.create') && staff?.permissions.warehouses === 'ALL'"
         class="btn btn-primary" :disabled="busy" @click="openEditor()">＋ 新增仓库</button>
@@ -160,7 +160,7 @@ onMounted(() => run(() => load()))
       <h2>仓库列表清单</h2>
       <div class="right">
         <span class="count-badge">共 {{ data.total }} 条</span>
-        <button v-if="can('warehouses.export')" class="btn btn-sm" :disabled="busy"
+        <button v-if="can('warehouses.export')" class="btn btn-sm" :disabled="busy || !summary"
           @click="run(() => exportWarehouses(applied), '仓库清单已导出')">导出列表</button>
       </div>
     </div>

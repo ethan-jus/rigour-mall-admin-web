@@ -146,7 +146,7 @@ onMounted(() => search())
   <StatStrip :cards="cards" />
   <section v-if="!arrivals && (canExport || can('stockPlans.submit'))" class="panel supply-operations">
     <div class="supply-actions">
-      <button v-if="canExport" class="btn" :disabled="busy" @click="download">导出备货计划</button>
+      <button v-if="canExport" class="btn" :disabled="busy || !summary" @click="download">导出备货计划</button>
       <button v-if="can('stockPlans.submit')" class="btn btn-primary" :disabled="busy" @click="editor = 'new'">
         ＋ 提交备货申请
       </button>
@@ -190,7 +190,7 @@ onMounted(() => search())
       </div>
       <div class="right">
         <span class="count-badge">共 {{ data.total }} 条</span>
-        <button v-if="canExport" class="btn btn-sm" :disabled="busy" @click="download">导出列表</button>
+        <button v-if="canExport" class="btn btn-sm" :disabled="busy || !summary" @click="download">导出列表</button>
         <button class="btn btn-sm" :disabled="busy" @click="run(() => load())">刷新</button>
       </div>
     </div>
