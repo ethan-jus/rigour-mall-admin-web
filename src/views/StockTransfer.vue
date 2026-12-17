@@ -30,7 +30,10 @@ const photoKeys = ref<string[]>([])
 const uploading = ref(false)
 const { warehouse, transfer } = props
 const can = (action: string) => warehouse.actions.includes('warehouseDetail.' + action)
-const incoming = transfer.toWarehouseId === warehouse.id && pendingTotal(transfer) > 0
+const awaiting = transfer.items.filter(item =>
+  (props.itemId === undefined || item.id === props.itemId) && pending(item) > 0)
+const incoming = transfer.toWarehouseId === warehouse.id && awaiting.length > 0
+const directSign = props.sign && incoming && can('sign')
 const rows = ref<Inspection[]>([])
 const products = new Map(transfer.items.map((item) => [item.id, item]))
 const sku = (itemId: string) => props.skus.get(products.get(itemId)!.skuId)
@@ -42,14 +45,14 @@ const locked = computed(() => busy.value || uploading.value)
 function start(action: 'sign' | 'shortage') {
   mode.value = action
   photoKeys.value = []
-  rows.value = transfer.items.filter((item) => pending(item) > 0).map((item) => ({
+  rows.value = awaiting.map((item) => ({
     itemId: item.id, qualifiedQty: 0, damagedQty: 0, rejectedQty: 0, shortQty: 0, reason: '',
   }))
 }
-if (props.sign && incoming && can('sign')) start('sign')
+if (directSign) start('sign')
 function cancel() {
   if (locked.value) return
-  if (props.sign) emit('close')
+  if (directSign) emit('close')
   else mode.value = undefined
 }
 function fill() {
@@ -66,7 +69,7 @@ function save() {
 }
 </script>
 <template>
-  <EditorDialog v-if="!sign" class="transfer supply-dialog" :title="(incoming ? '待入库商品详情' : '调拨详情') + ' · ' + transfer.transferNo"
+  <EditorDialog v-if="!directSign" class="transfer supply-dialog" :title="(incoming ? '待入库商品详情' : '调拨详情') + ' · ' + transfer.transferNo"
     :eyebrow="incoming ? 'INBOUND DETAIL' : 'TRANSFER DETAIL'"
     @close="!locked && emit('close')">
     <div class="form-stack">
@@ -127,7 +130,7 @@ function save() {
         <EvidencePhotos v-if="receipt.photoKeys?.length" :model-value="receipt.photoKeys" readonly />
       </details>
       <div class="form-actions">
-        <small v-if="incoming">请先线下核对商品和数量，再办理本单签收。</small>
+        <small v-if="incoming">{{ focused ? '仅办理高亮行，整单办理请从调拨记录进入。' : '请先核对商品和数量，再办理本单签收。' }}</small>
         <button class="btn" :disabled="locked" @click="emit('close')">关闭</button>
         <template v-if="incoming">
           <button v-if="can('shortage')" class="btn btn-danger" :disabled="locked" @click="start('shortage')">确认短少</button>
@@ -146,12 +149,15 @@ function save() {
       <div class="button-row">
         <b>{{ transfer.fromName }} → {{ transfer.toName }}</b>
         <span>{{ transfer.carrierName }} · {{ transfer.trackingNo }}</span>
-        <span class="chip chip-warn">待收 {{ pendingTotal(transfer) }} 件</span>
+        <span v-if="focused" class="chip chip-warn">本行待收 {{ pending(focused) }} 件</span>
+        <span v-else class="chip chip-warn">本单待收 {{ pendingTotal(transfer) }} 件</span>
       </div>
       <div v-if="mode === 'sign'" class="button-row">
         <b>本次签收（件）</b>
         <span>未到的部分保留待收。仅合格件入库，优先补占本仓订单缺口。</span>
-        <button class="btn btn-sm btn-soft" type="button" :disabled="locked" @click="fill">余量填为合格</button>
+        <button class="btn btn-sm btn-soft" type="button" :disabled="locked" @click="fill">
+          {{ focused ? '本行余量填为合格' : '本单全部 ' + rows.length + ' 行余量填为合格' }}
+        </button>
       </div>
       <p v-else class="error">仅登记已核实的最终短少。确认后会核减在途件数，仍可能送达的商品请保持待收。</p>
       <div class="table-wrap">
