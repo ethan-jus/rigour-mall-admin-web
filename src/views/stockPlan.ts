@@ -6,6 +6,22 @@ import {
 export const statuses = { DRAFT: '草稿', PENDING_REVIEW: '待审批', APPROVED: '已批准', REJECTED: '已驳回', CLOSED: '已停止' }
 export const progress = { WAITING: '待发货', SHIPPED: '待验收', PARTIAL: '部分到货', COMPLETED: '已到齐' }
 
+// 查询按计划展示整单授权记录，办理沿用列表已生效的收货仓，审批和只读记录不裁剪。
+export function limitHandling(detail: PlanDetail, warehouseId?: string): PlanDetail {
+  if (!warehouseId) return detail
+  const items = detail.items.map(item => {
+    if (item.receivingWarehouseId === warehouseId) return item
+    const actions = item.actions.filter(code => code !== 'arrivals.ship' && code !== 'arrivals.receive')
+    return { ...item, actions }
+  })
+  const actions = detail.plan.actions.filter(code => {
+    if (code === 'arrivals.ship') return items.some(item => item.remainingQty > 0 && item.actions.includes(code))
+    if (code === 'arrivals.receive') return items.some(item => item.pendingQty > 0 && item.actions.includes(code))
+    return true
+  })
+  return { ...detail, plan: { ...detail.plan, actions }, items }
+}
+
 export function purchaseAction(plan: Plan) {
   if (!plan.actions.includes('stockPlans.purchase')) return ''
   if (plan.remainingQty === 0) return '查看采购记录'

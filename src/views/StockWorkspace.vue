@@ -232,7 +232,7 @@ onMounted(() => search())
     <div class="panel-heading supply-heading">
       <div>
         <h2>{{ arrivals ? '到货跟踪' : '备货计划清单' }}</h2>
-        <p>{{ applied.warehouseId ? '展示所选仓的匹配商品和收货仓。' : '展示首项匹配商品和收货仓。' }}数量、进度和最新记录按整张计划的全部已授权明细汇总。</p>
+        <p>{{ applied.warehouseId ? '展示所选仓的匹配商品，发货和验收仅限该仓。' : '展示首项匹配商品和收货仓。' }}数量、进度和最新记录按整张计划的全部已授权明细汇总。</p>
       </div>
       <div class="right">
         <span class="count-badge">共 {{ data.total }} 条</span>
@@ -338,7 +338,7 @@ onMounted(() => search())
     <Pager v-bind="data" selectable :busy="busy" @change="p => run(() => load(p))" @resize="resize" />
   </section>
   <StockPlanEditor v-if="editor" :original="editor === 'new' ? undefined : editor" @close="editor = undefined" @saved="saved" @invalidate="invalidate" />
-  <StockPlanDetail v-if="detail" :detail="detail" :mode="mode" :arrivals="detailView(mode, view) === 'arrivals'"
+  <StockPlanDetail v-if="detail" :detail="detail" :mode="mode" :warehouse-id="applied.warehouseId" :arrivals="detailView(mode, view) === 'arrivals'"
     :can-view-order="canViewOrder" @order="showOrder" @cancel-order="closeOrder"
     @close="detail = undefined" @saved="saved" @invalidate="invalidate" @open="open" />
   <OrderDetailDialog v-if="order && canViewOrder" :order-no="order.no" :source="order.source" :labels="order.labels"

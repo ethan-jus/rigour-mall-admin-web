@@ -14,12 +14,13 @@ import StockProduct from './StockProduct.vue'
 import StockQuantity from './StockQuantity.vue'
 import StockReceiptHistory from './StockReceiptHistory.vue'
 import {
-  batchDetails, modeTitles, progress, purchaseAction, purchaseRows, saveIfCurrent,
+  batchDetails, limitHandling, modeTitles, progress, purchaseAction, purchaseRows, saveIfCurrent,
   statuses, timestamp, type BatchDetails, type PlanMode,
 } from './stockPlan'
 
-const { detail, arrivals, mode, canViewOrder } = defineProps<{
+const { detail: original, warehouseId, arrivals, mode, canViewOrder } = defineProps<{
   detail: PlanDetail
+  warehouseId?: string
   arrivals: boolean
   mode: PlanMode | 'linked' | 'source'
   canViewOrder?: boolean
@@ -34,6 +35,8 @@ const emit = defineEmits<{
 }>()
 const { busy, run } = useTask()
 const missingComment = ref(false)
+const detail = limitHandling(original, warehouseId)
+const selectedWarehouse = warehouseId && detail.items.find(item => item.receivingWarehouseId === warehouseId)
 const { plan } = detail
 const linked = mode === 'linked' || mode === 'source'
 const approved = plan.status === 'APPROVED'
@@ -117,6 +120,10 @@ function download(selection?: { itemId?: string; categoryName?: string }) {
       <div v-if="approved"><dt>到货状态</dt><dd><template v-if="!partialScope">{{ progress[plan.progress] }} · </template>合格 {{ totals.qualifiedQty }} / {{ totals.approvedQty }} 件</dd></div>
       <div v-if="plan.remark"><dt>备注</dt><dd>{{ plan.remark }}</dd></div>
     </dl>
+    <p v-if="approved && warehouseId" class="inline-note">
+      <template v-if="selectedWarehouse">发货和验收仅限所选收货仓「{{ selectedWarehouse.receivingWarehouseName }}」。其他仓的授权记录仅供查看。</template>
+      <template v-else>当前详情中没有所选收货仓的商品，仅供查看。可返回列表重新筛选。</template>
+    </p>
     <p v-if="plan.sourceCancelled && approved" class="inline-note">
       原单履约已撤销。本计划已批准，仍可按原计划登记采购发货和验收，合格件不再补占原订单。
     </p>

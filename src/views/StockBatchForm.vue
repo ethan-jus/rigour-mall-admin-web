@@ -36,6 +36,7 @@ const additional = ref(item ? shipmentOptions(item, detail.items) : [])
 const shipment = reactive<Shipment>({ carrierName: '', trackingNo: '', shippedOn: today(), photoKeys: [], remark: '' })
 const remark = ref('')
 const rows = ref(receiptRows(entry?.lines ?? []))
+const receivingNames = [...new Set(rows.value.filter(row => row.enabled).map(row => row.line.item?.receivingWarehouseName))]
 const rejected = computed(() => rows.value.some(r => r.rejectedQty > 0))
 function submit() {
   if (uploading.value) return
@@ -126,6 +127,7 @@ function submit() {
       <template v-else-if="entry && delivery">
         <dl class="facts">
           <dt>关联备货计划</dt><dd>{{ detail.plan.planNo }}</dd>
+          <dt>本次验收仓库</dt><dd>{{ receivingNames.join('、') || '—' }}</dd>
           <dt>发货批次</dt><dd><CopyNumber :value="delivery.deliveryNo" /></dd>
           <dt>物流公司</dt><dd>{{ delivery.carrierName }}</dd>
           <dt>物流单号</dt><dd><CopyNumber :value="delivery.trackingNo" /></dd>

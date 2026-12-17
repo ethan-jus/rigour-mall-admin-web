@@ -97,3 +97,32 @@ test('到货查看与批次验收分开，已到齐的计划只能查阅采购�
   assert.match(source, /来源备货计划.*FH2.*T2.*返回库存详情/)
   assert.doesNotMatch(source, /加急备货详情|查看采购记录|分批验收|到货验收|下载.*Excel|登记采购发货|整单批准|修改重提/)
 })
+
+test('选中已到齐的 A 仓，B 仓记录可查但不能由此登记采购发货或验收', async t => {
+  const vite = await createServer({
+    server: { middlewareMode: true, ws: false, hmr: false, watch: null },
+    optimizeDeps: { noDiscovery: true },
+  })
+  t.after(() => vite.close())
+  const { default: Dialog } = await vite.ssrLoadModule('/src/views/StockPlanDetail.vue')
+  const actions = ['stockPlans.purchase', 'arrivals', 'arrivals.ship', 'arrivals.receive']
+  const plan = { planNo: 'BH2', status: 'APPROVED', progress: 'PARTIAL', requestedQty: 9, approvedQty: 9, qualifiedQty: 2,
+    shippedQty: 5, rejectedQty: 0, pendingQty: 3, remainingQty: 4, actions }
+  const detail = {
+    plan, items: [
+      { ...plan, id: '1', receivingWarehouseId: 'A', receivingWarehouseName: '甲仓', remainingQty: 0, pendingQty: 0 },
+      { ...plan, id: '2', receivingWarehouseId: 'B', receivingWarehouseName: '乙仓' },
+    ],
+    deliveries: [{ id: '3', deliveryNo: 'FH3', status: 'SHIPPED', shippedOn: '2026-12-01' }],
+    deliveryItems: [{ deliveryId: '3', id: '4', planItemId: '2', shippedQty: 3, qualifiedQty: 0, rejectedQty: 0, pendingQty: 3 }],
+    reviews: [], receipts: [], receiptItems: [],
+  }
+  const render = (mode, warehouseId) => renderToString(createSSRApp(Dialog, { detail, mode, warehouseId, arrivals: mode === 'arrival' }))
+  const inquiry = await render('arrival', 'A')
+  assert.match(inquiry, /FH3.*乙仓/)
+  assert.doesNotMatch(inquiry, />到货验收<|>采购发货</)
+  assert.doesNotMatch(await render('purchase', 'A'), /登记采购发货|>分批验收</)
+  assert.match(await render('arrival', 'B'), />到货验收</)
+  assert.match(await render('purchase', 'B'), /登记采购发货/)
+  assert.match(await render('arrival', ''), />到货验收</)
+})
