@@ -1,23 +1,21 @@
 <script setup lang="ts">
-import { computed, ref, shallowRef, watch } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { formatCatalogTime } from '../api/catalogTime'
 import { choices, dictLabel } from '../api/dicts'
 import { statusGroup, type LedgerStatus } from '../api/ledgers'
-import { formatOrderAmount as money, loadOrderLabels, type OrderLabels } from '../api/orderDisplay'
+import { formatOrderAmount as money } from '../api/orderDisplay'
 import { hasGlobalPermission as can } from '../router'
-import { useTask } from '../task'
 import BatchCollectionDialog from '../views/BatchCollectionDialog.vue'
 import LedgerDialog from '../views/LedgerDialog.vue'
 import LedgerHeader from '../views/LedgerHeader.vue'
 import LedgerList from '../views/LedgerList.vue'
+import { useFinanceOrder } from '../views/useFinanceOrder'
 import OrderDetailDialog from '../views/OrderDetailDialog.vue'
 import { canCollect, collectionBlockReason, collectionTotal } from '../views/ledgerForm'
 import { useLedger } from '../views/useLedger'
 
 const { table, labels, query, load, busy, error, downloadList, exporting } = useLedger('receivables')
 const dialog = ref<{ no: string; mode: 'view' | 'confirm' }>()
-const order = shallowRef<{ no: string; labels: OrderLabels }>()
-const orderTask = useTask()
 const chosen = ref<string[]>([])
 const batch = ref(false)
 const canBatch = computed(() => can('receivables.batchConfirm'))
@@ -41,11 +39,9 @@ const tabs = computed(() => {
     })]
 })
 
-function showOrder(no: string) {
-  if (can('orders')) void orderTask.run(async () => {
-    order.value = { no, labels: await loadOrderLabels() }
-  })
-}
+const { order, openingOrder, showOrder, closeOrder } = useFinanceOrder(() =>
+  can('receivables') && can('orders') && !busy.value && !dialog.value && !batch.value,
+)
 
 function saved(message: string) {
   dialog.value = undefined
@@ -98,7 +94,10 @@ function saved(message: string) {
             <td class="idx">{{ (table.page - 1) * table.size + index + 1 }}</td>
             <td><strong>{{ row.receivableNo }}</strong></td>
             <td>
-              <button v-if="can('orders')" class="link-btn" type="button" :disabled="orderTask.busy.value" @click="showOrder(row.orderNo)">{{ row.orderNo }}</button>
+              <button v-if="can('orders')" class="link-btn" type="button" :disabled="openingOrder === row.orderNo"
+                :aria-busy="openingOrder === row.orderNo" @click="showOrder(row.orderNo)">
+                {{ row.orderNo }}<span v-if="openingOrder === row.orderNo" role="status"> · 正在打开…</span>
+              </button>
               <span v-else>{{ row.orderNo }}</span>
               <small v-if="row.transactionNo">流水号 {{ row.transactionNo }}</small>
             </td>
@@ -118,7 +117,7 @@ function saved(message: string) {
     </LedgerList>
     <LedgerDialog v-if="dialog" :receivable-no="dialog.no" :mode="dialog.mode" :labels="labels" @saved="saved" @close="dialog = undefined" />
     <BatchCollectionDialog v-if="batch && can('receivables.batchConfirm')" :items="selected" :labels="labels" @close="batch = false" @saved="saved" />
-    <OrderDetailDialog v-if="order && can('orders')" :order-no="order.no" :labels="order.labels" @close="order = undefined" @saved="order = undefined; load()" />
+    <OrderDetailDialog v-if="order && can('orders')" :order-no="order.no" :labels="order.labels" @close="closeOrder" @saved="closeOrder(); load()" />
   </template>
 </template>
 

@@ -3,7 +3,6 @@ import { computed, ref, useId } from 'vue'
 import { listingImportOptions, type ListingLabels } from '../api/listingDisplay'
 import { newRequestKey, saveDownload } from '../api/http'
 import {
-  downloadListingTemplate,
   importListings,
   type ListingDuplicateStrategy,
   type ListingImportDraft,
@@ -14,9 +13,9 @@ import EditorDialog from '../components/EditorDialog.vue'
 import { hasGlobalPermission as can } from '../router'
 import { useTask } from '../task'
 
-const props = defineProps<{ canEdit: boolean; labels: ListingLabels }>()
+const props = defineProps<{ canEdit: boolean; labels: ListingLabels; templateBusy: boolean }>()
 const options = computed(() => listingImportOptions(props.labels, props.canEdit))
-const emit = defineEmits<{ close: []; imported: [] }>()
+const emit = defineEmits<{ close: []; imported: []; download: [] }>()
 
 const maxFileBytes = 8 * 1024 * 1024
 const formId = useId()
@@ -92,10 +91,6 @@ function submit() {
   })
 }
 
-function downloadTemplate() {
-  if (can('onSale.import') && can('onSale.create')) void run(downloadListingTemplate, '在售商品模板已下载。')
-}
-
 function downloadErrors() {
   if (!result.value?.errors.length) return
   const rows = result.value.errors.map(({ rowNumber, message }) => {
@@ -115,7 +110,7 @@ function close() {
     <form :id="formId" class="import-form" @submit.prevent="submit">
       <p class="import-note">
         <span class="note-ico" aria-hidden="true">⇧</span>
-        <span>请先<button type="button" :disabled="busy" @click="downloadTemplate">下载模板</button>并按字段填写，支持 .xlsx / .xls / .csv，单次最多导入 500 行。</span>
+        <span>请先<button type="button" :disabled="busy || templateBusy" @click="emit('download')">{{ templateBusy ? '正在下载模板…' : '下载模板' }}</button>并按字段填写，支持 .xlsx / .xls / .csv，单次最多导入 500 行。</span>
       </p>
       <input ref="picker" type="file" hidden accept=".xlsx,.xls,.csv" :disabled="busy" aria-label="选择在售商品导入文件" @change="selectFile" />
       <button
@@ -178,7 +173,7 @@ function close() {
       <div class="import-actions">
         <button type="button" class="btn" :disabled="busy" @click="close">{{ result ? '关闭' : '取消' }}</button>
         <button type="submit" :form="formId" class="btn btn-primary" :disabled="busy || !!result">
-          {{ busy ? '处理中…' : '开始导入' }}
+          {{ busy ? '正在导入…' : '开始导入' }}
         </button>
       </div>
     </template>

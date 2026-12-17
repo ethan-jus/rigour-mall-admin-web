@@ -4,8 +4,8 @@ import { useToastError } from '../toast'
 import { ApiError, saveDownload } from '../api/http'
 import { chipTone, safeFileUrl, statusText, type OrderLabels } from '../api/orderDisplay'
 import { getOrderContract, type OrderContract } from '../api/orderSettings'
+import { useOrderRead } from './useOrderRead'
 import EditorDialog from '../components/EditorDialog.vue'
-import { useTask } from '../task'
 import { contractCopyHtml, contractFacts, printContractCopy, signedOriginal } from './orderContractCopy'
 
 const props = defineProps<{
@@ -17,30 +17,49 @@ const props = defineProps<{
 }>()
 const emit = defineEmits<{ close: [] }>()
 const contract = ref<OrderContract>()
-const { busy, error, run } = useTask()
+const busy = ref(false)
+const error = ref('')
+const contractRead = useOrderRead()
+let requested = 0
 const modalOpen = ref(!props.embedded)
 const sealFailed = ref(false)
 const printDocument = ref('')
 const outputError = useToastError()
+const printing = ref(false)
+const printLabel = computed(() => printing.value ? '等待打印窗口结束…' : printDocument.value ? '准备打印…' : '打印 / 另存 PDF（副本）')
+let frameTimer: ReturnType<typeof setTimeout> | undefined
 const facts = computed(() => contract.value ? contractFacts(contract.value, props.labels) : [])
 const original = computed(() => contract.value && signedOriginal(contract.value))
 let finishPrint: (() => void) | undefined
 const sealUrl = computed(() => !sealFailed.value && safeFileUrl(contract.value?.sealUrl))
 const signatureStatus = computed(() => statusText(props.labels.contractStatus, contract.value?.status))
 
-function load() {
-  return run(async () => {
-    try {
-      contract.value = undefined
-      sealFailed.value = false
-      const current = await getOrderContract(props.orderNo)
-      if (current.orderNo !== props.orderNo || !current.contractNo) throw new Error('合同与当前订单不匹配，请重新打开')
-      contract.value = current
-    } catch (cause) {
-      if (cause instanceof ApiError && cause.status === 404 && !cause.detail) throw new Error('未查到该订单的独立合同，请核对订单编号或合同权限。')
-      throw cause
+async function load() {
+  const sequence = ++requested
+  const orderNo = props.orderNo
+  busy.value = true
+  error.value = ''
+  contract.value = undefined
+  sealFailed.value = false
+  // 打开订单会自动读取合同，缺失合同只在合同区提示，不干扰其他订单操作。
+  try {
+    const current = await contractRead.load(signal => getOrderContract(orderNo, signal))
+    if (!current || sequence !== requested) return
+    if (current.orderNo !== orderNo || !current.contractNo?.trim()) {
+      error.value = '合同与当前订单不匹配，请重新打开。'
+      return
     }
-  })
+    contract.value = current
+  } catch (cause) {
+    if (sequence !== requested) return
+    if (cause instanceof ApiError) {
+      error.value = cause.status === 404 && !cause.detail ? '未查到该订单的独立合同，请核对订单编号或合同权限。' : cause.message
+    } else {
+      error.value = cause instanceof TypeError ? '网络连接失败，请检查网络后重试。' : '合同读取失败，请重试。'
+    }
+  } finally {
+    if (sequence === requested) busy.value = false
+  }
 }
 
 function open() {
@@ -52,6 +71,12 @@ function open() {
 
 function close() {
   modalOpen.value = false
+  if (busy.value) {
+    requested++
+    contractRead.cancel()
+    busy.value = false
+  }
+  if (!printing.value) resetPrint()
   outputError.value = ''
   if (!props.embedded) emit('close')
 }
@@ -65,35 +90,54 @@ function output(action: 'download' | 'print') {
       saveDownload(new Blob([html], { type: 'text/html;charset=utf-8' }), '订单合同-' + contract.value.contractNo + '-留存副本.html')
     } else {
       printDocument.value = html
+      frameTimer = setTimeout(() => {
+        resetPrint()
+        outputError.value = '打印文档加载超时，请重试或下载合同副本。'
+      }, 10_000)
     }
   } catch (cause) {
     outputError.value = cause instanceof Error ? cause.message : '生成合同副本失败，请重试。'
   }
 }
 
+function resetPrint() {
+  clearTimeout(frameTimer)
+  printing.value = false
+  printDocument.value = ''
+  finishPrint = undefined
+}
+
 function printFrame(event: Event) {
-  if (!props.allowExport || !printDocument.value) return
+  if (!props.allowExport || !printDocument.value || printing.value) return
+  clearTimeout(frameTimer)
+  printing.value = true
   const target = (event.currentTarget as HTMLIFrameElement).contentWindow
   try {
     if (!target) throw new Error()
-    const finish = printContractCopy(target, () => {
-      printDocument.value = ''
-      finishPrint = undefined
-    })
+    const finish = printContractCopy(target, resetPrint)
     if (printDocument.value) finishPrint = finish
   } catch {
     outputError.value = '无法启动打印，请下载合同副本后重试。'
-    printDocument.value = ''
+    resetPrint()
   }
 }
 
+function cancelPrint() {
+  finishPrint?.()
+  resetPrint()
+}
+
 watch(() => props.allowExport, allowed => {
-  if (!allowed) {
-    finishPrint?.()
-    printDocument.value = ''
-  }
+  if (!allowed) cancelPrint()
 })
-onBeforeUnmount(() => finishPrint?.())
+watch(() => props.orderNo, () => {
+  cancelPrint()
+  void load()
+})
+onBeforeUnmount(() => {
+  requested++
+  cancelPrint()
+})
 defineExpose({ open })
 onMounted(load)
 </script>
@@ -124,10 +168,11 @@ onMounted(load)
         <button type="button" class="btn btn-soft" @click="open">查看合同</button>
         <template v-if="allowExport">
           <button type="button" class="btn" :disabled="!contract.content?.trim()" @click="output('download')">下载合同 HTML（副本）</button>
-          <button type="button" class="btn" :disabled="!contract.content?.trim() || !!printDocument" @click="output('print')">打印 / 另存 PDF（副本）</button>
+          <button type="button" class="btn" :disabled="!contract.content?.trim() || !!printDocument" @click="output('print')">{{ printLabel }}</button>
         </template>
       </div>
     </template>
+    <button v-else type="button" class="btn btn-sm" @click="load">重新加载合同</button>
   </section>
 
   <EditorDialog v-if="modalOpen" :title="contract ? '账期采购合同 · ' + contract.contractNo : '电子合同'"
@@ -165,7 +210,7 @@ onMounted(load)
       <button class="btn" type="button" @click="close">{{ embedded ? '返回订单' : '关闭' }}</button>
       <template v-if="allowExport && contract">
         <button type="button" class="btn" :disabled="!contract.content?.trim()" @click="output('download')">下载合同 HTML（副本）</button>
-        <button type="button" class="btn btn-primary" :disabled="!contract.content?.trim() || !!printDocument" @click="output('print')">打印 / 另存 PDF（副本）</button>
+        <button type="button" class="btn btn-primary" :disabled="!contract.content?.trim() || !!printDocument" @click="output('print')">{{ printLabel }}</button>
       </template>
     </template>
   </EditorDialog>

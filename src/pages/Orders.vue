@@ -1,12 +1,13 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, shallowRef } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, shallowRef } from 'vue'
 import { formatCatalogTime } from '../api/catalogTime'
-import { newRequestKey } from '../api/http'
+import { ApiError, newRequestKey } from '../api/http'
 import {
   chipTone, paymentModeLabel, formatOrderAmount, formatOrderDiscount, invoiceStatusCode, loadOrderLabels, orderLabels, shippingWarehouses, statusText,
 } from '../api/orderDisplay'
 import { deleteOrder, exportOrders, getOrderList, getOrders, orderTabMatches, type OrderFilters, type OrderPage, type OrderSummary, type OrderPaymentStatus, type SettlementMode } from '../api/orders'
 import { daysUntilDue, getAccountRules, riskStage, type AccountRules } from '../api/orderSettings'
+import { useOrderRead } from '../views/useOrderRead'
 import EditorDialog from '../components/EditorDialog.vue'
 import PageTitle from '../components/PageTitle.vue'
 import Pager from '../components/Pager.vue'
@@ -60,6 +61,13 @@ const { busy: loading, error, run } = useTask()
 const { busy: exporting, run: runExport } = useTask()
 const { busy: deleting, run: runDelete } = useTask()
 const accountTask = useTask()
+const initialRules = useOrderRead()
+
+function rulesSaved(rules: AccountRules) {
+  initialRules.cancel()
+  accountTask.error.value = ''
+  accountRules.value = rules
+}
 const applied = shallowRef<OrderFilters>({})
 const tabStats = shallowRef<OrderPage['stats']>()
 let lastPage = 1
@@ -76,30 +84,58 @@ const cards = computed(() => {
   ]
 })
 
-function loadPage(page = lastPage) {
-  if (loading.value) return
+// 保留最后一次查询，旧请求即便晚到也不能覆盖新筛选、页签和导出范围。
+let pending: AbortController | undefined
+let pendingKey = ''
+onBeforeUnmount(() => {
+  pending?.abort()
+  pending = undefined
+})
+
+function loadPage(page = lastPage, refresh = false) {
+  const filters = applied.value
+  const key = JSON.stringify([page, activeTab.value.total, filters.keyword || '', filters.settlementMode,
+    filters.paymentStatus, filters.displayStatus, filters.orderDate || ''])
+  if (pending && pendingKey === key && !refresh) return
+  pendingKey = key
   lastPage = page
   tabStats.value = undefined
+  pending?.abort()
+  pending = new AbortController()
+  if (loading.value) return
   return run(async () => {
-    const { result, query, tabStats: stats } = await getOrderList(applied.value, activeTab.value, page)
-    if (!Object.values(applied.value).some(Boolean)) overview.value = stats
-    else if (!overview.value) overview.value = (await getOrders({}, 1, 1)).stats
-    tabStats.value = stats
-    table.value = result
-    lastPage = result.page
-    exportFilters = query
+    while (pending) {
+      const { signal } = pending
+      const filtered = Object.values(applied.value).some(Boolean)
+      try {
+        const [{ result, query, tabStats: stats }, total] = await Promise.all([
+          getOrderList(applied.value, activeTab.value, lastPage, signal),
+          filtered && !overview.value ? getOrders({}, 1, 1, signal) : null,
+        ])
+        if (signal.aborted) continue
+        if (!filtered) overview.value = stats
+        else if (total) overview.value = total.stats
+        tabStats.value = stats
+        table.value = result
+        lastPage = result.page
+        exportFilters = query
+      } catch (cause) {
+        if (!signal.aborted) throw cause
+      } finally {
+        if (!signal.aborted) pending = undefined
+      }
+    }
   })
 }
 
 function applyFilters() {
-  if (loading.value) return
   applied.value = { ...filters.value, keyword: filters.value.keyword?.trim() }
   if (!orderTabMatches(applied.value, activeTab.value)) activeTab.value = allOrders
   void loadPage(1)
 }
 
 function selectTab(tab: OrderTab) {
-  if (loading.value || !orderTabMatches(applied.value, tab)) return
+  if (!orderTabMatches(applied.value, tab)) return
   activeTab.value = tab
   void loadPage(1)
 }
@@ -110,7 +146,7 @@ function resetFilters() {
 }
 
 function canRun(order: OrderSummary, action: string, permission = 'orders') {
-  return can(permission) && order.allowedActions.includes(action)
+  return canOpenOrder('view', order.allowedActions, can) && can(permission) && order.allowedActions.includes(action)
 }
 
 function openDetail(order: OrderSummary, mode: OrderMode = 'view') {
@@ -129,9 +165,19 @@ function closeDelete() {
 
 function confirmDelete() {
   const order = removing.value
-  if (!order || !can('orders.delete')) return
+  if (!order || !can('orders') || !can('orders.delete')) return
   void runDelete(async () => {
-    await deleteOrder(order.orderNo, order.version, order.key)
+    try {
+      await deleteOrder(order.orderNo, order.version, order.key)
+    } catch (cause) {
+      // 网络异常可原键重试，权限或版本已变时必须重新选单确认。
+      if (cause instanceof ApiError && [403, 404, 409].includes(cause.status)) {
+        removing.value = undefined
+        overview.value = null
+        void loadPage()
+      }
+      throw cause
+    }
     removing.value = undefined
     toast(`订单 ${order.orderNo} 已删除。`)
     overview.value = null
@@ -141,11 +187,11 @@ function confirmDelete() {
 
 function onPriceSaved() {
   overview.value = null
-  void loadPage()
+  void loadPage(lastPage, true)
 }
 
 function downloadList() {
-  if (!can('orders.export') || loading.value || exporting.value || error.value || !table.value) return
+  if (!can('orders') || !can('orders.export') || loading.value || exporting.value || error.value || !table.value) return
   void runExport(() => exportOrders(exportFilters), '已按当前查询条件导出订单清单。')
 }
 
@@ -155,7 +201,7 @@ function creditWarning(order: OrderSummary) {
   if (order.paymentStatus === 'PAID') return { label: statusText(dueStatus, 'SETTLED') }
   const remaining = daysUntilDue(order.dueDate)
   if (!Number.isFinite(remaining)) return null
-  const ordered = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Shanghai' }).format(new Date(order.createdAt))
+  const ordered = formatCatalogTime(order.createdAt).split(' ')[0]
   const stage = riskStage(accountRules.value?.risk, remaining, -daysUntilDue(ordered))
   return {
     label: statusText(dueStatus, stage),
@@ -168,7 +214,10 @@ onMounted(() => {
   if (!can('orders')) return
   loadLabels()
   void loadPage()
-  void accountTask.run(async () => { accountRules.value = await getAccountRules() })
+  void accountTask.run(async () => {
+    const initial = await initialRules.load(getAccountRules)
+    if (initial && !accountRules.value) accountRules.value = initial
+  })
 })
 </script>
 
@@ -231,8 +280,8 @@ onMounted(() => {
           <input v-model="filters.orderDate" type="date" />
         </label>
         <div class="filter-actions">
-          <button class="btn btn-primary" type="submit" :disabled="loading">查询</button>
-          <button class="btn" type="button" :disabled="loading" @click="resetFilters">重置</button>
+          <button class="btn btn-primary" type="submit" :aria-busy="loading">查询</button>
+          <button class="btn" type="button" @click="resetFilters">重置</button>
         </div>
       </form>
     </section>
@@ -241,7 +290,7 @@ onMounted(() => {
       <nav class="tabs" aria-label="订单支付分组">
         <button
           v-for="tab in tabs" :key="tab.total" type="button" class="tab" :class="{ 'is-active': activeTab === tab }"
-          :aria-pressed="activeTab === tab" :disabled="loading || !orderTabMatches(applied, tab)"
+          :aria-pressed="activeTab === tab" :disabled="!orderTabMatches(applied, tab)"
           :title="!orderTabMatches(applied, tab) ? '请先调整支付方式或支付状态筛选' : undefined" @click="selectTab(tab)"
         >
           <template v-if="tab.paymentStatus && tab.mode">{{ labels.paymentStatus[tab.paymentStatus] }} · {{ labels.payMode[tab.mode] }}</template>
@@ -253,7 +302,9 @@ onMounted(() => {
         <div><span class="eyebrow">DATA LIST</span><h2 id="order-list-title">订单列表清单</h2></div>
         <div class="right">
           <span class="count-badge">共 {{ error ? '—' : table?.total ?? '—' }} 条</span>
-          <button v-if="can('orders.export')" class="btn btn-sm" type="button" title="按当前查询条件导出全部匹配订单" :disabled="loading || exporting || !!error || !table" @click="downloadList">导出列表</button>
+          <button v-if="can('orders.export')" class="btn btn-sm" type="button" title="按当前查询条件导出全部匹配订单" :disabled="loading || exporting || !!error || !table" @click="downloadList">
+            {{ exporting ? '正在导出…' : '导出列表' }}
+          </button>
         </div>
       </div>
       <p v-if="loading" class="empty-state" role="status">正在加载订单…</p>
@@ -340,10 +391,10 @@ onMounted(() => {
       v-if="selectedOrder" :key="selectedOrder.orderNo" :order-no="selectedOrder.orderNo" :mode="selectedOrder.mode" :labels="labels"
       @close="selectedOrder = undefined" @saved="onPriceSaved"
     />
-    <CashDiscountDialog :labels="labels" v-if="settings === 'cash' && can('orders.cashRules')" @close="settings = undefined" @changed="loadPage()" />
+    <CashDiscountDialog :labels="labels" v-if="settings === 'cash' && can('orders.cashRules')" @close="settings = undefined" @changed="loadPage(lastPage, true)" />
     <OrderAccountSettingsDialog :labels="labels" v-if="settings === 'account' && (can('orders.accountRules') || can('orders.contractTemplates'))"
-      @close="settings = undefined" @saved="accountRules = $event" />
-    <EditorDialog v-if="removing" title="删除订单" eyebrow="ORDER DELETE" size="sm" @close="closeDelete">
+      @close="settings = undefined" @saved="rulesSaved" />
+    <EditorDialog v-if="removing && can('orders') && can('orders.delete')" title="删除订单" eyebrow="ORDER DELETE" size="sm" @close="closeDelete">
       <p>确定删除订单 <strong>{{ removing.orderNo }}</strong>？删除后该订单将从列表中移除。</p>
       <template #footer>
         <button class="btn" type="button" :disabled="deleting" @click="closeDelete">取消</button>

@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, ref, watch } from 'vue'
-import { toast, useToastError } from '../toast'
+import { computed, onMounted, ref, watch } from 'vue'
+import { toast } from '../toast'
 import { formatCatalogTime } from '../api/catalogTime'
 import { ApiError, newRequestKey } from '../api/http'
 import {
@@ -11,13 +11,14 @@ import { exportOrders, getOrder, saveOrderPrice, type OrderDetail, type OrderPri
 import InvoiceFileActions from './InvoiceFileActions.vue'
 import OrderFulfillmentPanel from './OrderFulfillmentPanel.vue'
 import OrderContractDialog from './OrderContractDialog.vue'
+import { useOrderRead } from './useOrderRead'
 import EditorDialog from '../components/EditorDialog.vue'
 import { hasGlobalPermission as can, staff } from '../router'
 import { useTask } from '../task'
 import OrderSalesPanel from './OrderSalesPanel.vue'
 import { canOpenOrder, canOutputOrder, type OrderMode } from './orderSales'
 import { printFields } from './orderPrint'
-import OrderPrintSheet from './OrderPrintSheet.vue'
+import OrderPrintPreview from './OrderPrintPreview.vue'
 import StockPlanDetail from './StockPlanDetail.vue'
 import {
   loadLinkedPlan, locateSource, planLink, scrollToSource, useLinkedDetail, useSourceOrder, type FulfillmentLine, type OrderSource,
@@ -122,7 +123,8 @@ const canExport = computed(() => !props.source && canOutputOrder(actions.value, 
 const previewOpen = ref(false)
 const printable = computed(() => previewOpen.value && canExport.value && !stale.value && detail.value
   ? printFields(detail.value, props.labels) : null)
-const printError = useToastError()
+watch([canExport, stale, detail], () => { previewOpen.value = false })
+const downloading = ref(false)
 const showSales = computed(() => !props.source && can('orders.priceAdjust') && !!detail.value?.salesDiscount)
 const writable = computed(() => !props.source && !stale.value && !!detail.value?.salesDiscount &&
   (detail.value.salesDiscount.eligible || detail.value.salesDiscount.canRestore) &&
@@ -142,10 +144,13 @@ function openPlan(line: FulfillmentLine) {
   void readPlan(signal => loadLinkedPlan(props.orderNo, line, signal))
 }
 
+// 弹窗关闭后废弃详情读取，避免慢请求的失败提示出现在下一单上。
+const detailRead = useOrderRead()
+
 function loadDetail() {
   return run(async () => {
     detail.value = null
-    const current = sourceOrder ? await sourceOrder.load() : await getOrder(props.orderNo)
+    const current = await detailRead.load(signal => sourceOrder ? sourceOrder.load() : getOrder(props.orderNo, signal))
     if (current === undefined) return
     if (current.order.orderNo !== props.orderNo || !canOpenOrder('view', current.order.allowedActions, can)) {
       throw new Error('订单编号或查看权限发生变化，请返回列表重新选择')
@@ -178,26 +183,22 @@ function save(body: OrderPriceAdjustment) {
   }, body.action === 'RESTORE' ? '已恢复原订单折扣。' : '销售折扣已保存。')
 }
 
-async function print() {
-  if (!canExport.value || !detail.value || stale.value) return
-  previewOpen.value = true
-  printError.value = ''
-  await nextTick()
-  if (!printable.value) return
-  try {
-    window.print()
-  } catch {
-    printError.value = '浏览器未能启动打印，请用浏览器菜单的打印功能。'
-  }
+function previewOrder() {
+  if (canExport.value && detail.value && !stale.value && !action.busy.value) previewOpen.value = true
 }
 
 function download() {
-  if (!canExport.value || stale.value) return
+  if (!canExport.value || stale.value || action.busy.value) return
+  downloading.value = true
   void action.run(() => exportOrders({}, props.orderNo), '订单明细已导出。')
+    .finally(() => { downloading.value = false })
 }
 
 function close() {
-  if (action.busy.value) return
+  if (action.busy.value) {
+    toast(downloading.value ? '正在导出，请稍后关闭。' : '正在保存，请稍后关闭。', 'info')
+    return
+  }
   sourceOrder?.close()
   closePlan()
   emit('close')
@@ -233,8 +234,10 @@ onMounted(loadDetail)
           <span class="chip" :class="chipTone(detail.order.displayStatus)">{{ statusText(props.labels.orderStatus, detail.order.displayStatus) }}</span>
           <span class="chip" :class="chipTone(detail.order.settlementMode)">{{ payMode }}</span>
           <span class="chip" :class="chipTone(detail.order.paymentStatus)">{{ statusText(props.labels.paymentStatus, detail.order.paymentStatus) }}</span>
-          <button v-if="canExport" class="btn btn-sm" type="button" :disabled="action.busy.value || stale" @click="print">打印订单</button>
-          <button v-if="canExport" class="btn btn-sm btn-soft" type="button" :disabled="action.busy.value || stale" @click="download">导出明细</button>
+          <button v-if="canExport" class="btn btn-sm" type="button" :disabled="action.busy.value || stale" @click="previewOrder">打印订单</button>
+          <button v-if="canExport" class="btn btn-sm btn-soft" type="button" :disabled="action.busy.value || stale" @click="download">
+            {{ downloading ? '正在导出…' : '导出明细' }}
+          </button>
         </div>
       </header>
 
@@ -306,7 +309,10 @@ onMounted(loadDetail)
                   </td>
                   <td><b>{{ item.skuCode || '—' }}</b><small class="cell-sub">{{ item.skuSpec || '—' }}</small></td>
                   <td><span class="chip" :class="chipTone(item.itemStatus)">{{ statusText(props.labels.itemStatus, item.itemStatus) }}</span></td>
-                  <td class="money">{{ formatOrderAmount(pricing.unitPrice) }}</td>
+                  <td class="money">
+                    {{ formatOrderAmount(pricing.unitPrice) }}
+                    <small v-if="pricing.baseUnitPrice !== undefined" class="cell-sub">基础单价 {{ formatOrderAmount(pricing.baseUnitPrice) }}</small>
+                  </td>
                   <td>{{ pricing.quantity }}<small v-if="pricing.note" class="cell-sub">{{ pricing.note }}</small></td>
                   <td :class="{ cut: item.discountRateBps != null && item.discountRateBps < 10000 }">{{ formatOrderDiscount(item.discountRateBps, props.labels.discountSource) }}</td>
                   <td class="money">{{ formatOrderAmount(item.subtotal) }}</td>
@@ -455,7 +461,7 @@ onMounted(loadDetail)
         <button class="btn" type="button" :disabled="action.busy.value" @click="close">取消</button>
         <button v-if="stale && !error" class="btn" type="button" :disabled="busy" @click="loadDetail">刷新订单</button>
         <button v-if="showSales && writable" class="btn btn-primary" form="order-sales-form" type="submit" :disabled="!salesPanel?.canSubmit">
-          {{ action.busy.value ? '正在保存…' : '保存销售设置' }}
+          {{ action.busy.value && !downloading ? '正在保存…' : '保存销售设置' }}
         </button>
       </template>
       <template v-else>
@@ -466,18 +472,7 @@ onMounted(loadDetail)
   </EditorDialog>
   <StockPlanDetail v-if="linkedPlan" mode="linked" :detail="linkedPlan.detail" :arrivals="linkedPlan.arrivals"
     @close="closePlan" />
-  <template v-if="printable">
-    <EditorDialog title="订单打印预览" size="lg" @close="previewOpen = false">
-      <OrderPrintSheet :fields="printable" />
-      <template #footer>
-        <button class="btn" type="button" @click="previewOpen = false">返回订单</button>
-        <button class="btn btn-primary" type="button" @click="print">打印 / 另存为 PDF</button>
-      </template>
-    </EditorDialog>
-    <Teleport to="body">
-      <OrderPrintSheet class="order-print-root" :fields="printable" />
-    </Teleport>
-  </template>
+  <OrderPrintPreview v-if="printable" :fields="printable" @close="previewOpen = false" />
 </template>
 
 <style scoped>

@@ -4,7 +4,7 @@ import { newRequestKey } from '../src/api/http.ts'
 import {
   formatOrderAmount, formatOrderDiscount, invoiceStatusCode, itemPricing, loadOrderLabels, orderLabels, shippingWarehouses, statusText,
 } from '../src/api/orderDisplay.ts'
-import { deleteOrder, getOrder, getOrderList, getOrders, orderTabMatches, saveOrderPrice } from '../src/api/orders.ts'
+import { deleteOrder, exportOrders, getOrder, getOrderList, getOrders, orderTabMatches, saveOrderPrice } from '../src/api/orders.ts'
 import {
   riskStage, confirmContractTemplate, daysUntilDue, deleteCashRule, getOrderContract, publishContractTemplate, saveAccountRules,
   saveCashRule, setCashRuleEnabled, validateTerms, saveRisk,
@@ -13,7 +13,7 @@ import {
 test('详情按成交单位配套展示数量和单价，赠品、历史明细和不完整快照只显示基础数量', () => {
   const item = { itemKind: 'SALE', quantity: 24, saleUnitName: '件', unitPrice: 10 }
   const sale = { unit: 'CASE', unitName: '箱', quantity: 2, unitPrice: 120 }
-  const cases = { quantity: '2 箱', unitPrice: 120, note: '折合 24 件' }
+  const cases = { quantity: '2 箱', unitPrice: 120, baseUnitPrice: 10, note: '折合 24 件' }
   assert.deepEqual(itemPricing({ ...item, sale }), cases)
   assert.deepEqual(itemPricing({ ...item, sale: { ...sale, unitName: null } }), cases)
   assert.deepEqual(itemPricing({ ...item, sale: { unit: 'SINGLE', unitName: '支', quantity: 24, unitPrice: 10 } }),
@@ -252,4 +252,32 @@ test('订单页每页十条，基础筛选统计不受当前分组影响，导�
   assert.equal(orderTabMatches({ settlementMode: 'CASH' }, tab), false)
   await assert.rejects(getOrderList({ paymentStatus: 'CANCELED' }, tab, 1), /筛选条件/)
   assert.equal(requests.length, 2)
+})
+
+test('切换分组时列表和统计请求一起取消，过时数据不能再触发末页回查', async t => {
+  const controller = new AbortController()
+  const requests = []
+  t.mock.method(globalThis, 'fetch', async (path, { signal }) => {
+    requests.push([path, signal])
+    return new Promise((_, reject) => signal.addEventListener('abort', () => reject(signal.reason)))
+  })
+  const pending = getOrderList({}, { mode: 'CASH', paymentStatus: 'UNPAID' }, 2, controller.signal)
+  controller.abort()
+  await assert.rejects(pending, { name: 'AbortError' })
+  assert.equal(requests.length, 2)
+  for (const [, signal] of requests) assert.equal(signal, controller.signal)
+})
+
+test('列表和明细导出拒绝伪成功的 JSON、空工作簿和错误文件，单笔只传订单号', async t => {
+  const xlsx = { 'Content-Type': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }
+  const responses = [Response.json({}), new Response(null, { headers: xlsx }), new Response('error', { headers: xlsx })]
+  const requests = []
+  t.mock.method(globalThis, 'fetch', async path => {
+    requests.push(Object.fromEntries(new URL(path, 'http://localhost').searchParams))
+    return responses.shift()
+  })
+  await assert.rejects(exportOrders({ keyword: ' 试单 ', paymentStatus: 'UNPAID' }), /订单 Excel/)
+  await assert.rejects(exportOrders({}, 'DD/01'), /订单 Excel/)
+  await assert.rejects(exportOrders({}), /订单 Excel/)
+  assert.deepEqual(requests, [{ keyword: '试单', paymentStatus: 'UNPAID' }, { orderNo: 'DD/01' }, {}])
 })
