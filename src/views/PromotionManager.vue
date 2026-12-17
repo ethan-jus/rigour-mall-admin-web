@@ -27,7 +27,7 @@ type View = { kind: 'list' | 'create' } | { kind: 'edit' | 'delete'; rule: Promo
 
 const props = defineProps<{ labels: ListingLabels }>()
 const emit = defineEmits<{ back: [] }>()
-const pageSize = 20
+const pageSize = 10
 const ruleFormId = `promotion-rule-${useId()}`
 const defaultFormId = `promotion-default-${useId()}`
 const data = ref<PromotionPage | null>(null)
@@ -272,7 +272,7 @@ onMounted(() => { void loadPage() })
         </div>
         <p v-else-if="loading" class="promotion-empty" role="status">正在查询促销规则…</p>
         <p v-else-if="data && !listError" class="promotion-empty">暂无促销规则<span v-if="can('onSale.create')">，点击「新增规则」创建第一条</span>。</p>
-        <Pager v-if="data && !loading && data.total > data.size" :page="data.page" :size="data.size" :total="data.total" @change="loadPage" />
+        <Pager v-if="data && data.total > data.size" numbered :busy="pending" :page="data.page" :size="data.size" :total="data.total" @change="loadPage" />
       </section>
     </template>
 

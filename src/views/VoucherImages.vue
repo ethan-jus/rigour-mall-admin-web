@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { ref } from 'vue'
-import { useToastError } from '../toast'
-import { uploadVoucher, type Ledger, type VoucherImage } from '../api/ledgers'
+import { toast, useToastError } from '../toast'
+import { useTask } from '../task'
+import { uploadVoucher, voucherPreviewUrl, type Ledger, type VoucherImage } from '../api/ledgers'
 import { imageTypes } from '../api/media'
 import { safeFileUrl } from '../api/orderDisplay'
 import EditorDialog from '../components/EditorDialog.vue'
@@ -13,6 +14,21 @@ const uploaded = ref<VoucherImage[]>([])
 const preview = ref('')
 const busy = ref(false)
 const error = useToastError()
+const viewer = useTask()
+
+function open(image: VoucherImage) {
+  void viewer.run(async () => {
+    // 本次选中的新附件还未绑定账款，只有上传时签发的链接。
+    const url = props.images ? await voucherPreviewUrl(props.kind, props.no, image.file_key) : safeFileUrl(image.url)
+    if (!url) throw new Error('未找到可预览的凭证，请重新上传')
+    preview.value = url
+  })
+}
+
+function previewFailed() {
+  preview.value = ''
+  toast(props.images ? '凭证加载失败，请重新预览' : '凭证加载失败，请重新上传', 'error')
+}
 
 async function select(event: Event) {
   const input = event.target as HTMLInputElement
@@ -57,15 +73,16 @@ function remove(index: number) {
     <button v-if="error" type="button" class="link-btn" @click="error = ''; emit('blocked', false)">忽略未上传的文件</button>
     <div class="photos">
       <div v-for="(img, index) in images ?? uploaded" :key="img.file_key">
-        <button v-if="safeFileUrl(img.url)" type="button" class="photo" @click="preview = img.url">
-          <img :src="img.url" :alt="'凭证图片 ' + (index + 1)" loading="lazy" referrerpolicy="no-referrer" />
+        <button v-if="images || safeFileUrl(img.url)" type="button" class="photo" :disabled="viewer.busy.value" @click="open(img)">
+          <img v-if="safeFileUrl(img.url)" :src="img.url" :alt="'凭证图片 ' + (index + 1)" loading="lazy" referrerpolicy="no-referrer" />
+          <span v-else>预览凭证</span>
         </button>
         <span v-else>暂无预览</span>
         <button v-if="!images" type="button" class="link-btn" :disabled="busy || disabled" @click="remove(index)">移除</button>
       </div>
     </div>
     <EditorDialog v-if="preview" title="凭证预览" size="lg" @close="preview = ''">
-      <img class="preview" :src="preview" alt="收付款凭证原图" referrerpolicy="no-referrer" />
+      <img class="preview" :src="preview" alt="收付款凭证原图" referrerpolicy="no-referrer" @error="previewFailed" />
     </EditorDialog>
   </div>
 </template>

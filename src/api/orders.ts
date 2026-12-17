@@ -537,6 +537,26 @@ export function getOrders(filters: OrderFilters, page: number, size: number) {
   return read<OrderPage>(`${ordersPath}?${query({ ...filters, keyword: filters.keyword?.trim(), page, size })}`)
 }
 
+type PaymentTab = { mode?: SettlementMode; paymentStatus?: OrderPaymentStatus }
+
+/** 基础筛选与支付页签取交集。冲突页签不可选，不能静默覆盖已查询的支付条件。 */
+export function orderTabMatches(filters: OrderFilters, tab: PaymentTab) {
+  return (!tab.mode || !filters.settlementMode || tab.mode === filters.settlementMode)
+    && (!tab.paymentStatus || !filters.paymentStatus || tab.paymentStatus === filters.paymentStatus)
+}
+
+/** 底部页码只影响明细。五个页签共用未叠加当前分组的统计，不按标签逐个请求。 */
+export async function getOrderList(filters: OrderFilters, tab: PaymentTab, page: number) {
+  if (!orderTabMatches(filters, tab)) throw new Error('当前筛选条件与支付分组不一致，请重新查询。')
+  const size = 10
+  const query = { ...filters, settlementMode: tab.mode ?? filters.settlementMode, paymentStatus: tab.paymentStatus ?? filters.paymentStatus }
+  const narrowed = query.settlementMode !== filters.settlementMode || query.paymentStatus !== filters.paymentStatus
+  const [result, base] = await Promise.all([getOrders(query, page, size), narrowed ? getOrders(filters, 1, 1) : null])
+  const lastPage = Math.max(1, Math.ceil(result.total / result.size))
+  const current = page > lastPage ? await getOrders(query, lastPage, size) : result
+  return { result: current, query, tabStats: base?.stats ?? current.stats }
+}
+
 export function getOrder(orderNo: string, signal?: AbortSignal) {
   return read<OrderDetail>(`${ordersPath}/${encodeURIComponent(orderNo)}`, signal)
 }

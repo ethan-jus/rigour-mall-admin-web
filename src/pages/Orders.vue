@@ -5,7 +5,7 @@ import { newRequestKey } from '../api/http'
 import {
   chipTone, paymentModeLabel, formatOrderAmount, formatOrderDiscount, invoiceStatusCode, loadOrderLabels, orderLabels, shippingWarehouses, statusText,
 } from '../api/orderDisplay'
-import { deleteOrder, exportOrders, getOrders, type OrderFilters, type OrderPage, type OrderSummary, type OrderPaymentStatus, type SettlementMode } from '../api/orders'
+import { deleteOrder, exportOrders, getOrderList, getOrders, orderTabMatches, type OrderFilters, type OrderPage, type OrderSummary, type OrderPaymentStatus, type SettlementMode } from '../api/orders'
 import { daysUntilDue, getAccountRules, riskStage, type AccountRules } from '../api/orderSettings'
 import EditorDialog from '../components/EditorDialog.vue'
 import PageTitle from '../components/PageTitle.vue'
@@ -48,7 +48,6 @@ function loadLabels() {
   })
 }
 
-const pageSize = 20
 const filters = ref<OrderFilters>({})
 const activeTab = shallowRef<OrderTab>(allOrders)
 const selectedOrder = ref<{ orderNo: string; mode: OrderMode }>()
@@ -61,7 +60,10 @@ const { busy: loading, error, run } = useTask()
 const { busy: exporting, run: runExport } = useTask()
 const { busy: deleting, run: runDelete } = useTask()
 const accountTask = useTask()
-let lastRequest: { page: number; filters: OrderFilters } = { page: 1, filters: {} }
+const applied = shallowRef<OrderFilters>({})
+const tabStats = shallowRef<OrderPage['stats']>()
+let lastPage = 1
+let exportFilters: OrderFilters = {}
 
 const cards = computed(() => {
   const stats = overview.value
@@ -74,35 +76,36 @@ const cards = computed(() => {
   ]
 })
 
-function loadPage(page = lastRequest.page, query = lastRequest.filters) {
+function loadPage(page = lastPage) {
   if (loading.value) return
-  lastRequest = { page, filters: { ...query } }
+  lastPage = page
+  tabStats.value = undefined
   return run(async () => {
-    const result = await getOrders(lastRequest.filters, page, pageSize)
-    if (!Object.values(lastRequest.filters).some(Boolean)) overview.value = result.stats
+    const { result, query, tabStats: stats } = await getOrderList(applied.value, activeTab.value, page)
+    if (!Object.values(applied.value).some(Boolean)) overview.value = stats
     else if (!overview.value) overview.value = (await getOrders({}, 1, 1)).stats
-    const lastPage = Math.max(1, Math.ceil(result.total / result.size))
-    table.value = page > lastPage ? await getOrders(lastRequest.filters, lastPage, pageSize) : result
-    lastRequest.page = table.value.page
+    tabStats.value = stats
+    table.value = result
+    lastPage = result.page
+    exportFilters = query
   })
 }
 
 function applyFilters() {
   if (loading.value) return
-  const { settlementMode, paymentStatus } = filters.value
-  activeTab.value = tabs.value.find(tab => tab.mode === settlementMode && tab.paymentStatus === paymentStatus) ?? allOrders
-  void loadPage(1, { ...filters.value, keyword: filters.value.keyword?.trim() })
+  applied.value = { ...filters.value, keyword: filters.value.keyword?.trim() }
+  if (!orderTabMatches(applied.value, activeTab.value)) activeTab.value = allOrders
+  void loadPage(1)
 }
 
 function selectTab(tab: OrderTab) {
-  if (loading.value) return
-  filters.value.settlementMode = tab.mode
-  filters.value.paymentStatus = tab.paymentStatus
-  applyFilters()
+  if (loading.value || !orderTabMatches(applied.value, tab)) return
+  activeTab.value = tab
+  void loadPage(1)
 }
 
 function resetFilters() {
-  filters.value = { settlementMode: activeTab.value.mode, paymentStatus: activeTab.value.paymentStatus }
+  filters.value = {}
   applyFilters()
 }
 
@@ -143,8 +146,7 @@ function onPriceSaved() {
 
 function downloadList() {
   if (!can('orders.export') || loading.value || exporting.value || error.value || !table.value) return
-  const applied = { ...lastRequest.filters }
-  void runExport(() => exportOrders(applied), '已按当前查询条件导出订单清单。')
+  void runExport(() => exportOrders(exportFilters), '已按当前查询条件导出订单清单。')
 }
 
 function creditWarning(order: OrderSummary) {
@@ -239,11 +241,12 @@ onMounted(() => {
       <nav class="tabs" aria-label="订单支付分组">
         <button
           v-for="tab in tabs" :key="tab.total" type="button" class="tab" :class="{ 'is-active': activeTab === tab }"
-          :aria-pressed="activeTab === tab" :disabled="loading" @click="selectTab(tab)"
+          :aria-pressed="activeTab === tab" :disabled="loading || !orderTabMatches(applied, tab)"
+          :title="!orderTabMatches(applied, tab) ? '请先调整支付方式或支付状态筛选' : undefined" @click="selectTab(tab)"
         >
           <template v-if="tab.paymentStatus && tab.mode">{{ labels.paymentStatus[tab.paymentStatus] }} · {{ labels.payMode[tab.mode] }}</template>
           <template v-else>全部订单</template>
-          <span v-if="overview?.[tab.total] != null" class="tab-count">{{ overview[tab.total] }}</span>
+          <span v-if="tabStats?.[tab.total] != null" class="tab-count">{{ tabStats[tab.total] }}</span>
         </button>
       </nav>
       <div class="panel-heading">
@@ -257,7 +260,7 @@ onMounted(() => {
       <div v-else-if="error" class="order-list-feedback" role="alert">
         <button class="btn btn-sm" type="button" @click="loadPage()">重试</button>
       </div>
-      <template v-else-if="table?.items.length">
+      <template v-else-if="table">
         <div class="table-wrap">
           <table class="data-table order-list-table">
             <thead>
@@ -266,11 +269,14 @@ onMounted(() => {
                 <th scope="col">下单用户</th><th scope="col">商品明细</th><th scope="col">订单金额</th>
                 <th scope="col">支付方式</th><th scope="col">支付状态</th>
                 <th scope="col" :title="accountTask.error.value">账期预警</th><th scope="col">折扣</th><th scope="col">应付金额</th>
-                <th scope="col">发货仓</th><th scope="col">订单状态</th><th scope="col">发票</th>
+                <th scope="col">发货仓</th><th scope="col">发票</th><th scope="col" class="state-cell">订单状态</th>
                 <th scope="col" class="op-cell">操作</th>
               </tr>
             </thead>
             <tbody>
+              <tr v-if="!table.items.length">
+                <td colspan="15"><div class="empty-state" role="status">暂无符合条件的订单。</div></td>
+              </tr>
               <tr v-for="(order, index) in table.items" :key="order.orderNo">
                 <td class="idx">{{ (table.page - 1) * table.size + index + 1 }}</td>
                 <td><strong>{{ order.orderNo }}</strong><small class="order-cell-note">{{ formatCatalogTime(order.createdAt) }}</small></td>
@@ -310,10 +316,10 @@ onMounted(() => {
                     :class="warehouse === '-' ? 'chip-muted' : 'chip-brand'"
                   >{{ warehouse }}</span>
                 </td>
-                <td><span class="chip" :class="chipTone(order.displayStatus)">{{ statusText(labels.orderStatus, order.displayStatus) }}</span></td>
                 <td>
                   <span class="chip" :class="chipTone(order.invoiceStatus)">{{ statusText(labels.invoiceStatus, invoiceStatusCode(order.invoiceStatus)) }}</span>
                 </td>
+                <td class="state-cell"><span class="chip" :class="chipTone(order.displayStatus)">{{ statusText(labels.orderStatus, order.displayStatus) }}</span></td>
                 <td class="op-cell">
                   <div class="order-row-actions">
                     <button v-if="canRun(order, 'VIEW_ORDER')" type="button" class="link-btn" @click="openDetail(order)">查看</button>
@@ -326,9 +332,8 @@ onMounted(() => {
             </tbody>
           </table>
         </div>
-        <Pager :page="table.page" :total="table.total" :size="table.size" @change="loadPage($event)" />
+        <Pager numbered :busy="loading" :page="table.page" :total="table.total" :size="table.size" @change="loadPage($event)" />
       </template>
-      <p v-else class="empty-state" role="status">暂无符合条件的订单。</p>
     </section>
 
     <OrderDetailDialog
@@ -351,9 +356,14 @@ onMounted(() => {
 </template>
 
 <style scoped>
-.order-list-table { min-width: 1280px; }
+.stat-value { overflow-wrap: anywhere; }
+@media (max-width: 1120px) { .stat-card.tone-cyan .stat-value { font-size: 20px; } }
+.order-list-table { min-width: 1280px; --pin-right: 238px; }
 .order-list-table th:first-child { width: 56px; }
-.order-list-table .op-cell { min-width: 80px; }
+.order-list-table .op-cell { width: var(--pin-right); min-width: var(--pin-right); max-width: var(--pin-right); }
+.order-list-table .empty-state { position: sticky; left: 0; width: fit-content; }
+@media (max-width: 900px) { .order-list-table { --pin-right: 108px; } }
+@media (max-width: 620px) { .order-list-table .state-cell { position: static; box-shadow: none; } }
 .order-toolbar, .order-toolbar-buttons, .order-row-actions { display: flex; flex-wrap: wrap; gap: 7px; }
 .order-toolbar { align-items: center; justify-content: space-between; padding: 12px 16px; background: var(--surface-2); }
 .tab-count { margin-left: 4px; padding: 2px 6px; border-radius: 99px; background: var(--brand-soft); color: var(--brand-ink); font-size: 10px; }

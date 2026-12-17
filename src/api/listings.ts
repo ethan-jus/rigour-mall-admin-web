@@ -284,8 +284,11 @@ export const deleteListing = (listing: Listing, key: string) =>
 export async function downloadListingTemplate() {
   const response = await request(`${listings}/import-template`)
   const contentType = response.headers.get('Content-Type')?.split(';', 1)[0]?.trim()
-  const filename = contentType === 'application/vnd.ms-excel' ? '在售商品-导入模板.xls' : '在售商品导入模板.xlsx'
-  saveDownload(await response.blob(), filename)
+  const isXls = contentType === 'application/vnd.ms-excel'
+  const isXlsx = contentType === 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+  const file = await response.blob()
+  if ((!isXls && !isXlsx) || !file.size) throw new Error('未收到有效的在售商品模板，请重新下载。')
+  saveDownload(file, isXls ? '在售商品-导入模板.xls' : '在售商品导入模板.xlsx')
 }
 
 /** 上传 Excel 或 CSV 并取得逐行处理结果，只有新增并更新与覆盖同时选中才更新已有货架。 */
