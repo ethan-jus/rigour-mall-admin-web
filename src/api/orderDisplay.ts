@@ -88,7 +88,9 @@ export function itemSale(item: OrderDetail['items'][number]) {
   return sale
 }
 
-export function itemPricing(item: OrderDetail['items'][number]) {
+export function itemPricing(item: OrderDetail['items'][number]): {
+  quantity: string; note: string; unitPrice: number | null; baseUnitPrice?: number | null
+} {
   const base = `${item.quantity} ${item.saleUnitName ?? ''}`.trim()
   const sale = itemSale(item)
   if (!sale) {
@@ -97,6 +99,7 @@ export function itemPricing(item: OrderDetail['items'][number]) {
   const unit = sale.unitName || (sale.unit === 'CASE' ? '箱' : item.saleUnitName)
   return {
     unitPrice: sale.unitPrice,
+    ...(sale.unit === 'CASE' ? { baseUnitPrice: item.unitPrice } : {}),
     quantity: `${sale.quantity} ${unit ?? ''}`.trim(),
     note: sale.unit === 'CASE' ? '折合 ' + base : '',
   }

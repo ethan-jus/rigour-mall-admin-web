@@ -5,7 +5,7 @@ import {
   canOperateInvoice, exportInvoices, getInvoices, invoiceLabels, loadInvoiceLabels,
   type InvoiceFilters, type InvoicePage, type InvoiceStage,
 } from '../api/invoices'
-import { chipTone, formatOrderAmount, loadOrderLabels, statusText, type OrderLabels } from '../api/orderDisplay'
+import { chipTone, formatOrderAmount, statusText } from '../api/orderDisplay'
 import PageTitle from '../components/PageTitle.vue'
 import Pager from '../components/Pager.vue'
 import { hasGlobalPermission as can } from '../router'
@@ -14,6 +14,7 @@ import { toast } from '../toast'
 import InvoiceDialog from './InvoiceDialog.vue'
 import InvoiceFileActions from './InvoiceFileActions.vue'
 import LedgerDialog from './LedgerDialog.vue'
+import { useFinanceOrder } from './useFinanceOrder'
 import OrderDetailDialog from './OrderDetailDialog.vue'
 
 const props = defineProps<{ status: InvoiceStage }>()
@@ -28,7 +29,6 @@ let requested = { page: 1, filters: applied.value }
 const listing = useTask()
 const action = useTask()
 const selected = ref<{ requestNo: string; mode: 'view' | 'edit' | 'upload' | 'delete' }>()
-const order = shallowRef<{ no: string; labels: OrderLabels }>()
 const payableNo = ref('')
 const canExport = computed(() => can(menu) && can(menu + '.export'))
 const blocked = computed(() => !table.value || listing.busy.value || !!listing.error.value || action.busy.value)
@@ -87,13 +87,9 @@ function changeTab(businessType?: string) {
   void load(1, filters.value)
 }
 
-function viewOrder(no: string) {
-  if (!can('orders')) return
-  void action.run(async () => {
-    const data = await loadOrderLabels()
-    if (can('orders')) order.value = { no, labels: data }
-  })
-}
+const { order, openingOrder, showOrder, closeOrder } = useFinanceOrder(() =>
+  can(menu) && can('orders') && !listing.busy.value && !selected.value && !payableNo.value,
+)
 
 async function saved() {
   const mode = selected.value?.mode
@@ -199,7 +195,10 @@ onMounted(() => load())
                   </div>
                   <div v-else-if="row.orderNos?.length" class="related">
                     <template v-for="no in row.orderNos" :key="no">
-                      <button v-if="can('orders')" class="link-btn" type="button" :disabled="action.busy.value" @click="viewOrder(no)">{{ no }}</button>
+                      <button v-if="can(menu) && can('orders')" class="link-btn" type="button" :disabled="openingOrder === no"
+                        :aria-busy="openingOrder === no" @click="showOrder(no)">
+                        {{ no }}<span v-if="openingOrder === no" role="status"> · 正在打开…</span>
+                      </button>
                       <span v-else>{{ no }}</span>
                     </template>
                   </div>
@@ -233,7 +232,7 @@ onMounted(() => load())
     </section>
 
     <InvoiceDialog v-if="selected" v-bind="selected" :stage="status" :labels="labels" @saved="saved" @close="selected = undefined" />
-    <OrderDetailDialog v-if="order" :order-no="order.no" :labels="order.labels" @close="order = undefined" />
+    <OrderDetailDialog v-if="order && can(menu) && can('orders')" :order-no="order.no" :labels="order.labels" @close="closeOrder" />
     <LedgerDialog v-if="payableNo" :payable-no="payableNo" @close="payableNo = ''" />
   </div>
 </template>

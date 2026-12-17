@@ -3,13 +3,14 @@ import { computed, onMounted, ref, shallowRef } from 'vue'
 import { formatCatalogTime } from '../api/catalogTime'
 import { dictLabel, type DictMap } from '../api/dicts'
 import { getLedgerDetail, ledgerDicts, ledgerWriter, statusGroup, type LedgerDetail } from '../api/ledgers'
-import { formatOrderAmount as money, loadOrderLabels, type OrderLabels } from '../api/orderDisplay'
+import { formatOrderAmount as money } from '../api/orderDisplay'
 import EditorDialog from '../components/EditorDialog.vue'
 import { hasGlobalPermission as can } from '../router'
 import { validateRequired } from '../fieldValidation'
 import { useTask } from '../task'
 import { canCollect, ledgerForm, validateConfirmation, type LedgerForm } from './ledgerForm'
 import InvoiceDialog from './InvoiceDialog.vue'
+import { useFinanceOrder } from './useFinanceOrder'
 import OrderDetailDialog from './OrderDetailDialog.vue'
 import VoucherImages from './VoucherImages.vue'
 
@@ -31,7 +32,6 @@ const title = supplement ? '补传付款凭证' : editing ? (incoming ? '确认�
 const eyebrow = supplement ? 'PAYMENT VOUCHER' : editing ? 'FINANCE VOUCHER' : incoming ? 'RECEIVABLE' : 'SUPPLIER PAYABLE'
 const detail = shallowRef<LedgerDetail>()
 const labels = shallowRef<DictMap>({})
-const order = shallowRef<{ no: string; labels: OrderLabels }>()
 const invoice = ref<'view' | 'upload'>()
 const fields = ref<HTMLFieldSetElement>()
 const voucherMissing = ref(false)
@@ -86,7 +86,7 @@ function load() {
 }
 
 function confirm() {
-  if (blocked.value || !allowed.value || !editing) return
+  if (openingOrder.value || blocked.value || !allowed.value || !editing) return
   voucherMissing.value = supplement && !form.value?.fileKeys.length
   if (voucherMissing.value || (fields.value && !validateRequired(fields.value))) return
   void action.run(async () => {
@@ -102,12 +102,9 @@ function confirm() {
   })
 }
 
-function showOrder() {
-  const row = receive.value
-  if (row && can('orders')) void action.run(async () => {
-    order.value = { no: row.orderNo, labels: await loadOrderLabels() }
-  })
-}
+const { order, openingOrder, showOrder, closeOrder } = useFinanceOrder(() =>
+  can(kind) && can('orders') && !blocked.value && !action.busy.value,
+)
 
 function invoiceSaved() {
   invoice.value = undefined
@@ -116,7 +113,9 @@ function invoiceSaved() {
 }
 
 function close() {
-  if (!action.busy.value && !uploading.value) emit('close')
+  if (action.busy.value || uploading.value) return
+  closeOrder()
+  emit('close')
 }
 onMounted(load)
 </script>
@@ -184,14 +183,17 @@ onMounted(load)
     </div>
     <template #footer>
       <button type="button" class="btn" :disabled="uploading || action.busy.value" @click="close">{{ editing ? '取消' : '关闭' }}</button>
-      <button v-if="receive && can('orders')" type="button" class="btn" :disabled="blocked || action.busy.value" @click="showOrder">订单详情</button>
+      <button v-if="receive && can(kind) && can('orders')" type="button" class="btn" :disabled="blocked || action.busy.value || !!openingOrder"
+        :aria-busy="!!openingOrder" @click="showOrder(receive.orderNo)">
+        {{ openingOrder ? '正在打开订单…' : '订单详情' }}
+      </button>
       <button v-if="editing && allowed" class="btn btn-primary" type="button"
-        :disabled="blocked || action.busy.value || (supplement && !form?.fileKeys.length)" @click="confirm">
+        :disabled="blocked || action.busy.value || !!openingOrder || (supplement && !form?.fileKeys.length)" @click="confirm">
         {{ action.busy.value ? '正在处理…' : supplement ? '保存付款凭证' : '确认' + verb }}
       </button>
     </template>
   </EditorDialog>
-  <OrderDetailDialog v-if="order && can('orders')" :order-no="order.no" :labels="order.labels" @close="order = undefined" @saved="load" />
+  <OrderDetailDialog v-if="order && can('orders')" :order-no="order.no" :labels="order.labels" @close="closeOrder" @saved="load" />
   <InvoiceDialog v-if="invoice === 'upload' && pay && can('payables.invoice')" mode="upload" :payable="pay" @close="invoice = undefined" @saved="invoiceSaved" />
   <InvoiceDialog v-if="invoice === 'view' && pay?.invoiceRequestNo && can('invoiceDone')" mode="view" :request-no="pay.invoiceRequestNo" @close="invoice = undefined" />
 </template>

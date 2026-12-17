@@ -1,7 +1,7 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { formatCatalogTime } from '../api/catalogTime'
-import { newRequestKey } from '../api/http'
+import { ApiError, newRequestKey } from '../api/http'
 import { formatOrderAmount, formatOrderDiscount, statusText, type OrderLabels } from '../api/orderDisplay'
 import { deleteCashRule, getCashRuleRegions, getCashRules, saveCashRule, setCashRuleEnabled, type CashRegionProvince, type CashRule, type CashRulePage } from '../api/orderSettings'
 import EditorDialog from '../components/EditorDialog.vue'
@@ -16,6 +16,10 @@ const list = useTask()
 const action = useTask()
 const regionTask = useTask()
 const page = ref<CashRulePage>()
+const pageSize = 10
+let requestedPage = 1
+let closed = false
+const loading = computed(() => list.busy.value || action.busy.value)
 const keyword = ref('')
 const enabled = ref<boolean>()
 let filters: { name?: string; enabled?: boolean } = {}
@@ -27,6 +31,7 @@ const regionModes = computed(() => (['NATIONWIDE', 'PROVINCE'] as const).filter(
 const regionNames = computed(() => new Map(regions.value.map(province => [province.code, province.name])))
 const cityOptions = computed(() => editor.value ? coveredCities(editor.value, regions.value) : [])
 const checkedCities = computed(() => new Set(editor.value?.selectedCities ?? cityOptions.value.map(city => city.code)))
+const updating = ref<string>()
 const canManage = computed(() => can('orders.cashRules'))
 
 function toggleCity(code: string) {
@@ -37,7 +42,13 @@ function toggleCity(code: string) {
 }
 
 function loadRegions() {
-  void regionTask.run(async () => { regions.value = await getCashRuleRegions() })
+  void regionTask.run(async () => {
+    try {
+      regions.value = await getCashRuleRegions()
+    } catch (error) {
+      if (!closed) throw error
+    }
+  })
 }
 
 function businessKey(operation: string) {
@@ -45,21 +56,30 @@ function businessKey(operation: string) {
   return previousWrite.key
 }
 
-function load(target = page.value?.page ?? 1) {
+function load(target = requestedPage) {
   return list.run(async () => {
-    const next = await getCashRules(target, 20, filters.name, filters.enabled)
-    const lastPage = Math.max(1, Math.ceil(next.total / next.size))
-    page.value = target > lastPage ? await getCashRules(lastPage, 20, filters.name, filters.enabled) : next
+    // 重试保留本次筛选和目标页，不重复使用上次成功的页码和统计。
+    requestedPage = target
+    page.value = undefined
+    try {
+      const next = await getCashRules(target, pageSize, filters.name, filters.enabled)
+      if (closed) return
+      requestedPage = Math.min(target, Math.max(1, Math.ceil(next.total / next.size)))
+      page.value = requestedPage === target ? next : await getCashRules(requestedPage, pageSize, filters.name, filters.enabled)
+    } catch (error) {
+      if (!closed) throw error
+    }
   })
 }
 
 function search() {
+  if (loading.value) return
   filters = { name: keyword.value.trim(), enabled: enabled.value }
   void load(1)
 }
 
 function openEditor(rule?: CashRule) {
-  if (!canManage.value) return
+  if (!canManage.value || loading.value) return
   previousWrite = undefined
   editor.value = openCashRule(rule)
 }
@@ -69,29 +89,52 @@ function save() {
   if (!current || !canManage.value) return
   void action.run(async () => {
     if (!regionModes.value.includes(current.area)) throw new Error('生效地区字典不可用，请刷新页面。')
-    if (current.area === 'PROVINCE' && (regionTask.busy.value || regionTask.error.value)) throw new Error('请等待生效地区加载完成。')
+    if (current.area === 'PROVINCE' && (regionTask.busy.value || regionTask.error.value || !regions.value.length)) {
+      throw new Error('地区列表尚不可用，请等待加载完成或重试。')
+    }
     const draft = cashRuleDraft(current, regions.value)
     await saveCashRule(draft, businessKey(JSON.stringify([current.rule?.id, draft])), current.rule)
     editor.value = undefined
     emit('changed')
     await load(current.rule ? page.value?.page : 1)
-  }, '现金折扣规则已保存。')
+  }, current.rule ? '现金折扣规则已保存。' : '规则已新增，当前未启用。')
+}
+
+// 冲突后必须用列表里的最新版本重新选择。断网时保留本次操作及请求键。
+async function changeStatusOrDelete(write: () => Promise<unknown>) {
+  try {
+    await write()
+  } catch (cause) {
+    if (cause instanceof ApiError && [403, 404, 409].includes(cause.status)) {
+      removing.value = undefined
+      previousWrite = undefined
+      void load()
+    }
+    throw cause
+  }
 }
 
 function toggle(rule: CashRule) {
   if (!canManage.value) return
   void action.run(async () => {
-    await setCashRuleEnabled(rule, !rule.enabled, businessKey(`status:${rule.id}:${rule.version}:${!rule.enabled}`))
+    updating.value = rule.id
+    try {
+      const key = businessKey(`status:${rule.id}:${rule.version}:${!rule.enabled}`)
+      await changeStatusOrDelete(() => setCashRuleEnabled(rule, !rule.enabled, key))
+    } finally {
+      updating.value = undefined
+    }
     emit('changed')
     await load()
-  }, rule.enabled ? '规则已停用。' : '规则已生效。')
+  }, rule.enabled ? '规则已停用。' : '规则已启用，在有效期内参与折扣判断。')
 }
 
 function remove() {
   const rule = removing.value
   if (!rule || !canManage.value) return
   void action.run(async () => {
-    await deleteCashRule(rule, businessKey(`delete:${rule.id}:${rule.version}`))
+    const key = businessKey(`delete:${rule.id}:${rule.version}`)
+    await changeStatusOrDelete(() => deleteCashRule(rule, key))
     removing.value = undefined
     emit('changed')
     await load()
@@ -108,6 +151,7 @@ function close() {
 }
 
 onMounted(() => { void load(); loadRegions() })
+onBeforeUnmount(() => { closed = true })
 </script>
 
 <template>
@@ -116,7 +160,7 @@ onMounted(() => { void load(); loadRegions() })
     :eyebrow="editor ? 'CASH DISCOUNT RULE · ' + (editor.rule ? 'EDIT' : 'CREATE') : 'CASH DISCOUNT SCHEDULE'" size="xl"
     :description="editor ? '设置折扣有效期、最低消费、折扣范围与生效地区。' : '已启用且处于有效期内的规则参与订单折扣判断。'" @close="close"
   >
-    <form v-if="editor" id="cash-rule-form" class="cash-form" @submit.prevent="save">
+    <form v-if="editor" id="cash-rule-form" class="cash-form" :inert="action.busy.value" @submit.prevent="save">
       <section class="form-section">
         <div class="form-section-head">
           <span class="sec-no" aria-hidden="true">§</span><h4>基础设置</h4><small>时间精确到年月日时分秒（北京时间）</small>
@@ -141,7 +185,7 @@ onMounted(() => { void load(); loadRegions() })
       </section>
       <section v-if="editor.salesEnabled" class="form-section">
         <div class="form-section-head">
-          <span class="sec-no" aria-hidden="true">§</span><h4>折扣范围</h4><small>销售仅可在该区间内选择折扣</small>
+          <span class="sec-no" aria-hidden="true">§</span><h4>折扣范围</h4><small>规则可设置 1.0 至 10.0 折。单笔销售折扣仅可选该区间与 9.5 至 9.9 折的交集。</small>
         </div>
         <div class="cash-fields">
           <label>
@@ -169,7 +213,7 @@ onMounted(() => { void load(); loadRegions() })
         <template v-else-if="editor.area === 'PROVINCE'">
           <p v-if="regionTask.busy.value" role="status">正在加载地区…</p>
           <p v-else-if="regionTask.error.value || !regions.length" class="cash-error" role="alert">
-            <span v-if="!regionTask.error.value">暂无可用地区。</span> <button class="btn btn-sm" type="button" @click="loadRegions">重试</button>
+            {{ regionTask.error.value || '暂无可用地区。' }} <button class="btn btn-sm" type="button" @click="loadRegions">重试</button>
           </p>
           <template v-else>
             <div class="cash-provinces" role="group" aria-label="生效省份">
@@ -200,51 +244,56 @@ onMounted(() => { void load(); loadRegions() })
     <template v-else>
       <form class="cash-toolbar" @submit.prevent="search">
         <h3>折扣规则列表（共 {{ page?.total ?? '—' }} 条<span v-if="page?.activeCount != null"> · 已生效 {{ page.activeCount }} 条</span>）</h3>
-        <input v-model="keyword" type="search" placeholder="搜索规则名称" aria-label="规则名称" />
-        <select v-model="enabled" aria-label="生效状态">
+        <input v-model="keyword" :disabled="loading" type="search" placeholder="搜索规则名称" aria-label="规则名称" />
+        <select v-model="enabled" :disabled="loading" aria-label="生效状态">
           <option :value="undefined">全部状态</option>
           <option v-if="labels.cashRuleStatus.ENABLED" :value="true">{{ labels.cashRuleStatus.ENABLED }}</option>
           <option v-if="labels.cashRuleStatus.DISABLED" :value="false">{{ labels.cashRuleStatus.DISABLED }}</option>
         </select>
-        <button class="btn btn-sm" type="submit" :disabled="list.busy.value">查询</button>
+        <button class="btn btn-sm" type="submit" :disabled="loading">{{ list.busy.value ? '查询中…' : '查询' }}</button>
       </form>
       <p v-if="list.busy.value" role="status">正在加载现金折扣规则…</p>
-      <div v-else-if="list.error.value" role="alert"><button class="btn btn-sm" type="button" @click="load()">重试</button></div>
-      <div v-else-if="page?.items.length" class="table-wrap">
-        <table class="data-table cash-table">
-          <thead><tr><th>序号</th><th>规则名称</th><th>折扣时间（起 ~ 止）</th><th>最低消费</th><th>折扣范围</th><th>生效地区</th><th>状态</th><th v-if="canManage">操作</th></tr></thead>
-          <tbody>
-            <tr v-for="(rule, index) in page.items" :key="rule.id">
-              <td>{{ (page.page - 1) * page.size + index + 1 }}</td>
-              <td><strong>{{ rule.ruleName }}</strong><small>{{ rule.ruleCode }}</small></td>
-              <td>{{ formatCatalogTime(rule.validFrom) }}<small>{{ rule.validTo ? '至 ' + formatCatalogTime(rule.validTo) : '长期' }}</small></td>
-              <td>{{ formatOrderAmount(rule.minOrderAmount) }}</td>
-              <td><span v-if="rule.salesMinRateBps !== null && rule.salesMaxRateBps !== null">{{ rule.salesMinRateBps / 1000 }} ~ {{ rule.salesMaxRateBps / 1000 }} 折</span><span v-else>未开放销售设置</span><small>自动 {{ formatOrderDiscount(rule.discountRateBps, labels.discountSource) }}</small></td>
-              <td class="cash-region">{{ rule.provinceCodes.length ? rule.provinceCodes.map(code => regionNames.get(code) ?? code).join('、') : statusText(labels.cashRegionMode, 'NATIONWIDE') }}<small v-if="rule.cityCodes?.length">{{ rule.cityCodes.length }} 市</small></td>
-              <td><span class="chip" :class="rule.enabled ? 'chip-success' : 'chip-muted'">{{ statusText(labels.cashRuleStatus, rule.enabled ? 'ENABLED' : 'DISABLED') }}</span></td>
-              <td v-if="canManage" class="cash-ops">
-                <button class="btn btn-sm" type="button" :disabled="action.busy.value" @click="openEditor(rule)">编辑</button>
-                <button v-if="!rule.enabled" class="btn btn-sm cash-error" type="button" :disabled="action.busy.value" @click="removing = rule">删除</button>
-                <button class="btn btn-sm btn-soft" type="button" :disabled="action.busy.value" @click="toggle(rule)">{{ rule.enabled ? '不生效' : '生效' }}</button>
-              </td>
-            </tr>
-          </tbody>
-        </table>
-        <Pager :page="page.page" :total="page.total" :size="page.size" @change="load" />
-      </div>
-      <p v-else role="status">暂无匹配的现金折扣规则。</p>
+      <div v-else-if="list.error.value" class="cash-error" role="alert">{{ list.error.value }} <button class="btn btn-sm" type="button" @click="load()">重试</button></div>
+      <template v-else-if="page">
+        <p v-if="regionTask.error.value" class="cash-error" role="alert">
+          地区名称加载失败，暂显示区划编码。<button type="button" class="btn btn-sm" @click="loadRegions">重试加载地区</button>
+        </p>
+        <div class="table-wrap">
+          <table class="data-table cash-table">
+            <thead><tr><th>序号</th><th>规则名称</th><th>折扣时间（起 ~ 止）</th><th>最低消费</th><th>折扣范围</th><th>生效地区</th><th>状态</th><th v-if="canManage" class="op-cell">操作</th></tr></thead>
+            <tbody>
+              <tr v-if="!page.items.length"><td :colspan="canManage ? 8 : 7" role="status">暂无匹配的现金折扣规则。</td></tr>
+              <tr v-for="(rule, index) in page.items" :key="rule.id">
+                <td>{{ (page.page - 1) * page.size + index + 1 }}</td>
+                <td><strong>{{ rule.ruleName }}</strong><small>{{ rule.ruleCode }}</small></td>
+                <td>{{ formatCatalogTime(rule.validFrom) }}<small>{{ rule.validTo ? '至 ' + formatCatalogTime(rule.validTo) : '长期' }}</small></td>
+                <td>{{ formatOrderAmount(rule.minOrderAmount) }}</td>
+                <td><span v-if="rule.salesMinRateBps !== null && rule.salesMaxRateBps !== null">{{ rule.salesMinRateBps / 1000 }} ~ {{ rule.salesMaxRateBps / 1000 }} 折</span><span v-else>未开放销售设置</span><small>自动 {{ formatOrderDiscount(rule.discountRateBps, labels.discountSource) }}</small></td>
+                <td class="cash-region">{{ rule.provinceCodes.length ? rule.provinceCodes.map(code => regionNames.get(code) ?? code).join('、') : statusText(labels.cashRegionMode, 'NATIONWIDE') }}<small v-if="rule.cityCodes?.length">{{ rule.cityCodes.length }} 市</small></td>
+                <td><span class="chip" :class="rule.enabled ? 'chip-success' : 'chip-muted'">{{ statusText(labels.cashRuleStatus, rule.enabled ? 'ENABLED' : 'DISABLED') }}</span></td>
+                <td v-if="canManage" class="op-cell"><div class="cash-ops">
+                  <button class="btn btn-sm" type="button" :disabled="action.busy.value" @click="openEditor(rule)">编辑</button>
+                  <button v-if="!rule.enabled" class="btn btn-sm cash-error" type="button" :disabled="action.busy.value" @click="removing = rule">删除</button>
+                  <button class="btn btn-sm btn-soft" type="button" :disabled="action.busy.value" @click="toggle(rule)">{{ updating === rule.id ? '更新中…' : rule.enabled ? '不生效' : '生效' }}</button>
+                </div></td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <Pager numbered :page="page.page" :total="page.total" :size="page.size" :busy="loading" @change="load" />
+      </template>
     </template>
     <template #footer>
       <button class="btn" type="button" :disabled="action.busy.value" @click="close">{{ editor ? '返回列表' : '关闭' }}</button>
-      <button v-if="editor && canManage" class="btn btn-primary" type="submit" form="cash-rule-form" :disabled="action.busy.value">{{ editor.rule ? '保存修改' : '新增规则' }}</button>
-      <button v-else-if="canManage" class="btn btn-primary" type="button" :disabled="action.busy.value" @click="openEditor()">＋ 新增规则</button>
+      <button v-if="editor && canManage" class="btn btn-primary" type="submit" form="cash-rule-form" :disabled="action.busy.value">{{ action.busy.value ? '保存中…' : editor.rule ? '保存修改' : '新增规则' }}</button>
+      <button v-else-if="canManage" class="btn btn-primary" type="button" :disabled="loading" @click="openEditor()">＋ 新增规则</button>
     </template>
   </EditorDialog>
   <EditorDialog v-if="removing" title="删除现金折扣规则" size="sm" @close="!action.busy.value && (removing = undefined)">
     <p>确定删除已停用的规则「{{ removing.ruleName }}」？</p>
     <template #footer>
       <button class="btn" type="button" :disabled="action.busy.value" @click="removing = undefined">取消</button>
-      <button class="btn btn-primary" type="button" :disabled="action.busy.value" @click="remove">确认删除</button>
+      <button class="btn btn-primary" type="button" :disabled="action.busy.value" @click="remove">{{ action.busy.value ? '删除中…' : '确认删除' }}</button>
     </template>
   </EditorDialog>
 </template>
@@ -256,7 +305,7 @@ onMounted(() => { void load(); loadRegions() })
 .cash-table { min-width: 940px; }
 .cash-table small { display: block; color: var(--text-3); }
 .cash-region { min-width: 100px; max-width: 160px; white-space: normal; }
-.cash-ops { min-width: 160px; }
+.cash-table .op-cell { min-width: 180px; }
 .cash-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 13px 16px; }
 .cash-fields label { display: flex; flex-direction: column; gap: 6px; font-size: 11.5px; min-width: 0; }
 .cash-fields label > span { color: var(--text-2); font-weight: 600; }

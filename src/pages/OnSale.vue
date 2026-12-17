@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, defineAsyncComponent, onMounted, ref } from 'vue'
+import { computed, defineAsyncComponent, onBeforeUnmount, onMounted, ref, shallowRef } from 'vue'
 import { newRequestKey } from '../api/http'
 import { listingLabels, listingStatusActions, loadListingLabels, productUnitLabel, type StatusOperation } from '../api/listingDisplay'
 import {
@@ -60,6 +60,9 @@ const labels = ref(listingLabels({}))
 const categories = ref<CategoryOption[]>([])
 const suppliers = ref<SupplierOption[]>([])
 const dialog = ref<Dialog | null>(null)
+// 每次打开单独跟踪读取，关闭后允许立即重开，旧请求不再回填或报错。
+const detailTask = shallowRef<ReturnType<typeof useTask>>()
+onBeforeUnmount(() => { detailTask.value = undefined })
 const detail = ref<Listing | null>(null)
 const editorUploading = ref(false)
 const showImport = ref(false)
@@ -73,8 +76,9 @@ const { busy: loading, error: listError, run: runList } = useTask()
 const { busy: dictLoading, error: dictError, run: runDicts } = useTask()
 const { busy: categoryLoading, error: categoryError, run: runCategories } = useTask()
 const { busy: supplierLoading, error: supplierError, run: runSuppliers } = useTask()
-const { busy: dialogBusy, error: dialogError, run: runDialog } = useTask()
-const { busy: downloadBusy, run: runDownload } = useTask()
+const { busy: dialogBusy, run: runDialog } = useTask()
+const { busy: exportBusy, run: runDownload } = useTask()
+const { busy: templateBusy, run: runTemplate } = useTask()
 
 const currency = new Intl.NumberFormat('zh-CN', { style: 'currency', currency: 'CNY', maximumFractionDigits: 4 })
 const cards = computed(() => {
@@ -149,7 +153,7 @@ function downloadExport() {
 
 function downloadTemplate() {
   if (!canImport.value) return
-  void runDownload(downloadListingTemplate, '在售商品模板已下载。')
+  void runTemplate(downloadListingTemplate, '在售商品模板已下载。')
 }
 
 function search() {
@@ -164,12 +168,20 @@ function resetFilters() {
 function loadDetail() {
   const current = dialog.value
   if (current?.kind !== 'detail' && current?.kind !== 'edit') return
-  void runDialog(async () => {
-    detail.value = await getListing(current.row.saleProductNo)
+  const task = detailTask.value ??= useTask()
+  void task.run(async () => {
+    try {
+      const result = await getListing(current.row.saleProductNo)
+      if (detailTask.value === task) detail.value = result
+    } catch (cause) {
+      if (detailTask.value === task) throw cause
+    }
   })
 }
 
 function openDialog(next: Dialog) {
+  if (dialogBusy.value || editorUploading.value) return
+  detailTask.value = undefined
   detail.value = null
   editorUploading.value = false
   attempt = undefined
@@ -178,7 +190,9 @@ function openDialog(next: Dialog) {
 }
 
 function closeDialog() {
-  if (!dialogBusy.value && !editorUploading.value) dialog.value = null
+  if (dialogBusy.value || editorUploading.value) return
+  detailTask.value = undefined
+  dialog.value = null
 }
 
 function keyFor(payload: unknown) {
@@ -266,9 +280,9 @@ onMounted(() => {
         <span class="spacer" aria-hidden="true"></span>
         <button v-if="can('onSale.promotions')" type="button" class="btn btn-soft" :disabled="dictLoading" @click="showPromotions = true">促销规则设置</button>
         <button
-          v-if="canImport" type="button" class="btn" :disabled="downloadBusy"
+          v-if="canImport" type="button" class="btn" :disabled="templateBusy"
           @click="downloadTemplate"
-        >在售商品模板下载</button>
+        >{{ templateBusy ? '正在下载模板…' : '在售商品模板下载' }}</button>
         <button v-if="canImport" type="button" class="btn" :disabled="dictLoading || loading" @click="showImport = true">批量导入在售商品</button>
         <button v-if="can('onSale.create')" type="button" class="btn btn-primary" :disabled="dictLoading || loading" @click="openDialog({ kind: 'create' })">
           新增在售商品
@@ -323,7 +337,7 @@ onMounted(() => {
         <div><span class="eyebrow">DATA LIST</span><h2>在售商品清单</h2></div>
         <div class="right">
           <span class="count-badge">共 {{ listError ? '—' : table?.total ?? '—' }} 条</span>
-          <button v-if="can('onSale.export')" class="btn btn-sm" type="button" title="导出全部在售商品，不受当前筛选条件限制" :disabled="downloadBusy" @click="downloadExport">导出全部</button>
+          <button v-if="can('onSale.export')" class="btn btn-sm" type="button" title="导出全部在售商品，不受当前筛选条件限制" :disabled="exportBusy" @click="downloadExport">{{ exportBusy ? '正在导出…' : '导出全部' }}</button>
         </div>
       </div>
       <div class="table-wrap">
@@ -406,7 +420,10 @@ onMounted(() => {
       />
     </section>
 
-    <ListingImportDialog v-if="showImport && canImport" :labels="labels" :can-edit="can('onSale.edit')" @close="showImport = false" @imported="loadPage()" />
+    <ListingImportDialog
+      v-if="showImport && canImport" :labels="labels" :can-edit="can('onSale.edit')"
+      :template-busy="templateBusy" @download="downloadTemplate" @close="showImport = false" @imported="loadPage()"
+    />
     <EditorDialog
       v-if="dialog" :size="dialog.kind === 'delete' || dialog.kind === 'status' ? 'sm' : 'lg'"
       :title="dialogTitle" :eyebrow="dialogEyebrow"
@@ -430,8 +447,8 @@ onMounted(() => {
         <p>{{ dialog.operation.consequence }}</p>
       </template>
       <ListingDetail v-else-if="detail" :listing="detail" :labels="labels" />
-      <p v-else-if="dialogBusy" role="status">正在加载商品详情…</p>
-      <button v-else-if="dialogError" type="button" class="btn" @click="loadDetail">重试</button>
+      <p v-else-if="detailTask?.busy.value" role="status">正在加载商品详情…</p>
+      <button v-else-if="detailTask?.error.value" type="button" class="btn" @click="loadDetail">重试</button>
       <template #footer>
         <template v-if="dialog.kind === 'detail'">
           <button type="button" class="btn" @click="closeDialog">关闭</button>
