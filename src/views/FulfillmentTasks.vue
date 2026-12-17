@@ -9,6 +9,8 @@ import EditorDialog from '../components/EditorDialog.vue'
 import EvidencePhotos from '../components/EvidencePhotos.vue'
 import CopyNumber from '../components/CopyNumber.vue'
 import Pager from '../components/Pager.vue'
+import { hasGlobalPermission } from '../router'
+import StockOrder from './StockOrder.vue'
 import { useTask } from '../task'
 import { acceptanceBody, acceptanceDraft, canRegister } from './customerAcceptance'
 import { timestamp } from './stockPlan'
@@ -16,6 +18,7 @@ import { timestamp } from './stockPlan'
 const { warehouse, initial, inventoryBusy } = defineProps<{ warehouse: Warehouse; initial: TaskTarget; inventoryBusy: boolean }>()
 const emit = defineEmits<{ close: []; refresh: [message?: string] }>()
 const { busy, run } = useTask()
+const orderNo = ref('')
 const keyword = ref('')
 const stage = ref('')
 const target = ref(initial)
@@ -268,12 +271,15 @@ function submit(task: FulfillmentTask) {
     </form>
     <template #footer>
       <button class="btn" :disabled="busy || uploading" @click="closeDetail">返回列表</button>
+      <button v-if="selected.orderNo && hasGlobalPermission('orders')" class="btn" :disabled="locked"
+        @click="orderNo = selected.orderNo">查看关联订单</button>
       <button v-if="draft && mayAccept" class="btn btn-primary" form="customer-acceptance"
         :disabled="locked">{{ uncertain ? '原样重试' : '确认登记签收' }}</button>
       <button v-if="selected.canShip" class="btn btn-primary" form="customer-shipment"
         :disabled="locked">{{ uncertain ? '原样重试' : '确认出库' }}</button>
     </template>
   </EditorDialog>
+  <StockOrder v-if="orderNo" :order-no="orderNo" @close="orderNo = ''" />
 </template>
 
 <style scoped>

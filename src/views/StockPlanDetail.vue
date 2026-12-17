@@ -59,7 +59,7 @@ function dialogTitle() {
   return modeTitles[mode]
 }
 const eyebrow = {
-  source: '入库批次关联 · 只读',
+  source: '库存关联 · 只读',
   linked: '订单关联 · 只读',
   view: arrivals ? 'RECORD DETAIL · 到货情况' : 'RECORD DETAIL · 备货计划',
   items: 'STOCK PLAN · LIVE ITEMS', review: 'STOCK PLAN APPROVAL',

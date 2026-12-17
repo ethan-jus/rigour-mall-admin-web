@@ -52,6 +52,7 @@ export interface LotSource {
 }
 
 export interface Entry {
+  sourcePlanNo?: string | null
   operatorName: string | null
   skuId: string
   lotId: string | null
@@ -193,6 +194,10 @@ export function inventoryRows(data: Inventory): StockRow[] {
 }
 
 export function visibleStock(rows: StockRow[], phase: string) {
+  if (phase === 'shortage' || phase === 'reserved') {
+    const key = phase === 'shortage' ? 'shortageQty' : 'reservedQty'
+    return rows.filter(row => row.activity?.status === 'PENDING' && (row.activity.taskLine?.[key] ?? 0) > 0)
+  }
   return rows.filter(row => row.status !== '已出清' && (!phase || row.activity?.status === phase))
 }
 
@@ -309,6 +314,8 @@ export async function acceptTask(id: string, taskNo: string, body: CustomerAccep
 export const getLotSource = (warehouseId: string, lotId: string) =>
   read<LotSource>(path(warehouseId) + '/lots/' + encodeURIComponent(lotId) + '/source')
 export const exportInventory = (id: string) => downloadCsv(path(id) + '/export', '库存台账.csv')
+export const exportLedger = (id: string, filters: Record<string, string | boolean>) =>
+  downloadCsv(path(id) + '/ledger/export?' + query(filters), '库存流水.csv')
 const checklistPath = (warehouseId: string, transfer?: Transfer) => transfer
   ? transferPath(transfer.id) + '/export?' + query({ warehouseId })
   : path(warehouseId) + '/checklist/export'
