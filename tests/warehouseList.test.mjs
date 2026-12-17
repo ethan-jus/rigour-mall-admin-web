@@ -1,0 +1,145 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { ref, shallowRef } from 'vue'
+import { exportLedger } from '../src/api/inventory.ts'
+import { useWarehouseList } from '../src/views/warehouseList.ts'
+
+function setup() {
+  const balance = { availableQty: 0, reservedQty: 6, inTransitQty: 2, safetyStockQty: 5 }
+  const data = shallowRef({
+    skus: ['01', '010'].map(id => ({ id, skuCode: id, productName: '毛巾', categoryCode: 'C' })),
+    balances: Array.from({ length: 23 }, (_, i) => ({ ...balance, skuId: String(i) })),
+    lots: [
+      { id: 'a', skuId: '01', remainingQty: 1, sourceType: 'PURCHASE_IN' },
+      { id: 'b', skuId: '01', remainingQty: 0, sourceType: 'MANUAL_IN' },
+      { id: 'c', skuId: '010', remainingQty: 1, sourceType: 'MANUAL_IN' },
+    ],
+    ledger: [
+      { lotId: 'a', skuId: '01', occurredAt: '2026-12-16T16:00:00Z', deltaInTransit: 2, bizType: 'PURCHASE_SHIP' },
+      { lotId: 'a', skuId: '01', occurredAt: '2026-12-17T16:00:00Z', deltaInTransit: 0 },
+      { lotId: 'b', skuId: '01', occurredAt: '2026-12-17T00:00:00Z', deltaInTransit: -1 },
+    ],
+    activities: [
+      { no: 'FP1', status: 'INVOICE' },
+      { no: 'CK1', status: 'PENDING', skuId: '01', taskLine: { reservedQty: 6, shortageQty: 1 } },
+      { no: 'CK2', status: 'PENDING', skuId: '010', taskLine: { reservedQty: 0, shortageQty: 2 } },
+    ],
+    transfers: [],
+  })
+  return { data, ...useWarehouseList(data, ref('W1')) }
+}
+
+test('汇总到批次只查该规格，含无可用批次，往返两层保留条件、页码及条数，清除勾选', () => {
+  const { view, filters, page, size, total, go, back, switchView, selected, current, stock } = setup()
+  switchView('库存汇总')
+  filters.balance = 'reserved'
+  size.value = 10
+  page.value = 2
+  assert.equal(total.value, 23)
+  go('入库批次', { skuId: '01' })
+  assert.deepEqual(current(stock.value).map(r => r.lot.id), ['a', 'b'])
+  filters.remainder = 'zero'
+  selected.value = ['a']
+  go('库存流水', { lotId: 'b' })
+  assert.equal(total.value, 1)
+  assert.deepEqual(selected.value, [])
+  back()
+  assert.equal(filters.remainder, 'zero')
+  assert.equal(total.value, 1)
+  switchView('库存汇总')
+  assert.equal(view.value, '库存汇总')
+  assert.equal(filters.balance, 'reserved')
+  assert.equal(filters.skuId, '')
+  assert.equal(size.value, 10)
+  assert.equal(page.value, 2)
+})
+
+test('上海日期含全天边界，在途包含采购，流水与导出参数同步，重置不串到其他页', () => {
+  const { filters, go, switchView, total, ledgerQuery, reset } = setup()
+  go('库存流水', { skuId: '01', transitOnly: true })
+  filters.from = filters.to = '2026-12-17'
+  assert.equal(total.value, 2)
+  filters.bizType = 'PURCHASE_SHIP'
+  assert.equal(total.value, 1)
+  assert.equal(ledgerQuery.value.transitOnly, true)
+  assert.equal(ledgerQuery.value.skuId, '01')
+  assert.equal(ledgerQuery.value.from, '2026-12-17')
+  reset()
+  assert.equal(total.value, 3)
+  switchView('入库批次')
+  assert.equal(total.value, 3)
+})
+
+test('明细缺货、占用以本仓任务行为准，发票单据不受上个规格限制', () => {
+  const { filters, go, total, count, tab, selected, size, page } = setup()
+  filters.phase = 'shortage'
+  assert.equal(count('待出库'), 2)
+  assert.equal(total.value, 2)
+  go('库存明细', { skuId: '01', phase: 'reserved' })
+  assert.equal(count('待出库'), 1)
+  filters.category = 'C'
+  tab.value = '申请发票'
+  assert.equal(total.value, 1)
+  selected.value = ['a']
+  page.value = 2
+  assert.deepEqual(selected.value, [])
+  size.value = 50
+  assert.equal(page.value, 1)
+})
+
+test('调拨按对仓、方向和状态共同过滤，保留全部命中行且待收只取本仓', () => {
+  const { data, switchView, filters, transfers, incoming } = setup()
+  const item = { skuId: '01', shippedQty: 6, qualifiedQty: 1, rejectedQty: 0, damagedQty: 0, shortQty: 0 }
+  const row = { fromWarehouseId: 'W2', toWarehouseId: 'W1', status: 'PARTIAL_RECEIVED', items: [item, item] }
+  data.value = { ...data.value, transfers: [
+    row, { ...row, fromWarehouseId: 'W1', toWarehouseId: 'W2' }, { ...row, fromWarehouseId: 'W3' },
+  ] }
+  assert.equal(incoming.value.length, 4)
+  switchView('调拨记录')
+  Object.assign(filters, { direction: 'in', counterpart: 'W2', status: 'PARTIAL_RECEIVED', keyword: '毛巾' })
+  assert.equal(transfers.value.length, 1)
+  assert.equal(transfers.value[0].items.length, 2)
+  filters.status = 'RECEIVED'
+  assert.equal(transfers.value.length, 0)
+})
+
+test('导出按当前仓和已筛流水查询，不带翻页信息，服务端拒绝时不下载', async t => {
+  const { go, ledgerQuery } = setup()
+  go('库存流水', { skuId: '01', category: 'C', keyword: '运&单', transitOnly: true })
+  t.mock.method(globalThis, 'fetch', async url => {
+    const { pathname, searchParams } = new URL(url, 'http://localhost')
+    assert.equal(pathname, '/api/admin/v1/supply/warehouses/W1/ledger/export')
+    assert.deepEqual(Object.fromEntries(searchParams), { skuId: '01', category: 'C', keyword: '运&单', transitOnly: 'true' })
+    return Response.json({}, { status: 403 })
+  })
+  await assert.rejects(exportLedger('W1', ledgerQuery.value), error => error.status === 403)
+})
+
+test('同仓撤销释放后历史占用流水不再指向不可访问的任务，其他任务保持可用', () => {
+  const { data, relatedTask } = setup()
+  const reserve = { bizNo: 'CK11', bizType: 'ORDER_RESERVE' }
+  const release = { ...reserve, bizType: 'ORDER_RELEASE' }
+  data.value = { ...data.value, ledger: [reserve] }
+  assert.deepEqual(relatedTask(reserve), { taskNo: 'CK11' })
+  data.value = { ...data.value, ledger: [release, reserve] }
+  assert.equal(relatedTask(reserve), undefined)
+  assert.deepEqual(relatedTask({ ...reserve, bizNo: 'CK1' }), { taskNo: 'CK1' })
+  assert.deepEqual(relatedTask({ bizNo: 'PS1', bizType: 'ORDER_DEDUCT' }), { shipmentNo: 'PS1' })
+})
+
+test('各状态徽标预告点击后的实际行数，排除即将清除的阶段或商品条件', () => {
+  for (const name of ['在库', '待入库', '申请发票', '待出库', '全部']) {
+    const { data, tab, count, total, filters } = setup()
+    const item = { skuId: '01', shippedQty: 3, qualifiedQty: 0, rejectedQty: 0, damagedQty: 0, shortQty: 0 }
+    data.value = { ...data.value, transfers: [{ toWarehouseId: 'W1', items: [item] }] }
+    Object.assign(filters, { category: 'C', skuId: '01', phase: 'PENDING' })
+    const expected = count(name)
+    tab.value = name
+    assert.equal(total.value, 1, name)
+    assert.equal(expected, total.value, name)
+    if (name === '申请发票') {
+      filters.keyword = '不匹配的申请号'
+      assert.equal(count(name), 0)
+    }
+  }
+})

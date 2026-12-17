@@ -52,6 +52,7 @@ export interface LotSource {
 }
 
 export interface Entry {
+  sourcePlanNo?: string | null
   operatorName: string | null
   skuId: string
   lotId: string | null
@@ -192,6 +193,14 @@ export function inventoryRows(data: Inventory): StockRow[] {
   return [...lots, ...activities]
 }
 
+export function visibleStock(rows: StockRow[], phase: string) {
+  if (phase === 'shortage' || phase === 'reserved') {
+    const key = phase === 'shortage' ? 'shortageQty' : 'reservedQty'
+    return rows.filter(row => row.activity?.status === 'PENDING' && (row.activity.taskLine?.[key] ?? 0) > 0)
+  }
+  return rows.filter(row => row.status !== '已出清' && (!phase || row.activity?.status === phase))
+}
+
 export function pendingTaskCount(rows: StockRow[]) {
   const numbers = rows.flatMap(({ activity }) => activity?.status === 'PENDING' ? [activity.no] : [])
   return new Set(numbers).size
@@ -250,8 +259,27 @@ export interface FulfillmentTask {
 }
 
 const taskPath = (id: string) => path(id) + '/fulfillment-tasks'
-export const listFulfillmentTasks = (id: string, page: number, keyword: string) =>
-  read<Page<FulfillmentTask>>(taskPath(id) + '?' + query({ page, size: 20, keyword }))
+export type TaskTarget = { taskNo?: string; shipmentNo?: string }
+
+export function taskTarget(row: StockActivity): TaskTarget | undefined {
+  if (!row.no) return
+  if (row.status === 'PENDING' && (row.taskLine?.taskAvailable || !row.orderNo)) return { taskNo: row.no }
+  if (row.status === 'SHIPPED' || needsVerification(row)) return { shipmentNo: row.no }
+}
+
+export async function listFulfillmentTasks(
+  id: string, page: number, keyword: string, options: TaskTarget & { stage?: string; size?: number } = {},
+) {
+  const { size = 20, stage, taskNo, shipmentNo } = options
+  const params = query({ page, size, keyword, stage, taskNo, shipmentNo })
+  const result = await read<Page<FulfillmentTask>>(taskPath(id) + '?' + params)
+  // 旧服务可能忽略精确参数。不能将相似或无关单据当作当前任务办理。
+  if ((taskNo || shipmentNo) && (result.total > 1 || result.items.length !== result.total ||
+      result.items.some(row => (taskNo && row.taskNo !== taskNo) || (shipmentNo && row.shipmentNo !== shipmentNo)))) {
+    throw new Error('无法精确定位本仓任务，请刷新或重置后核对单号')
+  }
+  return result
+}
 
 // 任务按仓整批出库，订单、明细、数量、操作人均由服务端核定。
 export async function shipTask(
@@ -286,6 +314,8 @@ export async function acceptTask(id: string, taskNo: string, body: CustomerAccep
 export const getLotSource = (warehouseId: string, lotId: string) =>
   read<LotSource>(path(warehouseId) + '/lots/' + encodeURIComponent(lotId) + '/source')
 export const exportInventory = (id: string) => downloadCsv(path(id) + '/export', '库存台账.csv')
+export const exportLedger = (id: string, filters: Record<string, string | boolean>) =>
+  downloadCsv(path(id) + '/ledger/export?' + query(filters), '库存流水.csv')
 const checklistPath = (warehouseId: string, transfer?: Transfer) => transfer
   ? transferPath(transfer.id) + '/export?' + query({ warehouseId })
   : path(warehouseId) + '/checklist/export'
@@ -432,6 +462,30 @@ export const sourceNames: Record<string, string> = {
   ORDER_RELEASE: '释放占用',
   AFTERSALE_IN: '售后入库',
 }
+export function ledgerLabel(entry: Entry) {
+  if (entry.bizType === 'TRANSFER_IN' && -entry.deltaInTransit > entry.deltaAvailable) {
+    return entry.deltaAvailable ? '调拨入库含差异' : '调拨差异'
+  }
+  return sourceNames[entry.bizType] || entry.bizType
+}
+
+export function transferDifference(entry: Entry, transfer?: Transfer) {
+  const difference = -entry.deltaInTransit - entry.deltaAvailable
+  if (entry.bizType !== 'TRANSFER_IN' || difference <= 0) return ''
+  const receipt = transfer?.receipts.find(row => row.receiptNo === entry.bizNo)
+  const lines = receipt?.items.filter(line =>
+    transfer?.items.some(item => item.id === line.itemId && item.skuId === entry.skuId))
+  // 流水没有验收行 ID。同一单内同规格多行时只说明本行差额，避免猜测成因。
+  if (lines?.length !== 1 || lines[0].qualifiedQty !== entry.deltaAvailable ||
+      inspected(lines[0]) !== -entry.deltaInTransit) return '差异 ' + difference + ' 件'
+  const [line] = lines
+  return [
+    line.damagedQty && '破损 ' + line.damagedQty + ' 件',
+    line.rejectedQty && '拒收 ' + line.rejectedQty + ' 件',
+    line.shortQty && '短少 ' + line.shortQty + ' 件',
+  ].filter(Boolean).join(' · ')
+}
+
 export const transferStatus: Record<Transfer['status'], string> = {
   IN_TRANSIT: '在途',
   PARTIAL_RECEIVED: '部分签收',

@@ -7,16 +7,17 @@ import { listCarriers, newRequestKey } from '../api/supply'
 import { useTask } from '../task'
 import EditorDialog from '../components/EditorDialog.vue'
 import EvidencePhotos from '../components/EvidencePhotos.vue'
+import CopyNumber from '../components/CopyNumber.vue'
 import StockProduct from './StockProduct.vue'
 import StockOrderSource from './StockOrderSource.vue'
 import StockQuantity from './StockQuantity.vue'
 import StockReceiptHistory from './StockReceiptHistory.vue'
 import {
-  boxSummary, checkShipment, receiptLines, receiptRows, saveIfCurrent, shipmentOptions, today, type BatchDetails,
+  boxSummary, checkShipment, receiptLines, receiptRows, receiptSummary, saveIfCurrent, shipmentOptions, today, type BatchDetails,
 } from './stockPlan'
 
 const { detail, operation } = defineProps<{ detail: PlanDetail; operation: { ship: PlanItem } | { receive: BatchDetails } }>()
-const emit = defineEmits<{ close: []; cancel: []; saved: [message: string]; invalidate: [message: string] }>()
+const emit = defineEmits<{ close: []; saved: [message: string]; invalidate: [message: string] }>()
 const { busy, error, run } = useTask()
 const uploading = ref(false)
 const item = 'ship' in operation ? operation.ship : undefined
@@ -35,6 +36,7 @@ const additional = ref(item ? shipmentOptions(item, detail.items) : [])
 const shipment = reactive<Shipment>({ carrierName: '', trackingNo: '', shippedOn: today(), photoKeys: [], remark: '' })
 const remark = ref('')
 const rows = ref(receiptRows(entry?.lines ?? []))
+const receivingNames = [...new Set(rows.value.filter(row => row.enabled).map(row => row.line.item?.receivingWarehouseName))]
 const rejected = computed(() => rows.value.some(r => r.rejectedQty > 0))
 function submit() {
   if (uploading.value) return
@@ -71,7 +73,7 @@ function submit() {
         <StockProduct :item="item" />
         <dl class="facts">
           <dt>计划编号</dt><dd>{{ detail.plan.planNo }}</dd>
-          <dt>商品类型</dt><dd>{{ item.categoryName }}</dd>
+          <dt>商品类型</dt><dd>{{ item.categoryName?.trim() || '未记录品类，仅可逐行发货' }}</dd>
           <dt>收货仓库</dt><dd>{{ item.receivingWarehouseName }}</dd>
           <dt>收货地址</dt><dd>{{ item.receivingAddress }}</dd>
           <dt>批准数量</dt><dd>{{ item.approvedQty }} 件</dd>
@@ -125,16 +127,20 @@ function submit() {
       <template v-else-if="entry && delivery">
         <dl class="facts">
           <dt>关联备货计划</dt><dd>{{ detail.plan.planNo }}</dd>
-          <dt>发货批次</dt><dd>{{ delivery.deliveryNo }}</dd>
+          <dt>本次验收仓库</dt><dd>{{ receivingNames.join('、') || '—' }}</dd>
+          <dt>发货批次</dt><dd><CopyNumber :value="delivery.deliveryNo" /></dd>
           <dt>物流公司</dt><dd>{{ delivery.carrierName }}</dd>
-          <dt>物流单号</dt><dd>{{ delivery.trackingNo }}</dd>
-          <dt>发货日期</dt><dd>{{ delivery.shippedOn }}</dd>
+          <dt>物流单号</dt><dd><CopyNumber :value="delivery.trackingNo" /></dd>
+          <dt>发货日期</dt><dd>{{ delivery.shippedOn || '—' }}</dd>
           <dt>登记人</dt><dd>{{ delivery.createdByName || delivery.createdBy }}</dd>
           <template v-if="delivery.remark"><dt>发货备注</dt><dd>{{ delivery.remark }}</dd></template>
         </dl>
         <EvidencePhotos v-if="delivery.photoKeys?.length" :model-value="delivery.photoKeys" readonly />
         <small v-else class="muted">本批暂无发货照片</small>
-        <div class="inline-note">默认本批待验商品全部合格。分次验收请调整本次合格件数。仅合格件入库，优先补占收货仓的订单缺口，余量计入可用库存。</div>
+        <div class="inline-note">
+          默认将本批可验收的待验件全部填为合格。分次验收或拒收时请先调减合格件数，本次不验的行两项都填 0。
+          仅合格件入库，优先补占收货仓的订单缺口，余量计入可用库存。
+        </div>
         <div class="table-wrap">
           <table class="data-table">
             <thead>
@@ -163,14 +169,16 @@ function submit() {
             </tbody>
           </table>
         </div>
+        <p class="receipt-summary" role="status">{{ receiptSummary(rows) }}</p>
         <label class="field"><span>验收备注 / 拒收原因{{ rejected ? ' *' : '' }}</span>
           <textarea v-model.trim="remark" rows="3" maxlength="500" :required="rejected" placeholder="有拒收时请填写原因" />
         </label>
         <StockReceiptHistory :history="entry.history" />
       </template>
       <div class="form-actions">
-        <button v-if="item" type="button" class="btn" :disabled="busy || uploading" @click="emit('close')">返回商品采购</button>
-        <button type="button" class="btn" :disabled="busy || uploading" @click="emit('cancel')">取消</button>
+        <button type="button" class="btn" :disabled="busy || uploading" @click="emit('close')">
+          {{ item ? '取消并返回采购' : '取消并返回批次' }}
+        </button>
         <button class="btn btn-primary" :disabled="busy || uploading">{{ item ? '确认发货' : '确认本次验收' }}</button>
       </div>
     </form>
@@ -190,6 +198,7 @@ function submit() {
 td input[type="number"] { min-width: 98px; }
 td input:disabled { opacity: .55; }
 .form-grid { align-items: start; }
+.receipt-summary { margin: 0; color: var(--brand-ink); font-weight: 600; }
 fieldset { min-width: 0; }
 .extra { display: grid; grid-template-columns: minmax(0, 1fr) 112px; align-items: center; gap: 12px;
   padding-top: 10px; margin-top: 10px; border-top: 1px solid var(--line); }
