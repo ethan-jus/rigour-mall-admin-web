@@ -11,9 +11,9 @@ export interface DictOption {
 export type DictMap = Record<string, DictOption[]>
 const path = '/api/admin/v1/system/dicts'
 
-export function loadDicts(codes: readonly string[], history = false) {
+export function loadDicts(codes: readonly string[], history = false, signal?: AbortSignal) {
   const unique = [...new Set(codes.map(c => c.trim()).filter(Boolean))]
-  return read<DictMap>(path + '?' + query({ codes: unique.join(','), history: history || undefined }))
+  return read<DictMap>(path + '?' + query({ codes: unique.join(','), history: history || undefined }), signal)
 }
 
 export function dictLabel(dicts: DictMap, type: string, code?: string | null) {

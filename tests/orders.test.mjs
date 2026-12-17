@@ -1,12 +1,30 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { newRequestKey } from '../src/api/http.ts'
-import { formatOrderAmount, formatOrderDiscount, invoiceStatusCode, loadOrderLabels, orderLabels, shippingWarehouses, statusText } from '../src/api/orderDisplay.ts'
+import {
+  formatOrderAmount, formatOrderDiscount, invoiceStatusCode, itemPricing, loadOrderLabels, orderLabels, shippingWarehouses, statusText,
+} from '../src/api/orderDisplay.ts'
 import { deleteOrder, getOrder, getOrders, saveOrderPrice } from '../src/api/orders.ts'
 import {
   riskStage, confirmContractTemplate, daysUntilDue, deleteCashRule, getOrderContract, publishContractTemplate, saveAccountRules,
   saveCashRule, setCashRuleEnabled, validateTerms, saveRisk,
 } from '../src/api/orderSettings.ts'
+
+test('详情按成交单位配套展示数量和单价，赠品、历史明细和不完整快照只显示基础数量', () => {
+  const item = { itemKind: 'SALE', quantity: 24, saleUnitName: '件', unitPrice: 10 }
+  const sale = { unit: 'CASE', unitName: '箱', quantity: 2, unitPrice: 120 }
+  const cases = { quantity: '2 箱', unitPrice: 120, note: '折合 24 件' }
+  assert.deepEqual(itemPricing({ ...item, sale }), cases)
+  assert.deepEqual(itemPricing({ ...item, sale: { ...sale, unitName: null } }), cases)
+  assert.deepEqual(itemPricing({ ...item, sale: { unit: 'SINGLE', unitName: '支', quantity: 24, unitPrice: 10 } }),
+    { quantity: '24 支', unitPrice: 10, note: '' })
+  for (const row of [
+    item, { ...item, sale: null }, { ...item, sale: { ...sale, unitPrice: null } },
+    { ...item, sale: { ...sale, quantity: null } }, { ...item, itemKind: 'GIFT', sale },
+  ]) {
+    assert.deepEqual(itemPricing(row), { quantity: '24 件', unitPrice: 10, note: '基础数量' })
+  }
+})
 
 test('订单页分开查询支付方式、实际支付状态和履约状态，原放行阶段仍可单独传入', async (t) => {
   const summary = { orderNo: 'ORD-test-01', settlementMode: 'CREDIT', paymentStatus: 'UNPAID', displayStatus: 'PENDING_OUTBOUND' }

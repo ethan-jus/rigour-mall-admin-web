@@ -1,31 +1,53 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, ref } from 'vue'
-import { useToastError } from '../toast'
+import { computed, nextTick, onMounted, ref, watch } from 'vue'
+import { toast, useToastError } from '../toast'
 import { formatCatalogTime } from '../api/catalogTime'
 import { ApiError, newRequestKey } from '../api/http'
 import {
-  chipTone, formatOrderAmount, formatOrderDiscount, invoiceStatusCode, paymentModeLabel, shippingWarehouses, statusText, type OrderLabels,
+  chipTone, formatOrderAmount, formatOrderDiscount, invoiceStatusCode, itemPricing, paymentModeLabel,
+  shippingWarehouses, statusText, type OrderLabels,
 } from '../api/orderDisplay'
 import { exportOrders, getOrder, saveOrderPrice, type OrderDetail, type OrderPriceAdjustment } from '../api/orders'
 import InvoiceFileActions from './InvoiceFileActions.vue'
 import OrderFulfillmentPanel from './OrderFulfillmentPanel.vue'
 import OrderContractDialog from './OrderContractDialog.vue'
 import EditorDialog from '../components/EditorDialog.vue'
-import { hasGlobalPermission as can } from '../router'
+import { hasGlobalPermission as can, staff } from '../router'
 import { useTask } from '../task'
 import OrderSalesPanel from './OrderSalesPanel.vue'
 import { canOpenOrder, canOutputOrder, type OrderMode } from './orderSales'
 import { printFields } from './orderPrint'
 import OrderPrintSheet from './OrderPrintSheet.vue'
+import StockPlanDetail from './StockPlanDetail.vue'
+import {
+  loadLinkedPlan, locateSource, planLink, scrollToSource, useLinkedDetail, useSourceOrder, type FulfillmentLine, type OrderSource,
+} from './urgentPlan'
 
-const props = defineProps<{ orderNo: string; labels: OrderLabels; mode?: OrderMode }>()
+const props = defineProps<{ orderNo: string; labels: OrderLabels; mode?: OrderMode; source?: OrderSource }>()
 const emit = defineEmits<{ close: []; saved: [] }>()
 const detail = ref<OrderDetail | null>(null)
 const unviewableImages = ref(new Set<string>())
 const itemKey = (item: OrderDetail['items'][number]) => `${item.itemKind}:${item.orderItemId}`
 const { busy, error, run } = useTask()
 const action = useTask()
-const mode = ref<OrderMode>(props.mode ?? 'view')
+const sourceOrder = props.source ? useSourceOrder(props.orderNo) : undefined
+const mode = ref<OrderMode>(props.source ? 'view' : props.mode ?? 'view')
+const focus = computed(() => detail.value && props.source ? locateSource(detail.value, props.source) : undefined)
+const detailBody = ref<HTMLElement>()
+watch(detailBody, element => {
+  if (element && props.source) scrollToSource(element)
+}, { flush: 'post' })
+const { current: linkedPlan, open: readPlan, close: closePlan } = useLinkedDetail<Awaited<ReturnType<typeof loadLinkedPlan>>>()
+watch([busy, action.busy], closePlan)
+const canSeePlans = computed(() => can('orders') && can('stockPlans'))
+const planScope = computed(() => {
+  const grants = staff.value?.permissions
+  return [canSeePlans.value, grants?.arrivals, grants?.['stockPlans.review'], grants?.['stockPlans.purchase']].join('|')
+})
+watch(planScope, () => {
+  if (linkedPlan.value) toast('备货权限已变更，请重新打开订单', 'error')
+  closePlan()
+})
 const salesPanel = ref<InstanceType<typeof OrderSalesPanel>>()
 const stale = ref(false)
 const contractCard = ref<InstanceType<typeof OrderContractDialog>>()
@@ -65,6 +87,7 @@ const visibleItems = computed(() => {
   const hasService = (item: OrderDetail['items'][number]) =>
     !!item.afterSaleStatus || item.itemStatus === 'PENDING_AFTER_SALE' || item.itemStatus === 'AFTER_SALE_COMPLETED'
   return [...items.filter(hasService), ...items.filter(item => !hasService(item))]
+    .map(item => ({ item, pricing: itemPricing(item) }))
 })
 const moneyRows = computed(() => {
   const amount = detail.value?.amounts
@@ -95,13 +118,13 @@ const paymentFacts = computed(() => {
 })
 const editing = computed(() => mode.value !== 'view')
 const actions = computed(() => detail.value?.order.allowedActions ?? [])
-const canExport = computed(() => canOutputOrder(actions.value, can))
+const canExport = computed(() => !props.source && canOutputOrder(actions.value, can))
 const previewOpen = ref(false)
 const printable = computed(() => previewOpen.value && canExport.value && !stale.value && detail.value
   ? printFields(detail.value, props.labels) : null)
 const printError = useToastError()
-const showSales = computed(() => can('orders.priceAdjust') && !!detail.value?.salesDiscount)
-const writable = computed(() => !stale.value && !!detail.value?.salesDiscount &&
+const showSales = computed(() => !props.source && can('orders.priceAdjust') && !!detail.value?.salesDiscount)
+const writable = computed(() => !props.source && !stale.value && !!detail.value?.salesDiscount &&
   (detail.value.salesDiscount.eligible || detail.value.salesDiscount.canRestore) &&
   canOpenOrder(mode.value === 'edit' ? 'edit' : 'discount', actions.value, can))
 
@@ -109,10 +132,21 @@ function joinNames(names?: string[] | null) {
   return names?.length ? names.join('、') : '—'
 }
 
+function canOpenPlan(line: FulfillmentLine) {
+  const link = planLink(line)
+  return !props.source && canSeePlans.value && !!link && (link.view === 'stock-plans' || !!staff.value?.permissions.arrivals)
+}
+
+function openPlan(line: FulfillmentLine) {
+  if (!canOpenPlan(line)) return
+  void readPlan(signal => loadLinkedPlan(props.orderNo, line, signal))
+}
+
 function loadDetail() {
   return run(async () => {
     detail.value = null
-    const current = await getOrder(props.orderNo)
+    const current = sourceOrder ? await sourceOrder.load() : await getOrder(props.orderNo)
+    if (current === undefined) return
     if (current.order.orderNo !== props.orderNo || !canOpenOrder('view', current.order.allowedActions, can)) {
       throw new Error('订单编号或查看权限发生变化，请返回列表重新选择')
     }
@@ -163,19 +197,23 @@ function download() {
 }
 
 function close() {
-  if (!action.busy.value) emit('close')
+  if (action.busy.value) return
+  sourceOrder?.close()
+  closePlan()
+  emit('close')
 }
 
 onMounted(loadDetail)
 </script>
 
 <template>
-  <EditorDialog :title="`${editing ? '编辑订单' : '订单详情'} · ${orderNo}`" eyebrow="ORDER DETAIL · 电商后台视图" size="xl" @close="close">
+  <EditorDialog :title="`${source ? '原销售订单（只读）' : editing ? '编辑订单' : '订单详情'} · ${orderNo}`"
+    eyebrow="ORDER DETAIL · 电商后台视图" size="xl" @close="close">
     <p v-if="busy" class="empty-state" role="status">正在加载订单详情…</p>
     <div v-else-if="error" class="order-detail-error" role="alert">
       <button class="btn btn-sm" type="button" @click="loadDetail">重试</button>
     </div>
-    <div v-else-if="detail" class="order-detail">
+    <div v-else-if="detail" ref="detailBody" class="order-detail">
       <OrderSalesPanel :labels="props.labels"
         v-if="mode === 'discount' && showSales" ref="salesPanel" :detail="detail" editing
         :writable="writable" :pending="action.busy.value" @save="save"
@@ -249,7 +287,8 @@ onMounted(loadDetail)
                 </tr>
               </thead>
               <tbody>
-                <tr v-for="item in visibleItems" :key="itemKey(item)" :class="{ 'after-sale-row': item.afterSaleStatus }">
+                <tr v-for="{ item, pricing } in visibleItems" :key="itemKey(item)"
+                  :class="{ 'after-sale-row': item.afterSaleStatus, 'source-row': item === focus?.item }">
                   <td>
                     <img
                       v-if="item.image?.url && !unviewableImages.has(itemKey(item))" :src="item.image.url"
@@ -260,14 +299,15 @@ onMounted(loadDetail)
                   </td>
                   <td class="wrap-cell">
                     <b>{{ item.productName }}</b>
-                    <span v-if="item.itemKind === 'GIFT'" class="chip chip-brand gift-tag">{{ statusText(props.labels.itemKind, item.itemKind) }}</span>
+                    <span v-if="source || item.itemKind === 'GIFT'" class="chip chip-brand gift-tag">{{ statusText(props.labels.itemKind, item.itemKind) }}</span>
+                    <span v-if="item === focus?.item" class="chip chip-warn gift-tag">本次加急商品</span>
                     <small class="cell-sub">{{ [item.categoryName, item.productCode].filter(Boolean).join(' · ') || '—' }}</small>
                     <span v-if="item.afterSaleStatus" class="chip" :class="chipTone(item.afterSaleStatus)">{{ statusText(props.labels.afterSaleStatus, item.afterSaleStatus) }}</span>
                   </td>
                   <td><b>{{ item.skuCode || '—' }}</b><small class="cell-sub">{{ item.skuSpec || '—' }}</small></td>
                   <td><span class="chip" :class="chipTone(item.itemStatus)">{{ statusText(props.labels.itemStatus, item.itemStatus) }}</span></td>
-                  <td class="money">{{ formatOrderAmount(item.unitPrice) }}</td>
-                  <td>{{ item.quantity }} {{ item.saleUnitName ?? '' }}</td>
+                  <td class="money">{{ formatOrderAmount(pricing.unitPrice) }}</td>
+                  <td>{{ pricing.quantity }}<small v-if="pricing.note" class="cell-sub">{{ pricing.note }}</small></td>
                   <td :class="{ cut: item.discountRateBps != null && item.discountRateBps < 10000 }">{{ formatOrderDiscount(item.discountRateBps, props.labels.discountSource) }}</td>
                   <td class="money">{{ formatOrderAmount(item.subtotal) }}</td>
                   <td class="warehouse-cell">
@@ -292,7 +332,8 @@ onMounted(loadDetail)
         <section class="detail-section">
           <h3><span class="section-index" aria-hidden="true">03</span>物流信息</h3>
           <OrderFulfillmentPanel :progress="detail.fulfillment" :status="detail.order.displayStatus"
-            :item-kinds="props.labels.itemKind" />
+            :item-kinds="props.labels.itemKind" :focus="focus" :hide-plans="!canSeePlans"
+            :can-open-plan="canOpenPlan" :busy="action.busy.value" @open-plan="openPlan" />
           <div v-if="detail.logistics" class="logistics">
             <div class="shipping-head">
               <div class="shipping-route">
@@ -418,11 +459,13 @@ onMounted(loadDetail)
         </button>
       </template>
       <template v-else>
-        <button class="btn" type="button" :disabled="action.busy.value" @click="close">关闭</button>
+        <button class="btn" type="button" :disabled="action.busy.value" @click="close">{{ source ? '返回备货' : '关闭' }}</button>
       </template>
       <button v-if="deferred" class="btn btn-soft" type="button" :disabled="action.busy.value" @click="contractCard?.open()">电子合同</button>
     </template>
   </EditorDialog>
+  <StockPlanDetail v-if="linkedPlan" mode="linked" :detail="linkedPlan.detail" :arrivals="linkedPlan.arrivals"
+    @close="closePlan" />
   <template v-if="printable">
     <EditorDialog title="订单打印预览" size="lg" @close="previewOpen = false">
       <OrderPrintSheet :fields="printable" />
@@ -524,6 +567,8 @@ onMounted(loadDetail)
 .goods-photo-missing { display: grid; align-items: center; min-width: 40px; text-align: center; color: var(--text-3); font-size: 9px; line-height: 1.2; }
 .gift-tag { margin: 4px 0 0 4px; }
 .goods-table .after-sale-row { background: var(--brand-soft); }
+.goods-table .source-row td { background: var(--warn-soft); }
+.goods-table .source-row td:first-child { box-shadow: inset 3px 0 var(--warn); }
 .order-detail .cut { color: var(--danger); }
 .amount-summary { margin: 0; padding: 12px 14px; border: 1px solid var(--line-strong); border-radius: 11px; background: var(--surface-2); }
 .amount-summary > div { display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 6px 0; font-size: 11px; }

@@ -94,9 +94,9 @@ test('签收绑定业务仓和配送批次，原样重试保留版本、请求�
   assert.equal(calls.length, 4)
 })
 
-test('撤单不等于备齐，停止待审计划和保留批准计划均显示原单已撤', () => {
+test('仓储撤销不等于备齐或交易取消，待审停止和已批保留均明确显示履约已撤销', () => {
   assert.equal(statuses.CLOSED, '已停止')
   for (const status of ['CLOSED', 'APPROVED']) {
-    assert.equal(shortageLabel({ sourceCancelled: true, status, sourceShortageQty: null }), '原单已撤')
+    assert.equal(shortageLabel({ sourceCancelled: true, status, sourceShortageQty: null }), '原单履约已撤销')
   }
 })

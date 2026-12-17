@@ -1,4 +1,5 @@
 import { downloadFile, query, read, request } from './http.ts'
+import type { PlanView } from './stockPlans.ts'
 import type { Page } from './system.ts'
 
 /** 商城后台查询订单的支付方式。 */
@@ -151,6 +152,13 @@ interface OrderItem {
   quantity: number
   /** 当前可追溯的商品计量单位名称。 */
   saleUnitName?: string | null
+  /** 仅完整的实购成交快照提供，数量与单价同属对应的成交单位。 */
+  sale?: {
+    unit: 'SINGLE' | 'CASE'
+    unitName: string | null
+    quantity: number
+    unitPrice: number
+  } | null
   /** 适用的折扣基点，9500 表示 9.5 折。 */
   discountRateBps?: number | null
   /** 该行分摊的优惠金额，单位为人民币元。 */
@@ -351,6 +359,9 @@ export interface OrderFulfillment {
     shippedQty: number
     /** 加急备货单号，未关联或无备货权限时为空。 */
     urgentPlanNo: string | null
+    /** 有目标详情权限时才提供计划标识及入口，旧版仅返回编号。 */
+    urgentPlanId?: string | null
+    urgentPlanView?: PlanView | null
   }[]
 }
 
@@ -526,8 +537,8 @@ export function getOrders(filters: OrderFilters, page: number, size: number) {
   return read<OrderPage>(`${ordersPath}?${query({ ...filters, keyword: filters.keyword?.trim(), page, size })}`)
 }
 
-export function getOrder(orderNo: string) {
-  return read<OrderDetail>(`${ordersPath}/${encodeURIComponent(orderNo)}`)
+export function getOrder(orderNo: string, signal?: AbortSignal) {
+  return read<OrderDetail>(`${ordersPath}/${encodeURIComponent(orderNo)}`, signal)
 }
 
 export function exportOrders(filters: OrderFilters = {}, orderNo?: string) {
