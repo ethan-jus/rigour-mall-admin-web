@@ -280,7 +280,7 @@ onMounted(() => load())
             </tr>
           </tbody>
         </table>
-        <table v-else-if="view === '库存明细' || view === '入库批次'" class="data-table">
+        <table v-else-if="view === '库存明细' || view === '入库批次'" class="data-table stock-table">
           <thead>
             <tr>
               <th v-if="showTransfer">
@@ -315,8 +315,8 @@ onMounted(() => load())
                     {{ record.itemKind === 'GIFT' ? '赠品' : '实购' }}
                   </span>
                 </td>
-                <td>{{ sku(id)?.categoryName || '—' }}</td>
-                <td>{{ sku(id)?.supplierName || sku(id)?.supplierCode || '—' }}</td>
+                <td class="stock-name">{{ sku(id)?.categoryName || '—' }}</td>
+                <td class="stock-name">{{ sku(id)?.supplierName || sku(id)?.supplierCode || '—' }}</td>
                 <td>{{ currentPrice(sku(id)) }}</td>
                 <td>
                   {{ qty == null ? '—' : '按件' }}
@@ -477,6 +477,10 @@ onMounted(() => load())
 .toolbar .field:first-child { flex: 1.5 1 180px; }
 .toolbar .btn { min-height: 36px; }
 .wrap-cell { overflow-wrap: anywhere; }
+.stock-table .stock-name { white-space: normal; overflow-wrap: anywhere; min-width: 6.5em; line-height: 1.5; }
+@media (max-width: 1500px) {
+  .stock-table th, .stock-table td { padding-inline: 6px; }
+}
 .panel-heading, .panel-heading .right { flex-wrap: wrap; }
 .checklist { width: min(990px, 100% - 24px); }
 @media (max-width: 1180px) { .stat-grid.cols-6 { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
