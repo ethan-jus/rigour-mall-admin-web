@@ -3,8 +3,8 @@ import { computed, onMounted, ref, shallowRef, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import {
   activityStatus, currentPrice, downloadReceiptTemplate, exportInventory, getInventory, inventoryRows,
-  inventoryTotals, needsVerification, pending, pendingLines, pendingTaskCount, pendingTotal,
-  quantityLabel, sourceNames, stockTime, transferStatus, visibleStock,
+  inventoryTotals, ledgerLabel, needsVerification, pending, pendingLines, pendingTaskCount, pendingTotal,
+  quantityLabel, sourceNames, stockTime, transferDifference, transferStatus, visibleStock,
   type Inventory, type Lot, type StockActivity, type Transfer,
 } from '../api/inventory'
 import { listRegions, locationText, warehouseByUnit, type Region, type Warehouse } from '../api/warehouses'
@@ -79,6 +79,8 @@ function matches(id: string | null, ...other: (string | null | undefined)[]) {
     .join(' ').toLowerCase().includes(keyword.value.toLowerCase())
 }
 const balances = computed(() => data.value.balances.filter((b) => matches(b.skuId)))
+const byReceipt = computed(() => new Map(data.value.transfers.flatMap(t =>
+  t.receipts.map(receipt => [receipt.receiptNo, t] as const))))
 const entries = computed(() => data.value.ledger.filter((e) => matches(e.skuId, e.bizNo, e.lotId, e.operatorName)))
 const transfers = computed(() => data.value.transfers.flatMap((t) => {
   const match = t.items.find((i) => matches(i.skuId, i.lotId, t.transferNo, t.trackingNo, t.fromName, t.toName))
@@ -384,7 +386,9 @@ onMounted(() => load())
           </thead>
           <tbody>
             <tr v-for="(e, i) in current(entries)" :key="i">
-              <td>{{ stockTime(e.occurredAt) }}<span class="cell-sub">{{ sourceNames[e.bizType] || e.bizType }}</span></td>
+              <td>{{ stockTime(e.occurredAt) }}<span class="cell-sub">{{ ledgerLabel(e) }}</span>
+                <span v-if="e.bizType === 'TRANSFER_IN'" class="cell-sub">{{ transferDifference(e, byReceipt.get(e.bizNo)) }}</span>
+              </td>
               <td class="wrap-cell"><StockSku :id="e.skuId" :sku="skus.get(e.skuId)" /></td>
               <td>{{ e.bizNo }}<span class="cell-sub">{{ e.lotId || '—' }}</span></td>
               <td>{{ e.deltaAvailable }}</td><td>{{ e.deltaReserved }}</td><td>{{ e.deltaInTransit }}</td>

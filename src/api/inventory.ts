@@ -436,6 +436,30 @@ export const sourceNames: Record<string, string> = {
   ORDER_RELEASE: '释放占用',
   AFTERSALE_IN: '售后入库',
 }
+export function ledgerLabel(entry: Entry) {
+  if (entry.bizType === 'TRANSFER_IN' && -entry.deltaInTransit > entry.deltaAvailable) {
+    return entry.deltaAvailable ? '调拨入库含差异' : '调拨差异'
+  }
+  return sourceNames[entry.bizType] || entry.bizType
+}
+
+export function transferDifference(entry: Entry, transfer?: Transfer) {
+  const difference = -entry.deltaInTransit - entry.deltaAvailable
+  if (entry.bizType !== 'TRANSFER_IN' || difference <= 0) return ''
+  const receipt = transfer?.receipts.find(row => row.receiptNo === entry.bizNo)
+  const lines = receipt?.items.filter(line =>
+    transfer?.items.some(item => item.id === line.itemId && item.skuId === entry.skuId))
+  // 流水没有验收行 ID。同一单内同规格多行时只说明本行差额，避免猜测成因。
+  if (lines?.length !== 1 || lines[0].qualifiedQty !== entry.deltaAvailable ||
+      inspected(lines[0]) !== -entry.deltaInTransit) return '差异 ' + difference + ' 件'
+  const [line] = lines
+  return [
+    line.damagedQty && '破损 ' + line.damagedQty + ' 件',
+    line.rejectedQty && '拒收 ' + line.rejectedQty + ' 件',
+    line.shortQty && '短少 ' + line.shortQty + ' 件',
+  ].filter(Boolean).join(' · ')
+}
+
 export const transferStatus: Record<Transfer['status'], string> = {
   IN_TRANSIT: '在途',
   PARTIAL_RECEIVED: '部分签收',

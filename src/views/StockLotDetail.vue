@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, shallowRef } from 'vue'
-import { getLotSource, sourceNames, stockTime, type Inventory, type Lot, type LotSource, type Transfer } from '../api/inventory'
+import { getLotSource, ledgerLabel, sourceNames, stockTime, type Inventory, type Lot, type LotSource, type Transfer } from '../api/inventory'
 import type { Warehouse } from '../api/warehouses'
 import { useTask } from '../task'
 import EditorDialog from '../components/EditorDialog.vue'
@@ -75,7 +75,7 @@ onMounted(load)
         <div v-for="(entry, i) in history" :key="i" class="timeline-item done">
           <span class="timeline-dot"></span>
           <div class="timeline-copy">
-            <strong>{{ sourceNames[entry.bizType] || entry.bizType }} · 可用变动 {{ entry.deltaAvailable }} 件
+            <strong>{{ ledgerLabel(entry) }} · 可用变动 {{ entry.deltaAvailable }} 件
               <template v-if="entry.deltaReserved"> · 预占变动 {{ entry.deltaReserved }} 件</template>
             </strong>
             <small>{{ stockTime(entry.occurredAt) }} · {{ entry.bizNo }} · {{ entry.operatorName || '—' }}</small>
