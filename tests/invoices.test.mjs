@@ -63,11 +63,11 @@ test('发票查询翻页与导出沿用同一组筛选条件，导出不限制�
     assert.equal(init.cache, 'no-store')
     assert.equal(pathname, '/api/admin/v1/finance/invoices' + (calls ? '/export' : ''))
     assert.deepEqual(Object.fromEntries(searchParams), {
-      ...filters, keyword: filters.keyword.trim(), status: 'PENDING', ...(calls ? {} : { page: '3', size: '20' }),
+      ...filters, keyword: filters.keyword.trim(), status: 'PENDING', ...(calls ? {} : { page: '3', size: '10' }),
     })
     calls++
     if (calls === 2) return new Response('', { status: 403 })
-    return Response.json({ items: [], size: 20, total: 40, page: 3 })
+    return Response.json({ items: [], size: 10, total: 20, page: 3 })
   })
   assert.equal((await getInvoices('PENDING', filters, 3)).page, 3)
   await assert.rejects(exportInvoices('PENDING', filters), { status: 403 })

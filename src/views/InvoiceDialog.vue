@@ -127,7 +127,7 @@ function save() {
   void action.run(async () => {
     try {
       const saved = await write()
-      if (!saved.requestNo || (props.requestNo && saved.requestNo !== props.requestNo)) {
+      if (!saved.requestNo || saved.requestNo !== (props.payable?.payableNo ?? props.requestNo)) {
         stale.value = true
         throw new Error('保存回执与开票申请不符，请返回列表核实。')
       }

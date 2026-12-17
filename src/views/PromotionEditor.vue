@@ -71,7 +71,7 @@ function save() {
       <label class="field">
         <span>订单总金额门槛（元）</span>
         <input v-model.number="amount" type="number" min="0.0001" step="0.0001" placeholder="如 2000" required :disabled="busy" />
-        <small>任意订单满此金额即可触发</small>
+        <small>按订单折前商品金额计算</small>
       </label>
       <PromotionItemEditor
         v-model="gift" product-label="赠送商品" quantity-label="赠送数量" placeholder="搜索选择赠送商品"
@@ -95,7 +95,7 @@ function save() {
           <label class="field">
             <span>订单金额（元）</span>
             <input v-model.number="amount" type="number" min="0" step="0.0001" placeholder="如 500" required :disabled="busy" />
-            <small>满足该订单金额，可填 0 表示不限</small>
+            <small>按折前商品金额计算，填 0 表示不限</small>
           </label>
         </div>
       </section>

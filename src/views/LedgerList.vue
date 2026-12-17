@@ -27,17 +27,22 @@ const emit = defineEmits<{ retry: []; page: [value: number]; download: [] }>()
     <p v-else-if="error" class="empty-state error" role="alert">
       <button type="button" class="btn btn-sm" @click="emit('retry')">重试</button>
     </p>
-    <template v-else-if="table?.items.length">
-      <div class="table-wrap"><table class="data-table"><slot /></table></div>
-      <Pager :page="table.page" :size="table.size" :total="table.total" @change="emit('page', $event)" />
+    <template v-else-if="table">
+      <div class="table-wrap"><table class="data-table" :class="kind"><slot /></table></div>
+      <Pager numbered :busy="busy" :page="table.page" :size="table.size" :total="table.total" @change="emit('page', $event)" />
     </template>
-    <p v-else class="empty-state">暂无符合条件的账款</p>
   </section>
 </template>
 
 <style scoped>
+.data-table :deep(td .empty-state) { position: sticky; left: 0; width: fit-content; }
 .data-table :deep(td small) { display: block; margin-top: 4px; max-width: 220px; white-space: normal; overflow-wrap: anywhere; color: var(--text-3); }
-.data-table :deep(.op-cell) { width: 1%; }
+.data-table { --pin-right: 168px; }
+.data-table.payables { --pin-right: 280px; }
+.data-table :deep(.op-cell) { width: var(--pin-right); min-width: var(--pin-right); max-width: var(--pin-right); white-space: normal; }
+@media (max-width: 800px) {
+  .data-table :deep(.state-cell) { position: static; box-shadow: none; }
+}
 .data-table :deep(.link-btn + .link-btn) { margin-left: 8px; }
 .data-table :deep(.wrap-cell) { min-width: 120px; max-width: 220px; overflow-wrap: anywhere; white-space: normal; }
 </style>

@@ -46,10 +46,14 @@ function templateFor(mode: TermOption) {
 
 function templateState(mode: TermOption) {
   if (mode.termCode === 'CASH') return '无需合同'
-  if (!mode.templateCode) return '保存后生成合同模板'
+  if (!mode.templateCode) return mode.termCode ? '未关联合同模板' : '保存后生成合同模板'
   const item = templateFor(mode)
-  if (!item) return mode.templateCode
+  if (!item) return mode.templateCode + (contracts.value?.templates ? ' · 未找到模板' : ' · 生效状态未核实')
   return item.active ? '合同已生效 · V' + item.active.versionNo : item.candidate ? '已确认 · 待生效' : '待配置合同'
+}
+
+function missingContract(mode: TermOption) {
+  return mode.termCode !== 'CASH' && (!mode.templateCode || !!contracts.value?.templates && !templateFor(mode)?.active)
 }
 
 function openTemplate(code: string) {
@@ -136,7 +140,7 @@ onMounted(load)
           <span class="chip chip-brand">线上最长30天</span>
         </header>
         <div class="toolbar">
-          <p>信用账期可配置 1–30 天，每个天数保留一个档位。</p>
+          <p>信用账期可配置 1–30 天，每个天数保留一个档位。货到付款和信用账期均从北京时间下单日按自然日起算。</p>
           <button class="btn btn-primary" :disabled="!!pending || modes.length >= 32" @click="adding = { name: '' }">＋ 新增账期</button>
         </div>
         <form v-if="adding" class="draft" @submit.prevent="addMode">
@@ -173,20 +177,21 @@ onMounted(load)
               <input v-if="mode.termCode === 'COD'" v-model.number="mode.days" type="number" min="1" max="30" aria-label="货到付款天数" />
               <template v-else>{{ mode.days }}</template><small>天</small>
             </div>
-            <p>{{ mode.termCode === 'CASH' ? '下单即时付款，不产生延期应付账期。' : mode.termCode === 'COD' ? '收货后付款，默认7天，可设置1至30天。' : '信用账期档位，可删除，线上账期最长30天。' }}</p>
-            <label><input v-model="mode.enabled" type="checkbox" :disabled="!!pending" @change="!modes[preferred]?.enabled && (preferred = modes.findIndex(m => m.enabled))" />在小程序提供此选项</label>
+            <p>{{ mode.termCode === 'CASH' ? '下单即时付款，不产生延期应付账期。' : mode.termCode === 'COD' ? '默认7天，可设置1至30天，从下单日起算。' : '信用账期档位，可删除，线上账期最长30天。' }}</p>
+            <label><input v-model="mode.enabled" type="checkbox" :disabled="!!pending" @change="!modes[preferred]?.enabled && (preferred = modes.findIndex(m => m.enabled))" />启用此支付方式</label>
             <label><input v-model="preferred" type="radio" :value="i" name="ptDefault" :disabled="!!pending || !mode.enabled" />设为默认选项</label>
             <div class="contract-state">
               <small :class="{ pending: mode.termCode !== 'CASH' && !templateFor(mode)?.active }">{{ templateState(mode) }}</small>
-              <button v-if="mode.templateCode && can('orders.contractTemplates')" class="btn btn-sm btn-soft" @click="openTemplate(mode.templateCode)">配置合同</button>
+              <small v-if="mode.enabled && missingContract(mode)" class="pending">无生效合同，小程序暂不可选</small>
+              <button v-if="mode.templateCode && templateFor(mode) && can('orders.contractTemplates')" class="btn btn-sm btn-soft" @click="openTemplate(mode.templateCode)">配置合同</button>
             </div>
           </article>
         </div>
         <section class="preview">
-          <h4>小程序支付选项预览</h4>
+          <h4>已勾选的支付方式</h4>
           <div class="options">
-            <div v-for="row in enabled" :key="row.termCode || 'draft-' + row.days" :class="{ active: modes[preferred] === row }">
-              <i /><div><strong>{{ title(row) }}</strong><small>{{ row.days }}天{{ modes[preferred] === row ? ' · 默认' : '' }}{{ row.termCode === 'CASH' ? ' · 即时付款' : ' · ' + templateState(row) }}</small></div>
+            <div v-for="row in enabled" :key="row.termCode || 'draft-' + row.days" :class="{ active: modes[preferred] === row && !missingContract(row) }">
+              <i /><div><strong>{{ title(row) }}</strong><small>{{ row.days }}天{{ modes[preferred] === row ? ' · 默认' : '' }}{{ row.termCode === 'CASH' ? ' · 即时付款' : missingContract(row) ? ' · 暂不可选' : ' · ' + templateState(row) }}</small></div>
             </div>
           </div>
           <p>实际可选项还需核对采购资格、授信及合同版本。个人用户仅支持微信即时支付。</p>

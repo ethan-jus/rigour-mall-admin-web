@@ -4,7 +4,7 @@ import { newRequestKey } from '../src/api/http.ts'
 import {
   formatOrderAmount, formatOrderDiscount, invoiceStatusCode, itemPricing, loadOrderLabels, orderLabels, shippingWarehouses, statusText,
 } from '../src/api/orderDisplay.ts'
-import { deleteOrder, getOrder, getOrders, saveOrderPrice } from '../src/api/orders.ts'
+import { deleteOrder, getOrder, getOrderList, getOrders, orderTabMatches, saveOrderPrice } from '../src/api/orders.ts'
 import {
   riskStage, confirmContractTemplate, daysUntilDue, deleteCashRule, getOrderContract, publishContractTemplate, saveAccountRules,
   saveCashRule, setCashRuleEnabled, validateTerms, saveRisk,
@@ -220,4 +220,36 @@ test('发货仓展示后端返回的多仓顺序，无仓历史单统一显示�
   for (const value of [null, undefined, [], ['  ']]) assert.deepEqual(shippingWarehouses(value), ['-'])
   assert.deepEqual(shippingWarehouses(['洛阳仓', '', '总部仓']), ['洛阳仓', '总部仓'])
   assert.deepEqual(shippingWarehouses([' 总部一仓 ', '洛阳配送中心', '总部一仓', '洛阳配送中心 ']), ['总部一仓', '洛阳配送中心'])
+})
+
+test('订单页每页十条，基础筛选统计不受当前分组影响，导出和列表复用同一查询', async t => {
+  const requests = []
+  const base = { keyword: '示例', orderDate: '2026-01-01', displayStatus: 'PENDING_SIGN' }
+  const tab = { mode: 'CREDIT', paymentStatus: 'PAID' }
+  const grouped = { ...base, settlementMode: 'CREDIT', paymentStatus: 'PAID' }
+  t.mock.method(globalThis, 'fetch', async path => {
+    const params = Object.fromEntries(new URL(path, 'http://localhost').searchParams)
+    requests.push(params)
+    const count = params.paymentStatus === 'PAID' ? 12 : 32
+    return Response.json({ total: count, size: +params.size, page: +params.page, stats: { orderCount: count, releasedCreditOrderCount: 12 } })
+  })
+  const view = await getOrderList(base, tab, 2)
+  assert.equal(view.result.total, 12)
+  assert.equal(view.tabStats.orderCount, 32)
+  assert.equal(view.tabStats.releasedCreditOrderCount, 12)
+  assert.deepEqual(view.query, grouped)
+  assert.deepEqual(requests, [
+    { ...grouped, page: '2', size: '10' },
+    { ...base, page: '1', size: '1' },
+  ])
+  requests.length = 0
+  assert.equal((await getOrderList(grouped, {}, 3)).result.page, 2)
+  assert.deepEqual(requests, [
+    { ...grouped, page: '3', size: '10' },
+    { ...grouped, page: '2', size: '10' },
+  ])
+  assert.equal(orderTabMatches(grouped, tab), true)
+  assert.equal(orderTabMatches({ settlementMode: 'CASH' }, tab), false)
+  await assert.rejects(getOrderList({ paymentStatus: 'CANCELED' }, tab, 1), /筛选条件/)
+  assert.equal(requests.length, 2)
 })

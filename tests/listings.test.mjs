@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
+import { listingChoiceCounts, listingChoices } from '../src/views/listingSelection.ts'
 import { newRequestKey } from '../src/api/http.ts'
 import { exportListings, listingUnit } from '../src/api/listingExport.ts'
 import { listingImportOptions, listingLabels, listingStatusActions, listingStatusOptions, loadListingLabels, promotionUnitLabel } from '../src/api/listingDisplay.ts'
@@ -343,4 +344,36 @@ test('十列覆盖按新增并更新和覆盖提交，并保留部分成功结�
   })
   const draft = { file, importMode: 'CREATE_OR_UPDATE', duplicateStrategy: 'OVERWRITE' }
   assert.deepEqual(await importListings(draft, 'overwrite-ten-columns'), result)
+})
+
+test('新增展示商品和规格总数，已录入与品类不可用不重复计数，促销仍可选已录入规格', () => {
+  const sku = { skuCode: 'S01', alreadyListed: true }
+  const master = { productName: '球杆', productCode: 'P01', categoryEnabled: true,
+    skus: [sku, { skuCode: 'S02', alreadyListed: false }] }
+  const products = [
+    master,
+    { ...master, productCode: 'P02', categoryEnabled: false,
+      skus: [{ ...sku, skuCode: 'S03' }, { skuCode: 'S04', alreadyListed: false }] },
+    { ...master, productCode: 'P03', skus: [] },
+  ]
+  const counts = listingChoiceCounts(products)
+  assert.deepEqual(counts, { products: 3, skus: 4, listed: 2, unavailable: 1, available: 1, withoutSkus: 1 })
+  assert.equal(listingChoices(products, '').choices.length, counts.available)
+  assert.deepEqual(listingChoices(products, '', 'PROMOTION').choices.map(row => row.skuCode), ['S01', 'S02'])
+  assert.deepEqual(listingChoiceCounts([]), { products: 0, skus: 0, listed: 0, unavailable: 0, available: 0, withoutSkus: 0 })
+})
+
+test('在售模板及清单不将非工作簿响应或空附件保存为成功下载', async t => {
+  const responses = [
+    Response.json({}),
+    new Response('', { headers: { 'Content-Type': 'application/vnd.ms-excel' } }),
+    new Response('', { headers: {
+      'Content-Type': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+      'X-Export-Count': '0',
+    } }),
+  ]
+  t.mock.method(globalThis, 'fetch', async () => responses.shift())
+  await assert.rejects(downloadListingTemplate(), /模板/)
+  await assert.rejects(downloadListingTemplate(), /模板/)
+  await assert.rejects(exportListings(), /Excel/)
 })

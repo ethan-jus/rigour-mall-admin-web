@@ -143,9 +143,12 @@ defineExpose({ templates, confirmTemplate, publishTemplate, canConfirm, canPubli
             <option v-for="item in templates" :key="item.templateCode" :value="item.templateCode">{{ item.title }} · {{ item.templateCode }}{{ item.readOnly ? '（历史只读）' : '' }}</option>
           </select>
         </label>
+        <p v-if="!current.readOnly" class="notice">账期按北京时间下单日起算，按自然日计算。生效前请核对起算日和到期日条款。订单未留存的字段会保留变量原文。</p>
         <p v-if="current.readOnly" class="notice">历史或已退役账期的模板仅供查阅，保留原条款、版本和电子章。</p>
         <p v-if="stale" class="alert">模板已更新，请核对当前草稿。<button type="button" class="btn btn-sm" @click="clearDraft(selected)">放弃草稿并读取新版</button></p>
-        <div class="version-line"><span class="chip chip-brand">{{ status }}</span><small>配置修订 {{ current.version }}</small></div>
+        <div class="version-line"><span class="chip chip-brand">{{ status }}</span><small>配置修订 {{ current.version }}</small>
+          <button class="btn btn-sm" type="button" :disabled="busy" @click="refresh">刷新模板和电子章</button>
+        </div>
         <dl class="metadata">
           <div><dt>模板编号</dt><dd>{{ selected }}</dd></div>
           <div><dt>已确认版本</dt><dd>{{ edition ? 'V' + edition.versionNo : '尚未确认' }}</dd></div>

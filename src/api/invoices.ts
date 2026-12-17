@@ -84,7 +84,7 @@ export interface Invoice extends InvoiceEdit {
 }
 
 export interface InvoicePage extends Page<Invoice> {
-  /** 按开票状态及查询条件汇总的全量统计。 */
+  /** 分类计数不受业务类型选择影响，金额和税率按已生效的全部条件汇总。 */
   stats: {
     /** 商户订单发票数。 */
     orderCount: number
@@ -124,7 +124,7 @@ const invoicePath = (no: string) => base + '/' + encodeURIComponent(no)
 
 function params(status: InvoiceStage, filters: InvoiceFilters, page?: number) {
   return query({ status, keyword: filters.keyword?.trim(), businessType: filters.businessType,
-    invoiceType: filters.invoiceType, page, size: page ? 20 : undefined })
+    invoiceType: filters.invoiceType, page, size: page ? 10 : undefined })
 }
 
 export function getInvoices(status: InvoiceStage, filters: InvoiceFilters, page: number) {

@@ -45,9 +45,10 @@ function saved(message: string) {
         <thead><tr>
           <th scope="col">序号</th><th scope="col">账款编号</th><th scope="col">供应商</th><th scope="col">采购商品</th>
           <th scope="col">应付金额</th><th scope="col">已付金额</th><th scope="col">未付金额</th><th scope="col">结算方式</th>
-          <th scope="col">付款到期日</th><th scope="col">税率</th><th scope="col">付款状态</th><th scope="col" class="op-cell">操作</th>
+          <th scope="col">付款到期日</th><th scope="col">税率</th><th scope="col" class="state-cell">付款状态</th><th scope="col" class="op-cell">操作</th>
         </tr></thead>
         <tbody>
+          <tr v-if="!table.items.length"><td colspan="12"><div class="empty-state" role="status">暂无符合条件的账款</div></td></tr>
           <tr v-for="(row, index) in table.items" :key="row.payableNo">
             <td class="idx">{{ (table.page - 1) * table.size + index + 1 }}</td>
             <td><strong>{{ row.payableNo }}</strong><small v-if="row.purchaseNo">{{ row.purchaseNo }}</small></td>
@@ -58,7 +59,7 @@ function saved(message: string) {
             <td class="money">{{ money(row.amount) }}</td><td class="money">{{ money(row.paidAmount) }}</td><td class="money">{{ money(row.unpaidAmount) }}</td>
             <td>{{ dictLabel(labels, 'settlement_mode', row.settlementMode) || '—' }}</td><td>{{ row.dueDate || '—' }}</td>
             <td>{{ dictLabel(labels, 'tax_rate', row.taxRate) || '—' }}</td>
-            <td><span class="chip" :class="row.status === 'PAID' ? 'chip-success' : row.status === 'CLOSED' ? 'chip-muted' : 'chip-warn'">{{ dictLabel(labels, statusGroup.payables, row.status) }}</span></td>
+            <td class="state-cell"><span class="chip" :class="row.status === 'PAID' ? 'chip-success' : row.status === 'CLOSED' ? 'chip-muted' : 'chip-warn'">{{ dictLabel(labels, statusGroup.payables, row.status) }}</span></td>
             <td class="op-cell">
               <button type="button" class="link-btn" @click="dialog = { no: row.payableNo, mode: 'view' }">查看</button>
               <button v-if="can('payables.confirm') && row.canConfirm" type="button" class="link-btn" @click="openPayment(row)">确认付款</button>
