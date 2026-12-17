@@ -1,21 +1,28 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, shallowRef } from 'vue'
 import { ApiError } from '../api/http'
-import { acceptTask, listFulfillmentTasks, shipTask, stockTime, type FulfillmentTask } from '../api/inventory'
+import { acceptTask, listFulfillmentTasks, shipTask, stockTime, type FulfillmentTask, type TaskTarget } from '../api/inventory'
 import { listCarriers, newRequestKey } from '../api/supply'
 import type { Page } from '../api/system'
 import type { Warehouse } from '../api/warehouses'
 import EditorDialog from '../components/EditorDialog.vue'
 import EvidencePhotos from '../components/EvidencePhotos.vue'
+import CopyNumber from '../components/CopyNumber.vue'
 import Pager from '../components/Pager.vue'
+import { hasGlobalPermission } from '../router'
+import StockOrder from './StockOrder.vue'
 import { useTask } from '../task'
 import { acceptanceBody, acceptanceDraft, canRegister } from './customerAcceptance'
 import { timestamp } from './stockPlan'
 
-const { warehouse, initial, inventoryBusy } = defineProps<{ warehouse: Warehouse; initial: string; inventoryBusy: boolean }>()
+const { warehouse, initial, inventoryBusy } = defineProps<{ warehouse: Warehouse; initial: TaskTarget; inventoryBusy: boolean }>()
 const emit = defineEmits<{ close: []; refresh: [message?: string] }>()
 const { busy, run } = useTask()
-const keyword = ref(initial)
+const orderNo = ref('')
+const keyword = ref('')
+const stage = ref('')
+const target = ref(initial)
+const size = ref(20)
 const data = shallowRef<Page<FulfillmentTask>>()
 const selected = shallowRef<FulfillmentTask>()
 const draft = ref<ReturnType<typeof acceptanceDraft>>()
@@ -27,23 +34,39 @@ const carrierName = ref('')
 const trackingNo = ref('')
 const uncertain = ref(false)
 const stages = { WAITING_STOCK: '等待备货', READY_TO_SHIP: '已备齐', SHIPPED: '已出库' }
-let applied = initial
+let applied = { keyword: '', stage: '' }
 let requestKey = ''
 
 function preciseTime(value: string | null) {
   return timestamp(value) + (value?.match(/\.\d+/)?.[0] ?? '')
 }
-async function load(page: number) {
+async function load(page: number, count = size.value) {
   data.value = undefined
-  data.value = await listFulfillmentTasks(warehouse.id, page, applied)
+  const result = await listFulfillmentTasks(warehouse.id, page, applied.keyword, {
+    ...target.value, stage: applied.stage, size: count,
+  })
+  const last = Math.max(1, Math.ceil(result.total / result.size))
+  if (page > last) {
+    await load(last, count)
+    return
+  }
+  size.value = result.size
+  data.value = result
 }
-function search() {
+function search(reset = false) {
   void run(() => {
-    applied = keyword.value
+    if (reset) {
+      target.value = {}
+      keyword.value = stage.value = ''
+    }
+    applied = { keyword: keyword.value, stage: stage.value }
     return load(1)
   })
 }
-onMounted(search)
+onMounted(async () => {
+  await run(() => load(1))
+  if ((initial.shipmentNo || initial.taskNo) && data.value?.items.length === 1) open(data.value.items[0])
+})
 
 function open(task: FulfillmentTask) {
   selected.value = task
@@ -109,24 +132,35 @@ function submit(task: FulfillmentTask) {
 <template>
   <EditorDialog size="xl" eyebrow="WAREHOUSE · ORDER SHIPMENT" :title="warehouse.name + ' · 订单出库与签收'"
     description="仅显示本仓任务。本仓商品和赠品备齐即可出库，无需等待其他仓。" @close="!busy && emit('close')">
-    <form class="toolbar" @submit.prevent="search">
+    <form class="toolbar" @submit.prevent="search()">
       <label class="field">
-        <input v-model.trim="keyword" type="search" aria-label="订单号或任务号" maxlength="128" placeholder="订单号 / 任务号" />
+        <input v-model.trim="keyword" type="search" aria-label="订单号、任务号、配送批次或运单号" maxlength="128" placeholder="订单 / 任务 / 配送批次 / 运单号" />
       </label>
+      <label class="field">
+        <select v-model="stage" aria-label="任务阶段">
+          <option value="">全部阶段</option>
+          <option v-for="(name, key) in stages" :key="key" :value="key">{{ name }}</option>
+          <option value="PENDING_ACCEPTANCE">待登记签收</option>
+        </select>
+      </label>
+      <span v-if="target.shipmentNo || target.taskNo" class="chip chip-info">
+        精确定位 {{ target.shipmentNo || target.taskNo }} · 重置解除
+      </span>
       <button class="btn btn-primary" :disabled="busy">查询</button>
-      <button class="btn" type="button" :disabled="busy" @click="keyword = ''; search()">重置</button>
+      <button class="btn" type="button" :disabled="busy" @click="search(true)">重置</button>
       <span class="spacer" />
       <button class="btn" type="button" :disabled="busy" @click="run(() => load(data?.page ?? 1))">刷新</button>
     </form>
     <div v-if="data" class="table-wrap">
       <table class="data-table">
         <thead><tr>
-          <th>订单号 / 任务号</th><th>本仓商品</th><th>需求 / 预占（件）</th><th>缺货 / 实发（件）</th>
+          <th>序号</th><th>订单号 / 任务号</th><th>本仓商品</th><th>需求 / 预占（件）</th><th>缺货 / 实发（件）</th>
           <th>本仓进度</th><th>配送批次 / 物流</th><th class="op-cell">操作</th>
         </tr></thead>
         <tbody>
-          <tr v-for="task in data.items" :key="task.taskNo">
-            <td><b>{{ task.orderNo }}</b><span class="cell-sub">{{ task.taskNo }}</span></td>
+          <tr v-for="(task, i) in data.items" :key="task.taskNo">
+            <td class="idx">{{ (data.page - 1) * data.size + i + 1 }}</td>
+            <td><b><CopyNumber :value="task.orderNo" /></b><span class="cell-sub"><CopyNumber :value="task.taskNo" /></span></td>
             <td class="wrap-cell">
               {{ task.lines[0]?.productName || task.lines[0]?.skuCode }}
               <span class="cell-sub">共 {{ task.lines.length }} 行</span>
@@ -142,8 +176,8 @@ function submit(task: FulfillmentTask) {
               <span v-else-if="task.acceptanceBlockedReason" class="cell-sub">{{ task.acceptanceBlockedReason }}</span>
             </td>
             <td class="wrap-cell">
-              {{ task.shipmentNo || '—' }}
-              <span v-if="task.trackingNo" class="cell-sub">{{ task.carrierName }} · {{ task.trackingNo }}</span>
+              <CopyNumber :value="task.shipmentNo" />
+              <span v-if="task.trackingNo" class="cell-sub">{{ task.carrierName }} · <CopyNumber :value="task.trackingNo" /></span>
               <span v-if="task.shippedAt" class="cell-sub">{{ stockTime(task.shippedAt) }}</span>
             </td>
             <td class="op-cell">
@@ -154,10 +188,14 @@ function submit(task: FulfillmentTask) {
           </tr>
         </tbody>
       </table>
-      <p v-if="!data.items.length" class="empty-state">暂无符合条件的本仓任务。缺少订单行的历史任务，请返回「出库跟踪」查看记录。</p>
+      <p v-if="!data.items.length" class="empty-state">
+        <template v-if="target.taskNo || target.shipmentNo">未找到匹配的本仓任务，可能已撤销、状态已变更或缺少历史明细。可关闭弹窗返回原记录。</template>
+        <template v-else>暂无符合条件的本仓任务。</template>
+      </p>
     </div>
     <p v-else-if="busy" class="empty-state" role="status">正在加载出库任务…</p>
-    <Pager v-if="data" v-bind="data" @change="page => run(() => load(page))" />
+    <Pager v-if="data" v-bind="data" selectable :busy="busy"
+      @change="page => run(() => load(page))" @resize="count => run(() => load(1, count))" />
   </EditorDialog>
   <EditorDialog v-if="selected" :size="draft || selected.acceptanceNo ? 'xl' : 'lg'" :title="warehouse.name + ' · ' + selected.orderNo"
     :description="'任务号 ' + selected.taskNo + ' · ' + stages[selected.stage] + ' · 数量单位为件'" @close="closeDetail">
@@ -192,11 +230,11 @@ function submit(task: FulfillmentTask) {
     </div>
     <p v-if="selected.blockedReason" class="inline-note">{{ selected.blockedReason }}</p>
     <dl v-if="selected.shipmentNo" class="facts">
-      <dt>配送批次</dt><dd>{{ selected.shipmentNo }}</dd>
+      <dt>配送批次</dt><dd><CopyNumber :value="selected.shipmentNo" /></dd>
       <dt>出库时间</dt><dd>{{ preciseTime(selected.shippedAt) }}</dd>
-      <dt>物流信息</dt><dd>{{ selected.carrierName }} · {{ selected.trackingNo }}</dd>
+      <dt>物流信息</dt><dd>{{ selected.carrierName }} · <CopyNumber :value="selected.trackingNo" /></dd>
       <template v-if="selected.acceptanceNo">
-        <dt>签收登记单号</dt><dd>{{ selected.acceptanceNo }}</dd>
+        <dt>签收登记单号</dt><dd><CopyNumber :value="selected.acceptanceNo" /></dd>
         <dt>签收时间</dt><dd>{{ preciseTime(selected.acceptedAt) }}</dd>
         <template v-if="mayAccept && selected.proofKeys?.length">
           <dt>签收凭证</dt><dd><EvidencePhotos :model-value="selected.proofKeys" readonly /></dd>
@@ -236,16 +274,20 @@ function submit(task: FulfillmentTask) {
     </form>
     <template #footer>
       <button class="btn" :disabled="busy || uploading" @click="closeDetail">返回列表</button>
+      <button v-if="selected.orderNo && hasGlobalPermission('orders')" class="btn" :disabled="locked"
+        @click="orderNo = selected.orderNo">查看关联订单</button>
       <button v-if="draft && mayAccept" class="btn btn-primary" form="customer-acceptance"
         :disabled="locked">{{ uncertain ? '原样重试' : '确认登记签收' }}</button>
       <button v-if="selected.canShip" class="btn btn-primary" form="customer-shipment"
         :disabled="locked">{{ uncertain ? '原样重试' : '确认出库' }}</button>
     </template>
   </EditorDialog>
+  <StockOrder v-if="orderNo" :order-no="orderNo" @close="orderNo = ''" />
 </template>
 
 <style scoped>
 .toolbar { border-radius: 10px; margin-bottom: 14px; }
+.toolbar .field:first-child { flex: 1 1 220px; }
 .data-table .wrap-cell { overflow-wrap: anywhere; min-width: 125px; max-width: 170px; }
 .line-table { min-width: 710px; }
 .line-table input { width: 106px; }

@@ -44,7 +44,14 @@ export interface Warehouse extends WarehouseDraft {
 }
 
 export type Summary = { total: number; enabled: number; regional: number; full: number }
-export type Filters = { keyword: string; cityCode: string; status: string; full: string }
+export type Filters = {
+  keyword: string
+  cityCode: string
+  warehouseType: string
+  status: string
+  full: string
+  hasStock: string
+}
 
 export const warehouses = '/api/admin/v1/supply/warehouses'
 export const warehouseSummary = () => read<Summary>(warehouses + '/summary')

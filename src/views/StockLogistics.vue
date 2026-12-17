@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { stockTime } from '../api/inventory'
+import CopyNumber from '../components/CopyNumber.vue'
 import EditorDialog from '../components/EditorDialog.vue'
 
 defineProps<{
@@ -20,9 +21,9 @@ defineEmits<{ close: [] }>()
 <template>
   <EditorDialog class="supply-dialog" title="物流详情" eyebrow="LOGISTICS" @close="$emit('close')">
     <dl class="facts">
-      <dt>关联单据</dt><dd>{{ no }}</dd>
+      <dt>关联单据</dt><dd><CopyNumber :value="no" /></dd>
       <dt>承运商</dt><dd>{{ carrierName || '—' }}</dd>
-      <dt>运单号</dt><dd>{{ trackingNo || '—' }}</dd>
+      <dt>运单号</dt><dd><CopyNumber :value="trackingNo" /></dd>
       <template v-if="fromName"><dt>{{ customer ? '发货仓库' : '调出仓库' }}</dt><dd>{{ fromName }}</dd></template>
       <template v-if="toName"><dt>收货仓库</dt><dd>{{ toName }}</dd></template>
       <template v-if="address"><dt>收货地址</dt><dd>{{ address }}</dd></template>
