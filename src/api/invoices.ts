@@ -97,6 +97,35 @@ export interface InvoicePage extends Page<Invoice> {
   }
 }
 
+/** 真实税率按字典回显，统计接口以破折号表示未录入的税率。 */
+export function invoiceTaxLabel(labels: InvoiceLabels['taxHistory'], code?: string | null) {
+  if (!code || code === '—') return '未登记'
+  return Object.hasOwn(labels, code) && labels[code] ? labels[code] : '未识别'
+}
+
+export function invoiceTaxSummary(labels: InvoiceLabels['taxHistory'], rates: InvoicePage['stats']['taxRates'] = []) {
+  const counts = new Map<string, number>()
+  for (const { taxRate, count } of rates) {
+    const label = invoiceTaxLabel(labels, taxRate)
+    counts.set(label, (counts.get(label) ?? 0) + count)
+  }
+  const known: string[] = []
+  const missing: string[] = []
+  const details: string[] = []
+  for (const [label, count] of counts) {
+    const detail = label + ' ' + count + ' 张'
+    details.push(detail)
+    if (label === '未登记' || label === '未识别') missing.push(detail)
+    else known.push(label)
+  }
+  known.sort((a, b) => b.localeCompare(a, 'zh-CN', { numeric: true }))
+  return {
+    value: known.join(' / ') || (missing.length ? '暂无税率' : '—'),
+    foot: missing.join(' · ') || '按商品与供应商',
+    detail: details.join(' · '),
+  }
+}
+
 export interface InvoiceFile {
   /** 当前申请下的原件版本序号。 */
   versionNo: number

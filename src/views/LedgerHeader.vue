@@ -43,16 +43,16 @@ const cards = computed(() => {
 <template>
   <PageTitle :eyebrow="incoming ? 'MODULE 14 · RECEIVABLES' : 'MODULE 15 · PAYABLES'" />
   <div class="stat-grid">
-    <component v-for="card in cards" :is="card.pending ? 'button' : 'article'" :key="card.color"
-      :type="card.pending ? 'button' : undefined" :disabled="card.pending ? busy || !summary : undefined"
-      :class="['stat-card', 'tone-' + card.color, { 'is-clickable': card.pending }]"
-      @click="card.pending && showPendingInvoices()">
+    <button v-for="card in cards" :key="card.color" type="button" :disabled="busy || !summary"
+      :title="card.pending ? card.foot : '按当前筛选刷新并返回第一页'"
+      :class="['stat-card', 'is-clickable', 'tone-' + card.color]"
+      @click="card.pending ? showPendingInvoices() : emit('search', applied)">
       <span class="stat-head">
         <span class="stat-label">{{ card.name }}</span><span class="stat-icon" aria-hidden="true">{{ card.icon }}</span>
       </span>
       <span class="stat-value">{{ card.value ?? '—' }}<small v-if="card.unit" class="unit">{{ card.unit }}</small></span>
-      <span class="stat-foot">{{ card.foot }}</span>
-    </component>
+      <span class="stat-foot" :class="{ 'pending-link': card.pending }">{{ card.foot }}</span>
+    </button>
   </div>
   <section v-if="can(kind + '.export') || can(incoming ? 'receivables.batchConfirm' : 'payables.confirm')" class="panel ledger-toolbar">
     <span class="eyebrow">OPERATIONS · 操作区</span>
@@ -64,7 +64,7 @@ const cards = computed(() => {
   <section class="panel">
     <form class="filter-panel filter-row" @submit.prevent="emit('search', draft)">
       <label class="field">
-        <span>{{ incoming ? '订单号 / 俱乐部' : '供应商 / 采购单号' }}</span>
+        <span>{{ incoming ? '订单号 / 俱乐部' : '供应商 / 采购验收单号' }}</span>
         <input v-model.trim="draft.keyword" type="search" :placeholder="incoming ? '请输入订单号或俱乐部' : '请输入供应商或单号'" maxlength="100" />
       </label>
       <label v-if="incoming" class="field">
@@ -109,5 +109,5 @@ const cards = computed(() => {
 .ledger-toolbar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 12px 16px; background: var(--surface-2); }
 .ledger-toolbar .eyebrow { margin-right: auto; color: var(--text-3); }
 .stat-value { display: block; overflow-wrap: anywhere; color: var(--text-1); }
-.is-clickable .stat-foot { color: var(--brand); }
+.pending-link { color: var(--brand); }
 </style>

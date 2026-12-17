@@ -11,6 +11,8 @@ export interface LedgerForm {
 
 /** 完整保留服务端校验，旧账部分到账只能查历史。 */
 export function collectionBlockReason(row: Receivable) {
+  const reason = row.confirmBlockReason?.trim()
+  if (!row.canConfirm && reason) return reason
   if (row.status === 'CLOSED') return '账款已关闭'
   if (row.payMode === 'CASH') return '现金订单由系统自动核销'
   if (row.status === 'PAID') return '账款已结清'

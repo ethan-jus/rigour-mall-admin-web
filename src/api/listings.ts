@@ -218,8 +218,8 @@ const catalog = '/api/admin/v1/catalog'
 const listings = `${catalog}/listings`
 const listingPath = (saleProductNo: string) => `${listings}/${encodeURIComponent(saleProductNo)}`
 
-export const getListings = (filters: ListingFilters, page: number, size: number) =>
-  read<ListingPage>(`${listings}?${query({ ...filters, page, size })}`)
+export const getListings = (filters: ListingFilters, page: number, size: number, signal?: AbortSignal) =>
+  read<ListingPage>(`${listings}?${query({ ...filters, page, size })}`, signal)
 
 export const getListing = (saleProductNo: string) => read<Listing>(listingPath(saleProductNo))
 

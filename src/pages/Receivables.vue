@@ -55,6 +55,7 @@ function saved(message: string) {
     <LedgerHeader kind="receivables" :labels="labels" :summary="table?.summary" :applied="query" :busy="busy"
       :exporting="exporting" @search="load(1, $event)" @download="downloadList">
       <template v-if="canBatch">
+        <span v-if="table" class="batch-hint">{{ available.length ? '仅选本页可收款的账期单' : '本页暂无可确认的账期单' }}</span>
         <span class="batch-total" role="status">本页已选 {{ selected.length }} 笔 · 合计 {{ money(total) }}</span>
         <button class="btn btn-primary" type="button" :disabled="busy || !selected.length" @click="batch = true">
           ✓ 批量确认收款
@@ -72,6 +73,12 @@ function saved(message: string) {
         </nav>
       </template>
       <template v-if="table">
+        <colgroup>
+          <col v-if="canBatch" style="width: 30px" /><col style="width: 34px" />
+          <col span="2" /><col span="2" style="width: 6%" /><col style="width: 6.8%" />
+          <col span="3" style="width: 6.8%" /><col style="width: 80px" /><col style="width: 54px" />
+          <col style="width: 6.8%" /><col style="width: 82px" /><col style="width: var(--pin-right)" />
+        </colgroup>
         <thead><tr>
           <th v-if="canBatch" class="selection" scope="col" :title="available.length ? '全选本页可确认的账期订单' : '本页暂无可确认的账期订单'">
             <input type="checkbox" aria-label="全选本页可确认的账期订单" :disabled="!available.length"
@@ -110,6 +117,8 @@ function saved(message: string) {
             <td class="op-cell">
               <button type="button" class="link-btn" @click="dialog = { no: row.receivableNo, mode: 'view' }">查看</button>
               <button v-if="can('receivables.confirm') && canCollect(row)" type="button" class="link-btn" @click="dialog = { no: row.receivableNo, mode: 'confirm' }">确认收款</button>
+              <small v-else-if="!canCollect(row)">{{ collectionBlockReason(row) }}</small>
+              <small v-else>{{ canBatch ? '仅可批量确认' : '无收款确认权限' }}</small>
             </td>
           </tr>
         </tbody>
@@ -123,12 +132,8 @@ function saved(message: string) {
 
 <style scoped>
 .overdue { color: var(--danger); }
-@media (min-width: 801px) {
-  .data-table th, .data-table td { padding-inline: 7px; }
-  .data-table .confirmed-at { min-width: 84px; max-width: 98px; line-height: 1.5; white-space: normal; }
-}
-.batch-total { font-size: 12px; color: var(--text-2); font-variant-numeric: tabular-nums; }
-.data-table .selection { width: 44px; text-align: center; }
+.batch-hint, .batch-total { font-size: 12px; color: var(--text-2); font-variant-numeric: tabular-nums; }
+.data-table .selection { width: 30px; text-align: center; }
 .selection input { width: 16px; height: 16px; margin: 0; vertical-align: middle; accent-color: var(--brand); cursor: pointer; }
 .selection input:disabled { cursor: not-allowed; }
 </style>

@@ -201,6 +201,9 @@ test('按逾期或账龄分段，90天评估只看逾期，北京时间跨天正
   for (const [stageOneDays, stageTwoDays] of [[0, 60], [45, 45], [45, 90], [1.5, 27]]) {
     await assert.rejects(saveRisk(1, { ...risk, stageOneDays, stageTwoDays }), /风险天数/)
   }
+  assert.ok(Number.isNaN(daysUntilDue('2026-02-30')))
+  assert.ok(Number.isNaN(daysUntilDue('')))
+  assert.equal(daysUntilDue('2028-02-29', new Date('2028-02-28T16:01:00Z')), 0)
   assert.equal(daysUntilDue('2026-12-15', new Date('2026-12-14T16:01:00Z')), 0)
   assert.equal(daysUntilDue('2026-12-15', new Date('2026-12-14T15:59:00Z')), 1)
 })

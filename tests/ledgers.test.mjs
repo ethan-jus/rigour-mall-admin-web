@@ -48,6 +48,9 @@ test('供应商可多次付款，精确到分，不超过余额，拒绝负数�
 
 test('批量勾选说明禁选原因，已选余额逐笔按分相加', () => {
   assert.equal(collectionBlockReason(credit), '')
+  assert.equal(collectionBlockReason({ ...cash, canConfirm: false, confirmBlockReason: '订单已取消或关闭' }), '订单已取消或关闭')
+  assert.equal(collectionBlockReason({ ...credit, canConfirm: false, confirmBlockReason: '订单尚未放行' }), '订单尚未放行')
+  assert.equal(canCollect({ ...credit, canConfirm: false, confirmBlockReason: '  ' }), false)
   assert.match(collectionBlockReason(cash), /系统自动核销/)
   assert.match(collectionBlockReason({ ...credit, status: 'PAID' }), /已结清/)
   assert.match(collectionBlockReason({ ...credit, status: 'CLOSED' }), /关闭/)
