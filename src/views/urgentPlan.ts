@@ -27,6 +27,21 @@ export function locateSource(detail: OrderDetail, source: OrderSource) {
   return { item, line, message }
 }
 
+/** 两个内层列表分别定位。外层空间够时同时展示两行，否则优先看完整的履约数量。 */
+export function scrollToSource(detail: HTMLElement) {
+  const item = detail.querySelector('.source-row')
+  const target = detail.querySelector('.source-line') ?? detail.querySelector('.fulfillment')
+  item?.scrollIntoView({ block: 'center', inline: 'nearest' })
+  target?.scrollIntoView({ block: 'center', inline: 'nearest' })
+  const body = detail.parentElement
+  if (!item || !target || !body) return
+  const top = item.getBoundingClientRect().top
+  const bottom = target.getBoundingClientRect().bottom
+  if (bottom - top <= body.clientHeight) {
+    body.scrollTop += (top + bottom - body.clientHeight) / 2 - body.getBoundingClientRect().top
+  }
+}
+
 export function planLink(line: FulfillmentLine) {
   const { urgentPlanNo, urgentPlanId, urgentPlanView, itemKind, lineId } = line
   if (!urgentPlanNo || !validId(urgentPlanId) || !validId(lineId) || (itemKind !== 'SALE' && itemKind !== 'GIFT') ||

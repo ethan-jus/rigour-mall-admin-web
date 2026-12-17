@@ -19,7 +19,9 @@ import { canOpenOrder, canOutputOrder, type OrderMode } from './orderSales'
 import { printFields } from './orderPrint'
 import OrderPrintSheet from './OrderPrintSheet.vue'
 import StockPlanDetail from './StockPlanDetail.vue'
-import { loadLinkedPlan, locateSource, planLink, useLinkedDetail, type FulfillmentLine, type OrderSource } from './urgentPlan'
+import {
+  loadLinkedPlan, locateSource, planLink, scrollToSource, useLinkedDetail, type FulfillmentLine, type OrderSource,
+} from './urgentPlan'
 
 const props = defineProps<{ orderNo: string; labels: OrderLabels; mode?: OrderMode; source?: OrderSource }>()
 const emit = defineEmits<{ close: []; saved: [] }>()
@@ -30,6 +32,10 @@ const { busy, error, run } = useTask()
 const action = useTask()
 const mode = ref<OrderMode>(props.source ? 'view' : props.mode ?? 'view')
 const focus = computed(() => detail.value && props.source ? locateSource(detail.value, props.source) : undefined)
+const detailBody = ref<HTMLElement>()
+watch(detailBody, element => {
+  if (element && props.source) scrollToSource(element)
+}, { flush: 'post' })
 const { current: linkedPlan, open: readPlan, close: closePlan } = useLinkedDetail<Awaited<ReturnType<typeof loadLinkedPlan>>>()
 watch([busy, action.busy], closePlan)
 const canSeePlans = computed(() => can('orders') && can('stockPlans'))
@@ -204,7 +210,7 @@ onMounted(loadDetail)
     <div v-else-if="error" class="order-detail-error" role="alert">
       <button class="btn btn-sm" type="button" @click="loadDetail">重试</button>
     </div>
-    <div v-else-if="detail" class="order-detail">
+    <div v-else-if="detail" ref="detailBody" class="order-detail">
       <OrderSalesPanel :labels="props.labels"
         v-if="mode === 'discount' && showSales" ref="salesPanel" :detail="detail" editing
         :writable="writable" :pending="action.busy.value" @save="save"

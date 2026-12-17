@@ -1,10 +1,9 @@
 <script setup lang="ts">
-import { onMounted, ref } from 'vue'
 import type { OrderDisplayStatus, OrderFulfillment } from '../api/orders'
 import { statusText, type OrderLabels } from '../api/orderDisplay'
 import type { FulfillmentLine, locateSource } from './urgentPlan'
 
-const props = defineProps<{
+defineProps<{
   status: OrderDisplayStatus | null
   progress?: OrderFulfillment | null
   itemKinds: OrderLabels['itemKind']
@@ -14,17 +13,11 @@ const props = defineProps<{
   busy?: boolean
 }>()
 defineEmits<{ openPlan: [line: FulfillmentLine] }>()
-const panel = ref<HTMLElement>()
-onMounted(() => {
-  if (!props.focus || !panel.value) return
-  const target = panel.value.querySelector('.source-line') ?? panel.value
-  target.scrollIntoView({ block: 'center' })
-})
 </script>
 
 <template>
   <section v-if="focus || (status && (progress || status === 'PENDING_OUTBOUND' || status === 'PARTIAL_OUTBOUND'))"
-    ref="panel" class="fulfillment" aria-label="仓库履约进度">
+    class="fulfillment" aria-label="仓库履约进度">
     <header>
       <strong>仓库履约进度</strong>
       <span v-if="progress" class="stage">{{ progress.stageLabel?.trim() || '—' }}</span>
@@ -70,8 +63,7 @@ small { margin-left: auto; color: var(--text-3); }
 .stage, .kind { background: var(--brand-soft); color: var(--brand-ink); border-radius: 6px; padding: 2px 6px; }
 ul { display: grid; gap: 8px; list-style: none; margin: 8px 0 0; padding: 0; max-height: 330px; overflow: auto; }
 li { min-width: 0; padding: 9px 10px; border: 1px solid var(--line); border-radius: 9px; background: var(--surface-2); }
-/* 履约行定位时给上方成交明细留出空间，短订单可以同时核对两处高亮。 */
-.source-line { background: var(--warn-soft); border-color: var(--warn); scroll-margin-block-start: min(40vh, 360px); }
+.source-line { background: var(--warn-soft); border-color: var(--warn); }
 .link-btn { font-weight: 700; }
 .task { margin: 5px 0 8px; font-size: 10.5px; }
 dl { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 5px; margin: 0; }

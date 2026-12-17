@@ -5,7 +5,7 @@ import { createSSRApp, effectScope } from 'vue'
 import { renderToString } from 'vue/server-renderer'
 import { loadOrderLabels } from '../src/api/orderDisplay.ts'
 import { clearToast, currentToast } from '../src/toast.ts'
-import { loadLinkedPlan, locateSource, planLink, useLinkedDetail } from '../src/views/urgentPlan.ts'
+import { loadLinkedPlan, locateSource, planLink, scrollToSource, useLinkedDetail } from '../src/views/urgentPlan.ts'
 
 const source = { sourceOrderNo: 'DD11', sourceItemKind: 'GIFT', sourceLineId: '9007199254740993' }
 const sale = {
@@ -43,6 +43,37 @@ test('实购与赠品同号时只定位赠品，缺失、精度丢失、重复�
   const cancelled = locateSource({ ...order, fulfillment: { stage: 'CANCELLED', lines: [] } }, source)
   assert.equal(cancelled.line, undefined)
   assert.match(cancelled.message, /履约已撤销/)
+})
+
+test('长订单分别定位商品和履约行，弹窗空间不足时优先完整展示履约行', () => {
+  for (const height of [420, 680]) {
+    const body = { clientHeight: height, scrollTop: 0, getBoundingClientRect: () => ({ top: 80 }) }
+    // 两个独立滚动区，模拟 11 行中的第 7 行，初始均在可见范围以外。
+    function listRow(start, rowHeight, listHeight) {
+      let scroll = 0
+      const offset = rowHeight * 6
+      return {
+        scrollIntoView({ block }) {
+          scroll = block === 'center' ? offset - (listHeight - rowHeight) / 2 : offset
+          body.scrollTop = start + offset - scroll - (height - rowHeight) / 2
+        },
+        getBoundingClientRect() {
+          const top = 80 + start + offset - scroll - body.scrollTop
+          return { top, bottom: top + rowHeight }
+        },
+        visible() {
+          const { top, bottom } = this.getBoundingClientRect()
+          return scroll <= offset && offset + rowHeight <= scroll + listHeight && top >= 80 && bottom <= 80 + height
+        },
+      }
+    }
+    const item = listRow(500, 80, 336)
+    const line = listRow(980, 110, 330)
+    const rows = { '.source-row': item, '.source-line': line }
+    scrollToSource({ parentElement: body, querySelector: selector => rows[selector] })
+    assert.ok(line.visible())
+    if (height === 680) assert.ok(item.visible())
+  }
 })
 
 test('反查仅走授权详情，每次重读，缺失入口、跨仓失效和来源不符不打开', async t => {
