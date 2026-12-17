@@ -152,6 +152,13 @@ interface OrderItem {
   quantity: number
   /** 当前可追溯的商品计量单位名称。 */
   saleUnitName?: string | null
+  /** 仅完整的实购成交快照提供，数量与单价同属对应的成交单位。 */
+  sale?: {
+    unit: 'SINGLE' | 'CASE'
+    unitName: string | null
+    quantity: number
+    unitPrice: number
+  } | null
   /** 适用的折扣基点，9500 表示 9.5 折。 */
   discountRateBps?: number | null
   /** 该行分摊的优惠金额，单位为人民币元。 */

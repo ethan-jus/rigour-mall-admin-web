@@ -4,7 +4,8 @@ import { toast, useToastError } from '../toast'
 import { formatCatalogTime } from '../api/catalogTime'
 import { ApiError, newRequestKey } from '../api/http'
 import {
-  chipTone, formatOrderAmount, formatOrderDiscount, invoiceStatusCode, paymentModeLabel, shippingWarehouses, statusText, type OrderLabels,
+  chipTone, formatOrderAmount, formatOrderDiscount, invoiceStatusCode, itemPricing, paymentModeLabel,
+  shippingWarehouses, statusText, type OrderLabels,
 } from '../api/orderDisplay'
 import { exportOrders, getOrder, saveOrderPrice, type OrderDetail, type OrderPriceAdjustment } from '../api/orders'
 import InvoiceFileActions from './InvoiceFileActions.vue'
@@ -79,6 +80,7 @@ const visibleItems = computed(() => {
   const hasService = (item: OrderDetail['items'][number]) =>
     !!item.afterSaleStatus || item.itemStatus === 'PENDING_AFTER_SALE' || item.itemStatus === 'AFTER_SALE_COMPLETED'
   return [...items.filter(hasService), ...items.filter(item => !hasService(item))]
+    .map(item => ({ item, pricing: itemPricing(item) }))
 })
 const moneyRows = computed(() => {
   const amount = detail.value?.amounts
@@ -274,12 +276,12 @@ onMounted(loadDetail)
               <thead>
                 <tr>
                   <th scope="col">商品图</th><th scope="col">商品名称 / 品类</th><th scope="col">SKU 编码 / 规格</th><th scope="col">商品状态</th>
-                  <th scope="col">单价</th><th scope="col">成交数量</th><th scope="col">折扣</th>
+                  <th scope="col">单价</th><th scope="col">数量</th><th scope="col">折扣</th>
                   <th scope="col">小计</th><th scope="col">供应商 / 发货仓</th>
                 </tr>
               </thead>
               <tbody>
-                <tr v-for="item in visibleItems" :key="itemKey(item)"
+                <tr v-for="{ item, pricing } in visibleItems" :key="itemKey(item)"
                   :class="{ 'after-sale-row': item.afterSaleStatus, 'source-row': item === focus?.item }">
                   <td>
                     <img
@@ -298,8 +300,8 @@ onMounted(loadDetail)
                   </td>
                   <td><b>{{ item.skuCode || '—' }}</b><small class="cell-sub">{{ item.skuSpec || '—' }}</small></td>
                   <td><span class="chip" :class="chipTone(item.itemStatus)">{{ statusText(props.labels.itemStatus, item.itemStatus) }}</span></td>
-                  <td class="money">{{ formatOrderAmount(item.unitPrice) }}</td>
-                  <td>{{ item.quantity }} {{ item.saleUnitName ?? '' }}</td>
+                  <td class="money">{{ formatOrderAmount(pricing.unitPrice) }}</td>
+                  <td>{{ pricing.quantity }}<small v-if="pricing.note" class="cell-sub">{{ pricing.note }}</small></td>
                   <td :class="{ cut: item.discountRateBps != null && item.discountRateBps < 10000 }">{{ formatOrderDiscount(item.discountRateBps, props.labels.discountSource) }}</td>
                   <td class="money">{{ formatOrderAmount(item.subtotal) }}</td>
                   <td class="warehouse-cell">

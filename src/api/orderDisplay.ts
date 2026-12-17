@@ -1,4 +1,5 @@
 import { dictLabels, loadDicts, type DictMap } from './dicts.ts'
+import type { OrderDetail } from './orders.ts'
 
 /** 订单列表、详情、规则和打印共用一次请求，业务含义不同的同名项独立展示。 */
 const orderDictCodes = {
@@ -77,6 +78,22 @@ export function shippingWarehouses(names?: readonly string[] | null) {
 
 export function formatOrderAmount(amount?: number | null) {
   return typeof amount === 'number' && Number.isFinite(amount) ? currency.format(amount) : '—'
+}
+
+/** 成交数量和单价必须取自同一快照，不能用当前商品箱规倒推旧单。 */
+export function itemPricing(item: OrderDetail['items'][number]) {
+  const base = `${item.quantity} ${item.saleUnitName ?? ''}`.trim()
+  const sale = item.itemKind === 'SALE' ? item.sale : null
+  if (!sale || !['SINGLE', 'CASE'].includes(sale.unit) || !Number.isInteger(sale.quantity) ||
+      sale.quantity <= 0 || !Number.isFinite(sale.unitPrice)) {
+    return { unitPrice: item.unitPrice, quantity: base, note: '基础数量' }
+  }
+  const unit = sale.unitName || (sale.unit === 'CASE' ? '箱' : item.saleUnitName)
+  return {
+    unitPrice: sale.unitPrice,
+    quantity: `${sale.quantity} ${unit ?? ''}`.trim(),
+    note: sale.unit === 'CASE' ? '折合 ' + base : '',
+  }
 }
 
 export function formatOrderDiscount(rate: number | null | undefined, sources: OrderLabels['discountSource']) {
