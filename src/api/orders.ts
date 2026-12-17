@@ -537,8 +537,8 @@ export function getOrders(filters: OrderFilters, page: number, size: number) {
   return read<OrderPage>(`${ordersPath}?${query({ ...filters, keyword: filters.keyword?.trim(), page, size })}`)
 }
 
-export function getOrder(orderNo: string) {
-  return read<OrderDetail>(`${ordersPath}/${encodeURIComponent(orderNo)}`)
+export function getOrder(orderNo: string, signal?: AbortSignal) {
+  return read<OrderDetail>(`${ordersPath}/${encodeURIComponent(orderNo)}`, signal)
 }
 
 export function exportOrders(filters: OrderFilters = {}, orderNo?: string) {

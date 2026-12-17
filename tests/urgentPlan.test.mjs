@@ -4,8 +4,9 @@ import { createServer } from 'vite'
 import { createSSRApp, effectScope } from 'vue'
 import { renderToString } from 'vue/server-renderer'
 import { loadOrderLabels } from '../src/api/orderDisplay.ts'
+import { useTask } from '../src/task.ts'
 import { clearToast, currentToast } from '../src/toast.ts'
-import { loadLinkedPlan, locateSource, planLink, scrollToSource, useLinkedDetail } from '../src/views/urgentPlan.ts'
+import { loadLinkedPlan, locateSource, planLink, scrollToSource, useLinkedDetail, useSourceOrder } from '../src/views/urgentPlan.ts'
 
 const source = { sourceOrderNo: 'DD11', sourceItemKind: 'GIFT', sourceLineId: '9007199254740993' }
 const sale = {
@@ -137,6 +138,44 @@ test('退出审批或订单时取消挂起的关联读取，迟到结果不覆�
   await plan
   assert.equal(dialog.current.value, undefined)
   assert.equal(currentToast.value, undefined)
+})
+
+test('关闭或卸载原单后，旧正文的 404 和迟到成功不影响下一张订单，当前失败仍可重试', async t => {
+  const previous = effectScope()
+  const next = effectScope()
+  t.after(() => {
+    previous.stop()
+    next.stop()
+    clearToast()
+  })
+  const requests = []
+  t.mock.method(globalThis, 'fetch', async (path, { signal }) => {
+    const request = Promise.withResolvers()
+    requests.push({ path, signal, ...request })
+    return request.promise
+  })
+  const first = previous.run(() => useSourceOrder('DD11'))
+  const old = useTask().run(first.load)
+  first.close()
+  assert.ok(requests[0].signal.aborted)
+  const second = next.run(() => useSourceOrder('DD02'))
+  const current = useTask()
+  const loading = current.run(second.load)
+  assert.match(requests[1].path, /orders\/DD02$/)
+  requests[0].resolve(Response.json({ detail: '前一订单已失效' }, { status: 404 }))
+  await old
+  assert.equal(currentToast.value, undefined)
+  requests[1].resolve(Response.json({ detail: '当前订单加载失败' }, { status: 503 }))
+  await loading
+  assert.equal(currentToast.value.message, '当前订单加载失败')
+  const retry = second.load()
+  requests[2].resolve(Response.json({ order: { orderNo: 'DD02' } }))
+  assert.equal((await retry).order.orderNo, 'DD02')
+  const late = second.load()
+  next.stop()
+  assert.ok(requests[3].signal.aborted)
+  requests[3].resolve(Response.json(order))
+  assert.equal(await late, undefined)
 })
 
 test('切换目标只采纳最后一次响应，当前请求失败仍提示并允许重试', async t => {

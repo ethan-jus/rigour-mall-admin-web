@@ -1,5 +1,5 @@
 import { onScopeDispose, shallowRef } from 'vue'
-import type { OrderDetail, OrderFulfillment } from '../api/orders.ts'
+import { getOrder, type OrderDetail, type OrderFulfillment } from '../api/orders.ts'
 import { getPlan, type Plan } from '../api/stockPlans.ts'
 import { toast } from '../toast.ts'
 
@@ -59,6 +59,22 @@ export async function loadLinkedPlan(orderNo: string, line: FulfillmentLine, sig
     throw new Error('加急计划与当前订单行不匹配，请重新打开订单')
   }
   return { detail, arrivals: link.view === 'arrivals' }
+}
+
+/** 字典加载后，原单正文请求随只读弹窗关闭。当前请求的失败交给订单弹窗提示并重试。 */
+export function useSourceOrder(orderNo: string) {
+  const controller = new AbortController()
+  const close = () => controller.abort()
+  onScopeDispose(close)
+  async function load() {
+    try {
+      const result = await getOrder(orderNo, controller.signal)
+      if (!controller.signal.aborted) return result
+    } catch (error) {
+      if (!controller.signal.aborted) throw error
+    }
+  }
+  return { load, close }
 }
 
 /** 关联只读查询不占用父页的提交锁。切换、关闭或卸载后忽略迟到的结果与错误。 */

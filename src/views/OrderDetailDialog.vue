@@ -20,7 +20,7 @@ import { printFields } from './orderPrint'
 import OrderPrintSheet from './OrderPrintSheet.vue'
 import StockPlanDetail from './StockPlanDetail.vue'
 import {
-  loadLinkedPlan, locateSource, planLink, scrollToSource, useLinkedDetail, type FulfillmentLine, type OrderSource,
+  loadLinkedPlan, locateSource, planLink, scrollToSource, useLinkedDetail, useSourceOrder, type FulfillmentLine, type OrderSource,
 } from './urgentPlan'
 
 const props = defineProps<{ orderNo: string; labels: OrderLabels; mode?: OrderMode; source?: OrderSource }>()
@@ -30,6 +30,7 @@ const unviewableImages = ref(new Set<string>())
 const itemKey = (item: OrderDetail['items'][number]) => `${item.itemKind}:${item.orderItemId}`
 const { busy, error, run } = useTask()
 const action = useTask()
+const sourceOrder = props.source ? useSourceOrder(props.orderNo) : undefined
 const mode = ref<OrderMode>(props.source ? 'view' : props.mode ?? 'view')
 const focus = computed(() => detail.value && props.source ? locateSource(detail.value, props.source) : undefined)
 const detailBody = ref<HTMLElement>()
@@ -144,7 +145,8 @@ function openPlan(line: FulfillmentLine) {
 function loadDetail() {
   return run(async () => {
     detail.value = null
-    const current = await getOrder(props.orderNo)
+    const current = sourceOrder ? await sourceOrder.load() : await getOrder(props.orderNo)
+    if (current === undefined) return
     if (current.order.orderNo !== props.orderNo || !canOpenOrder('view', current.order.allowedActions, can)) {
       throw new Error('订单编号或查看权限发生变化，请返回列表重新选择')
     }
@@ -196,6 +198,7 @@ function download() {
 
 function close() {
   if (action.busy.value) return
+  sourceOrder?.close()
   closePlan()
   emit('close')
 }
