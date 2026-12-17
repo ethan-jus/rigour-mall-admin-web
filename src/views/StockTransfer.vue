@@ -119,7 +119,8 @@ function save() {
       <details v-for="receipt in transfer.receipts" :key="receipt.receiptNo">
         <summary>{{ stockTime(receipt.receivedAt) }} · {{ receipt.receiptNo }} · {{ receipt.items.length }} 项</summary>
         <p v-for="item in receipt.items" :key="item.itemId" class="record">
-          {{ sku(item.itemId)?.skuCode || item.itemId }} · 合格 {{ item.qualifiedQty }} 件，破损 {{ item.damagedQty }} 件，
+          {{ sku(item.itemId)?.skuCode || item.itemId }} · 来源批次 {{ products.get(item.itemId)?.lotId || '—' }}
+          · 合格 {{ item.qualifiedQty }} 件，破损 {{ item.damagedQty }} 件，
           拒收 {{ item.rejectedQty }} 件，短少 {{ item.shortQty }} 件
           <span v-if="item.reason"> · {{ item.reason }}</span>
         </p>

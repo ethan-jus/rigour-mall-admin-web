@@ -8,6 +8,7 @@ defineProps<{
   trackingNo?: string | null
   dispatchedAt?: string | null
   shippedOn?: string | null
+  customer?: boolean
   fromName?: string | null
   toName?: string | null
   address?: string | null
@@ -22,7 +23,7 @@ defineEmits<{ close: [] }>()
       <dt>关联单据</dt><dd>{{ no }}</dd>
       <dt>承运商</dt><dd>{{ carrierName || '—' }}</dd>
       <dt>运单号</dt><dd>{{ trackingNo || '—' }}</dd>
-      <template v-if="fromName"><dt>调出仓库</dt><dd>{{ fromName }}</dd></template>
+      <template v-if="fromName"><dt>{{ customer ? '发货仓库' : '调出仓库' }}</dt><dd>{{ fromName }}</dd></template>
       <template v-if="toName"><dt>收货仓库</dt><dd>{{ toName }}</dd></template>
       <template v-if="address"><dt>收货地址</dt><dd>{{ address }}</dd></template>
     </dl>

@@ -63,23 +63,29 @@ const cards = computed(() => {
       foot: '按折合件数汇总' },
   ]
 })
-async function load(page = data.value.page) {
+async function load(page = data.value.page, params = applied.value) {
   const [result, metrics, options] = await Promise.all([
-    listPlans(view, { ...applied.value, page, size: data.value.size }),
-    getPlanSummary(view, applied.value),
+    listPlans(view, { ...params, page, size: data.value.size }),
+    getPlanSummary(view, params),
     listWarehouseOptions(arrivals ? 'ARRIVAL' : 'PLAN'),
   ])
+  const last = Math.max(1, Math.ceil(result.total / result.size))
+  if (page > last) {
+    await load(last, params)
+    return
+  }
+  applied.value = params
   data.value = result
   summary.value = metrics
   warehouses.value = options
 }
 function search(reset = false) {
   if (reset) Object.assign(filters, initial)
-  applied.value = { ...filters }
-  void run(() => load(1))
+  const params = { ...filters }
+  void run(() => load(1, params))
 }
 function download() {
-  void run(() => exportPlans(view, applied.value), '备货计划已导出')
+  void run(() => exportPlans(view, applied.value), arrivals ? '到货情况已导出' : '备货计划已导出')
 }
 function showOrder(source: Plan) {
   const no = source.sourceOrderNo
@@ -180,7 +186,7 @@ onMounted(() => search())
     <div class="panel-heading supply-heading">
       <div>
         <h2>{{ arrivals ? '到货跟踪' : '备货计划清单' }}</h2>
-        <p>仅汇总授权范围内的商品，各行收货仓和地址见明细。</p>
+        <p>列表展示首项商品和收货仓，数量按授权范围内的计划明细汇总。</p>
       </div>
       <div class="right">
         <span class="count-badge">共 {{ data.total }} 条</span>

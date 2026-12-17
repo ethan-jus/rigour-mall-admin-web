@@ -18,6 +18,11 @@ export interface Sku {
   imageKey?: string | null
   unitName?: string
   supplierName?: string | null
+  categoryCode?: string | null
+  supplierCode?: string | null
+  unitLabel?: string | null
+  saleUnitMode?: 'CASE' | 'SINGLE' | null
+  saleUnitQty?: number | null
 }
 
 const base = '/api/admin/v1/supply/'

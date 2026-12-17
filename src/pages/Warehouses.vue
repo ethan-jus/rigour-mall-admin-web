@@ -49,6 +49,11 @@ async function load(page = 1, updateFilters = false) {
     listWarehouses(params, page, data.value.size), warehouseSummary(),
     regions.value.size ? undefined : listRegions(),
   ])
+  const last = Math.max(1, Math.ceil(rows.total / rows.size))
+  if (page > last) {
+    await load(last, updateFilters)
+    return
+  }
   if (areas) regions.value = new Map(areas.map((area) => [area.code, area]))
   data.value = rows
   summary.value = totals
