@@ -4,7 +4,7 @@ import { useRoute } from 'vue-router'
 import {
   activityStatus, currentPrice, downloadReceiptTemplate, exportInventory, getInventory, inventoryRows,
   inventoryTotals, needsVerification, pending, pendingLines, pendingTaskCount, pendingTotal,
-  quantityLabel, sourceNames, stockTime, transferStatus,
+  quantityLabel, sourceNames, stockTime, transferStatus, visibleStock,
   type Inventory, type Lot, type StockActivity, type Transfer,
 } from '../api/inventory'
 import { listRegions, locationText, warehouseByUnit, type Region, type Warehouse } from '../api/warehouses'
@@ -88,17 +88,16 @@ const incoming = computed(() => pendingRows.value.filter(({ transfer: t, item: i
   matches(i.skuId, i.lotId, t.transferNo, t.trackingNo, t.fromName)))
 const rows = computed(() => inventoryRows(data.value).filter(({ skuId, lot, activity: a }) =>
   matches(skuId, lot?.id, lot?.sourceNo, a?.no, a?.trackingNo, a?.orderNo, a?.taskLine?.productName, a?.taskLine?.skuCode)))
-const visible = computed(() => rows.value.filter((r) => r.status !== '已出清'))
+const visible = computed(() => visibleStock(rows.value, phase.value))
 function count(name: typeof tabs[number]) {
-  if (name === '待入库') return incoming.value.length
+  if (name === '待入库') return phase.value ? 0 : incoming.value.length
   if (name === '全部') return visible.value.length
   return visible.value.filter((r) => r.status === name).length
 }
 const inboundTab = computed(() => view.value === '库存明细' && tab.value === '待入库')
 const stock = computed(() => {
   if (view.value === '入库批次') return rows.value.filter((r) => r.lot)
-  return visible.value.filter((r) => (tab.value === '全部' || r.status === tab.value) &&
-    (!phase.value || r.activity?.status === phase.value))
+  return tab.value === '全部' ? visible.value : visible.value.filter(r => r.status === tab.value)
 })
 const taskCount = computed(() => pendingTaskCount(stock.value))
 const total = computed(() => ({
@@ -132,7 +131,9 @@ function jumpToLots(id: string) {
   view.value = '入库批次'
   skuId.value = id
 }
-watch([view, tab], () => { phase.value = '' })
+watch([view, tab], () => {
+  if (view.value !== '库存明细' || !['全部', '待出库'].includes(tab.value)) phase.value = ''
+})
 watch([keyword, category, supplier, phase, skuId, tab, view], () => { page.value = 1; selected.value = [] })
 watch(page, () => { selected.value = [] })
 function load(message = '') {
@@ -221,7 +222,7 @@ onMounted(() => load())
     <section class="panel" :aria-busy="busy">
       <div v-if="view === '库存明细'" class="tabs">
         <button v-for="name in tabs" :key="name" :class="['tab', { 'is-active': tab === name }]"
-          :aria-pressed="tab === name" @click="tab = name; phase = ''">
+          :aria-pressed="tab === name" @click="tab = name">
           {{ tabTitle(name) }}<span class="tab-count">{{ count(name) }}</span>
         </button>
       </div>

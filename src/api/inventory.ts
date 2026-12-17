@@ -192,6 +192,10 @@ export function inventoryRows(data: Inventory): StockRow[] {
   return [...lots, ...activities]
 }
 
+export function visibleStock(rows: StockRow[], phase: string) {
+  return rows.filter(row => row.status !== '已出清' && (!phase || row.activity?.status === phase))
+}
+
 export function pendingTaskCount(rows: StockRow[]) {
   const numbers = rows.flatMap(({ activity }) => activity?.status === 'PENDING' ? [activity.no] : [])
   return new Set(numbers).size
