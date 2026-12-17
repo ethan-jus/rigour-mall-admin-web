@@ -50,14 +50,13 @@ export interface CategoryFilters {
 }
 
 export interface CategoryDraft {
-  code: string
   name: string
   shortName: string
   alias: string
   iconKey: string
   description: string
   defaultSupplierId: string
-  sortOrder: number
+  sortOrder: number | ''
   status: CategoryStatus
   published: boolean
 }
@@ -90,10 +89,19 @@ export const categorySummary = () => read<CategorySummary>(basePath + '/summary'
 export const getCategory = (id: string) => read<CategoryItem>(basePath + '/' + encodeURIComponent(id))
 
 export async function saveCategory(draft: CategoryDraft, existing?: CategoryItem): Promise<CategoryItem> {
-  if (!draft.name.trim()) throw new Error('请填写品类名称')
-  if (String(draft.sortOrder) !== '' && (!Number.isInteger(draft.sortOrder) || draft.sortOrder < 0 || draft.sortOrder > 9999)) throw new Error('排序须为 0 至 9999 的整数')
+  if (!draft.name?.trim()) throw new Error('请填写品类名称')
+  if (!existing) {
+    if (!draft.shortName?.trim()) throw new Error('请填写品类简称')
+    if (!draft.alias?.trim()) throw new Error('请填写品类别名')
+    if (!draft.status?.trim()) throw new Error('请选择品类状态')
+    if (!draft.iconKey?.trim()) throw new Error('请上传品类图')
+    if (!draft.description?.trim()) throw new Error('请填写品类描述')
+    if (draft.sortOrder === '') throw new Error('请填写排序号')
+    if (!draft.defaultSupplierId?.trim()) throw new Error('请选择默认供应商')
+  }
+  if (draft.sortOrder !== '' && (!Number.isInteger(draft.sortOrder) || draft.sortOrder < 0 || draft.sortOrder > 9999)) throw new Error('排序须为 0 至 9999 的整数')
   const payload = {
-    ...(existing ? { version: existing.version } : { code: draft.code.trim() || undefined }),
+    ...(existing ? { version: existing.version, published: draft.published } : {}),
     name: draft.name.trim(),
     shortName: draft.shortName.trim() || null,
     alias: draft.alias.trim() || null,
@@ -102,9 +110,8 @@ export async function saveCategory(draft: CategoryDraft, existing?: CategoryItem
     parentId: existing?.parentId,
     defaultCreditTermCode: existing?.defaultCreditTermCode,
     defaultSupplierId: draft.defaultSupplierId || null,
-    sortOrder: Number.isFinite(draft.sortOrder) ? Math.trunc(draft.sortOrder) : 0,
+    sortOrder: draft.sortOrder === '' ? 0 : draft.sortOrder,
     status: draft.status,
-    published: draft.published,
   }
   const res = await mutate(
     existing ? basePath + '/' + encodeURIComponent(existing.id) : basePath,

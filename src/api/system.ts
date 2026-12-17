@@ -115,7 +115,14 @@ export interface Page<T> {
 }
 export const system = '/api/admin/v1/system/'
 export const sessionPath = '/api/admin/v1/session/'
-export const getCatalog = () => read<Catalog>(system + 'menu-catalog')
+export async function getCatalog(): Promise<Catalog> {
+  const { menus, capabilities } = await read<Catalog>(system + 'menu-catalog')
+  // 只过滤展示目录，保留角色原有的完整授权记录。
+  return {
+    menus: menus.filter(m => m.permissionCode !== 'roles'),
+    capabilities: capabilities.filter(c => c.code !== 'roles' && c.pageCode !== 'roles'),
+  }
+}
 export const getRoles = () => read<Role[]>(system + 'roles')
 export const getOptions = () => read<Options>(system + 'account-options')
 export const getAccounts = (p: Record<string, string | number>) =>
@@ -135,8 +142,3 @@ const businessTime = new Intl.DateTimeFormat('sv-SE', {
   hour12: false,
 })
 export const when = (stamp?: string | null) => (stamp ? businessTime.format(new Date(stamp + 'Z')) : '—')
-export const scopeNames: Record<Scope, string> = {
-  ALL: '全部数据',
-  UNIT: '本人及所属部门 / 仓库',
-  SELF: '仅本人',
-}

@@ -29,6 +29,7 @@ import FileUpload from '../components/FileUpload.vue'
 
 const { run, busy } = useTask()
 const uploading = ref(false)
+const showImageError = ref(false)
 
 const emptyFilters: CategoryFilters = { keyword: '', status: '', published: '' }
 const filters = reactive<CategoryFilters>({ ...emptyFilters })
@@ -57,14 +58,13 @@ function supplierLabel(id: string | null): string {
 
 function emptyDraft(): CategoryDraft {
   return {
-    code: '',
     name: '',
     shortName: '',
     alias: '',
     iconKey: '',
     description: '',
     defaultSupplierId: '',
-    sortOrder: 0,
+    sortOrder: '',
     status: 'DRAFT',
     published: false,
   }
@@ -110,6 +110,7 @@ function openCreate() {
   void run(async () => {
     await refreshSuppliers()
     current.value = undefined
+    showImageError.value = false
     Object.assign(draft, emptyDraft())
     dialogMode.value = 'edit'
   })
@@ -120,7 +121,6 @@ function openEdit(item: CategoryItem) {
     await refreshSuppliers()
     current.value = item
     Object.assign(draft, {
-      code: item.code,
       name: item.name,
       shortName: item.shortName || '',
       alias: item.alias || '',
@@ -156,6 +156,11 @@ function closeDialog() {
 
 function submitEdit() {
   if (uploading.value) return
+  if (!current.value && !draft.iconKey) {
+    showImageError.value = true
+    document.querySelector<HTMLButtonElement>('#category-edit-form .upload-box')?.focus()
+    return
+  }
   const editing = current.value
   void run(async () => {
     await saveCategory(draft, editing)
@@ -191,7 +196,7 @@ onMounted(() => run(() => load()))
 <template>
   <PageTitle
     eyebrow="MODULE 05 · CATEGORY"
-    description="可先建品类，默认供应商可稍后指定。品类启用并发布后，才能在商品建档与上架时选用。"
+    description="新增品类时请选择已启用且合作中的供应商。品类启用并发布后，才能在商品建档与上架时选用。"
   />
   <StatStrip class="cols-3" :cards="cards" />
 
@@ -320,13 +325,67 @@ onMounted(() => run(() => load()))
   <EditorDialog
     v-if="dialogMode === 'edit'"
     size="lg"
-    eyebrow="MODULE 05 · CATEGORY FORM"
-    :title="current ? '编辑品类' : '新增品类'"
-    description="品类 ID 与业务编码由后台自动生成，保存并发布后可在商品列表与在售商品中选择。"
+    :class="{ 'category-create-dialog': !current }"
+    :eyebrow="current ? 'MODULE 05 · CATEGORY FORM' : 'CREATE RECORD'"
+    :title="current ? '编辑品类' : '新增 · 品类管理'"
+    :description="current ? '品类 ID 与业务编码由后台自动生成，保存并发布后可在商品列表与在售商品中选择。' : '带 * 为必填项。品类 ID 与品类编码由后台在保存时自动生成。'"
     @close="closeDialog"
   >
-    <form id="category-edit-form" @submit.prevent="submitEdit">
-      <section class="form-section">
+    <form id="category-edit-form" @submit.prevent="submitEdit" @invalid.capture="showImageError = true">
+      <section v-if="!current" class="form-section category-create">
+        <div class="form-section-head">
+          <span class="sec-no">1</span>
+          <h4>品类信息</h4>
+        </div>
+        <div class="form-grid">
+          <div class="form-item">
+            <label for="category-name">品类名称<span class="req">*</span></label>
+            <input id="category-name" v-model.trim="draft.name" required maxlength="80" />
+          </div>
+          <div class="form-item">
+            <label for="category-short">品类简称<span class="req">*</span></label>
+            <input id="category-short" v-model.trim="draft.shortName" required maxlength="40" />
+          </div>
+          <div class="form-item">
+            <label for="category-alias">品类别名<span class="req">*</span></label>
+            <input id="category-alias" v-model.trim="draft.alias" required maxlength="120" placeholder="同义词 / 俗称，方便搜索" />
+            <span class="hint">同义词 / 俗称，方便搜索</span>
+          </div>
+          <div class="form-item">
+            <label for="category-status">品类状态<span class="req">*</span></label>
+            <select id="category-status" v-model="draft.status" required>
+              <option value="ENABLED">启用</option>
+              <option value="DISABLED">停用</option>
+              <option value="DRAFT">草稿</option>
+              <option value="ARCHIVED">归档</option>
+            </select>
+          </div>
+          <div class="form-item">
+            <label id="category-image">品类图标 / 品类图<span class="req">*</span></label>
+            <FileUpload role="group" aria-labelledby="category-image" v-model="draft.iconKey" :disabled="busy" purpose="image" @uploading="uploading = $event" />
+            <small v-if="showImageError && !draft.iconKey" class="field-feedback" role="alert">请上传品类图</small>
+          </div>
+          <div class="form-item span-2">
+            <label for="category-description">品类描述<span class="req">*</span></label>
+            <textarea id="category-description" v-model.trim="draft.description" required maxlength="500" placeholder="品类说明、适用范围" />
+            <span class="hint">品类说明、适用范围</span>
+          </div>
+          <div class="form-item">
+            <label for="category-sort">排序号<span class="req">*</span></label>
+            <input id="category-sort" v-model.number="draft.sortOrder" required type="number" min="0" max="9999" placeholder="前端展示排序" />
+            <span class="hint">前端展示排序</span>
+          </div>
+          <div class="form-item">
+            <label for="category-supplier">默认供应商<span class="req">*</span></label>
+            <select id="category-supplier" v-model="draft.defaultSupplierId" required>
+              <option value="" disabled>{{ suppliers.length ? '请选择默认供应商' : '暂无可选供应商' }}</option>
+              <option v-for="s in suppliers" :key="s.id" :value="s.id">{{ s.shortName || s.name }}</option>
+            </select>
+          </div>
+        </div>
+      </section>
+
+      <section v-else class="form-section">
         <div class="form-section-head">
           <span class="sec-no">1</span>
           <h4>品类信息</h4>
@@ -348,7 +407,7 @@ onMounted(() => run(() => load()))
           <div class="form-item">
             <label>品类编码（业务编码）</label>
             <input
-              v-model.trim="draft.code"
+              :value="current.code"
               readonly
               maxlength="64"
               placeholder="系统自动生成"
@@ -397,7 +456,7 @@ onMounted(() => run(() => load()))
         </div>
       </section>
 
-      <section class="form-section">
+      <section v-if="current" class="form-section">
         <div class="form-section-head">
           <span class="sec-no">2</span>
           <h4>系统自动生成字段（页面不录入）</h4>
@@ -409,7 +468,7 @@ onMounted(() => run(() => load()))
     </form>
 
     <template #footer>
-      <span class="dialog-footer-hint">{{ current ? `版本号 v${current.version}` : '只有启用且已发布的品类可用于商品建档' }}</span>
+      <span class="dialog-footer-hint">{{ current ? `版本号 v${current.version}` : '保存后按排序号显示在列表中' }}</span>
       <button type="button" class="btn" :disabled="busy || uploading" @click="closeDialog">取消</button>
       <button type="submit" form="category-edit-form" class="btn btn-primary" :disabled="busy || uploading">
         {{ busy ? '保存中…' : '保存' }}
@@ -474,3 +533,9 @@ onMounted(() => run(() => load()))
     </template>
   </EditorDialog>
 </template>
+
+<style scoped>
+.category-create-dialog :deep(.reference-dialog-heading) { padding-top: 18px; font-size: 16px; }
+.category-create-dialog .dialog-footer-hint { font-size: 11px; }
+.category-create .hint { font-size: 10.5px; color: var(--text-3); }
+</style>

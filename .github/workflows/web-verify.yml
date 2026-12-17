@@ -1,15 +1,37 @@
 name: web-verify
 on:
   pull_request:
-    branches: [main]
+    branches: [develop, main]
   push:
-    branches: [main]
+    branches: [develop, main]
   workflow_dispatch:
 
 permissions:
   contents: read
 
 jobs:
+  repository-policy:
+    name: repository-policy
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Check repository policy
+        run: python3 scripts/repository_policy.py
+      - name: Check changed lines
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          if [ -n "$BASE_SHA" ] && [ "$BASE_SHA" != "0000000000000000000000000000000000000000" ]; then
+            git diff --check "$BASE_SHA" HEAD
+          else
+            git show --format= --check HEAD
+          fi
+
   web-verify:
     name: web-verify
     runs-on: ubuntu-24.04
@@ -30,3 +52,71 @@ jobs:
         run: npm test
       - name: Type-check and build
         run: npm run build
+
+  image:
+    needs: [repository-policy, web-verify]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/develop' && github.repository == 'ethan-jus/rigour-mall-admin-web'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    permissions:
+      contents: read
+      packages: write
+    outputs:
+      digest: ${{ steps.build.outputs.digest }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build and publish the checked revision
+        id: build
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          export DOCKER_CONFIG="$RUNNER_TEMP/registry"
+          mkdir -m 700 "$DOCKER_CONFIG"
+          trap 'rm -f "$DOCKER_CONFIG/config.json"' EXIT
+          printf '%s' "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          unset GH_TOKEN
+          docker buildx build --platform linux/amd64 --push \
+            --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
+            --label "org.opencontainers.image.revision=$GITHUB_SHA" \
+            --metadata-file "$RUNNER_TEMP/build.json" \
+            -t "ghcr.io/$GITHUB_REPOSITORY:dev-$GITHUB_SHA" .
+          digest=$(jq -er '."containerimage.digest"' "$RUNNER_TEMP/build.json")
+          [[ "$digest" =~ ^sha256:[a-f0-9]{64}$ ]]
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
+
+  deploy:
+    needs: image
+    if: github.event_name == 'push' && github.ref == 'refs/heads/develop'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    environment: development
+    concurrency:
+      group: mall-development
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      packages: read
+    steps:
+      - name: Deploy by digest and verify the shared development environment
+        env:
+          DEV_HOST: ${{ secrets.DEV_HOST }}
+          DEV_KEY: ${{ secrets.DEV_SSH_KEY }}
+          DEV_HOST_KEY: ${{ secrets.DEV_HOST_KEY }}
+          DIGEST: ${{ needs.image.outputs.digest }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          umask 077
+          cd "$RUNNER_TEMP"
+          trap 'rm -f deploy_key known_hosts' EXIT
+          printf '%s\n' "$DEV_KEY" > deploy_key
+          printf '%s %s\n' "$DEV_HOST" "$DEV_HOST_KEY" > known_hosts
+          unset DEV_KEY DEV_HOST_KEY
+          printf '%s\n' "$GITHUB_SHA" "$DIGEST" "$GH_TOKEN" |
+            ssh -T -o BatchMode=yes -o IdentitiesOnly=yes -i deploy_key \
+              -o UserKnownHostsFile="$PWD/known_hosts" -o StrictHostKeyChecking=yes \
+              -o ConnectTimeout=15 -o ServerAliveInterval=20 -o ServerAliveCountMax=5 \
+              "mall-cd-web@$DEV_HOST"
