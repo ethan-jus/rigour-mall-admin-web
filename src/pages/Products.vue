@@ -76,19 +76,20 @@ async function matchName() {
   const request = ++matchRequest
   const name = draft.name.trim()
   matches.value = []
-  draft.supplierId = ''
-  const original = name === current.value?.name
-  const hit = matchedCategory(name, productChoices.value, activeCategories.value)
-  if (original) draft.categoryId = current.value!.categoryId
-  else if (!name || hit || draft.categoryId === autoCategory) draft.categoryId = hit
-  autoCategory = original ? draft.categoryId : hit
+  // 编辑时名称变化只刷新候选项，保留当前绑定和用户已作出的选择。
+  if (!current.value) {
+    draft.supplierId = ''
+    const hit = matchedCategory(name, productChoices.value, activeCategories.value)
+    if (!name || hit || draft.categoryId === autoCategory) draft.categoryId = hit
+    autoCategory = hit
+  }
   matching.value = !!name
   if (!name) return
   try {
-    const result = await matchingSuppliers(name, original ? current.value?.id : undefined)
+    const result = await matchingSuppliers(name, current.value?.id)
     if (request !== matchRequest) return
     matches.value = result
-    draft.supplierId = (original && current.value?.supplierId) || result[0]?.id || ''
+    if (!current.value) draft.supplierId = result[0]?.id || ''
   } catch (cause) {
     if (request === matchRequest) error.value = cause instanceof Error ? cause.message : '无法查询供货商'
   } finally {
@@ -240,7 +241,6 @@ function openEdit(item: ProductItem) {
     matching.value = false
     productChoices.value = await simpleProductOptions()
     const p = detail.product
-    autoCategory = p.categoryId
     const active = detail.skus.filter(s => s.status === 'ENABLED')
     minimum.value = commonMinimum(active)
     matches.value = await matchingSuppliers(p.name, p.id)
@@ -716,7 +716,7 @@ onMounted(() =>
             <select v-model="draft.supplierId" :disabled="matching">
               <option value="">{{ !draft.name ? '请先选择商品' : matches.length ? '请选择供货商' : '未找到匹配供货商' }}</option>
               <option v-if="draft.supplierId && !matches.some(s => s.id === draft.supplierId)" :value="draft.supplierId" disabled>
-                {{ current?.supplierName || supplierLabel(draft.supplierId) }}（历史绑定）
+                {{ (current?.supplierId === draft.supplierId && current.supplierName) || supplierLabel(draft.supplierId) }}（历史绑定）
               </option>
               <option v-for="s in matches" :key="s.id" :value="s.id">
                 {{ s.shortName || s.name }}

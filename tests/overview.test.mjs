@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
-  box, cards, checkPending, flow, loadOverview, lowStock, money, pendingDetail, pendingTotal, warehousePath,
+  box, cards, checkPending, flow, loadOverview, lowStock, money, overviewAccess, pendingDetail, pendingTotal, warehousePath,
 } from '../src/api/overview.ts'
 
 test('01 流程、指标顺序和原型跳转目标保持一致', () => {
@@ -53,4 +53,15 @@ test('01 仓库菜单按授权单元匹配，详情和跳转校验按业务仓�
   const base = '/api/admin/v1/overview'
   const line = base + '/warehouses/' + row.warehouseId + '/pending/' + row.id
   assert.deepEqual(paths, [base, line, line + '/check'])
+})
+
+test('刷新同一账号的会话保留任务，切换账号、权限或可见仓库时清空', () => {
+  const session = { username: 'a', permissions: { overview: 'ALL', warehouseDetail: 'UNIT' },
+    menus: [{ permissionCode: 'warehouseDetail', resourceId: '1' }] }
+  const key = overviewAccess(session)
+  assert.equal(overviewAccess({ ...session, permissions: { warehouseDetail: 'UNIT', overview: 'ALL' } }), key)
+  assert.notEqual(overviewAccess({ ...session, username: 'b' }), key)
+  assert.notEqual(overviewAccess({ ...session, permissions: { overview: 'ALL' } }), key)
+  assert.notEqual(overviewAccess({ ...session, menus: [] }), key)
+  assert.notEqual(overviewAccess(null), key)
 })

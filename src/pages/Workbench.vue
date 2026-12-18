@@ -7,7 +7,7 @@ import { useTask } from '../task'
 import { formatCatalogTime } from '../api/catalogTime'
 import { ApiError } from '../api/http'
 import {
-  box, cards, checkPending, flow, loadOverview, lowStock, pendingDetail, pendingTotal, warehousePath,
+  box, cards, checkPending, flow, loadOverview, lowStock, overviewAccess, pendingDetail, pendingTotal, warehousePath,
   type DashboardWarehouse, type GoodsDetail, type Overview, type Pending,
 } from '../api/overview'
 import { warehouseByUnit, type Warehouse } from '../api/warehouses'
@@ -65,7 +65,8 @@ onMounted(() => {
   timer = window.setInterval(resume, 60000)
   document.addEventListener('visibilitychange', resume)
 })
-watch(staff, () => {
+const access = computed(() => overviewAccess(staff.value))
+watch(access, () => {
   data.value = detail.value = task.value = undefined
   controller?.abort()
   if (staff.value?.permissions.overview) void refresh()
@@ -95,18 +96,18 @@ function openWarehouse(wh: DashboardWarehouse) {
   void router.push(target)
 }
 function openItem(wh: DashboardWarehouse, row: Pending, process = false) {
-  const owner = staff.value
+  const owner = access.value
   void run(async () => {
     try {
       if (process) {
         const [current, warehouse] = await Promise.all([checkPending(row), warehouseByUnit(wh.unitId)])
-        if (disposed || staff.value !== owner) return
+        if (disposed || access.value !== owner) return
         if (warehouse.id !== wh.id || current.warehouseId !== wh.id || current.id !== row.id || current.taskNo !== row.taskNo)
           throw new Error('该商品已不在本仓待出库列表中，请刷新后查看')
         task.value = { warehouse, number: current.taskNo }
       } else {
         const record = await pendingDetail(row)
-        if (!disposed && staff.value === owner) detail.value = record
+        if (!disposed && access.value === owner) detail.value = record
       }
     } catch (e) {
       if (!disposed && e instanceof ApiError && e.status === 404) await refresh()

@@ -1,5 +1,5 @@
 import { read } from './http.ts'
-import type { Link } from './system.ts'
+import type { Link, Session } from './system.ts'
 
 export interface DashboardWarehouse {
   id: string; unitId: string; name: string; type: string; enabled: boolean
@@ -51,6 +51,13 @@ export const pendingDetail = (row: Pending) => read<GoodsDetail>(item(row))
 export const checkPending = (row: Pending) => read<Pending>(item(row) + '/check')
 export const lowStock = 5
 export const pendingTotal = (groups?: Group[]) => groups?.reduce((n, g) => n + g.rows.length, 0)
+// 会话刷新可能只改变对象引用或权限返回顺序，不能因此丢弃正在填写的出库资料。
+export function overviewAccess(session: Session | null) {
+  if (!session) return null
+  const warehouses = session.menus.filter(m => m.permissionCode === 'warehouseDetail').map(m => m.resourceId).sort()
+  return JSON.stringify([session.username, Object.entries(session.permissions).sort(), warehouses])
+}
+
 export const warehousePath = (menus: Link[], unitId: string) =>
   menus.find(m => m.permissionCode === 'warehouseDetail' && m.resourceId === unitId)?.path
 export const box = (r: Pending) => r.boxQty && r.boxQty > 0 ? '1 箱 = ' + r.boxQty + ' ' + r.unit : ''
