@@ -12,11 +12,11 @@ async function mount(t, path, props = {}) {
       name: 'listing-permissions', enforce: 'pre',
       resolveId(id) {
         if (id === '../router') return 'virtual:listing-permissions'
-        if (id === './PromotionEditor.vue') return 'virtual:promotion-editor'
+        if (id === './PromotionItemEditor.vue') return 'virtual:promotion-item-editor'
       },
       load(id) {
         if (id === 'virtual:listing-permissions') return 'export const hasGlobalPermission = () => true, linkFor = () => ""'
-        if (id === 'virtual:promotion-editor') return 'export default {}'
+        if (id === 'virtual:promotion-item-editor') return 'export default {}'
       },
     }],
   })
@@ -34,6 +34,87 @@ async function mount(t, path, props = {}) {
   toast.clearToast()
   return { state: vm.$.setupState, toast }
 }
+
+const gift = { skuCode: 'G1', quantity: 2, unitMode: 'CASE' }
+const promotion = {
+  ruleNo: 'TEST', ruleType: 'DEFAULT_GIFT', version: 3, status: 'DRAFT', enabled: true,
+  minOrderAmount: 120, gift, allowedActions: ['ACTIVATE', 'EDIT'],
+}
+const labels = { promotionUnit: { CASE: '整箱', SINGLE: '单个' } }
+
+for (const ruleType of ['DEFAULT_GIFT', 'PRODUCT_GIFT']) {
+  test(ruleType + ' 选品加载或失败时阻止提交，重试后保留修改并可保存', async t => {
+    const pending = Promise.withResolvers()
+    const saved = []
+    const save = draft => saved.push(draft)
+    let calls = 0
+    t.mock.method(globalThis, 'fetch', async () => ++calls === 1 ? pending.promise : Response.json([{ skus: [gift] }]))
+    const { state, toast } = await mount(t, 'views/PromotionEditor', {
+      formId: 'TEST', ruleType, labels, busy: false, rule: { ...promotion, ruleType, condition: gift },
+      onSave: save, onSaveDefault: save,
+    })
+    assert.equal(state.productsReady, false)
+    state.amount = 188
+    state.save()
+    assert.match(toast.currentToast.value.message, /正在加载/)
+    pending.reject(new TypeError('fetch failed'))
+    await setImmediate()
+    assert.equal(state.productsReady, false)
+    state.save()
+    assert.match(toast.currentToast.value.message, /重新加载/)
+    assert.equal(saved.length, 0)
+    state.loadProducts()
+    state.loadProducts()
+    await setImmediate()
+    assert.equal(calls, 2)
+    assert.equal(state.productsReady, true)
+    state.save()
+    assert.equal(saved.length, 1)
+    assert.equal(saved[0].minOrderAmount, 188)
+  })
+}
+
+test('默认满额赠有修改时不能使旧配置生效，还原后可生效，刷新失败必须重试', async t => {
+  const writes = []
+  let refreshFails = false
+  t.mock.method(globalThis, 'fetch', async (url, init) => {
+    if (url.endsWith('/saleable-options')) return Response.json([])
+    if (init.method === 'PATCH') {
+      writes.push(JSON.parse(init.body))
+      return Response.json({})
+    }
+    if (refreshFails) throw new TypeError('fetch failed')
+    return Response.json({ items: [], total: 0, size: 10, page: 1, defaultPromotion: promotion })
+  })
+  const { state } = await mount(t, 'views/PromotionManager', { labels })
+  const { state: editor } = await mount(t, 'views/PromotionEditor', {
+    formId: 'TEST', ruleType: promotion.ruleType, labels, busy: false, rule: promotion,
+  })
+  state.defaultEditor = editor
+  assert.match(state.defaultHint, /已保存/)
+  for (const field of [{ skuCode: '' }, { skuCode: 'G2' }, { quantity: 3 }, { unitMode: 'SINGLE' }]) {
+    Object.assign(editor.gift, field)
+    assert.equal(state.defaultChanged, true)
+    state.updateStatus(promotion)
+    editor.resetDefault()
+    assert.equal(state.defaultChanged, false)
+  }
+  editor.amount = 200
+  assert.match(state.defaultHint, /尚未保存/)
+  state.updateStatus(promotion)
+  assert.deepEqual(writes, [])
+  editor.amount = promotion.minOrderAmount
+  refreshFails = true
+  state.updateStatus(promotion)
+  state.updateStatus(promotion)
+  await setImmediate()
+  assert(state.listError)
+  state.updateStatus(promotion)
+  assert.deepEqual(writes, [{ active: true, version: 3 }])
+  refreshFails = false
+  await state.loadPage()
+  assert.equal(state.pending, false)
+})
 
 for (const listing of [true, false]) {
   test((listing ? '在售' : '促销') + '读取详情期间可退出，重开后旧结果及旧错误不干扰新详情', async t => {

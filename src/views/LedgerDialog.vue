@@ -19,16 +19,17 @@ const props = defineProps<{
   payableNo?: string
   mode?: 'view' | 'confirm' | 'supplement'
   labels?: DictMap
+  readonly?: boolean
 }>()
 const emit = defineEmits<{ close: []; saved: [message: string] }>()
 const kind = props.receivableNo ? 'receivables' : 'payables'
 const no = props.receivableNo || props.payableNo || ''
 const incoming = kind === 'receivables'
 const verb = incoming ? '收款' : '付款'
-const supplement = props.mode === 'supplement'
-const editing = props.mode === 'confirm' || supplement
+const supplement = !props.readonly && props.mode === 'supplement'
+const editing = !props.readonly && (props.mode === 'confirm' || supplement)
 const title = supplement ? '补传付款凭证' : editing ? (incoming ? '确认订单已收到款' : '确认供应商付款')
-  : (incoming ? '订单账款详情' : '供应商账款详情')
+  : (incoming ? '订单账款详情' : '供应商账款详情') + (props.readonly ? '（只读）' : '')
 const eyebrow = supplement ? 'PAYMENT VOUCHER' : editing ? 'FINANCE VOUCHER' : incoming ? 'RECEIVABLE' : 'SUPPLIER PAYABLE'
 const detail = shallowRef<LedgerDetail>()
 const labels = shallowRef<DictMap>({})
@@ -44,7 +45,7 @@ const writer = ledgerWriter()
 const account = computed(() => detail.value?.account)
 const pay = computed(() => account.value && 'payableNo' in account.value ? account.value : undefined)
 const receive = computed(() => account.value && 'receivableNo' in account.value ? account.value : undefined)
-const allowed = computed(() => can(kind) && (supplement
+const allowed = computed(() => !props.readonly && can(kind) && (supplement
   ? can('payables.supplement') && pay.value?.canSupplement
   : can(kind + '.confirm') && (receive.value ? canCollect(receive.value) : pay.value?.canConfirm)))
 const rows = computed(() => {
@@ -169,7 +170,7 @@ onMounted(load)
       <section v-if="pay && !editing" class="entry">
         <div class="head">
           <h3>供应商发票</h3>
-          <button v-if="pay.status !== 'CLOSED' && can('payables.invoice')" class="btn btn-soft" type="button" @click="invoice = 'upload'">
+          <button v-if="!readonly && pay.status !== 'CLOSED' && can('payables.invoice')" class="btn btn-soft" type="button" @click="invoice = 'upload'">
             {{ pay.invoiceStatus === 'ISSUED' ? '重新上传发票' : '上传发票' }}
           </button>
         </div>
@@ -179,7 +180,7 @@ onMounted(load)
           <div v-if="pay.invoiceStatus === 'ISSUED'"><dt>开票日期</dt>
             <dd>{{ pay.invoiceIssuedAt ? formatCatalogTime(pay.invoiceIssuedAt).slice(0, 10) : '未登记' }}</dd>
           </div>
-          <div v-if="pay.invoiceRequestNo && pay.invoiceStatus === 'ISSUED' && can('invoiceDone')">
+          <div v-if="!readonly && pay.invoiceRequestNo && pay.invoiceStatus === 'ISSUED' && can('invoiceDone')">
             <button type="button" class="link-btn" @click="invoice = 'view'">查看发票</button>
           </div>
         </dl>
@@ -187,7 +188,7 @@ onMounted(load)
     </div>
     <template #footer>
       <button type="button" class="btn" :disabled="uploading || action.busy.value" @click="close">{{ editing ? '取消' : '关闭' }}</button>
-      <button v-if="receive && can(kind) && can('orders')" type="button" class="btn" :disabled="blocked || action.busy.value || !!openingOrder"
+      <button v-if="!readonly && receive && can(kind) && can('orders')" type="button" class="btn" :disabled="blocked || action.busy.value || !!openingOrder"
         :aria-busy="!!openingOrder" @click="showOrder(receive.orderNo)">
         {{ openingOrder ? '正在打开订单…' : '订单详情' }}
       </button>
@@ -198,8 +199,8 @@ onMounted(load)
     </template>
   </EditorDialog>
   <OrderDetailDialog v-if="order && can('orders')" :order-no="order.no" :labels="order.labels" @close="closeOrder" @saved="load" />
-  <InvoiceDialog v-if="invoice === 'upload' && pay && can('payables.invoice')" mode="upload" :payable="pay" @close="invoice = undefined" @saved="invoiceSaved" />
-  <InvoiceDialog v-if="invoice === 'view' && pay?.invoiceRequestNo && can('invoiceDone')" mode="view" :request-no="pay.invoiceRequestNo" @close="invoice = undefined" />
+  <InvoiceDialog v-if="!readonly && invoice === 'upload' && pay && can('payables.invoice')" mode="upload" :payable="pay" @close="invoice = undefined" @saved="invoiceSaved" />
+  <InvoiceDialog v-if="!readonly && invoice === 'view' && pay?.invoiceRequestNo && can('invoiceDone')" mode="view" :request-no="pay.invoiceRequestNo" @close="invoice = undefined" />
 </template>
 
 <style scoped>
