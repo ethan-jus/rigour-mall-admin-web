@@ -2,7 +2,7 @@ import { checkChoice, type DictMap } from './dicts.ts'
 import { mutate, query, read, request } from './http.ts'
 import type { Page } from './system.ts'
 
-export type CooperationStatus = 'PENDING_REVIEW' | 'COOPERATING' | 'PAUSED' | 'TERMINATED'
+export type CooperationStatus = 'COOPERATING' | 'PAUSED' | 'TERMINATED'
 
 export interface SupplierContact {
   id?: string
@@ -85,9 +85,6 @@ export interface SupplierItem {
   updatedAt: string
   creatorName: string | null
   updaterName: string | null
-  auditorName?: string | null
-  auditedAt?: string | null
-  auditStatus?: string | null
 }
 
 export interface SupplierDetail {
@@ -159,7 +156,6 @@ export const supplierDictCodes = [
   'supplier_industry',
   'supplier_source',
   'supplier_contact_type',
-  'supplier_status',
   'supplier_cert_type',
   'settlement_mode',
   'invoice_type',

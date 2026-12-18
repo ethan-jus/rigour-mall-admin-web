@@ -97,16 +97,16 @@ test('原型主列表姓名独占一行、手机号使用正文样式，保留�
   assert.doesNotMatch(page, /clubCode|用户全景档案|tab-count/)
 })
 
-test('用户详情和编辑表单按有效原型排序，保留已核验手机号只读及编辑权限', () => {
+test('用户详情保留核验信息，编辑仅展示可维护的字段并检查编辑权限', () => {
   const page = readFileSync(new URL('../src/pages/Users.vue', import.meta.url), 'utf8')
   assert.deepEqual([...page.matchAll(/<dt>(.+?)<\/dt>/g)].map(m => m[1]), [
     '用户 ID', '用户名字', '手机号', '所属俱乐部', '来源渠道', '最后登录', '下单商品总数',
     '已购金额', '已购订单数', '账期订单数', '账期未付金额', '售后数量', '申请开票数量', '浏览商品次数',
   ])
   assert.deepEqual([...page.matchAll(/<label for="user-[^"]+">([^<]+)/g)].map(m => m[1]), [
-    '用户名字', '手机号', '所属俱乐部', '来源渠道', '注册时间', '最后登录', '用户备注',
+    '用户名字', '所属俱乐部', '用户备注',
   ])
-  assert.match(page, /<input id="user-phone" [^>]*readonly/)
+  assert.doesNotMatch(page, /id="user-(phone|source|registered|last)"/)
   assert.match(page, /v-if="can\('users.edit'\)"[^>]+>编辑该记录/)
   assert.match(page, /保存修改/)
 })

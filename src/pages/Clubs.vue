@@ -1,9 +1,8 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, reactive, ref, shallowRef, watch } from 'vue'
+import { computed, nextTick, onMounted, reactive, ref, shallowRef } from 'vue'
 import {
   clubDictCodes,
   coordinateText,
-  previewClubCoordinate,
   clubIssues,
   clubSummary,
   deleteClub,
@@ -112,37 +111,6 @@ const draftDistricts = computed(() =>
 
 const districtName = ref('')
 const districtCode = computed(() => draftDistricts.value.find(r => r.name === districtName.value.trim())?.code ?? '')
-const coordinate = ref('')
-const coordinateHint = ref('')
-watch([dialogMode, () => draft.provinceCode, () => draft.cityCode, districtCode, () => draft.detailAddress],
-  ([mode, provinceCode, cityCode, districtCode, detailAddress], _, cleanup) => {
-    coordinate.value = ''
-    coordinateHint.value = ''
-    if (mode !== 'edit') return
-    const old = current.value
-    if (old?.coordCode && old.provinceCode === provinceCode && old.cityCode === cityCode &&
-        old.districtCode === districtCode && old.detailAddress === detailAddress) {
-      coordinate.value = coordinateText(old.coordCode)
-      return
-    }
-    if (!provinceCode || !cityCode || !districtCode || !detailAddress.trim()) return
-    const controller = new AbortController()
-    const timer = setTimeout(async () => {
-      coordinateHint.value = '正在获取经纬度…'
-      try {
-        const result = await previewClubCoordinate({ provinceCode, cityCode, districtCode, detailAddress }, controller.signal)
-        if (controller.signal.aborted) return
-        coordinate.value = coordinateText(result.coordCode)
-        coordinateHint.value = result.message
-      } catch {
-        if (!controller.signal.aborted) coordinateHint.value = '暂未获取坐标，请检查地图服务或详细地址'
-      }
-    }, 900)
-    cleanup(() => {
-      clearTimeout(timer)
-      controller.abort()
-    })
-  })
 
 const issues = ref<ReturnType<typeof clubIssues>>([])
 
@@ -555,7 +523,7 @@ onMounted(() =>
   <EditorDialog v-if="dialogMode === 'edit'" size="lg"
     :eyebrow="current ? 'EDIT RECORD' : 'CREATE RECORD'"
     :title="current ? '编辑 · 俱乐部列表' : '新增 · 俱乐部列表'"
-    :description="current ? '修改后点击「保存修改」，列表即时更新。' : '带 * 为必填项；标注「自动生成」的字段由后台写入，无需录入。'"
+    :description="current ? '修改后点击「保存修改」，列表即时更新。' : '带 * 为必填项。'"
     @close="closeDialog">
     <form id="club-edit" novalidate @submit.prevent="submitEdit">
       <div v-if="issues.length" class="form-errors has-error" role="alert">
@@ -570,11 +538,6 @@ onMounted(() =>
           <div class="form-item">
             <label for="club-name">俱乐部名称<span class="req">*</span></label>
             <input id="club-name" v-model.trim="draft.name" aria-required="true" maxlength="128" />
-          </div>
-          <div class="form-item">
-            <label for="club-coord">唯一坐标 ID<span class="auto-tag">自动生成</span></label>
-            <output id="club-coord" for="club-province club-city club-district club-address">{{ coordinate || '—' }}</output>
-            <span class="hint">{{ coordinateHint || '输入地址后自动获取经纬度' }}</span>
           </div>
           <div class="form-item">
             <label for="club-owner">俱乐部负责人<span class="req">*</span></label>
@@ -658,7 +621,6 @@ onMounted(() =>
       </section>
     </form>
     <template #footer>
-      <span class="dialog-footer-hint">{{ current ? '记录 ID：' + current.clubCode : '保存后自动写入列表第一行' }}</span>
       <button type="button" class="btn" :disabled="saving" @click="closeDialog">取消</button>
       <button type="submit" form="club-edit" class="btn btn-primary" :disabled="saving">{{ current ? '保存修改' : '保存' }}</button>
     </template>
@@ -709,10 +671,6 @@ onMounted(() =>
 </template>
 
 <style scoped>
-#club-coord {
-  display: flex; align-items: center; min-height: 35px; padding: 0 11px; border: 1px solid var(--line);
-  border-radius: 9px; background: var(--surface-3); color: var(--text-3); font-size: 12px; overflow-wrap: anywhere;
-}
 .confirm-box { text-align: center; padding: 12px 8px 4px; }
 .confirm-icon {
   width: 52px; height: 52px; margin: 0 auto 14px; border-radius: 50%;
@@ -737,7 +695,6 @@ onMounted(() =>
 .detail-grid div { background: var(--surface); padding: 12px 14px; }
 .detail-grid dt, .hint { font-size: 10.5px; color: var(--text-3); }
 .detail-grid dd { font-size: 13px; font-weight: 700; margin: 5px 0 0; word-break: break-all; }
-.auto-tag { font-size: 10px; color: var(--brand); background: var(--brand-soft); padding: 1px 6px; border-radius: 5px; margin-left: 5px; }
 @media (max-width: 650px) {
   .detail-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .form-grid { grid-template-columns: 1fr; }

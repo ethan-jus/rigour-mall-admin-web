@@ -339,7 +339,7 @@ onMounted(() => run(() => load()))
     :class="{ 'category-create-dialog': !current }"
     :eyebrow="current ? 'EDIT RECORD' : 'CREATE RECORD'"
     :title="current ? '编辑 · 品类管理' : '新增 · 品类管理'"
-    :description="current ? '修改后点击「保存修改」，列表即时更新。' : '带 * 为必填项。品类 ID 与品类编码由后台在保存时自动生成。'"
+    :description="current ? '修改后点击「保存修改」，列表即时更新。' : '带 * 为必填项。'"
     @close="closeDialog"
   >
     <form id="category-edit-form" @submit.prevent="submitEdit" @invalid.capture="showImageError = true">
@@ -349,10 +349,6 @@ onMounted(() => run(() => load()))
           <h4>品类信息</h4>
         </div>
         <div class="form-grid">
-          <template v-if="current">
-            <div class="form-item"><label>品类 ID（唯一编码 · 主键）<span class="auto-tag">自动生成</span></label><input :value="current.id" readonly /></div>
-            <div class="form-item"><label>品类编码（业务编码）<span class="auto-tag">自动生成</span></label><input :value="current.code" readonly /></div>
-          </template>
           <div class="form-item">
             <label for="category-name">品类名称<span class="req">*</span></label>
             <input id="category-name" v-model.trim="draft.name" required maxlength="80" />
@@ -403,20 +399,9 @@ onMounted(() => run(() => load()))
           </div>
         </div>
       </section>
-
-      <section v-if="current" class="form-section">
-        <div class="form-section-head">
-          <span class="sec-no">2</span>
-          <h4>系统自动生成字段（页面不录入）</h4>
-          <small>以下字段由后台自动写入，仅作展示，无需在页面填写。</small>
-        </div>
-        <MasterAudit :item="current" form />
-      </section>
-
     </form>
 
     <template #footer>
-      <span class="dialog-footer-hint">{{ current ? '记录 ID：' + current.id : '保存后自动写入列表第一行' }}</span>
       <button type="button" class="btn" :disabled="busy || uploading" @click="closeDialog">取消</button>
       <button type="submit" form="category-edit-form" class="btn btn-primary" :disabled="busy || uploading">
         {{ busy ? '保存中…' : current ? '保存修改' : '保存' }}
@@ -473,6 +458,5 @@ onMounted(() => run(() => load()))
 <style scoped>
 @import '../views/masterList.css';
 .category-create-dialog :deep(.reference-dialog-heading) { padding-top: 18px; font-size: 16px; }
-.category-create-dialog .dialog-footer-hint { font-size: 11px; }
 .category-create .hint { font-size: 10.5px; color: var(--text-3); }
 </style>

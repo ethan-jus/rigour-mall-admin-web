@@ -3,7 +3,6 @@ import test from 'node:test'
 import {
   deleteClub,
   coordinateText,
-  previewClubCoordinate,
   listClubs,
   saveClub,
   saveClubLevelRules,
@@ -102,6 +101,8 @@ test('新增和编辑至少一位店长，忽略多余空行，禁止静默清�
     await saveClub({ ...club, managers: [...club.managers, blank] }, existing)
     const body = JSON.parse(fetch.mock.calls.at(-1).arguments[1].body)
     assert.equal(body.levelCode, 'NORMAL')
+    assert.equal('coordCode' in body, false)
+    assert.equal(body.detailAddress, club.detailAddress.trim())
     assert.deepEqual(body.managers, club.managers)
     assert.deepEqual(body.attachments, [])
   }
@@ -136,19 +137,8 @@ test('俱乐部导入支持三种格式，全部重复时允许零条成功且�
   assert.equal(fetch.mock.callCount(), 3)
 })
 
-test('俱乐部坐标只提交地址，预览只展示 GEO 坐标，档案保存不接收手工坐标', async t => {
-  const controller = new AbortController()
-  t.mock.method(globalThis, 'fetch', async (url, init) => {
-    assert.equal(url, '/api/admin/v1/customer/clubs/coordinate')
-    assert.equal(init.method, 'POST')
-    assert.deepEqual(JSON.parse(init.body), {
-      provinceCode: '410000', cityCode: '410300', districtCode: '410311', detailAddress: '测试路 1 号',
-    })
-    assert.equal(init.signal, controller.signal)
-    return Response.json({ coordCode: 'GEO-112.4000,34.6000@tianditu', message: '' })
-  })
-  const result = await previewClubCoordinate(club, controller.signal)
-  assert.equal(coordinateText(result.coordCode), 'GEO-112.4000,34.6000')
+test('俱乐部详情展示坐标并隐藏地图服务标识', () => {
+  assert.equal(coordinateText('GEO-112.4000,34.6000@tianditu'), 'GEO-112.4000,34.6000')
   assert.equal(coordinateText('GEO-112.4000,34.6000@amap'), 'GEO-112.4000,34.6000')
   assert.equal(coordinateText(null), '')
 })

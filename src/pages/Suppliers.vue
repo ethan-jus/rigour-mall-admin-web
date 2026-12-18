@@ -31,7 +31,7 @@ import PageTitle from '../components/PageTitle.vue'
 import { masterWorkbook } from '../api/workbook'
 import SupplierImport from '../views/SupplierImport.vue'
 import SupplierRecord from '../views/SupplierDetail.vue'
-import { headers, certificateType, systemFields, newOffer, matchProduct, offerNote, statusLabels, supplierIssues } from '../views/supplierForm'
+import { headers, certificateType, newOffer, matchProduct, offerNote, statusLabels, supplierIssues } from '../views/supplierForm'
 import StatStrip from '../components/StatStrip.vue'
 import Pager from '../components/Pager.vue'
 import EditorDialog from '../components/EditorDialog.vue'
@@ -90,7 +90,7 @@ function emptyDraft(): SupplierDraft {
     mainCategoryCode: '',
     mainCategoryName: '',
     sourceChannel: '',
-    cooperationStatus: 'PENDING_REVIEW',
+    cooperationStatus: 'PAUSED',
     enabled: false,
     creditCode: '',
     registeredAddress: '',
@@ -123,7 +123,6 @@ const cards = computed(() => [
 
 function statusChipClass(status: CooperationStatus) {
   if (status === 'COOPERATING') return 'chip-success'
-  if (status === 'PENDING_REVIEW') return 'chip-warn'
   return 'chip-danger'
 }
 
@@ -167,7 +166,7 @@ function openCreate() {
       mainCategoryCode: categories.value[0]?.code ?? '', sourceChannel: first('supplier_source'),
       supplierLevel: first('supplier_level'), settlementMode: first('settlement_mode'),
       invoiceType: first('invoice_type'), taxRate: first('tax_rate'), deliveryMode: first('delivery_mode'),
-      cooperationStatus: can('suppliers.status') ? 'COOPERATING' : 'PENDING_REVIEW',
+      cooperationStatus: can('suppliers.status') ? 'COOPERATING' : 'PAUSED',
       enabled: can('suppliers.status'),
     })
     changeSettlement()
@@ -426,7 +425,6 @@ onMounted(() =>
           <option value="">全部状态</option>
           <option value="COOPERATING">合作中</option>
           <option value="PAUSED">停止合作</option>
-          <option value="PENDING_REVIEW">待审核</option>
         </select>
       </label>
       <label class="field">
@@ -532,7 +530,7 @@ onMounted(() =>
     size="xl"
     :eyebrow="current ? 'EDIT RECORD' : 'CREATE RECORD'"
     :title="current ? '编辑 · 供应商列表' : '新增 · 供应商列表'"
-    :description="current ? '修改后点击「保存修改」，列表即时更新。' : '带 * 为必填项；标注「自动生成」的字段由后台写入，无需录入。'"
+    :description="current ? '修改后点击「保存修改」，列表即时更新。' : '带 * 为必填项。'"
     @close="closeDialog">
     <form id="supplier-edit-form" novalidate @submit.prevent="submitEdit">
       <div v-if="issues.length" class="form-errors" role="alert">
@@ -606,7 +604,6 @@ onMounted(() =>
             <label>供应商状态<span class="req">*</span></label>
             <select v-model="draft.cooperationStatus" :disabled="!can('suppliers.status')">
               <option value="COOPERATING">合作中</option>
-              <option value="PENDING_REVIEW">待审核</option>
               <option :value="current?.cooperationStatus === 'TERMINATED' ? 'TERMINATED' : 'PAUSED'">停止合作</option>
             </select>
           </div>
@@ -851,23 +848,8 @@ onMounted(() =>
           </div>
         </div>
       </section>
-
-      <section class="form-section">
-        <div class="form-section-head">
-          <span class="sec-no">9</span>
-          <h4>系统自动生成字段（页面不录入）</h4>
-        </div>
-        <div class="inline-note"><span class="note-ico">i</span>以下字段由后台自动写入，仅作展示，无需在页面填写。</div>
-        <div class="form-grid">
-          <div v-for="[label, value] in systemFields(current)" :key="String(label)" class="form-item">
-            <label>{{ label }}<span class="auto-tag">自动生成</span></label>
-            <input :value="value" readonly />
-          </div>
-        </div>
-      </section>
     </form>
     <template #footer>
-      <span class="dialog-footer-hint">{{ current ? '记录 ID：' + current.id : '保存后自动写入列表第一行' }}</span>
       <button type="button" class="btn" :disabled="busy || certUploading" @click="closeDialog">取消</button>
       <button type="submit" form="supplier-edit-form" class="btn btn-primary" :disabled="busy || certUploading">
         {{ current ? '保存修改' : '保存' }}
@@ -910,7 +892,6 @@ onMounted(() =>
 }
 .confirm-box h4 { margin: 0 0 8px; font-size: 15px; }
 .confirm-box p { margin: 0; font-size: 12px; color: var(--text-2); line-height: 1.7; overflow-wrap: anywhere; }
-.auto-tag { font-size: 10px; color: var(--brand); background: var(--brand-soft); padding: 1px 6px; border-radius: 5px; margin-left: 5px; }
 .form-errors { padding: 11px 14px; margin-bottom: 17px; border: 1px solid var(--danger); border-radius: 10px; background: var(--danger-soft); }
 .form-errors-head { font-size: 12px; font-weight: 700; color: var(--danger); }
 .form-errors ul { margin: 6px 0 0; padding-left: 18px; }
@@ -924,7 +905,6 @@ onMounted(() =>
 .supplier-list .op-btn { padding-inline: 5px; }
 .form-item { align-content: start; }
 .hint { font-size: 10.5px; color: var(--text-3); }
-.inline-note { margin-bottom: 12px; }
 .sub-note { padding: 9px 11px; font-size: 10.5px; line-height: 1.6; color: var(--text-2); background: var(--brand-soft); border-bottom: 1px dashed var(--line-strong); }
 .subtable-foot { padding: 9px 10px; border-top: 1px dashed var(--line); background: var(--surface-2); display: flex; align-items: center; gap: 10px; }
 .subtable-foot .hint { margin-left: auto; }

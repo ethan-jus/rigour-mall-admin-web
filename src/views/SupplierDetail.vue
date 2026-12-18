@@ -64,7 +64,7 @@ const count = computed(() => tab.value === tabs[9] ? products.value?.total : tab
       <dt>{{ label }}</dt>
       <dd>
         <span v-if="value && ['供应商状态', '是否签署保密协议', '是否签署质量协议'].includes(label || '')"
-          class="chip" :class="value === '合作中' || value === '已签署' ? 'chip-success' : value === '待审核' ? 'chip-warn' : 'chip-muted'">{{ value }}</span>
+          class="chip" :class="value === '合作中' || value === '已签署' ? 'chip-success' : 'chip-muted'">{{ value }}</span>
         <template v-else>{{ value || '—' }}</template>
       </dd>
     </div>

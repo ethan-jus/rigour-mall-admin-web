@@ -370,29 +370,12 @@ onMounted(() => {
             <input v-model.trim="draft.displayName" id="user-name" maxlength="128" />
           </div>
           <div class="form-item">
-            <label for="user-phone">手机号<span class="req">*</span></label>
-            <input id="user-phone" title="已核验手机号只读，换号需本人核验" :value="current.verifiedPhone || '未绑定'" readonly />
-          </div>
-          <div class="form-item">
             <label for="user-club">所属俱乐部<span class="req">*</span></label>
             <select id="user-club" v-model="draft.primaryClubId">
               <option value="">{{ !current.primaryClubId && current.clubName ? current.clubName : '自动匹配' }}</option>
               <option v-if="current.primaryClubId && !clubs.some(c => c.id === current?.primaryClubId)" :value="current.primaryClubId" disabled>{{ current.clubName || '原俱乐部' }}（已停用）</option>
               <option v-for="c in editClubs" :key="c.id" :value="c.id">{{ c.name }}</option>
             </select>
-          </div>
-          <div class="form-item">
-            <label for="user-source">来源渠道<span class="auto-tag">自动生成</span></label>
-            <input id="user-source" :value="current.sourceChannel || '—'" readonly />
-            <span class="hint">瑞盖体育商城小程序</span>
-          </div>
-          <div class="form-item">
-            <label for="user-registered">注册时间<span class="auto-tag">自动生成</span></label>
-            <input id="user-registered" :value="when(current.createdAt).slice(0, 10)" readonly />
-          </div>
-          <div class="form-item">
-            <label for="user-last">最后登录<span class="auto-tag">自动生成</span></label>
-            <input id="user-last" :value="when(current.lastLoginAt).slice(0, 16)" readonly />
           </div>
         </div>
       </section>
@@ -411,7 +394,6 @@ onMounted(() => {
     </form>
 
     <template #footer>
-      <span class="dialog-footer-hint">记录 ID：{{ current?.userNo }}</span>
       <button type="button" class="btn" :disabled="busy" @click="closeDialog">取消</button>
       <button type="submit" form="user-edit-form" class="btn btn-primary" :disabled="busy">
         {{ busy ? '保存中…' : '保存修改' }}
@@ -468,7 +450,6 @@ onMounted(() => {
 }
 .stat-card:disabled { opacity: 1; cursor: default; color: ButtonText; }
 .table-wrap { scroll-padding-inline-end: 130px; }
-#user-phone { color: var(--text-1); background: var(--surface-2); }
 .stat-value { overflow-wrap: anywhere; }
 .tabs { padding: 0; margin-bottom: 16px; }
 .detail-grid {
@@ -478,7 +459,6 @@ onMounted(() => {
 .detail-grid div { background: var(--surface); padding: 12px 14px; }
 .detail-grid dt, .hint { font-size: 10.5px; color: var(--text-3); }
 .detail-grid dd { font-size: 13px; font-weight: 700; margin: 5px 0 0; word-break: break-all; }
-.auto-tag { font-size: 10px; color: var(--brand); background: var(--brand-soft); padding: 1px 6px; border-radius: 5px; margin-left: 5px; }
 @media (max-width: 650px) {
   .detail-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .form-grid { grid-template-columns: 1fr; }

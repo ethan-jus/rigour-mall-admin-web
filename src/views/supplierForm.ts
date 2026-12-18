@@ -12,16 +12,7 @@ export const headers = {
   certificates: ['资质名称', '证件编号', '有效期', '附件上传'],
 }
 export const statusLabels: Record<CooperationStatus, string> = {
-  COOPERATING: '合作中', PENDING_REVIEW: '待审核', PAUSED: '停止合作', TERMINATED: '停止合作',
-}
-
-export function systemFields(s?: SupplierItem) {
-  return [
-    ['供应商编码', s?.supplierCode || '系统自动生成'],
-    ['创建人', s?.creatorName], ['创建时间', s && when(s.createdAt)],
-    ['更新人', s?.updaterName], ['更新时间', s && when(s.updatedAt)],
-    ['审核人', s?.auditorName], ['审核时间', s?.auditedAt && when(s.auditedAt)], ['审核状态', s?.auditStatus],
-  ].map(([name, value]) => [name, value || (s ? '—' : '系统自动写入')])
+  COOPERATING: '合作中', PAUSED: '停止合作', TERMINATED: '停止合作',
 }
 
 export function detailFields(tab: string, s: SupplierItem, dicts: DictMap) {
@@ -44,7 +35,11 @@ export function detailFields(tab: string, s: SupplierItem, dicts: DictMap) {
       ['是否签署保密协议', s.ndaSigned ? '已签署' : '未签署'],
       ['是否签署质量协议', s.qaSigned ? '已签署' : '未签署'], ['备注', s.remark],
     ]
-    case '系统自动生成字段': return systemFields(s)
+    case '系统自动生成字段': return [
+      ['供应商编码', s.supplierCode],
+      ['创建人', s.creatorName], ['创建时间', when(s.createdAt)],
+      ['更新人', s.updaterName], ['更新时间', when(s.updatedAt)],
+    ]
     default: return []
   }
 }
