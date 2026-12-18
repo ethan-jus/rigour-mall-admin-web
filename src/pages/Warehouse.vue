@@ -461,6 +461,9 @@ onMounted(() => load())
                   <span class="cell-sub">{{ saleTypes[record.afterSale.type] }} · {{ record.afterSale.source === 'ADMIN' ? '销售代办' : '买家申请' }}</span>
                   <span class="cell-sub">{{ record.afterSale.reason }}</span>
                 </template>
+                <span v-else-if="record?.status === 'AFTERSALE' || record?.status === 'RETURNED'" class="cell-sub">
+                  仅摘要，关联或权限待核实
+                </span>
                 <CopyNumber :value="lot?.id || record?.no" />
                 <span v-if="record?.orderNo" class="cell-sub">订单 <CopyNumber :value="record.orderNo" /></span>
                 <span class="cell-sub">{{ stockTime(lot?.receivedAt || record?.occurredAt || '') }}</span>
@@ -587,6 +590,9 @@ onMounted(() => load())
       <StockSku v-if="activity.skuId" :id="activity.skuId" :sku="sku(activity.skuId)" :snapshot="activity.taskLine" photo detail />
       <dl class="facts">
         <dt>业务单号</dt><dd><CopyNumber :value="activity.no" /></dd>
+        <template v-if="activity.status === 'AFTERSALE' || activity.status === 'RETURNED'">
+          <dt>售后明细</dt><dd>仅摘要，关联或权限待核实</dd>
+        </template>
         <dt>所属仓库</dt><dd>{{ warehouse.name }}</dd>
         <template v-if="activity.orderNo"><dt>原订单号</dt><dd><CopyNumber :value="activity.orderNo" /></dd></template>
         <template v-if="activity.itemKind"><dt>订单行类型</dt><dd>{{ activity.itemKind === 'GIFT' ? '赠品' : '实购' }}</dd></template>

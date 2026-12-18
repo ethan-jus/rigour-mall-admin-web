@@ -10,7 +10,7 @@ export const saleTypes = { RETURN_REFUND: '退货', EXCHANGE: '换货' }
 export const saleStatuses: Record<string, string> = {
   PENDING_REVIEW: '待审核', APPROVED: '待退回', RETURNING: '退回中', INSPECTING: '查验中',
   DIFFERENCE: '差异待核实', RESEND: '待补发', DONE: '本仓已办理', COMPLETED: '已结案',
-  REJECTED: '已驳回', CANCELLED: '已取消', UNKNOWN: '需核实关联',
+  REJECTED: '已驳回', CANCELLED: '已取消', UNKNOWN: '关联或权限待核实',
 }
 
 export interface SaleTarget {

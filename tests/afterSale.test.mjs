@@ -64,3 +64,16 @@ test('按配送行匹配可申请商品，拒绝返回错单，重试沿用键�
     assert.equal(call.init.headers.get('Idempotency-Key'), 'test-key')
   }
 })
+
+test('缺少关联或授权的售后摘要仍可筛选，发票不会误计入', () => {
+  const data = shallowRef({
+    lots: [], skus: [], activities: [
+      { no: 'old', status: 'AFTERSALE' }, { no: 'invoice', status: 'INVOICE' },
+      { no: 'current', status: 'AFTERSALE', afterSale: { ...goods, progress: 'WAITING' } },
+    ],
+  })
+  const { tab, filters, stock } = useWarehouseList(data, ref('W'))
+  tab.value = '待售后'
+  filters.saleStatus = 'UNKNOWN'
+  assert.deepEqual(stock.value.map(r => r.activity.no), ['old'])
+})

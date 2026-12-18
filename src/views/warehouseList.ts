@@ -96,7 +96,7 @@ export function useWarehouseList(data: Ref<Inventory>, warehouseId: Ref<string>)
   const saleRows = computed(() => matched.value.filter(({ activity }) => {
     const sale = activity?.afterSale
     return (!filters.saleType || filters.saleType === sale?.type) &&
-      (!filters.saleStatus || (sale && filters.saleStatus === saleStage(sale)))
+      (!filters.saleStatus || filters.saleStatus === (sale ? saleStage(sale) : 'UNKNOWN'))
   }))
   const visible = computed(() => visibleStock(matched.value, filters.phase))
   // 计数预告目标标签的结果。发票按单据查，切入时清除品类、供应商和规格。
