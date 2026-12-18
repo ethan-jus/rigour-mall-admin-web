@@ -167,16 +167,6 @@ export function coordinateText(code?: string | null) {
   return code?.replace(/@(tianditu|amap)$/, '') || ''
 }
 
-type Address = Pick<ClubDraft, 'provinceCode' | 'cityCode' | 'districtCode' | 'detailAddress'>
-export async function previewClubCoordinate(address: Address, signal?: AbortSignal) {
-  const { provinceCode, cityCode, districtCode, detailAddress } = address
-  const response = await request(basePath + '/coordinate', {
-    method: 'POST', signal, headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ provinceCode, cityCode, districtCode, detailAddress: detailAddress.trim() }),
-  })
-  return await response.json() as { coordCode: string | null; message: string }
-}
-
 export const listSystemRegions = () => read<SystemRegion[]>('/api/admin/v1/system/regions')
 
 export const listClubs = (filters: ClubFilters, page = 1, size = 20) => {

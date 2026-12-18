@@ -64,7 +64,7 @@ function submit() {
     class="account-editor" size="lg"
     :eyebrow="account ? 'EDIT RECORD' : 'CREATE RECORD'"
     :title="account ? '编辑 · 系统账号管理' : '新增 · 系统账号管理'"
-    :description="account ? '修改后点击「保存修改」，列表即时更新。' : '带 * 为必填项；标注「自动生成」的字段由后台写入，无需录入。'"
+    :description="account ? '修改后点击「保存修改」，列表即时更新。' : '带 * 为必填项。'"
     @close="!busy && emit('close')"
   >
     <form id="account-form" @invalid.capture="roleMissing = !selected.length" @submit.prevent="submit">
@@ -126,7 +126,6 @@ function submit() {
       </section>
     </form>
     <template #footer>
-      <span class="hint">{{ account ? '记录 ID：' + account.id : '保存后自动写入列表第一行' }}</span>
       <button class="btn" :disabled="busy" @click="emit('close')">取消</button>
       <button class="btn btn-primary" type="submit" form="account-form" :disabled="busy || statuses.length !== 2">
         {{ account ? '保存修改' : '保存' }}
@@ -255,7 +254,6 @@ function submit() {
   border-width: 0 2px 2px 0;
   transform: rotate(45deg);
 }
-.hint { margin-right: auto; font-size: 11px; color: var(--text-3); }
 @media (max-width: 620px) {
   .form-grid { grid-template-columns: 1fr; }
 }

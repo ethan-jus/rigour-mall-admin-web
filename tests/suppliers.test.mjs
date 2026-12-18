@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { certificateType, detailFields, headers, matchProduct, newOffer, supplierIssues, systemFields } from '../src/views/supplierForm.ts'
+import { certificateType, detailFields, headers, matchProduct, newOffer, statusLabels, supplierIssues } from '../src/views/supplierForm.ts'
 import {
   deleteSupplier,
   importSuppliers,
@@ -75,13 +75,21 @@ test('supplier api filters, creates with contacts/banks/certs, updates status an
 })
 
 
-test('启停独立于合作状态，待审核档案可以启用且不擅自转合作中', async t => {
+test('供应商仅展示合作中、停止合作，历史终止记录归入停止合作', () => {
+  assert.deepEqual(statusLabels, { COOPERATING: '合作中', PAUSED: '停止合作', TERMINATED: '停止合作' })
+  for (const [cooperationStatus, label] of Object.entries(statusLabels)) {
+    const fields = detailFields('基础信息', { cooperationStatus }, {})
+    assert.equal(fields.find(([name]) => name === '供应商状态')[1], label)
+  }
+})
+
+test('启停独立于合作状态，启用已停止合作的档案不改变合作状态', async t => {
   const bodies = []
   t.mock.method(globalThis, 'fetch', async (_, init) => {
     bodies.push(JSON.parse(init.body))
     return Response.json({})
   })
-  await updateSupplierStatus({ id: '1', version: 5, cooperationStatus: 'PENDING_REVIEW' }, true)
+  await updateSupplierStatus({ id: '1', version: 5, cooperationStatus: 'PAUSED' }, true)
   await updateSupplierStatus({ id: '1', version: 6, cooperationStatus: 'COOPERATING' }, false)
   assert.deepEqual(bodies, [{ version: 5, enabled: true }, { version: 6, enabled: false }])
 })
@@ -123,8 +131,8 @@ test('供货名称带出编码和单位，切换商品保持周期与备注，�
   assert.equal(row.spuId, '100000000000000003')
 })
 
-test('新增编辑待审核也校验三项基础资料、供货行数、重复、到期日及单价', () => {
-  const draft = { name: '', shortName: '', creditCode: '', cooperationStatus: 'PENDING_REVIEW', offers: [] }
+test('停止合作的档案新增编辑也校验三项基础资料、供货行数、重复、到期日及单价', () => {
+  const draft = { name: '', shortName: '', creditCode: '', cooperationStatus: 'PAUSED', offers: [] }
   assert.deepEqual(supplierIssues(draft).map(e => e.id), ['name', 'shortName', 'creditCode', 'add-offers'])
   Object.assign(draft, { name: '全称', shortName: '简称', creditCode: '913100000000000001' })
   const offer = { ...newOffer(), productName: '甲', productCode: '001', spuId: '1', supplyPrice: 0.01 }
@@ -138,7 +146,8 @@ test('详情还原原型字段顺序，非展示证照类型按名称匹配', ()
   assert.deepEqual(headers.offers, ['商品名称', '商品编码', '供货周期（天）', '到期时间', '供货单价（元）', '备注', '供货状态'])
   assert.deepEqual(detailFields('基础信息', {}, {}).map(([k]) => k), ['供应商全称', '供应商简称', '统一社会信用代码', '供应商类型',
     '注册地址', '实际经营地址', '所属行业', '主营供货品类', '供应商来源', '供应商等级', '供应商状态'])
-  assert.deepEqual(systemFields().map(([k]) => k), ['供应商编码', '创建人', '创建时间', '更新人', '更新时间', '审核人', '审核时间', '审核状态'])
+  assert.deepEqual(detailFields('系统自动生成字段', { createdAt: '2026-01-01T00:00:00', updatedAt: '2026-01-02T00:00:00' }, {})
+    .map(([k]) => k), ['供应商编码', '创建人', '创建时间', '更新人', '更新时间'])
   const dict = { supplier_cert_type: [{ code: 'LICENSE', label: '营业执照' }, { code: 'OTHER', label: '其他' }] }
   assert.equal(certificateType(dict, '营业执照'), 'LICENSE')
   assert.equal(certificateType(dict, '资格证明'), 'OTHER')

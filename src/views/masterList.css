@@ -6,7 +6,6 @@
 }
 .form-grid .form-item { align-content: start; }
 .form-grid .hint { font-size: 10.5px; color: var(--text-3); }
-.auto-tag { margin-left: 6px; color: var(--brand); font-size: 10px; }
 @media (min-width: 1101px) {
   .page-heading, .stat-grid, .panel { margin-inline: -8px; }
 }

@@ -158,6 +158,7 @@ function emptyDraft(): ProductDraft {
 }
 
 const draft = reactive<ProductDraft>(emptyDraft())
+const hasNewSku = computed(() => draft.skus.some(sku => !sku.id))
 
 const cards = computed(() => [
   { label: '商品数量', value: summary.value?.total, unit: '个', tone: 'violet', icon: '▣', foot: '全部 SPU' },
@@ -235,8 +236,7 @@ function openCreate() {
 
 function openEdit(item: ProductItem) {
   void run(async () => {
-    const [, detail, inventory] = await Promise.all([refreshReferences(), getProductDetail(item.id), productStock()])
-    stock.value = inventory
+    const [, detail] = await Promise.all([refreshReferences(), getProductDetail(item.id)])
     ++matchRequest
     matching.value = false
     productChoices.value = await simpleProductOptions()
@@ -530,7 +530,7 @@ onMounted(() =>
     size="xl"
     :eyebrow="current ? 'EDIT RECORD' : 'CREATE RECORD'"
     :title="current ? '编辑 · 商品列表' : '新增 · 商品列表'"
-    :description="current ? '修改后点击「保存修改」，列表即时更新。' : '带 * 为必填项，标注「自动生成」的字段由后台写入，无需录入。'"
+    :description="current ? '修改后点击「保存修改」，列表即时更新。' : '带 * 为必填项。'"
     @close="closeDialog"
   >
     <form id="product-edit-form" @submit.prevent="submitEdit">
@@ -552,13 +552,12 @@ onMounted(() =>
             <label>商品简称</label>
             <input v-model.trim="draft.shortName" maxlength="64" placeholder="便于列表、小票与移动端展示" />
           </div>
-          <div class="form-item">
+          <div v-if="!current" class="form-item">
             <label>商品编码</label>
             <input
               v-model.trim="draft.code"
-              :disabled="Boolean(current)"
               maxlength="64"
-              placeholder="留空由后台自动生成"
+              placeholder="可选"
             />
           </div>
           <div class="form-item">
@@ -667,10 +666,9 @@ onMounted(() =>
             <thead>
               <tr>
                 <th style="min-width: 180px">规格组合<span class="req">*</span></th>
-                <th style="min-width: 120px">SKU 编码</th>
+                <th v-if="hasNewSku" style="min-width: 120px">SKU 编码</th>
                 <th style="width: 105px">成本价</th>
                 <th style="width: 105px">销售价<span class="req">*</span></th>
-                <th>库存</th>
                 <th style="min-width: 110px">条码</th>
                 <th style="width: 64px">操作</th>
               </tr>
@@ -678,10 +676,11 @@ onMounted(() =>
             <tbody>
               <tr v-for="(sku, i) in draft.skus" :key="sku.id || i">
                 <td><input v-model.trim="sku.specSummary" required placeholder="如：蓝色 / 6811 / 整张" maxlength="255" /></td>
-                <td><input v-model.trim="sku.skuCode" :disabled="Boolean(sku.id)" placeholder="自动生成" maxlength="64" /></td>
+                <td v-if="hasNewSku">
+                  <input v-if="!sku.id" v-model.trim="sku.skuCode" placeholder="可选" maxlength="64" />
+                </td>
                 <td><input v-model.number="sku.costPrice" type="number" step="0.01" min="0" /></td>
                 <td><input v-model.number="sku.basePrice" type="number" step="0.01" min="0.01" required /></td>
-                <td>{{ sku.id ? stock?.skus.get(sku.skuCode) ?? '—' : '—' }}</td>
                 <td><input v-model.trim="sku.barcode" placeholder="可选" maxlength="64" /></td>
                 <td>
                   <button
@@ -768,20 +767,9 @@ onMounted(() =>
           </div>
         </div>
       </section>
-
-      <section class="form-section">
-        <div class="form-section-head">
-          <span class="sec-no">8</span>
-          <h4>系统自动生成字段（页面不录入）</h4>
-          <small>以下字段由后台自动写入，仅作展示，无需在页面填写。</small>
-        </div>
-        <MasterAudit :item="current" :skus="draft.skus" form />
-      </section>
-
     </form>
 
     <template #footer>
-      <span class="dialog-footer-hint">{{ current ? '记录 ID：' + current.id : '保存后自动写入列表第一行' }}</span>
       <button type="button" class="btn" :disabled="busy || uploading" @click="closeDialog">取消</button>
       <button type="submit" form="product-edit-form" class="btn btn-primary" :disabled="busy || uploading || matching">
         {{ busy ? '保存中…' : current ? '保存修改' : '保存' }}
@@ -904,7 +892,7 @@ onMounted(() =>
         </dl>
       </section>
       <section v-if="detailTab === '系统自动生成字段'" class="form-section">
-        <MasterAudit :item="current" :skus="currentDetail.skus" />
+        <MasterAudit :item="currentDetail.product" :skus="currentDetail.skus" />
       </section>
     </template>
     <template #footer>

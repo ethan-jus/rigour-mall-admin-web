@@ -6,7 +6,7 @@ import { saveCategory } from '../src/api/categories.ts'
 import { saveProduct } from '../src/api/products.ts'
 
 const draft = {
-  name: '新档案', shortName: '', enabled: false, cooperationStatus: 'PENDING_REVIEW',
+  name: '新档案', shortName: '', enabled: false, cooperationStatus: 'PAUSED',
   creditCode: '', contacts: [], bankAccounts: [], certificates: [], offers: [],
   settlementMode: '', settlementDays: 0,
 }
