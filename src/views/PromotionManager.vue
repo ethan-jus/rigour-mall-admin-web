@@ -37,11 +37,13 @@ const detailTask = shallowRef<ReturnType<typeof useTask>>()
 onBeforeUnmount(() => { detailTask.value = undefined })
 const detail = ref<PromotionRule | null>(null)
 const defaultFormOpen = ref(false)
+const defaultEditor = ref<InstanceType<typeof PromotionEditor>>()
+const ruleEditor = ref<InstanceType<typeof PromotionEditor>>()
 let attempt: { payload: string; key: string } | undefined
 
 const { busy: loading, error: listError, run: runList } = useTask()
 const { busy, run } = useTask()
-const pending = computed(() => loading.value || busy.value)
+const pending = computed(() => loading.value || busy.value || !!listError.value)
 const decimal = new Intl.NumberFormat('zh-CN', { maximumFractionDigits: 4 })
 
 const defaultPromotion = computed(() => data.value?.defaultPromotion ?? null)
@@ -57,6 +59,15 @@ const canSaveDefault = computed(() => {
   return !rule || canOperate(rule, rule.enabled ? 'EDIT' : 'ENABLE_DEFAULT', 'onSale.edit')
 })
 const defaultActive = computed(() => defaultPromotion.value?.status === 'ACTIVE')
+const defaultChanged = computed(() => !!defaultEditor.value?.defaultChanged)
+const defaultHint = computed(() => {
+  if (defaultChanged.value) return defaultActive.value
+    ? '修改尚未保存，当前仍按原配置执行。保存后需重新生效。'
+    : '修改尚未保存，请先保存配置，再点击「生效」。'
+  if (!defaultPromotion.value?.enabled) return '保存配置后，再点击「生效」。'
+  if (!defaultActive.value) return defaultActionAllowed.value ? '已保存，点击「生效」后才会应用。' : '已保存，待有权限的人员生效。'
+  return ''
+})
 const defaultActionAllowed = computed(() => {
   const rule = defaultPromotion.value
   return !!rule?.enabled && canOperate(rule, defaultActive.value ? 'DEACTIVATE' : 'ACTIVATE', 'onSale.status')
@@ -170,6 +181,8 @@ function toggleDefault() {
 
 function updateStatus(rule: PromotionRule) {
   if (pending.value) return
+  // 状态接口仅接收原规则号和版本，不能把表单中的修改一起提交。
+  if (rule.ruleType === 'DEFAULT_GIFT' && defaultChanged.value) return
   const active = rule.status !== 'ACTIVE'
   if (!canOperate(rule, active ? 'ACTIVATE' : 'DEACTIVATE', 'onSale.status')) return
   finish((key) => changePromotionStatus(rule, active, key), ['status', rule.ruleNo, rule.version, active],
@@ -200,7 +213,10 @@ onMounted(() => { void loadPage() })
     :size="view.kind === 'list' ? 'xl' : view.kind === 'delete' ? 'sm' : 'lg'" @close="close"
   >
     <template v-if="view.kind === 'list'">
-      <button v-if="listError" type="button" class="btn btn-sm" @click="loadPage()">重试</button>
+      <p v-if="listError" role="alert">
+        促销配置读取失败，请刷新后核对最新状态。
+        <button type="button" class="btn btn-sm" @click="loadPage()">重试</button>
+      </p>
 
       <section class="form-section">
         <div class="form-section-head">
@@ -222,17 +238,18 @@ onMounted(() => { void loadPage() })
           </div>
           <template v-if="data && defaultVisible">
             <div class="promotion-default-fields">
-              <PromotionEditor
+              <PromotionEditor ref="defaultEditor"
                 :key="defaultPromotion?.version ?? 0" :form-id="defaultFormId" :rule="defaultPromotion"
                 rule-type="DEFAULT_GIFT" :labels="labels" :busy="pending || !canSaveDefault" @save-default="saveDefault"
               />
             </div>
             <div class="promotion-default-foot">
-              <span v-if="!defaultActive" class="promotion-hint">保存配置后，再点击「生效」。</span>
-              <button v-if="canSaveDefault" type="submit" class="btn" :form="defaultFormId" :disabled="pending">保存配置</button>
+              <span v-if="defaultHint" class="promotion-hint" role="status">{{ defaultHint }}</span>
+              <button v-if="defaultChanged" type="button" class="btn" :disabled="pending" @click="defaultEditor?.resetDefault()">还原修改</button>
+              <button v-if="canSaveDefault" type="submit" class="btn" :form="defaultFormId" :disabled="pending || !defaultEditor?.productsReady">保存配置</button>
               <button
                 v-if="defaultPromotion && defaultActionAllowed" type="button" class="btn"
-                :class="defaultActive ? 'promotion-btn-warn' : 'btn-primary'" :disabled="pending"
+                :class="defaultActive ? 'promotion-btn-warn' : 'btn-primary'" :disabled="pending || defaultChanged"
                 @click="updateStatus(defaultPromotion)"
               >{{ defaultActive ? '不生效' : '生效' }}</button>
               <button v-else-if="can('onSale.status') && !defaultPromotion?.enabled" type="button" class="btn btn-primary" disabled>生效</button>
@@ -286,7 +303,7 @@ onMounted(() => { void loadPage() })
       </section>
     </template>
 
-    <PromotionEditor
+    <PromotionEditor ref="ruleEditor"
       v-else-if="view.kind === 'create' || (view.kind === 'edit' && detail)"
       :form-id="ruleFormId" :rule="view.kind === 'edit' ? detail : null"
       rule-type="PRODUCT_GIFT" :labels="labels" :busy="busy" @save="saveRule"
@@ -309,7 +326,7 @@ onMounted(() => { void loadPage() })
       </template>
       <template v-else>
         <button type="button" class="btn" :disabled="busy" @click="close">返回列表</button>
-        <button v-if="view.kind === 'create' || detail" type="submit" class="btn btn-primary" :form="ruleFormId" :disabled="busy">
+        <button v-if="view.kind === 'create' || detail" type="submit" class="btn btn-primary" :form="ruleFormId" :disabled="busy || !ruleEditor?.productsReady">
           {{ busy ? '正在保存…' : view.kind === 'edit' ? '保存修改' : '新增规则' }}
         </button>
       </template>

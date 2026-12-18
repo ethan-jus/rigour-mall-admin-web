@@ -15,7 +15,7 @@ const props = defineProps<{ detail: UserDetail | ClubDetail; tab: 'browse' | 'pa
 const { run, busy } = useTask()
 const page = ref(1)
 const records = shallowRef(props.detail)
-const orderNo = ref('')
+const selectedOrder = ref<{ orderNo: string; focusAfterSaleNo?: string }>()
 const contractOrder = ref('')
 const labels = shallowRef<OrderLabels>()
 const allowOrder = computed(() => hasGlobalPermission('orders'))
@@ -85,13 +85,13 @@ function changePage(next: number) {
     page.value = next
   })
 }
-function view(no: string, target: 'order' | 'contract' = 'order') {
+function view(no: string, target: 'order' | 'contract' = 'order', focusAfterSaleNo?: string) {
   if (!allowOrder.value) return
   void run(async () => {
     labels.value ??= await loadOrderLabels()
     if (!allowOrder.value) return
     if (target === 'contract') contractOrder.value = no
-    else orderNo.value = no
+    else selectedOrder.value = { orderNo: no, focusAfterSaleNo }
   })
 }
 </script>
@@ -135,7 +135,7 @@ function view(no: string, target: 'order' | 'contract' = 'order') {
         <tr v-if="!records.afterSales.length"><td colspan="9" class="sub-empty">暂无售后申请记录</td></tr>
         <tr v-for="a in records.afterSales" :key="a.aftersaleNo">
           <td>{{ a.aftersaleNo }}</td><td>{{ a.goodsSummary || '—' }}</td>
-          <td><button v-if="allowOrder" class="link-btn" :disabled="busy" @click="view(a.orderNo)">{{ a.orderNo }}</button><span v-else>{{ a.orderNo }}</span></td>
+          <td><button v-if="allowOrder" class="link-btn" :disabled="busy" @click="view(a.orderNo, 'order', a.aftersaleNo)">{{ a.orderNo }}</button><span v-else>{{ a.orderNo }}</span></td>
           <td>{{ display('member_after_sale_type', a.aftersaleType) }}</td><td>{{ a.reasonDetail || '—' }}</td><td>{{ a.returnTrackingNo || '—' }}</td>
           <td class="money">{{ formatOrderAmount(a.refundAmount) }}</td><td>{{ display('member_after_sale_status', a.status) }}</td><td>{{ when(a.createdAt) }}</td>
         </tr>
@@ -160,5 +160,6 @@ function view(no: string, target: 'order' | 'contract' = 'order') {
   </div>
   <Pager v-if="total > 50 || page > 1" :page="page" :total="total" :size="50" @change="changePage" />
   <OrderContractDialog v-if="contractOrder && allowOrder && labels" :labels="labels" :order-no="contractOrder" @close="contractOrder = ''" />
-  <OrderDetailDialog v-if="orderNo && allowOrder && labels" :order-no="orderNo" :labels="labels" mode="view" @close="orderNo = ''" />
+  <OrderDetailDialog v-if="selectedOrder?.orderNo && allowOrder && labels" :order-no="selectedOrder.orderNo"
+    :focus-after-sale-no="selectedOrder.focusAfterSaleNo" :labels="labels" mode="view" @close="selectedOrder = undefined" />
 </template>
