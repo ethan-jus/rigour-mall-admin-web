@@ -5,18 +5,25 @@ import { createServer } from 'vite'
 import { createRenderer, h, nextTick, reactive, ssrContextKey } from 'vue'
 
 // 只挂载弹窗的 setup 和生命周期，使用实际的请求、状态和权限判断，不依赖浏览器。
-async function dialog(t, name, props) {
+async function dialog(t, name, props, permissions) {
   const vite = await createServer({
     server: { middlewareMode: true, hmr: false, ws: false, watch: null },
     optimizeDeps: { noDiscovery: true },
     plugins: [{
       name: 'order-dialog-permissions', enforce: 'pre',
       resolveId(id) { if (id === '../router') return 'virtual:order-dialog-permissions' },
-      load(id) { if (id === 'virtual:order-dialog-permissions') return 'export const hasGlobalPermission = () => true, staff = { value: null }' },
+      load(id) {
+        if (id === 'virtual:order-dialog-permissions') return `
+          import { ref } from 'vue'
+          export const staff = ref(${JSON.stringify(permissions ? { permissions } : null)})
+          export const hasGlobalPermission = code => !staff.value || staff.value.permissions[code] === 'ALL'
+          export const linkFor = () => undefined
+        `
+      },
     }],
   })
   t.after(() => vite.close())
-  const folder = name === 'MemberRecords' ? 'components' : 'views'
+  const folder = name === 'MemberRecords' ? 'components' : name === 'Orders' ? 'pages' : 'views'
   const { default: view } = await vite.ssrLoadModule('/src/' + folder + '/' + name + '.vue')
   const { clearToast } = await vite.ssrLoadModule('/src/toast.ts')
   const renderer = createRenderer({
@@ -28,7 +35,8 @@ async function dialog(t, name, props) {
   app.provide(ssrContextKey, { modules: new Set() })
   const vm = app.mount({})
   t.after(() => { app.unmount(); clearToast() })
-  return { state: vm.$.subTree.component.setupState, inputs }
+  const session = permissions && await vite.ssrLoadModule('virtual:order-dialog-permissions')
+  return { state: vm.$.subTree.component.setupState, inputs, session }
 }
 
 test('现金折扣翻页或重新筛选失败，重试沿用请求页和筛选，旧统计不混入新查询', async t => {
@@ -195,6 +203,204 @@ test('售后焦点缺失或不唯一不误指其他申请，撤销订单权限�
   await state.loadDetail()
   assert.match(state.error, /查看权限/)
   assert.equal(state.detail, null)
+})
+
+const salePermissions = {
+  orders: 'ALL', 'orders.afterSale': 'ALL', 'orders.afterSaleApply': 'ALL', 'orders.afterSaleReview': 'ALL',
+  'orders.afterSaleReturn': 'UNIT', warehouseDetail: 'UNIT', 'warehouseDetail.afterSale': 'UNIT',
+  'warehouseDetail.afterSaleCheck': 'UNIT', 'warehouseDetail.afterSaleShip': 'UNIT',
+}
+
+test('仅订单查看入口接入售后。旧接口、非唯一单号和缺失权限不得按订单状态推断办理动作', async t => {
+  const afterSales = [
+    { afterSaleNo: 'A', status: 'PENDING_REVIEW' },
+    { afterSaleNo: 'B', allowedActions: ['DETAIL', 'APPLY', 'CLOSE', 'RETURN_SHIP', 'REVIEW', 'REVIEW'] },
+    { afterSaleNo: 'C', allowedActions: ['DETAIL', 'WAREHOUSE_CHECK', 'EXCHANGE_SHIP'] },
+    { afterSaleNo: 'D', allowedActions: ['REVIEW'] }, { afterSaleNo: 'D' },
+  ]
+  const refunds = [{ refundNo: 'R2' }, { refundNo: 'R1', afterSaleNo: 'B' }]
+  const fetch = t.mock.method(globalThis, 'fetch', async () => Response.json({
+    order: { orderNo: 'DD1', allowedActions: ['VIEW_ORDER'] }, afterSales, payment: { refunds },
+  }))
+  const { state, inputs, session } = await dialog(t, 'OrderDetailDialog', { orderNo: 'DD1', labels: {} }, salePermissions)
+  await setImmediate()
+  assert(!state.canApply)
+  assert.equal(state.saleActions.size, 0)
+  assert.deepEqual(state.refunds, [])
+  inputs.manageAfterSales = true
+  await nextTick()
+  assert.deepEqual(state.refunds, refunds)
+  assert.deepEqual(Object.fromEntries(state.saleActions), {
+    A: [], B: ['DETAIL', 'REVIEW'], C: ['DETAIL', 'WAREHOUSE_CHECK', 'EXCHANGE_SHIP'], D: [],
+  })
+  state.openSale('REVIEW', 'A')
+  state.openSale('RETURN_SHIP', 'B')
+  state.openSale('WAREHOUSE_CHECK', 'B')
+  assert.equal(state.saleTarget, undefined)
+  state.openSale('WAREHOUSE_CHECK', 'C')
+  state.openSale('EXCHANGE_SHIP', 'C')
+  assert.deepEqual(state.saleTarget, { orderNo: 'DD1', action: 'WAREHOUSE_CHECK', afterSaleNo: 'C' })
+  delete session.staff.value.permissions['warehouseDetail.afterSaleCheck']
+  await nextTick()
+  assert.equal(state.saleTarget, undefined)
+  assert.deepEqual(state.saleActions.get('C'), ['DETAIL', 'EXCHANGE_SHIP'])
+  for (const flag of ['supply', 'readonly']) {
+    inputs[flag] = true
+    await nextTick()
+    assert(!state.canApply)
+    assert.equal(state.saleActions.size, 0)
+    assert.deepEqual(state.refunds, [])
+    inputs[flag] = false
+  }
+  await nextTick()
+  state.mode = 'edit'
+  assert(!state.canApply)
+  assert.equal(state.saleActions.size, 0)
+  state.mode = 'view'
+  session.staff.value.permissions['orders.afterSale'] = 'UNIT'
+  assert(!state.canApply)
+  assert.equal(state.saleActions.size, 0)
+  assert.deepEqual(state.refunds, [])
+  assert.equal(fetch.mock.callCount(), 1)
+})
+
+test('订单代申请仅用可申请实签批次，提交连点只申请一次，回执按售后单号重查并定位赠品', async t => {
+  const calls = []
+  let saved = 0
+  const receiptId = '9007199254740993'
+  const response = Promise.withResolvers()
+  t.mock.method(globalThis, 'fetch', async (path, init) => {
+    calls.push(path)
+    if (path.endsWith('/options')) return Response.json({ orderNo: 'DD1', items: [
+      { receiptId: '1', available: 0 }, { receiptId, itemKind: 'GIFT', signedQty: 3, available: 2 },
+    ] })
+    if (init.method === 'POST') {
+      assert.deepEqual(JSON.parse(init.body).items, [{ receiptId, quantity: 2 }])
+      assert(init.headers.get('Idempotency-Key'))
+      return response.promise
+    }
+    return Response.json({
+      order: { orderNo: 'DD1', allowedActions: ['VIEW_ORDER'] },
+      afterSales: [{ afterSaleNo: 'A1' }, ...(saved ? [{ afterSaleNo: 'A2', allowedActions: ['DETAIL'] }] : [])],
+      items: [{ itemKind: 'GIFT', afterSaleNo: 'A2' }],
+    })
+  })
+  const { state } = await dialog(t, 'OrderDetailDialog', {
+    orderNo: 'DD1', labels: {}, manageAfterSales: true, onSaved: () => saved++,
+  }, salePermissions)
+  await setImmediate()
+  state.openSale('APPLY')
+  const { state: sale } = await dialog(t, 'AfterSaleDialog', { target: state.saleTarget, onSaved: state.saleSaved })
+  await setImmediate()
+  assert.equal(sale.candidates.length, 1)
+  assert.equal(sale.selectedId, receiptId)
+  assert.equal(sale.maximum, 2)
+  sale.quantity = 2
+  sale.reason = '商品破损'
+  const submit = sale.submit()
+  await sale.submit()
+  assert.equal(saved, 0)
+  response.resolve(Response.json({ afterSaleNo: 'A2' }, { status: 201 }))
+  await submit
+  await setImmediate()
+  state.saleSaved('A2')
+  assert.equal(saved, 1)
+  assert.equal(state.saleTarget, undefined)
+  assert.equal(state.visibleAfterSales[0].afterSaleNo, 'A2')
+  assert(state.visibleItems[0].focused)
+  assert.deepEqual(calls, [
+    '/api/admin/v1/trade/orders/DD1', '/api/admin/v1/orders/DD1/after-sales/options',
+    '/api/admin/v1/orders/DD1/after-sales', '/api/admin/v1/trade/orders/DD1?focusAfterSaleNo=A2',
+  ])
+})
+
+test('审核冲突锁定旧表单，不自动重试或触发成功；关闭后可刷新进度并重新核对授权', async t => {
+  const calls = []
+  let refreshed = 0
+  let saved = 0
+  t.mock.method(globalThis, 'fetch', async (url, init) => {
+    calls.push(url)
+    if (init.method === 'POST') return Response.json({ detail: '记录已变更，请刷新' }, { status: 409 })
+    if (url.endsWith('/after-sales/A2')) return Response.json({
+      orderNo: 'DD1', afterSaleNo: 'A2', version: 2, allowedActions: ['REVIEW'], items: [],
+    })
+    return Response.json({
+      order: { orderNo: 'DD1', allowedActions: ['VIEW_ORDER'] },
+      afterSales: [{ afterSaleNo: 'A1' }, { afterSaleNo: 'A2', status: refreshed ? 'PROCESSING' : 'PENDING_REVIEW',
+        allowedActions: refreshed ? ['DETAIL'] : ['REVIEW'] }],
+    })
+  })
+  const { state } = await dialog(t, 'OrderDetailDialog', {
+    orderNo: 'DD1', labels: {}, manageAfterSales: true, focusPendingReview: true,
+    onRefresh: () => refreshed++, onSaved: () => saved++,
+  }, salePermissions)
+  await setImmediate()
+  assert.equal(state.visibleAfterSales[0].afterSaleNo, 'A2')
+  state.openSale('REVIEW', 'A2')
+  const { state: sale } = await dialog(t, 'AfterSaleDialog', { target: state.saleTarget, onSaved: state.saleSaved })
+  await setImmediate()
+  assert(sale.editable)
+  await sale.submit()
+  assert(!sale.editable)
+  assert.match(sale.error, /刷新/)
+  await sale.submit()
+  state.saleTarget = undefined
+  assert.equal(calls.length, 3)
+  assert.equal(refreshed, 0)
+  assert.equal(saved, 0)
+  state.refreshAfterSales()
+  await setImmediate()
+  assert.equal(refreshed, 1)
+  assert.equal(calls.length, 4)
+  assert.deepEqual(state.saleActions.get('A2'), ['DETAIL'])
+})
+
+test('待审核提醒沿用已查询条件，换筛选时取消旧请求，响应缺少统计时关闭筛选和导出', async t => {
+  const requests = []
+  let downgrade = false
+  t.mock.method(globalThis, 'fetch', async (path, { signal }) => {
+    const params = new URL(path, 'http://localhost').searchParams
+    if (path.includes('/dicts')) return Response.json(Object.fromEntries(params.get('codes').split(',')
+      .map(code => [code, [{ code: 'TEST', label: '测试' }]])))
+    if (path.includes('/account-rules')) return Response.json({})
+    requests.push({ params, signal })
+    if (params.has('keyword') && !params.has('afterSalePendingReview')) {
+      return new Promise((_, reject) => signal.addEventListener('abort', () => reject(signal.reason)))
+    }
+    return Response.json({ page: 1, total: 1, size: 10, items: [{ pendingReviewCount: 2 }],
+      stats: downgrade ? {} : { pendingReviewOrderCount: 1, pendingReviewCount: 2 } })
+  })
+  const { state, session } = await dialog(t, 'Orders', {}, { ...salePermissions, 'orders.export': 'ALL' })
+  await setImmediate()
+  assert.deepEqual(state.pendingSummary, { orders: 1, cases: 2 })
+  state.showPendingReviews()
+  await setImmediate()
+  assert.equal(requests[1].params.get('afterSalePendingReview'), 'true')
+  state.filters = { keyword: '案例' }
+  state.applyFilters()
+  state.filters.afterSalePendingReview = true
+  state.applyFilters()
+  await setImmediate()
+  assert(requests[2].signal.aborted)
+  assert.equal(requests[3].params.get('keyword'), '案例')
+  assert.equal(requests[3].params.get('afterSalePendingReview'), 'true')
+  assert(state.canExportList)
+  downgrade = true
+  state.refreshOrders()
+  await setImmediate()
+  assert.match(state.error, /待审核范围/)
+  assert(!state.canExportList)
+  delete session.staff.value.permissions['orders.afterSale']
+  await nextTick()
+  assert.equal(state.pendingSummary, undefined)
+  assert.equal(state.table, null)
+  assert.equal(state.applied.afterSalePendingReview, undefined)
+  assert(!state.canExportList)
+  session.staff.value.permissions['orders.afterSale'] = 'ALL'
+  state.resetFilters()
+  await setImmediate()
+  assert.equal(state.pendingSummary, undefined)
+  assert.equal(state.error, '')
 })
 
 test('详情点打印仅进入预览，撤销导出权限或订单版本过期会关闭预览', async t => {

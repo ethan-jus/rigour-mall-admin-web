@@ -53,6 +53,7 @@ const tones: Readonly<Record<string, string>> = {
   PENDING_REVIEW: 'warn', PAID: 'success', SIGNED: 'success', COMPLETED: 'success', ISSUED: 'success',
   PENDING_AFTER_SALE: 'warn', AFTER_SALE_COMPLETED: 'success',
   RETURNED: 'success', EXCHANGED: 'success', CANCELED: 'muted', REJECTED: 'danger',
+  SUCCESS: 'success', FAILED: 'danger',
 }
 const currency = new Intl.NumberFormat('zh-CN', { style: 'currency', currency: 'CNY' })
 const decimal = new Intl.NumberFormat('zh-CN', { minimumFractionDigits: 0, maximumFractionDigits: 3 })
@@ -78,6 +79,12 @@ export function shippingWarehouses(names?: readonly string[] | null) {
 
 export function formatOrderAmount(amount?: number | null) {
   return typeof amount === 'number' && Number.isFinite(amount) ? currency.format(amount) : '—'
+}
+
+/** 退款按实际币种逐笔显示，不把未返回币种的历史退款当成人民币。 */
+export function formatRefundAmount(amount: number, code: string) {
+  if (!Number.isFinite(amount) || !/^[A-Z]{3}$/.test(code)) return '-'
+  return new Intl.NumberFormat('zh-CN', { style: 'currency', currency: code, currencyDisplay: 'code' }).format(amount)
 }
 
 /** 成交数量和单价必须取自同一快照，不能用当前商品箱规倒推旧单。 */
