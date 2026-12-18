@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, shallowRef, watch } from 'vue'
+import { computed, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
 import { toast } from '../toast'
 import type { ListingLabels } from '../api/listingDisplay'
 import { getSaleableProducts, type SaleableProduct } from '../api/products'
@@ -24,15 +24,37 @@ const condition = ref(itemDraft(props.rule?.condition, 2))
 const gift = ref(itemDraft(props.rule?.gift, 1))
 const products = shallowRef<SaleableProduct[]>()
 const { busy: loadingProducts, error: optionsError, run: loadOptions } = useTask()
+const productsReady = computed(() => !!products.value && !loadingProducts.value && !optionsError.value)
+const defaultChanged = computed(() => {
+  if (!isDefault) return false
+  const original = itemDraft(props.rule?.gift, 1)
+  return amount.value !== (props.rule?.minOrderAmount ?? '') || gift.value.skuCode !== original.skuCode
+    || gift.value.quantity !== original.quantity || gift.value.unitMode !== original.unitMode
+})
+const giftRevision = ref(0)
+function resetDefault() {
+  if (!isDefault || props.busy) return
+  amount.value = props.rule?.minOrderAmount ?? ''
+  gift.value = itemDraft(props.rule?.gift, 1)
+  giftRevision.value++
+}
+defineExpose({ productsReady, defaultChanged, resetDefault })
 
 // 只在可编辑时加载。门槛和赠品共用本次表单的数据，关闭后释放，下次打开重新取数。
+let closed = false
+onBeforeUnmount(() => { closed = true })
 watch(() => props.busy, busy => {
   if (!busy && !products.value && !optionsError.value) loadProducts()
 }, { immediate: true })
 
 function loadProducts() {
   void loadOptions(async () => {
-    products.value = await getSaleableProducts()
+    try {
+      const result = await getSaleableProducts()
+      if (!closed) products.value = result
+    } catch (cause) {
+      if (!closed) throw cause
+    }
   })
 }
 
@@ -41,7 +63,11 @@ function validItem(item: PromotionItemDraft) {
 }
 
 function save() {
-  if (props.busy || !products.value) return
+  if (props.busy) return
+  if (!productsReady.value) {
+    toast(optionsError.value ? '可售商品加载失败，请重新加载后再保存。' : '正在加载可售商品，请稍后保存。', 'info')
+    return
+  }
   const minOrderAmount = amount.value
   if (typeof minOrderAmount !== 'number' || !Number.isFinite(minOrderAmount) || minOrderAmount < 0 || (isDefault && minOrderAmount === 0)) {
     toast(isDefault ? '请填写有效的订单金额门槛（大于 0）。' : '订单金额不能为负。', 'error')
@@ -65,7 +91,10 @@ function save() {
 
 <template>
   <form :id="formId" class="promotion-editor" @submit.prevent="save">
-    <button v-if="optionsError" type="button" class="btn btn-sm" :disabled="busy" @click="loadProducts">重新加载</button>
+    <p v-if="optionsError" role="alert">
+      可售商品加载失败，重新加载后可保存。
+      <button type="button" class="btn btn-sm" :disabled="busy" @click="loadProducts">重新加载</button>
+    </p>
     <p v-else-if="loadingProducts" role="status">正在加载可售商品…</p>
     <div v-if="isDefault" class="promotion-fields promotion-fields-default">
       <label class="field">
@@ -73,7 +102,7 @@ function save() {
         <input v-model.number="amount" type="number" min="0.0001" step="0.0001" placeholder="如 2000" required :disabled="busy" />
         <small>按订单折前商品金额计算</small>
       </label>
-      <PromotionItemEditor
+      <PromotionItemEditor :key="giftRevision"
         v-model="gift" product-label="赠送商品" quantity-label="赠送数量" placeholder="搜索选择赠送商品"
         :initial="rule?.gift ?? null" :labels="labels" :products="products" :busy="busy"
       />

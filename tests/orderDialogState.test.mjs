@@ -16,7 +16,8 @@ async function dialog(t, name, props) {
     }],
   })
   t.after(() => vite.close())
-  const { default: view } = await vite.ssrLoadModule('/src/views/' + name + '.vue')
+  const folder = name === 'MemberRecords' ? 'components' : 'views'
+  const { default: view } = await vite.ssrLoadModule('/src/' + folder + '/' + name + '.vue')
   const { clearToast } = await vite.ssrLoadModule('/src/toast.ts')
   const renderer = createRenderer({
     createComment: () => ({}), insert() {}, remove() {}, parentNode: () => null, nextSibling: () => null,
@@ -129,6 +130,71 @@ test('订单预览就绪前及就绪时都不打印，确认时只打印本单�
   state.print()
   assert.match(state.error, /失效/)
   assert.equal(calls.length, 4)
+})
+
+test('售后记录反查仅定位指定售后单和对应实购行，普通订单不携带售后焦点', async t => {
+  const calls = []
+  const afterSales = [{ afterSaleNo: 'AS-1' }, { afterSaleNo: 'AS-2' }]
+  t.mock.method(globalThis, 'fetch', async url => {
+    if (url.includes('/system/dicts')) {
+      const codes = new URL(url, 'http://localhost').searchParams.get('codes').split(',')
+      return Response.json(Object.fromEntries(codes.map(code => [code, [{ code: 'TEST', label: '测试' }]])))
+    }
+    calls.push(url)
+    return Response.json({
+      order: { orderNo: 'ORD-1', allowedActions: ['VIEW_ORDER'] }, afterSales,
+      items: [
+        { itemKind: 'SALE', orderItemId: '1', afterSaleStatus: 'DONE', afterSaleNo: 'AS-1' },
+        { itemKind: 'GIFT', orderItemId: '2', afterSaleNo: 'AS-2' },
+        { itemKind: 'SALE', orderItemId: '2', afterSaleStatus: 'DONE', afterSaleNo: 'AS-2' },
+      ],
+    })
+  })
+  const { state: records } = await dialog(t, 'MemberRecords', { detail: { user: {} }, tab: 'after' })
+  await setImmediate()
+  records.view('ORD-1', 'order', 'AS-2')
+  await setImmediate()
+  assert.equal(records.selectedOrder.focusAfterSaleNo, 'AS-2')
+  const { state } = await dialog(t, 'OrderDetailDialog', { ...records.selectedOrder, labels: {} })
+  await setImmediate()
+  assert.equal(state.visibleAfterSales[0].afterSaleNo, 'AS-2')
+  assert.equal(state.detail.afterSales[0].afterSaleNo, 'AS-1')
+  assert.deepEqual(state.visibleItems.map(row => row.focused), [true, false, false])
+  assert.equal(state.visibleItems[0].item.itemKind, 'SALE')
+  assert.equal(state.visibleItems[0].item.orderItemId, '2')
+  let located = false
+  state.detailBody = { querySelector: selector => {
+    assert.equal(selector, '.current-after-sale')
+    return { scrollIntoView: () => { located = true } }
+  } }
+  await nextTick()
+  assert(located)
+  records.view('ORD-1')
+  await setImmediate()
+  assert.equal(records.selectedOrder.focusAfterSaleNo, undefined)
+  const { state: normal } = await dialog(t, 'OrderDetailDialog', { ...records.selectedOrder, labels: {} })
+  await setImmediate()
+  assert.equal(normal.visibleAfterSales[0].afterSaleNo, 'AS-1')
+  assert(!normal.visibleItems.some(row => row.focused))
+  assert.deepEqual(calls, ['/api/admin/v1/trade/orders/ORD-1?focusAfterSaleNo=AS-2', '/api/admin/v1/trade/orders/ORD-1'])
+})
+
+test('售后焦点缺失或不唯一不误指其他申请，撤销订单权限后不显示详情', async t => {
+  const order = { orderNo: 'ORD-1', allowedActions: ['VIEW_ORDER'] }
+  const afterSales = [{ afterSaleNo: 'AS-1' }]
+  t.mock.method(globalThis, 'fetch', async () => Response.json({ order, afterSales }))
+  const { state } = await dialog(t, 'OrderDetailDialog', { orderNo: 'ORD-1', focusAfterSaleNo: 'AS-2', labels: {} })
+  await setImmediate()
+  assert.match(state.error, /售后单/)
+  afterSales.push({ afterSaleNo: 'AS-2' }, { afterSaleNo: 'AS-2' })
+  await state.loadDetail()
+  assert.match(state.error, /售后单/)
+  assert.equal(state.detail, null)
+  afterSales.pop()
+  order.allowedActions.length = 0
+  await state.loadDetail()
+  assert.match(state.error, /查看权限/)
+  assert.equal(state.detail, null)
 })
 
 test('详情点打印仅进入预览，撤销导出权限或订单版本过期会关闭预览', async t => {

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, shallowRef } from 'vue'
+import { computed, nextTick, onMounted, ref, shallowRef, watch } from 'vue'
 import { formatCatalogTime } from '../api/catalogTime'
 import {
   canOperateInvoice, exportInvoices, getInvoices, invoiceLabels, invoiceTaxLabel, invoiceTaxSummary, loadInvoiceLabels,
@@ -12,6 +12,7 @@ import { hasGlobalPermission as can } from '../router'
 import { useTask } from '../task'
 import { toast } from '../toast'
 import InvoiceDialog from './InvoiceDialog.vue'
+import InvoiceRelations from './InvoiceRelations.vue'
 import InvoiceFileActions from './InvoiceFileActions.vue'
 import LedgerDialog from './LedgerDialog.vue'
 import { useFinanceOrder } from './useFinanceOrder'
@@ -30,6 +31,7 @@ const listing = useTask()
 const action = useTask()
 const selected = ref<{ requestNo: string; mode: 'view' | 'edit' | 'upload' | 'delete' }>()
 const payableNo = ref('')
+const listPanel = ref<HTMLElement>()
 const canExport = computed(() => can(menu) && can(menu + '.export'))
 const blocked = computed(() => !table.value || listing.busy.value || !!listing.error.value || action.busy.value)
 const stats = computed(() => table.value?.stats)
@@ -87,8 +89,60 @@ function changeTab(businessType?: string) {
 }
 
 const { order, openingOrder, showOrder, closeOrder } = useFinanceOrder(() =>
-  can(menu) && can('orders') && !listing.busy.value && !selected.value && !payableNo.value,
+  can(menu) && can('orders') && !listing.busy.value && !payableNo.value && (!selected.value || selected.value.mode === 'view'),
 )
+
+// 列表和发票详情共用反查入口，切换弹窗时取消上一层未完成的订单查询。
+let relatedTrigger: HTMLElement | undefined
+let detailTrigger: HTMLElement | undefined
+watch(selected, closeOrder, { flush: 'sync' })
+watch(() => can(menu) && can('payables'), granted => {
+  if (!granted && payableNo.value) closeRelated()
+}, { flush: 'sync' })
+
+function showDetail(no: string, trigger: HTMLElement) {
+  detailTrigger = trigger
+  selected.value = { requestNo: no, mode: 'view' }
+}
+
+function closeDetail() {
+  selected.value = undefined
+  const trigger = detailTrigger
+  detailTrigger = undefined
+  void nextTick(() => trigger?.focus({ preventScroll: true }))
+}
+
+function openOrder(no: string, trigger: HTMLElement) {
+  if (openingOrder.value === no || order.value || payableNo.value) return
+  relatedTrigger = trigger
+  void showOrder(no)
+}
+
+function openPayable(no: string, trigger: HTMLElement) {
+  if (!can(menu) || !can('payables') || order.value || payableNo.value) return
+  relatedTrigger = trigger
+  payableNo.value = no
+}
+
+function closeRelated() {
+  closeOrder()
+  const payable = payableNo.value
+  payableNo.value = ''
+  const trigger = relatedTrigger
+  relatedTrigger = undefined
+  void nextTick(() => {
+    // 供应商换件刷新列表后，原来的按钮已随旧表格卸载。
+    const target = trigger?.isConnected ? trigger : payable
+      ? listPanel.value?.querySelector<HTMLElement>('[data-payable="' + CSS.escape(payable) + '"]') : undefined
+    const focus = target ?? listPanel.value
+    focus?.focus({ preventScroll: true })
+  })
+}
+
+async function payableSaved(message: string) {
+  await load(table.value?.page)
+  if (!listing.error.value) toast(message)
+}
 
 async function saved() {
   const mode = selected.value?.mode
@@ -148,7 +202,7 @@ onMounted(() => load())
       </form>
     </section>
 
-    <section class="panel invoice-panel" :aria-busy="listing.busy.value">
+    <section ref="listPanel" class="panel invoice-panel" tabindex="-1" :aria-busy="listing.busy.value">
       <nav class="tabs" aria-label="发票业务分组">
         <button v-for="tab in tabs" :key="tab.code ?? 'all'" class="tab" type="button"
           :class="{ 'is-active': applied.businessType === tab.code }" :aria-pressed="applied.businessType === tab.code"
@@ -189,26 +243,16 @@ onMounted(() => load())
               <tr v-if="!table.items.length"><td colspan="13"><div class="empty-state" role="status">暂无符合条件的发票。</div></td></tr>
               <tr v-for="(row, index) in table.items" :key="row.requestNo">
                 <td class="idx">{{ (table.page - 1) * table.size + index + 1 }}</td>
-                <td><b>{{ row.requestNo }}</b><small class="cell-sub">{{ formatCatalogTime(row.createdAt) }}</small></td>
+                <td v-if="row.payableNo">
+                  供应商进项票<small class="cell-sub">登记时间 {{ formatCatalogTime(row.createdAt) }}</small>
+                </td>
+                <td v-else><b>{{ row.requestNo }}</b><small class="cell-sub">{{ formatCatalogTime(row.createdAt) }}</small></td>
                 <td><span class="chip" :class="row.businessType === 'MERCHANT_ORDER' ? 'chip-brand' : 'chip-cyan'">
                   {{ statusText(labels.business, row.businessType) }}
                 </span></td>
                 <td>{{ row.applicant || '—' }}</td>
                 <td>
-                  <div v-if="row.payableNo" class="related">
-                    <button v-if="can('payables')" class="link-btn" type="button" @click="payableNo = row.payableNo">{{ row.payableNo }}</button>
-                    <span v-else>{{ row.payableNo }}</span>
-                  </div>
-                  <div v-else-if="row.orderNos?.length" class="related">
-                    <template v-for="no in row.orderNos" :key="no">
-                      <button v-if="can(menu) && can('orders')" class="link-btn" type="button" :disabled="openingOrder === no"
-                        :aria-busy="openingOrder === no" @click="showOrder(no)">
-                        {{ no }}<span v-if="openingOrder === no" role="status"> · 正在打开…</span>
-                      </button>
-                      <span v-else>{{ no }}</span>
-                    </template>
-                  </div>
-                  <span v-else>—</span>
+                  <InvoiceRelations :row="row" :opening-order="openingOrder" @order="openOrder" @payable="openPayable" />
                 </td>
                 <td class="wrap-cell">{{ row.title || '—' }}</td>
                 <td>{{ row.taxNo || '—' }}</td>
@@ -222,7 +266,7 @@ onMounted(() => load())
                 <td class="state-cell"><span class="chip" :class="chipTone(row.status)">{{ statusText(labels.status, row.status) }}</span></td>
                 <td class="op-cell">
                   <div class="op-group">
-                    <button v-if="can(menu)" class="op-btn" type="button" @click="selected = { requestNo: row.requestNo, mode: 'view' }">查看</button>
+                    <button v-if="can(menu)" class="op-btn" type="button" @click="showDetail(row.requestNo, $event.currentTarget as HTMLElement)">查看</button>
                     <button v-if="canOperateInvoice(row, 'invoicePending.edit', can)" class="op-btn" type="button"
                       @click="selected = { requestNo: row.requestNo, mode: 'edit' }">编辑</button>
                     <button v-if="canOperateInvoice(row, 'invoicePending.delete', can)" class="op-btn danger" type="button"
@@ -240,9 +284,15 @@ onMounted(() => load())
       </template>
     </section>
 
-    <InvoiceDialog v-if="selected" v-bind="selected" :stage="status" :labels="labels" @saved="saved" @close="selected = undefined" />
-    <OrderDetailDialog v-if="order && can(menu) && can('orders')" :order-no="order.no" :labels="order.labels" @close="closeOrder" />
-    <LedgerDialog v-if="payableNo" :payable-no="payableNo" @close="payableNo = ''" />
+    <InvoiceDialog v-if="selected" v-bind="selected" :stage="status" :labels="labels" @saved="saved" @close="closeDetail">
+      <template #related="{ row }">
+        <InvoiceRelations :row="row" :opening-order="openingOrder" @order="openOrder" @payable="openPayable" />
+      </template>
+    </InvoiceDialog>
+    <OrderDetailDialog v-if="order && can(menu) && can('orders')" :order-no="order.no" :labels="order.labels"
+      :readonly="!!selected" @close="closeRelated" />
+    <LedgerDialog v-if="payableNo && can(menu) && can('payables')" :payable-no="payableNo" :readonly="!!selected"
+      @close="closeRelated" @saved="payableSaved" />
   </div>
 </template>
 
@@ -256,7 +306,6 @@ onMounted(() => load())
 .invoice-table { min-width: 950px; --pin-right: 134px; table-layout: fixed; }
 .invoice-table th, .invoice-table td { padding-inline: 5px; white-space: normal; overflow-wrap: anywhere; }
 .invoice-table .chip { padding-inline: 5px; white-space: normal; }
-.invoice-table .related .link-btn { max-width: 100%; text-align: left; overflow-wrap: anywhere; }
 .invoice-table .wrap-cell { min-width: 0; }
 .invoice-table .op-cell { width: var(--pin-right); min-width: var(--pin-right); max-width: var(--pin-right); }
 .invoice-table .op-group { flex-wrap: wrap; gap: 2px; }
@@ -265,7 +314,6 @@ onMounted(() => load())
 }
 .invoice-table .empty-state { position: sticky; left: 0; width: fit-content; }
 .tone-orange .stat-value { font-size: clamp(18px, 1.55vw, 27px); }
-.related { display: grid; gap: 5px; justify-items: start; }
 .stat-value { display: block; color: var(--text-1); overflow-wrap: anywhere; }
 @media (max-width: 960px) {
   .stat-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }

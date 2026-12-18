@@ -26,6 +26,7 @@ import {
 
 const props = defineProps<{
   orderNo: string
+  focusAfterSaleNo?: string
   labels: OrderLabels
   mode?: OrderMode
   source?: OrderSource
@@ -44,6 +45,9 @@ const focus = computed(() => detail.value && props.source ? locateSource(detail.
 const detailBody = ref<HTMLElement>()
 watch(detailBody, element => {
   if (element && props.source) scrollToSource(element)
+  else if (element && props.focusAfterSaleNo) {
+    element.querySelector('.current-after-sale')?.scrollIntoView({ block: 'center', inline: 'nearest' })
+  }
 }, { flush: 'post' })
 const { current: linkedPlan, open: readPlan, close: closePlan } = useLinkedDetail<Awaited<ReturnType<typeof loadLinkedPlan>>>()
 watch([busy, action.busy], closePlan)
@@ -90,12 +94,19 @@ const orderTimeline = computed(() => {
 })
 // 接口的操作记录按发生时间正序，最近一次处理置顶，明细中的售后商品优先展示。
 const newestLogs = computed(() => detail.value?.logs?.slice().reverse() ?? [])
+const isCurrentAfterSale = (no?: string | null) => !!props.focusAfterSaleNo && no === props.focusAfterSaleNo
+const visibleAfterSales = computed(() => {
+  const rows = detail.value?.afterSales ?? []
+  const selected = rows.find(row => isCurrentAfterSale(row.afterSaleNo))
+  return selected ? [selected, ...rows.filter(row => row !== selected)] : rows
+})
 const visibleItems = computed(() => {
   const items = detail.value?.items ?? []
-  const hasService = (item: OrderDetail['items'][number]) =>
-    !!item.afterSaleStatus || item.itemStatus === 'PENDING_AFTER_SALE' || item.itemStatus === 'AFTER_SALE_COMPLETED'
-  return [...items.filter(hasService), ...items.filter(item => !hasService(item))]
-    .map(item => ({ item, pricing: itemPricing(item) }))
+  return items.map(item => {
+    const focused = item.itemKind === 'SALE' && isCurrentAfterSale(item.afterSaleNo)
+    const hasService = !!item.afterSaleStatus || item.itemStatus === 'PENDING_AFTER_SALE' || item.itemStatus === 'AFTER_SALE_COMPLETED'
+    return { item, pricing: itemPricing(item), focused, priority: focused ? 0 : hasService ? 1 : 2 }
+  }).sort((a, b) => a.priority - b.priority)
 })
 const moneyRows = computed(() => {
   const amount = detail.value?.amounts
@@ -162,10 +173,13 @@ const detailRead = useOrderRead()
 function loadDetail() {
   return run(async () => {
     detail.value = null
-    const current = await detailRead.load(signal => sourceOrder ? sourceOrder.load() : getOrder(props.orderNo, signal))
+    const current = await detailRead.load(signal => sourceOrder ? sourceOrder.load() : getOrder(props.orderNo, signal, props.focusAfterSaleNo))
     if (current === undefined) return
     if (current.order.orderNo !== props.orderNo || !canOpenOrder('view', current.order.allowedActions, can)) {
       throw new Error('订单编号或查看权限发生变化，请返回列表重新选择')
+    }
+    if (props.focusAfterSaleNo && current.afterSales?.filter(row => row.afterSaleNo === props.focusAfterSaleNo).length !== 1) {
+      throw new Error('未能唯一定位本次售后单，请返回售后记录核对单号。')
     }
     detail.value = current
     stale.value = false
@@ -302,7 +316,7 @@ onMounted(loadDetail)
                 </tr>
               </thead>
               <tbody>
-                <tr v-for="{ item, pricing } in visibleItems" :key="itemKey(item)"
+                <tr v-for="{ item, pricing, focused } in visibleItems" :key="itemKey(item)"
                   :class="{ 'after-sale-row': item.afterSaleStatus, 'source-row': item === focus?.item }">
                   <td>
                     <img
@@ -316,6 +330,7 @@ onMounted(loadDetail)
                     <b>{{ item.productName }}</b>
                     <span v-if="source || item.itemKind === 'GIFT'" class="chip chip-brand gift-tag">{{ statusText(props.labels.itemKind, item.itemKind) }}</span>
                     <span v-if="item === focus?.item" class="chip chip-warn gift-tag">本次加急商品</span>
+                    <span v-if="focused" class="chip chip-brand gift-tag">本次售后</span>
                     <small class="cell-sub">{{ [item.categoryName, item.productCode].filter(Boolean).join(' · ') || '—' }}</small>
                     <span v-if="item.afterSaleStatus" class="chip" :class="chipTone(item.afterSaleStatus)">{{ statusText(props.labels.afterSaleStatus, item.afterSaleStatus) }}</span>
                   </td>
@@ -443,10 +458,10 @@ onMounted(loadDetail)
 
         <section class="detail-section">
           <h3><span class="section-index" aria-hidden="true">05</span>售后信息</h3>
-          <ul v-if="detail.afterSales?.length" class="detail-list">
-            <li v-for="row in detail.afterSales" :key="row.afterSaleNo">
+          <ul v-if="visibleAfterSales.length" class="detail-list">
+            <li v-for="row in visibleAfterSales" :key="row.afterSaleNo" :class="{ 'current-after-sale': isCurrentAfterSale(row.afterSaleNo) }">
               <header>
-                <b>{{ row.afterSaleNo }}</b>
+                <b><template v-if="isCurrentAfterSale(row.afterSaleNo)">本次售后 · </template>{{ row.afterSaleNo }}</b>
                 <span class="chip" :class="chipTone(row.status)">{{ statusText(props.labels.afterSaleStatus, row.status) }}</span>
               </header>
               <dl class="detail-facts">
@@ -590,6 +605,8 @@ onMounted(loadDetail)
 .detail-list:not(.history) > li { min-width: 0; border: 1px solid var(--line); border-radius: 9px; background: var(--surface-2); font-size: 11.5px; overflow: hidden; }
 .detail-list header { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 6px; overflow-wrap: anywhere; }
 .detail-list:not(.history) header { padding: 7px 10px; background: var(--surface-3); }
+.detail-list:not(.history) > li.current-after-sale { border-color: var(--brand); }
+.detail-list:not(.history) .current-after-sale header { color: var(--brand); background: var(--brand-soft); }
 .detail-list header > span, .detail-list small { color: var(--text-3); font-size: 10px; }
 .detail-list p { margin: 5px 10px; overflow-wrap: anywhere; line-height: 1.55; }
 .history { max-height: 356px; overflow: auto; }
