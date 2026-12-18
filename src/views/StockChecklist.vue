@@ -6,6 +6,7 @@ import type { Sku } from '../api/supply'
 import type { Warehouse } from '../api/warehouses'
 import { useTask } from '../task'
 import StockSku from './StockSku.vue'
+import type { PagePositions } from './supplyMemory'
 
 const props = defineProps<{
   warehouse: Warehouse
@@ -15,6 +16,8 @@ const props = defineProps<{
 }>()
 const { busy, run } = useTask()
 const all = ref(!props.transfer)
+const positions: PagePositions = new Map()
+const listKey = computed(() => all.value ? 'pending' : 'transfer')
 const scope = computed(() => all.value ? undefined : props.transfer)
 const rows = computed(() => {
   const current = scope.value
@@ -47,7 +50,8 @@ function download(print: boolean) {
         <button :class="['btn btn-sm', { 'btn-soft': all }]" :disabled="busy" :aria-pressed="all" @click="all = true">本仓全部待入库</button>
       </template>
     </div>
-    <SupplyPages :key="String(all)" :busy="busy" :rows="rows" v-slot="{ part, offset }">
+    <SupplyPages :key="listKey" :list-key="listKey" :positions="positions"
+      :busy="busy" :rows="rows" v-slot="{ part, offset }">
       <div class="table-wrap">
         <table class="data-table">
           <thead><tr><th>序号</th><th>调拨单号 / 运单</th><th>商品 / 编码</th><th>调出仓库</th><th>包装参考</th><th>发出</th><th>待核件数</th><th>核对提示</th></tr></thead>
