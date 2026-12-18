@@ -229,7 +229,7 @@ function toggle(id: string, event: Event) {
     </article>
   </div>
   <OverviewDetail v-if="detail" :detail="detail" @close="detail = undefined" />
-  <FulfillmentTasks v-if="task" :warehouse="task.warehouse" :initial="task.number" :inventory-busy="busy"
+  <FulfillmentTasks v-if="task" :warehouse="task.warehouse" :initial="{ taskNo: task.number }" :inventory-busy="busy"
     @close="task = undefined" @refresh="refresh" />
 </template>
 
