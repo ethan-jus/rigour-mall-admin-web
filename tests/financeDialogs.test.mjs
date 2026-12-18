@@ -46,6 +46,23 @@ test('财务对话框按各自权限渲染，供应商换件回填实际票面�
   assert.doesNotMatch(denied, /发票查看|下载原件/)
   const granted = await render('InvoiceFileActions', file, ['invoiceDone.preview', 'invoiceDone'])
   assert.match(granted, /下载原件/)
+  const merchant = { row: { status: 'PENDING', orderNos: ['DD-A', 'DD-B'] }, openingOrder: 'DD-A' }
+  const links = await render('InvoiceRelations', merchant, ['invoicePending', 'orders'])
+  assert.equal(links.match(/<button /g)?.length, 2)
+  assert.equal(links.match(/正在打开/g)?.length, 1)
+  assert.match(links, /aria-busy="true"[^>]*>DD-A/)
+  assert.match(links, /aria-busy="false"[^>]*>DD-B/)
+  for (const denied of [['invoicePending'], ['invoiceDone', 'orders']]) {
+    const text = await render('InvoiceRelations', merchant, denied)
+    assert.doesNotMatch(text, /<button|正在打开/)
+    assert.match(text, /DD-A.*DD-B/)
+  }
+  const supplier = { row: { status: 'ISSUED', payableNo: 'AP-1', orderNos: [] }, openingOrder: '' }
+  const linked = await render('InvoiceRelations', supplier, ['invoiceDone', 'payables'])
+  assert.match(linked, /应付单号.*<button [^>]*>AP-1/)
+  const plain = await render('InvoiceRelations', supplier, ['invoiceDone', 'payables.invoice'])
+  assert.match(plain, /应付单号.*AP-1/)
+  assert.doesNotMatch(plain, /<button/)
   const payable = { payableNo: 'AP-BJ-01', amount: 7890, supplierName: '测试供应商', invoiceStatus: 'PENDING' }
   const codes = ['payables', 'payables.invoice']
   const upload = await render('InvoiceDialog', { mode: 'upload', payable }, codes)

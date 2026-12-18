@@ -21,9 +21,11 @@ test('仓库筛选按申请时间、原商品及进度，刷新回退到有效�
   }))
   const invoice = { status: 'INVOICE', no: 'F1', occurredAt: rows[0].occurredAt }
   const lot = { id: 'lot', skuId: 'other', remainingQty: 2, receivedAt: rows[0].occurredAt }
-  const data = shallowRef({ lots: [lot], skus: [{ id: 'other', productName: '标准' }], activities: [...rows, invoice] })
-  const { tab, page, count, total, clampPage, filters } = useWarehouseList(data, ref('W'))
+  const data = shallowRef({ lots: [lot], transfers: [], skus: [{ id: 'other', productName: '标准' }], activities: [...rows, invoice] })
+  const { tab, page, size, count, total, clampPage, filters } = useWarehouseList(data, ref('W'))
+  filters.keyword = '标准'
   tab.value = '待售后'
+  size.value = 8
   page.value = 2
   Object.assign(filters, { keyword: '标准', saleType: 'EXCHANGE', saleStatus: 'DIFFERENCE', from: '2026-12-18' })
   assert.equal(page.value, 1)
@@ -32,6 +34,13 @@ test('仓库筛选按申请时间、原商品及进度，刷新回退到有效�
   assert.equal(count('全部'), 10)
   assert.equal(filters.saleStatus, 'DIFFERENCE')
   page.value = 2
+  tab.value = '申请发票'
+  assert.equal(filters.saleType, '')
+  assert.equal(count('待售后'), 9)
+  tab.value = '待售后'
+  assert.equal(size.value, 8)
+  assert.equal(page.value, 2)
+  assert.equal(filters.saleType, 'EXCHANGE')
   data.value = { ...data.value, activities: [...rows.slice(1), invoice] }
   clampPage()
   assert.equal(total.value, 8)
@@ -41,6 +50,14 @@ test('仓库筛选按申请时间、原商品及进度，刷新回退到有效�
   filters.keyword = ''
   tab.value = '申请发票'
   assert.equal(total.value, 1)
+  assert.equal(filters.saleStatus, '')
+  assert.equal(count('待售后'), 0)
+  tab.value = '待售后'
+  assert.equal(filters.saleStatus, 'RESEND')
+  assert.equal(total.value, 0)
+  filters.saleStatus = 'DIFFERENCE'
+  assert.equal(count('待售后'), 8)
+  assert.equal(total.value, 8)
 })
 
 test('按配送行匹配可申请商品，拒绝返回错单，重试沿用键且保留仓库范围', async t => {

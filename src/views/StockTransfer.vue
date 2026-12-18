@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
+import { checkRows, type RowLocator } from '../api/rowError'
 import {
   inspected, pending, pendingTotal, signTransfer, stockTime, transferStatus,
   type Inspection, type Transfer,
@@ -7,6 +8,7 @@ import {
 import { newRequestKey, type Sku } from '../api/supply'
 import type { Warehouse } from '../api/warehouses'
 import { useTask } from '../task'
+import SupplyPages from '../components/SupplyPages.vue'
 import EditorDialog from '../components/EditorDialog.vue'
 import EvidencePhotos from '../components/EvidencePhotos.vue'
 import StockSku from './StockSku.vue'
@@ -34,6 +36,7 @@ const awaiting = transfer.items.filter(item =>
   (props.itemId === undefined || item.id === props.itemId) && pending(item) > 0)
 const incoming = transfer.toWarehouseId === warehouse.id && awaiting.length > 0
 const directSign = props.sign && incoming && can('sign')
+const locator = ref<RowLocator>()
 const rows = ref<Inspection[]>([])
 const products = new Map(transfer.items.map((item) => [item.id, item]))
 const sku = (itemId: string) => props.skus.get(products.get(itemId)!.skuId)
@@ -63,7 +66,7 @@ function fill() {
 function save() {
   if (locked.value || !mode.value) return
   void run(async () => {
-    await signTransfer(transfer, requestKey, rows.value, photoKeys.value)
+    await checkRows(locator.value, () => signTransfer(transfer, requestKey, rows.value, photoKeys.value))
     emit('saved', mode.value === 'sign' ? '签收已登记，合格件优先补占本仓订单缺口，余量计入可用库存' : '短少已确认，已核减目标仓在途数量')
   })
 }
@@ -80,28 +83,31 @@ function save() {
         <span>本单待收 {{ pendingTotal(transfer) }} 件</span>
       </div>
       <h3>商品与数量</h3>
-      <div class="table-wrap">
-        <table class="data-table">
-          <thead>
-            <tr><th>商品 / 规格</th><th>调出批次</th><th>箱规</th><th>转出</th><th>合格</th><th>破损</th><th>拒收</th><th>确认短少</th><th>待收</th></tr>
-          </thead>
-          <tbody>
-            <tr v-for="item in transfer.items" :key="item.id" :class="{ highlight: item.id === itemId }">
-              <td class="wrap-cell">
-                <StockSku :id="item.skuId" :sku="sku(item.id)" photo detail />
-              </td>
-              <td>{{ item.lotId || '—' }}</td>
-              <td>{{ item.packQty ? item.packQty + ' 件/箱' : '—' }}</td>
-              <td>{{ item.shippedQty }}</td>
-              <td>{{ item.qualifiedQty }}</td>
-              <td>{{ item.damagedQty }}</td>
-              <td>{{ item.rejectedQty }}</td>
-              <td>{{ item.shortQty }}</td>
-              <td><b>{{ pending(item) }}</b> 件</td>
-            </tr>
-          </tbody>
-        </table>
-      </div>
+      <SupplyPages :focus-index="transfer.items.findIndex(item => item.id === itemId)" :rows="transfer.items" v-slot="{ part, offset }">
+        <div class="table-wrap">
+          <table class="data-table">
+            <thead>
+              <tr><th>序号</th><th>商品 / 规格</th><th>调出批次</th><th>箱规</th><th>转出</th><th>合格</th><th>破损</th><th>拒收</th><th>确认短少</th><th>待收</th></tr>
+            </thead>
+            <tbody>
+              <tr v-for="(item, i) in part" :key="item.id" :class="{ highlight: item.id === itemId }">
+                <td class="idx">{{ offset + i + 1 }}</td>
+                <td class="wrap-cell">
+                  <StockSku :id="item.skuId" :sku="sku(item.id)" photo detail />
+                </td>
+                <td>{{ item.lotId || '—' }}</td>
+                <td>{{ item.packQty ? item.packQty + ' 件/箱' : '—' }}</td>
+                <td>{{ item.shippedQty }}</td>
+                <td>{{ item.qualifiedQty }}</td>
+                <td>{{ item.damagedQty }}</td>
+                <td>{{ item.rejectedQty }}</td>
+                <td>{{ item.shortQty }}</td>
+                <td><b>{{ pending(item) }}</b> 件</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </SupplyPages>
       <h3>调拨与收货信息</h3>
       <dl class="facts">
         <dt>调拨仓库</dt><dd>{{ transfer.fromName }} → {{ transfer.toName }}</dd>
@@ -119,16 +125,20 @@ function save() {
       <EvidencePhotos v-if="transfer.photoKeys?.length" :model-value="transfer.photoKeys" readonly />
       <span v-else class="muted">未上传转出凭证</span>
       <h3 v-if="transfer.receipts.length">收货记录</h3>
-      <details v-for="receipt in transfer.receipts" :key="receipt.receiptNo">
-        <summary>{{ stockTime(receipt.receivedAt) }} · {{ receipt.receiptNo }} · {{ receipt.items.length }} 项</summary>
-        <p v-for="item in receipt.items" :key="item.itemId" class="record">
-          {{ sku(item.itemId)?.skuCode || item.itemId }} · 来源批次 {{ products.get(item.itemId)?.lotId || '—' }}
-          · 合格 {{ item.qualifiedQty }} 件，破损 {{ item.damagedQty }} 件，
-          拒收 {{ item.rejectedQty }} 件，短少 {{ item.shortQty }} 件
-          <span v-if="item.reason"> · {{ item.reason }}</span>
-        </p>
-        <EvidencePhotos v-if="receipt.photoKeys?.length" :model-value="receipt.photoKeys" readonly />
-      </details>
+      <SupplyPages :rows="transfer.receipts" v-slot="{ part: records, offset: start }">
+        <details v-for="(receipt, index) in records" :key="receipt.receiptNo">
+          <summary>{{ start + index + 1 }}. {{ stockTime(receipt.receivedAt) }} · {{ receipt.receiptNo }} · {{ receipt.items.length }} 项</summary>
+          <SupplyPages :rows="receipt.items" v-slot="{ part, offset }">
+            <p v-for="(item, i) in part" :key="item.itemId" class="record">
+              {{ offset + i + 1 }}. {{ sku(item.itemId)?.skuCode || item.itemId }} · 来源批次 {{ products.get(item.itemId)?.lotId || '—' }}
+              · 合格 {{ item.qualifiedQty }} 件，破损 {{ item.damagedQty }} 件，
+              拒收 {{ item.rejectedQty }} 件，短少 {{ item.shortQty }} 件
+              <span v-if="item.reason"> · {{ item.reason }}</span>
+            </p>
+          </SupplyPages>
+          <EvidencePhotos v-if="receipt.photoKeys?.length" :model-value="receipt.photoKeys" readonly />
+        </details>
+      </SupplyPages>
       <div class="form-actions">
         <small v-if="incoming">{{ focused ? '仅办理高亮行，整单办理请从调拨记录进入。' : '请先核对商品和数量，再办理本单签收。' }}</small>
         <button class="btn" :disabled="locked" @click="emit('close')">关闭</button>
@@ -160,43 +170,46 @@ function save() {
         </button>
       </div>
       <p v-else class="error">仅登记已核实的最终短少。确认后会核减在途件数，仍可能送达的商品请保持待收。</p>
-      <div class="table-wrap">
-        <table class="data-table">
-          <thead>
-            <tr>
-              <th>商品 / 批次</th><th>待收</th>
-              <template v-if="mode === 'sign'"><th>合格</th><th>破损</th><th>拒收</th></template>
-              <th v-else>确认短少</th>
-              <th>办理后待收</th><th>差异原因</th>
-            </tr>
-          </thead>
-          <tbody>
-            <tr v-for="row in rows" :key="row.itemId" :class="{ highlight: row.itemId === itemId }">
-              <td class="wrap-cell">
-                <StockSku :id="products.get(row.itemId)!.skuId" :sku="sku(row.itemId)" photo />
-                <span class="cell-sub">批次 {{ products.get(row.itemId)?.lotId }}</span>
-              </td>
-              <td>{{ remaining(row.itemId) }}</td>
-              <template v-if="mode === 'sign'">
-                <td v-for="field in (['qualifiedQty', 'damagedQty', 'rejectedQty'] as const)" :key="field">
-                  <label class="field">
-                    <input v-model.number="row[field]" type="number" required min="0" step="1" :max="remaining(row.itemId)"
-                      :aria-label="({ qualifiedQty: '合格件数', damagedQty: '破损件数', rejectedQty: '拒收件数' })[field]" />
-                  </label>
+      <SupplyPages ref="locator" :busy="locked" :rows="rows" v-slot="{ part, offset }">
+        <div class="table-wrap">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>序号</th><th>商品 / 批次</th><th>待收</th>
+                <template v-if="mode === 'sign'"><th>合格</th><th>破损</th><th>拒收</th></template>
+                <th v-else>确认短少</th>
+                <th>办理后待收</th><th>差异原因</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr v-for="(row, i) in part" :key="row.itemId" :class="{ highlight: row.itemId === itemId }">
+                <td class="idx">{{ offset + i + 1 }}</td>
+                <td class="wrap-cell">
+                  <StockSku :id="products.get(row.itemId)!.skuId" :sku="sku(row.itemId)" photo />
+                  <span class="cell-sub">批次 {{ products.get(row.itemId)?.lotId }}</span>
                 </td>
-              </template>
-              <td v-else><label class="field">
-                <input v-model.number="row.shortQty" type="number" min="0" required step="1" :max="remaining(row.itemId)" aria-label="确认短少件数" />
-              </label></td>
-              <td>{{ remaining(row.itemId) - inspected(row) }}</td>
-              <td><label class="field">
-                <input v-model.trim="row.reason" maxlength="500" :required="row.damagedQty + row.rejectedQty + row.shortQty > 0"
-                  aria-label="差异原因" placeholder="有差异时必填" />
-              </label></td>
-            </tr>
-          </tbody>
-        </table>
-      </div>
+                <td>{{ remaining(row.itemId) }}</td>
+                <template v-if="mode === 'sign'">
+                  <td v-for="field in (['qualifiedQty', 'damagedQty', 'rejectedQty'] as const)" :key="field">
+                    <label class="field">
+                      <input v-model.number="row[field]" type="number" required min="0" step="1" :max="remaining(row.itemId)"
+                        :aria-label="({ qualifiedQty: '合格件数', damagedQty: '破损件数', rejectedQty: '拒收件数' })[field]" />
+                    </label>
+                  </td>
+                </template>
+                <td v-else><label class="field">
+                  <input v-model.number="row.shortQty" type="number" min="0" required step="1" :max="remaining(row.itemId)" aria-label="确认短少件数" />
+                </label></td>
+                <td>{{ remaining(row.itemId) - inspected(row) }}</td>
+                <td><label class="field">
+                  <input v-model.trim="row.reason" maxlength="500" :required="row.damagedQty + row.rejectedQty + row.shortQty > 0"
+                    aria-label="差异原因" placeholder="有差异时必填" />
+                </label></td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </SupplyPages>
       <fieldset :disabled="busy">
         <legend>核货凭证</legend>
         <EvidencePhotos v-model="photoKeys" @busy="uploading = $event" />

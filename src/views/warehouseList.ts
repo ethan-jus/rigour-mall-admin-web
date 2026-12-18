@@ -31,34 +31,39 @@ type Location = { view: View; tab: Tab; page: number; size: number; filters: Fil
 
 export function useWarehouseList(data: Ref<Inventory>, warehouseId: Ref<string>) {
   const view = ref<View>('库存明细')
-  const tab = ref<Tab>('全部')
+  const activeTab = ref<Tab>('全部')
   const filters = reactive({ ...empty })
   const page = ref(1)
-  const size = ref(8)
+  const size = ref(20)
+  const positions = new Map<string, Location>()
+  const tab = computed({ get: () => activeTab.value, set: selectTab })
   const selected = ref<string[]>([])
-  const trail = ref<Location[]>([])
-  const previous = computed(() => trail.value.at(-1)?.view)
+  const trail = ref<{ source: Location; query: Partial<Filters>; tabs: Map<string, Location> }[]>([])
+  const trace = computed(() => trail.value.at(-1))
+  const previous = computed(() => trace.value?.source.view)
+  const tabPositions = computed(() => trace.value?.tabs ?? positions)
   const skus = computed(() => new Map(data.value.skus.map(s => [s.id, s])))
   const sku = (id: string | null) => id ? skus.value.get(id) : undefined
 
-  function keywordMatches(...values: (string | null | undefined)[]) {
+  function keywordMatches(filters: Filters, ...values: (string | null | undefined)[]) {
     if (!filters.keyword) return true
     const term = filters.keyword.toLowerCase()
     return values.some(text => text?.toLowerCase().includes(term))
   }
-  function matches(id: string | null, ...other: (string | null | undefined)[]) {
+  function matchesWith(filters: Filters, id: string | null, ...other: (string | null | undefined)[]) {
     const product = sku(id)
     if (filters.category && filters.category !== (product?.categoryCode || product?.categoryName)) return false
     if (filters.supplier && filters.supplier !== (product?.supplierCode || product?.supplierName)) return false
     if (filters.skuId && id !== filters.skuId) return false
-    return keywordMatches(product?.productName, product?.productCode, product?.skuCode,
+    return keywordMatches(filters, product?.productName, product?.productCode, product?.skuCode,
       product?.specSummary, product?.categoryName, ...other)
   }
-  function during(time?: string | null) {
-    if (!filters.from && !filters.to) return true
+  const matches = (id: string | null, ...other: (string | null | undefined)[]) => matchesWith(filters, id, ...other)
+  function during(time?: string | null, filtersForDate = filters) {
+    if (!filtersForDate.from && !filtersForDate.to) return true
     if (!time) return false
     const day = stockTime(time).slice(0, 10)
-    return (!filters.from || day >= filters.from) && (!filters.to || day <= filters.to)
+    return (!filtersForDate.from || day >= filtersForDate.from) && (!filtersForDate.to || day <= filtersForDate.to)
   }
   const balances = computed(() => data.value.balances.filter(b =>
     matches(b.skuId) && (!filters.balance || balanceTests[filters.balance].test(b))))
@@ -86,30 +91,45 @@ export function useWarehouseList(data: Ref<Inventory>, warehouseId: Ref<string>)
     return items.length ? [{ transfer: t, items }] : []
   }))
   const pendingRows = computed(() => pendingLines(data.value.transfers, warehouseId.value))
-  const incoming = computed(() => pendingRows.value.filter(({ transfer: t, item: i }) =>
-    during(t.dispatchedAt) && matches(i.skuId, i.lotId, t.transferNo, t.trackingNo, t.fromName)))
   const rows = computed(() => inventoryRows(data.value))
-  const matched = computed(() => rows.value.filter(({ skuId, lot, activity: a }) =>
-    during(lot?.receivedAt || a?.occurredAt) && matches(skuId, lot?.id, lot?.sourceNo, a?.no, a?.trackingNo,
-      a?.orderNo, a?.afterSale?.productName, a?.afterSale?.spec, a?.taskLine?.productName, a?.taskLine?.skuCode)))
-  // 其他标签切入时会清除售后专属条件，预告数量也只对售后标签使用这两个条件。
-  const saleRows = computed(() => matched.value.filter(({ activity }) => {
-    const sale = activity?.afterSale
-    return (!filters.saleType || filters.saleType === sale?.type) &&
-      (!filters.saleStatus || filters.saleStatus === (sale ? saleStage(sale) : 'UNKNOWN'))
-  }))
-  const visible = computed(() => visibleStock(matched.value, filters.phase))
-  // 计数预告目标标签的结果。发票按单据查，切入时清除品类、供应商和规格。
-  const invoices = computed(() => rows.value.filter(({ activity }) => activity?.status === 'INVOICE' &&
-    during(activity.occurredAt) && keywordMatches(activity.no, activity.orderNo, activity.trackingNo)))
-  function count(name: Tab) {
-    if (name === '待入库') return incoming.value.length
-    if (name === '全部') return visible.value.length
-    if (name === '申请发票') return invoices.value.length
-    if (name === '待售后' || name === '已售后') return saleRows.value.filter(r => r.status === name).length
-    const list = name === '待出库' ? visible.value : matched.value
-    return list.filter(r => r.status === name).length
+  function incomingFor(query: Filters) {
+    return pendingRows.value.filter(({ transfer: t, item: i }) =>
+      during(t.dispatchedAt, query) && matchesWith(query, i.skuId, i.lotId, t.transferNo, t.trackingNo, t.fromName))
   }
+  function matchedFor(query: Filters) {
+    return rows.value.filter(({ skuId, lot, activity: a }) =>
+      (!query.saleType || query.saleType === a?.afterSale?.type) &&
+      (!query.saleStatus || query.saleStatus === (a?.afterSale ? saleStage(a.afterSale) : 'UNKNOWN')) &&
+      during(lot?.receivedAt || a?.occurredAt, query) && matchesWith(query, skuId, lot?.id, lot?.sourceNo, a?.no,
+        a?.trackingNo, a?.orderNo, a?.afterSale?.productName, a?.afterSale?.spec, a?.taskLine?.productName, a?.taskLine?.skuCode))
+  }
+  function invoicesFor(query: Filters) {
+    return rows.value.filter(({ activity }) => activity?.status === 'INVOICE' &&
+      during(activity.occurredAt, query) && keywordMatches(query, activity.no, activity.orderNo, activity.trackingNo))
+  }
+  const incoming = computed(() => incomingFor(filters))
+  const matched = computed(() => matchedFor(filters))
+  const visible = computed(() => visibleStock(matched.value, filters.phase))
+  const invoices = computed(() => invoicesFor(filters))
+  // 普通标签各自查询。由汇总定位规格时，首次切换保留该规格及适用的出库阶段。
+  function tabQuery(name: Tab) {
+    if (name === tab.value) return filters
+    const saved = tabPositions.value.get(name)
+    if (saved) return saved.filters
+    if (name === '申请发票') return empty
+    const { skuId = '', phase = '' } = trace.value?.query ?? filters
+    const stage = name === '待出库' || name === '全部' ? phase : ''
+    return skuId || stage ? { ...empty, skuId, phase: stage } : empty
+  }
+  // 徽标与目标标签使用相同筛选。无条件时复用全量行，不随翻页、勾选重新扫描。
+  const counts = computed(() => new Map(tabs.map(name => {
+    const query = tabQuery(name)
+    if (name === '待入库') return [name, query === empty ? pendingRows.value.length : incomingFor(query).length]
+    if (name === '申请发票') return [name, invoicesFor(query).length]
+    const list = query === filters ? visible.value : visibleStock(query === empty ? rows.value : matchedFor(query), query.phase)
+    return [name, name === '全部' ? list.length : list.filter(r => r.status === name).length]
+  })))
+  const count = (name: Tab) => counts.value.get(name)
   const inboundTab = computed(() => view.value === '库存明细' && tab.value === '待入库')
   const stock = computed(() => {
     if (view.value === '入库批次') {
@@ -117,7 +137,6 @@ export function useWarehouseList(data: Ref<Inventory>, warehouseId: Ref<string>)
         (!filters.remainder || (filters.remainder === 'zero' ? lot.remainingQty === 0 : lot.remainingQty > 0)))
     }
     if (tab.value === '申请发票') return invoices.value
-    if (tab.value === '待售后' || tab.value === '已售后') return saleRows.value.filter(r => r.status === tab.value)
     return tab.value === '全部' ? visible.value : visible.value.filter(r => r.status === tab.value)
   })
   const total = computed(() => {
@@ -138,51 +157,78 @@ export function useWarehouseList(data: Ref<Inventory>, warehouseId: Ref<string>)
   // 先同步清理无效条件和勾选，再恢复来源页页码，不把异步 watch 带到下一页。
   watch([filters, size], firstPage, { flush: 'sync' })
   watch(page, () => { selected.value = [] }, { flush: 'sync' })
-  watch(tab, name => {
-    if (name !== '全部' && name !== '待出库') filters.phase = ''
-    if (name !== '待售后' && name !== '已售后') filters.saleType = filters.saleStatus = ''
-    if (name === '申请发票') filters.category = filters.supplier = filters.skuId = ''
-    firstPage()
-  }, { flush: 'sync' })
   function reset() {
     Object.assign(filters, empty)
-    tab.value = '全部'
     firstPage()
   }
-  function show(name: View, values: Partial<Filters> = {}) {
-    reset()
+  function remember() {
+    const location = { view: view.value, tab: tab.value, page: page.value, size: size.value, filters: { ...filters } }
+    // 追溯中的临时查询只放入返回栈，不覆盖从普通页签进入时保存的条件。
+    if (!trace.value) positions.set(view.value, location)
+    if (view.value === '库存明细') tabPositions.value.set(tab.value, location)
+    return location
+  }
+  function restore(location: Location) {
+    view.value = location.view
+    activeTab.value = location.tab
+    Object.assign(filters, location.filters)
+    size.value = location.size
+    page.value = location.page
+    selected.value = []
+    clampPage()
+  }
+  function selectTab(name: Tab) {
+    if (name === tab.value) return
+    remember()
+    const saved = tabPositions.value.get(name)
+    if (saved) return restore(saved)
+    Object.assign(filters, tabQuery(name))
+    activeTab.value = name
+    size.value = 20
+    firstPage()
+  }
+  function show(name: View, values: Partial<Filters> = {}, target: Tab = '全部') {
     view.value = name
-    size.value = name === '库存明细' ? 8 : 20
+    activeTab.value = target
+    size.value = 20
+    reset()
     Object.assign(filters, values)
   }
   function go(name: View, values: Partial<Filters>) {
-    trail.value.push({ view: view.value, tab: tab.value, page: page.value, size: size.value, filters: { ...filters } })
+    trail.value.push({ source: remember(), query: values, tabs: new Map() })
     show(name, values)
   }
   function clampPage() {
     page.value = Math.max(1, Math.min(page.value, Math.ceil(total.value / size.value)))
   }
   function back() {
-    const source = trail.value.pop()
-    if (!source) return
-    show(source.view, source.filters)
-    tab.value = source.tab
-    size.value = source.size
-    page.value = source.page
-    clampPage()
+    const source = trail.value.pop()?.source
+    if (source) restore(source)
   }
-  function switchView(name: View, values?: Partial<Filters>) {
+  function switchView(name: View, values?: Partial<Filters>, target?: Tab) {
     if (!values && name === view.value) return
-    const index = values ? -1 : trail.value.map(item => item.view).lastIndexOf(name)
+    const index = values ? -1 : trail.value.map(item => item.source.view).lastIndexOf(name)
     if (index >= 0) {
       trail.value.length = index + 1
       back()
     } else {
+      remember()
       trail.value = []
-      show(name, values)
+      const saved = !values && positions.get(name)
+      if (saved) restore(saved)
+      else show(name, values, target)
     }
   }
+  function snapshot() {
+    return { current: remember(), positions, trail: trail.value }
+  }
+  function resume(saved: ReturnType<typeof snapshot>) {
+    saved.positions.forEach((location, key) => positions.set(key, location))
+    trail.value = saved.trail
+    restore(saved.current)
+  }
   return {
+    snapshot, resume,
     view, tab, filters, page, size, selected, previous, skus, sku, balances, entries, ledgerQuery, transfers,
     released, relatedTask, pendingRows, incoming, count, inboundTab, stock, total, offset, current, reset, go, back, switchView, clampPage,
   }

@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref } from 'vue'
+import { matchedCategory, commonMinimum, supplySkus } from '../views/productForm'
 import { categoryOptions, type CategoryOption } from '../api/categories'
 import { choices, dictLabel, loadDicts, type DictMap } from '../api/dicts'
 import {
@@ -14,7 +15,6 @@ import {
   productDictCodes,
   productSummary,
   saveProduct,
-  skuStatusLabels,
   updateProductStatus,
   type MasterStatus,
   type ProductDetail,
@@ -25,9 +25,11 @@ import {
 } from '../api/products'
 import { supplierOptions, type SupplierOption } from '../api/suppliers'
 import { type Page } from '../api/system'
-import { can } from '../router'
+import { can, hasGlobalPermission, linkFor, router } from '../router'
 import { useTask } from '../task'
 import PageTitle from '../components/PageTitle.vue'
+import { masterWorkbook } from '../api/workbook'
+import MasterDelete from '../components/MasterDelete.vue'
 import MasterBatch from '../components/MasterBatch.vue'
 import MasterAudit from '../components/MasterAudit.vue'
 import StatStrip from '../components/StatStrip.vue'
@@ -38,17 +40,19 @@ import FileUpload from '../components/FileUpload.vue'
 
 const { run, error, busy } = useTask()
 const uploading = ref(false)
+const canImport = computed(() => hasGlobalPermission('products') && hasGlobalPermission('products.create') && hasGlobalPermission('products.import'))
+const canExport = computed(() => hasGlobalPermission('products') && hasGlobalPermission('products.export'))
+const workbook = masterWorkbook('products', '商品列表')
 
 const emptyFilters: ProductFilters = {
   keyword: '',
   categoryId: '',
   masterStatus: '',
   supplierId: '',
-  enabled: '',
 }
 const filters = reactive<ProductFilters>({ ...emptyFilters })
 const applied = ref<ProductFilters>({ ...emptyFilters })
-const data = ref<Page<ProductItem>>({ items: [], page: 1, size: 20, total: 0 })
+const data = ref<Page<ProductItem>>({ items: [], page: 1, size: 10, total: 0 })
 const summary = ref<ProductSummary>()
 const categories = ref<CategoryOption[]>([])
 const suppliers = ref<SupplierOption[]>([])
@@ -58,29 +62,47 @@ const stock = ref<Awaited<ReturnType<typeof productStock>>>(null)
 const activeCategories = computed(() => categories.value.filter(c => c.enabled && c.published))
 let matchRequest = 0
 
+const matching = ref(false)
+const minimum = ref<number | ''>(1)
+const matchHint = computed(() => {
+  if (!draft.name) return '请先选择商品，系统将自动匹配该商品对应的供货商。'
+  if (matching.value) return '正在匹配供货商…'
+  if (!matches.value.length) return '未找到可供应该商品的供货商。请先在供应商档案的「可供应商品信息」中维护，或调整搜索关键词。'
+  return '已匹配 ' + matches.value.length + ' 家供货商（已去重）：' +
+    matches.value.slice(0, 3).map(s => s.shortName || s.name).join('、') + (matches.value.length > 3 ? ' 等' : '') + '。'
+})
+
 async function matchName() {
   const request = ++matchRequest
+  const name = draft.name.trim()
   matches.value = []
-  draft.supplierId = ''
-  if (!draft.name) return
+  // 编辑时名称变化只刷新候选项，保留当前绑定和用户已作出的选择。
+  if (!current.value) {
+    draft.supplierId = ''
+    const hit = matchedCategory(name, productChoices.value, activeCategories.value)
+    if (!name || hit || draft.categoryId === autoCategory) draft.categoryId = hit
+    autoCategory = hit
+  }
+  matching.value = !!name
+  if (!name) return
   try {
-    const result = await matchingSuppliers(draft.name, current.value?.id)
-    if (request === matchRequest) matches.value = result
+    const result = await matchingSuppliers(name, current.value?.id)
+    if (request !== matchRequest) return
+    matches.value = result
+    if (!current.value) draft.supplierId = result[0]?.id || ''
   } catch (cause) {
     if (request === matchRequest) error.value = cause instanceof Error ? cause.message : '无法查询供货商'
+  } finally {
+    if (request === matchRequest) matching.value = false
   }
 }
 
-function updateBoxRatio() {
-  for (const sku of draft.skus) {
-    if (!sku.id && !sku.customBox) sku.piecesPerBox = draft.boxRatio
-  }
-}
+let autoCategory = ''
 const dicts = ref<DictMap>({})
 
 const detailTabs = ['基础信息', '规格单位信息', 'SPU 属性', 'SKU 规格', '供货信息', '合规信息', '其他', '系统自动生成字段']
 const detailTab = ref(detailTabs[0])
-const dialogMode = ref<'closed' | 'view' | 'edit' | 'delete'>('closed')
+const dialogMode = ref<'closed' | 'import' | 'view' | 'edit' | 'delete'>('closed')
 const current = ref<ProductItem>()
 const currentDetail = ref<ProductDetail>()
 
@@ -94,14 +116,6 @@ const supplierNameMap = computed(() => {
   const map = new Map<string, string>()
   for (const s of suppliers.value) {
     map.set(s.id, s.shortName || s.name)
-  }
-  return map
-})
-
-const saleUomLabelMap = computed(() => {
-  const map = new Map<string, string>()
-  for (const d of saleUomOptions.value) {
-    map.set(d.code, d.label)
   }
   return map
 })
@@ -146,11 +160,18 @@ function emptyDraft(): ProductDraft {
 const draft = reactive<ProductDraft>(emptyDraft())
 
 const cards = computed(() => [
-  { label: '商品数量', value: summary.value?.total, unit: '款', tone: 'violet', icon: '▣', foot: '全部建档 SPU' },
-  { label: '可售商品', value: summary.value?.active, unit: '款', tone: 'green', icon: '↗', foot: '可供在售与备货选用' },
-  { label: '停售 / 草稿商品', value: summary.value?.inactive, unit: '款', tone: 'orange', icon: '○', foot: '停售归档或未启用' },
-  { label: '低库存预警', value: stock.value?.low, unit: '款', tone: 'red', icon: '⚠', foot: stock.value ? '授权仓库可用库存合计低于 5 件' : '暂无可查看的仓库' },
+  { label: '商品数量', value: summary.value?.total, unit: '个', tone: 'violet', icon: '▣', foot: '全部 SPU' },
+  { label: '可售商品', value: summary.value?.active, unit: '个', tone: 'green', icon: '↗', foot: '可发布上架' },
+  { label: '停售商品', value: summary.value?.inactive, unit: '个', tone: 'orange', icon: '○', foot: '停售 / 草稿' },
+  { jump: 'overview', label: '低库存预警', value: stock.value?.low, unit: '个', tone: 'red', icon: '⚠', foot: stock.value ? '低于 5 件需补货' : '暂无可查看的仓库' },
 ])
+
+function selectCard(jump?: string) {
+  if (jump) {
+    const path = linkFor(jump)
+    if (path) void router.push(path)
+  } else void run(() => load(1))
+}
 
 function formatPrice(val: number | null | undefined): string {
   if (val === null || val === undefined || Number.isNaN(Number(val))) return '—'
@@ -164,7 +185,6 @@ function supplierLabel(supplierId: string | null): string {
 
 function masterChipClass(status: MasterStatus) {
   if (status === 'ACTIVE') return 'chip-success'
-  if (status === 'DRAFT') return 'chip-warn'
   return 'chip-muted'
 }
 
@@ -200,6 +220,9 @@ function reset() {
 function openCreate() {
   void run(async () => {
     ++matchRequest
+    matching.value = false
+    autoCategory = ''
+    minimum.value = 1
     matches.value = []
     await refreshReferences()
     productChoices.value = await simpleProductOptions()
@@ -212,9 +235,14 @@ function openCreate() {
 
 function openEdit(item: ProductItem) {
   void run(async () => {
-    const [, detail] = await Promise.all([refreshReferences(), getProductDetail(item.id)])
+    const [, detail, inventory] = await Promise.all([refreshReferences(), getProductDetail(item.id), productStock()])
+    stock.value = inventory
     ++matchRequest
+    matching.value = false
+    productChoices.value = await simpleProductOptions()
     const p = detail.product
+    const active = detail.skus.filter(s => s.status === 'ENABLED')
+    minimum.value = commonMinimum(active)
     matches.value = await matchingSuppliers(p.name, p.id)
     current.value = p
     currentDetail.value = detail
@@ -244,7 +272,7 @@ function openEdit(item: ProductItem) {
         showFront: a.showFront,
         sortOrder: a.sortOrder,
       })),
-      skus: detail.skus.map((s) => ({
+      skus: active.map((s) => ({
         id: s.id,
         skuCode: s.skuCode,
         specSummary: s.specSummary,
@@ -264,8 +292,9 @@ function openEdit(item: ProductItem) {
 
 function openView(item: ProductItem) {
   void run(async () => {
-    const [, detail] = await Promise.all([refreshReferences(), getProductDetail(item.id)])
-    currentDetail.value = detail
+    const [, detail, inventory] = await Promise.all([refreshReferences(), getProductDetail(item.id), productStock()])
+    stock.value = inventory
+    currentDetail.value = { ...detail, skus: detail.skus.filter(s => s.status === 'ENABLED') }
     current.value = detail.product
     detailTab.value = detailTabs[0]
     dialogMode.value = 'view'
@@ -279,6 +308,7 @@ function openDelete(item: ProductItem) {
 
 function closeDialog() {
   if (busy.value || uploading.value) return
+  ++matchRequest
   dialogMode.value = 'closed'
   current.value = undefined
   currentDetail.value = undefined
@@ -308,7 +338,7 @@ function addSku() {
 }
 
 function submitEdit() {
-  if (uploading.value) return
+  if (uploading.value || matching.value) return
   if (!draft.categoryId) {
     error.value = '请选择所属品类'
     return
@@ -319,18 +349,22 @@ function submitEdit() {
   }
   const editing = current.value
   void run(async () => {
-    await saveProduct(draft, editing, dicts.value)
+    const skus = supplySkus(draft.skus, minimum.value, draft.boxRatio, editing?.boxRatio)
+    await saveProduct({ ...draft, skus }, editing, dicts.value)
     dialogMode.value = 'closed'
     current.value = undefined
-    await load(editing ? data.value.page : 1, !editing)
+    if (editing) await load(data.value.page)
+    else {
+      Object.assign(filters, emptyFilters)
+      await load(1, true)
+    }
   }, editing ? '商品主档已更新' : '商品主档已创建')
 }
 
 function toggleEnabled(item: ProductItem) {
   const nextEnabled = !item.enabled
-  const nextStatus: MasterStatus = nextEnabled ? 'ACTIVE' : 'DISCONTINUED'
   void run(async () => {
-    await updateProductStatus(item, nextEnabled, nextStatus)
+    await updateProductStatus(item, nextEnabled)
     await load(data.value.page)
   }, nextEnabled ? '商品已启用' : '商品已停用')
 }
@@ -357,13 +391,18 @@ onMounted(() =>
 <template>
   <PageTitle
     eyebrow="MODULE 06 · PRODUCT LIBRARY"
-    description="选择已发布品类，填写商品与规格。暂时没有供货商时，可先存草稿，再到供应商档案维护报价。"
+    title="商品列表"
+    description="流程③：品类建档后在此添加商品（新增时选择所属品类），商品主数据（SPU / SKU）统一管理，启用后可在「商品管理 - 在售商品」中搜索选择并发布到小程序商城。"
   />
-  <StatStrip :cards="cards" />
+  <div class="stat-grid">
+    <StatStrip v-for="card in cards" :key="card.label" style="display: contents" :cards="[card]"
+      :on-select="card.jump && !linkFor(card.jump) ? undefined : () => selectCard(card.jump)" />
+  </div>
 
-  <section v-if="can('products.create') || can('products.export')" class="panel supply-operations">
+  <section v-if="can('products.create')" class="panel supply-operations">
     <div class="supply-actions">
-      <MasterBatch state="草稿" hint="每行新建一款商品和一个规格。" module="products" title="商品" :filters="{ ...applied }" :disabled="busy" @imported="run(() => load(1))" />
+      <button v-if="canImport" class="btn" :disabled="busy" @click="run(() => workbook.template())"><span>⇩</span>下载商品模板</button>
+      <button v-if="canImport" class="btn" :disabled="busy" @click="dialogMode = 'import'"><span>⇧</span>批量导入商品</button>
       <button v-if="can('products.create')" class="btn btn-primary" :disabled="busy" @click="openCreate">＋ 新增商品</button>
     </div>
   </section>
@@ -372,7 +411,7 @@ onMounted(() =>
     <div class="filter-row">
       <label class="field">
         <span>商品名称 / 编码</span>
-        <input v-model.trim="filters.keyword" placeholder="请输入商品名称、编码或品牌" maxlength="80" />
+        <input v-model.trim="filters.keyword" placeholder="请输入商品名称或编码" maxlength="80" />
       </label>
       <label class="field">
         <span>所属品类</span>
@@ -399,14 +438,6 @@ onMounted(() =>
           <option v-for="s in suppliers" :key="s.id" :value="s.id">{{ s.shortName || s.name }}</option>
         </select>
       </label>
-      <label class="field">
-        <span>启用状态</span>
-        <select v-model="filters.enabled">
-          <option value="">全部</option>
-          <option value="true">启用</option>
-          <option value="false">停用</option>
-        </select>
-      </label>
       <div class="filter-actions">
         <button class="btn btn-primary" :disabled="busy">查询</button>
         <button class="btn" type="button" :disabled="busy" @click="reset">重置</button>
@@ -416,29 +447,29 @@ onMounted(() =>
 
 
   <section class="panel" :aria-busy="busy">
-    <div class="tabs"><span class="tab is-active">全部商品 <span class="tab-count">{{ summary?.total }}</span></span></div>
     <div class="panel-heading supply-heading">
-      <h2>商品主档清单</h2>
+      <h2>商品列表清单</h2>
       <div class="right">
-        <span class="count-badge">共 {{ data.total }} 款</span>
+        <span class="count-badge">共 {{ data.total }} 条</span>
+        <button v-if="canExport" class="btn btn-sm" :disabled="busy" @click="run(() => workbook.export({ ...applied }))">导出列表</button>
       </div>
     </div>
 
     <div class="table-wrap">
-      <table class="data-table master-list">
+      <table class="data-table master-list" style="--pin-right: 168px">
         <thead>
           <tr>
-            <th>序号</th>
+            <th style="width: 56px">序号</th>
             <th>效果图</th>
             <th>商品名称</th>
-            <th>商品状态</th>
-            <th>启用状态</th>
             <th>供应商名称</th>
             <th>商品成本价</th>
             <th>商品销售价</th>
             <th>主计量单位</th>
             <th>整箱换算</th>
             <th>库存</th>
+            <th>启用状态</th>
+            <th class="state-cell">商品状态</th>
             <th class="op-cell">操作</th>
           </tr>
         </thead>
@@ -446,7 +477,7 @@ onMounted(() =>
           <tr v-if="!data.items.length">
             <td colspan="12" class="empty-state">
               <span class="empty-icon">▣</span>
-              暂无符合条件的商品主档
+              暂无符合条件的数据，请调整筛选条件
             </td>
           </tr>
           <tr v-for="(item, idx) in data.items" :key="item.id">
@@ -456,33 +487,34 @@ onMounted(() =>
               <strong class="strong">{{ item.name }}</strong>
               <span class="cell-sub">{{ item.code }} · {{ item.categoryName || '未分类' }}</span>
             </td>
-            <td>
-              <span class="chip" :class="masterChipClass(item.masterStatus)">
-                {{ masterStatusLabels[item.masterStatus] }}
-              </span>
-            </td>
-            <td>
-              <span class="chip" :class="item.enabled ? 'chip-success' : 'chip-muted'">
-                {{ item.enabled ? '启用' : '停用' }}
-              </span>
-            </td>
             <td>{{ item.supplierName || supplierLabel(item.supplierId) }}</td>
             <td class="money">{{ formatPrice(item.minCostPrice) }}</td>
             <td class="money">{{ formatPrice(item.minBasePrice) }}</td>
             <td>{{ dictLabel(dicts, 'product_unit', item.unitName) }}</td>
             <td>{{ item.auxUnitName ? units(item.unitName, item.auxUnitName, item.boxRatio) : '—' }}</td>
             <td :class="{ 'low-stock': (stock?.products.get(item.code) ?? 5) < 5 }">
-              {{ stock?.products.get(item.code) ?? '—' }}
+              <strong>{{ stock?.products.get(item.code) ?? '—' }}</strong>
+              <span v-if="(stock?.products.get(item.code) ?? 5) < 5"> ⚠</span>
+            </td>
+            <td>
+              <span class="chip" :class="item.enabled ? 'chip-success' : 'chip-muted'">
+                {{ item.enabled ? '启用' : '停用' }}
+              </span>
+            </td>
+            <td class="state-cell">
+              <span class="chip" :class="masterChipClass(item.masterStatus)">
+                {{ masterStatusLabels[item.masterStatus] }}
+              </span>
             </td>
             <td class="op-cell">
               <div class="op-group">
                 <button class="op-btn" :disabled="busy" @click="openView(item)">查看</button>
                 <button v-if="can('products.edit')" class="op-btn" :disabled="busy" @click="openEdit(item)">编辑</button>
-                <button v-if="can('products.status')" class="op-btn" :disabled="busy" @click="toggleEnabled(item)">
-                  {{ item.enabled ? '停用' : '启用' }}
-                </button>
                 <button v-if="can('products.delete')" class="op-btn danger" :disabled="busy" @click="openDelete(item)">
                   删除
+                </button>
+                <button v-if="can('products.status')" class="op-btn muted" :disabled="busy" @click="toggleEnabled(item)">
+                  {{ item.enabled ? '停用' : '启用' }}
                 </button>
               </div>
             </td>
@@ -490,15 +522,15 @@ onMounted(() =>
         </tbody>
       </table>
     </div>
-    <Pager :page="data.page" :size="data.size" :total="data.total" @change="(p) => run(() => load(p))" />
+    <Pager numbered :busy="busy" :page="data.page" :size="data.size" :total="data.total" @change="(p) => run(() => load(p))" />
   </section>
 
   <EditorDialog
     v-if="dialogMode === 'edit'"
     size="xl"
-    eyebrow="MODULE 06 · PRODUCT FORM"
-    :title="current ? '编辑商品主档' : '新增商品'"
-    description="维护商品信息、属性和规格。草稿可先保存，启用可售后可用于选品。"
+    :eyebrow="current ? 'EDIT RECORD' : 'CREATE RECORD'"
+    :title="current ? '编辑 · 商品列表' : '新增 · 商品列表'"
+    :description="current ? '修改后点击「保存修改」，列表即时更新。' : '带 * 为必填项，标注「自动生成」的字段由后台写入，无需录入。'"
     @close="closeDialog"
   >
     <form id="product-edit-form" @submit.prevent="submitEdit">
@@ -506,14 +538,13 @@ onMounted(() =>
         <div class="form-section-head">
           <span class="sec-no">1</span>
           <h4>基础信息</h4>
-          <small>商品名称、品类归属与效果图</small>
         </div>
         <div class="form-grid">
           <div class="form-item">
-            <label>商品名称<span class="req">*</span></label>
-            <input v-model.trim="draft.name" required maxlength="128" :list="current ? undefined : 'product-choices'"
-              placeholder="输入或选择商品名称，自动匹配供货商" @input="!current && matchName()" />
-            <datalist v-if="!current" id="product-choices">
+            <label>商品名称（搜索选择）<span class="req">*</span></label>
+            <input v-model.trim="draft.name" required maxlength="128" type="search" list="product-choices"
+              placeholder="输入或选择商品名称，自动匹配供货商" @input="matchName" />
+            <datalist id="product-choices">
               <option v-for="p in productChoices" :key="p.id" :value="p.name">{{ p.code }}</option>
             </datalist>
           </div>
@@ -522,7 +553,7 @@ onMounted(() =>
             <input v-model.trim="draft.shortName" maxlength="64" placeholder="便于列表、小票与移动端展示" />
           </div>
           <div class="form-item">
-            <label>商品编码（SPU）</label>
+            <label>商品编码</label>
             <input
               v-model.trim="draft.code"
               :disabled="Boolean(current)"
@@ -540,22 +571,11 @@ onMounted(() =>
             </select>
           </div>
           <div class="form-item">
-            <label>品牌名称</label>
-            <input v-model.trim="draft.brandName" maxlength="80" placeholder="如：瑞盖、安迪、世创" />
-          </div>
-          <div class="form-item">
             <label>商品状态</label>
-            <select v-model="draft.masterStatus" :disabled="!can('products.status')" @change="draft.enabled = draft.masterStatus === 'ACTIVE'">
+            <select v-model="draft.masterStatus" :disabled="!can('products.status')">
               <option value="ACTIVE">可售</option>
               <option value="DISCONTINUED">停售</option>
               <option value="DRAFT">草稿</option>
-            </select>
-          </div>
-          <div class="form-item">
-            <label>启用状态</label>
-            <select v-model="draft.enabled" :disabled="!can('products.status') || draft.masterStatus !== 'ACTIVE'">
-              <option :value="true">启用</option>
-              <option :value="false">停用</option>
             </select>
           </div>
           <div class="form-item">
@@ -573,9 +593,8 @@ onMounted(() =>
         <div class="form-section-head">
           <span class="sec-no">2</span>
           <h4>规格单位信息</h4>
-          <small>计量单位与整箱换算比例，供仓库入库与备货计划换算</small>
         </div>
-        <div class="form-grid cols-3">
+        <div class="form-grid">
           <div class="form-item">
             <label>主计量单位<span class="req">*</span></label>
             <select v-model="draft.unitName" required>
@@ -592,7 +611,7 @@ onMounted(() =>
           </div>
           <div class="form-item">
             <label>换算比例<span v-if="draft.auxUnitName && draft.unitName">（1 {{ dictLabel(dicts, 'product_aux_unit', draft.auxUnitName) }} = ? {{ dictLabel(dicts, 'product_unit', draft.unitName) }}）</span><span v-if="draft.auxUnitName" class="req">*</span></label>
-            <input v-model.number="draft.boxRatio" :required="!!draft.auxUnitName" @input="updateBoxRatio" type="number" min="1" max="10000" />
+            <input v-model.number="draft.boxRatio" :required="!!draft.auxUnitName" type="number" min="1" max="10000" />
           </div>
         </div>
       </section>
@@ -601,10 +620,6 @@ onMounted(() =>
         <div class="form-section-head">
           <span class="sec-no">3</span>
           <h4>SPU 属性（可多行添加）</h4>
-          <small>材质、型号、适用球种等通用参数</small>
-          <button type="button" class="btn btn-soft btn-sm" style="margin-left: auto" @click="addAttribute">
-            ＋ 添加属性
-          </button>
         </div>
         <div class="sub-table-wrap">
           <table class="sub-table">
@@ -618,7 +633,7 @@ onMounted(() =>
             </thead>
             <tbody>
               <tr v-if="!draft.attributes.length">
-                <td colspan="4" class="sub-empty">暂无属性参数，点击右上角「＋ 添加属性」录入</td>
+                <td colspan="4" class="sub-empty">暂无属性参数</td>
               </tr>
               <tr v-for="(attr, i) in draft.attributes" :key="i">
                 <td><input v-model.trim="attr.attrName" required placeholder="如：材质 / 型号" maxlength="64" /></td>
@@ -630,11 +645,15 @@ onMounted(() =>
                   </select>
                 </td>
                 <td>
-                  <button type="button" class="op-btn danger" @click="draft.attributes.splice(i, 1)">移除</button>
+                  <button type="button" class="op-btn danger" @click="draft.attributes.splice(i, 1)">删除</button>
                 </td>
               </tr>
             </tbody>
           </table>
+        </div>
+        <div class="sub-foot">
+          <button type="button" class="btn btn-sm btn-soft" @click="addAttribute">＋ 添加属性</button>
+          <span>共 {{ draft.attributes.length }} 条</span>
         </div>
       </section>
 
@@ -642,10 +661,6 @@ onMounted(() =>
         <div class="form-section-head">
           <span class="sec-no">4</span>
           <h4>SKU 规格（可多行添加）<span class="req">*</span></h4>
-          <small>至少保留 1 条有效 SKU；已有 SKU 编辑时自动保留原编码，不破坏在售与库存引用</small>
-          <button type="button" class="btn btn-soft btn-sm" style="margin-left: auto" @click="addSku">
-            ＋ 添加 SKU
-          </button>
         </div>
         <div class="sub-table-wrap">
           <table class="sub-table">
@@ -653,14 +668,10 @@ onMounted(() =>
               <tr>
                 <th style="min-width: 180px">规格组合<span class="req">*</span></th>
                 <th style="min-width: 120px">SKU 编码</th>
-                <th style="width: 105px">成本价（元）</th>
-                <th style="width: 105px">销售价（元）<span class="req">*</span></th>
+                <th style="width: 105px">成本价</th>
+                <th style="width: 105px">销售价<span class="req">*</span></th>
                 <th>库存</th>
-                <th style="width: 88px">箱装件数<span class="req">*</span></th>
-                <th style="width: 112px">销售方式<span class="req">*</span></th>
-                <th style="width: 82px">起订量<span class="req">*</span></th>
                 <th style="min-width: 110px">条码</th>
-                <th style="width: 90px">状态</th>
                 <th style="width: 64px">操作</th>
               </tr>
             </thead>
@@ -671,20 +682,7 @@ onMounted(() =>
                 <td><input v-model.number="sku.costPrice" type="number" step="0.01" min="0" /></td>
                 <td><input v-model.number="sku.basePrice" type="number" step="0.01" min="0.01" required /></td>
                 <td>{{ sku.id ? stock?.skus.get(sku.skuCode) ?? '—' : '—' }}</td>
-                <td><input v-model.number="sku.piecesPerBox" required max="10000" @input="sku.customBox = true" type="number" min="1" /><small v-if="sku.piecesPerBox !== draft.boxRatio">独立箱规</small></td>
-                <td>
-                  <select v-model="sku.saleUom" required>
-                    <option v-for="u in saleUomOptions" :key="u.code" :value="u.code">{{ u.label }}</option>
-                  </select>
-                </td>
-                <td><input v-model.number="sku.minSaleQty" required max="10000" type="number" min="1" /></td>
                 <td><input v-model.trim="sku.barcode" placeholder="可选" maxlength="64" /></td>
-                <td>
-                  <select v-model="sku.status" :disabled="Boolean(sku.id) && !can('products.status')">
-                    <option value="ENABLED">启用</option>
-                    <option value="DISABLED">停用</option>
-                  </select>
-                </td>
                 <td>
                   <button
                     v-if="draft.skus.length > 1 && (!sku.id || can('products.status'))"
@@ -692,7 +690,7 @@ onMounted(() =>
                     class="op-btn danger"
                     @click="draft.skus.splice(i, 1)"
                   >
-                    移除
+                    删除
                   </button>
                   <span v-else class="muted">—</span>
                 </td>
@@ -700,32 +698,47 @@ onMounted(() =>
             </tbody>
           </table>
         </div>
+        <div class="sub-foot">
+          <button type="button" class="btn btn-sm btn-soft" @click="addSku">＋ 添加 SKU</button>
+          <span>共 {{ draft.skus.length }} 条</span>
+        </div>
       </section>
 
       <section class="form-section">
         <div class="form-section-head">
           <span class="sec-no">5</span>
-          <h4>供货与合规信息</h4>
-          <small>默认供货商、采购交期、税率及资质要求</small>
+          <h4>供货信息</h4>
+          <small>选择商品名称后自动查询可供应该商品的供货商并回填列表，切换或清空商品时同步刷新并清除旧数据。</small>
         </div>
-        <div class="form-grid cols-3">
+        <div class="form-grid">
           <div class="form-item">
             <label>绑定供应商</label>
-            <select v-model="draft.supplierId">
-              <option value="">暂不绑定</option>
+            <select v-model="draft.supplierId" :disabled="matching">
+              <option value="">{{ !draft.name ? '请先选择商品' : matches.length ? '请选择供货商' : '未找到匹配供货商' }}</option>
               <option v-if="draft.supplierId && !matches.some(s => s.id === draft.supplierId)" :value="draft.supplierId" disabled>
-                {{ current?.supplierName || supplierLabel(draft.supplierId) }}（历史绑定）
+                {{ (current?.supplierId === draft.supplierId && current.supplierName) || supplierLabel(draft.supplierId) }}（历史绑定）
               </option>
               <option v-for="s in matches" :key="s.id" :value="s.id">
-                {{ s.shortName || s.name }}（{{ s.supplierCode }}）
+                {{ s.shortName || s.name }}
               </option>
             </select>
-            <small class="muted">{{ matches.length ? '可选供货商 ' + matches.length + ' 家' : '无匹配时可先建档，再维护供货报价' }}</small>
+            <div class="inline-note" role="status">{{ matchHint }}</div>
           </div>
           <div class="form-item">
-            <label>交货周期（天）</label>
-            <input v-model.number="draft.leadTimeDays" type="number" min="0" max="365" placeholder="如：7" />
+            <label for="product-minimum">最小起订量</label>
+            <input id="product-minimum" v-model.number="minimum" type="number" min="1" max="10000"
+              :placeholder="current && !commonMinimum(draft.skus) ? '各规格不同，留空保留原值' : ''" />
           </div>
+          <div class="form-item">
+            <label for="product-lead">交货周期</label>
+            <input id="product-lead" v-model.number="draft.leadTimeDays" type="number" min="0" max="365" placeholder="如 7 天" />
+            <span class="hint">如 7 天</span>
+          </div>
+        </div>
+      </section>
+      <section class="form-section">
+        <div class="form-section-head"><span class="sec-no">6</span><h4>合规信息</h4></div>
+        <div class="form-grid">
           <div class="form-item">
             <label>商品税率</label>
             <select v-model="draft.taxRate">
@@ -740,9 +753,14 @@ onMounted(() =>
               <option :value="false">否</option>
             </select>
           </div>
+        </div>
+      </section>
+      <section class="form-section">
+        <div class="form-section-head"><span class="sec-no">7</span><h4>其他</h4></div>
+        <div class="form-grid">
           <div class="form-item span-2">
             <label>商品标签</label>
-            <input v-model.trim="draft.tags" maxlength="255" placeholder="多个标签用逗号分隔，如：赛事专用,热销" />
+            <input v-model.trim="draft.tags" maxlength="255" placeholder="多个标签用逗号分隔" />
           </div>
           <div class="form-item span-2">
             <label>备注</label>
@@ -753,31 +771,29 @@ onMounted(() =>
 
       <section class="form-section">
         <div class="form-section-head">
-          <span class="sec-no">6</span>
+          <span class="sec-no">8</span>
           <h4>系统自动生成字段（页面不录入）</h4>
-          <small>以下字段由后台自动写入，仅作展示</small>
+          <small>以下字段由后台自动写入，仅作展示，无需在页面填写。</small>
         </div>
-        <MasterAudit :item="current">
-          <div v-for="sku in draft.skus" :key="sku.id" class="auto-item"><span>SKU ID · {{ sku.specSummary || '新规格' }}</span><strong>{{ sku.id || '系统自动生成' }}</strong></div>
-        </MasterAudit>
+        <MasterAudit :item="current" :skus="draft.skus" form />
       </section>
 
     </form>
 
     <template #footer>
-      <span class="dialog-footer-hint">{{ current ? `版本号 v${current.version}` : '未匹配到供货商时可先存草稿，再到供应商档案维护报价' }}</span>
+      <span class="dialog-footer-hint">{{ current ? '记录 ID：' + current.id : '保存后自动写入列表第一行' }}</span>
       <button type="button" class="btn" :disabled="busy || uploading" @click="closeDialog">取消</button>
-      <button type="submit" form="product-edit-form" class="btn btn-primary" :disabled="busy || uploading">
-        {{ busy ? '保存中…' : '保存' }}
+      <button type="submit" form="product-edit-form" class="btn btn-primary" :disabled="busy || uploading || matching">
+        {{ busy ? '保存中…' : current ? '保存修改' : '保存' }}
       </button>
     </template>
   </EditorDialog>
 
   <EditorDialog
     v-if="dialogMode === 'view' && Boolean(currentDetail)"
-    size="xl"
-    eyebrow="MODULE 06 · PRODUCT DETAIL"
-    :title="currentDetail ? `${currentDetail.product.name} · 商品主档详情` : '商品主档详情'"
+    size="lg"
+    eyebrow="RECORD DETAIL · 商品列表"
+    :title="'查看 · ' + current?.name"
     @close="closeDialog"
   >
     <template v-if="currentDetail">
@@ -788,26 +804,27 @@ onMounted(() =>
       </nav>
       <section v-if="detailTab === '基础信息'" class="form-section">
         <dl class="detail-kv cols-3">
-          <div><dt>商品名称</dt><dd>{{ currentDetail.product.name }}</dd></div>
+          <div><dt>商品名称（搜索选择）</dt><dd>{{ currentDetail.product.name }}</dd></div>
           <div><dt>商品简称</dt><dd>{{ currentDetail.product.shortName || '—' }}</dd></div>
           <div><dt>商品编码</dt><dd>{{ currentDetail.product.code }}</dd></div>
           <div><dt>所属品类</dt><dd>{{ currentDetail.product.categoryName || '—' }}</dd></div>
-          <div><dt>品牌名称</dt><dd>{{ currentDetail.product.brandName || '—' }}</dd></div>
           <div><dt>商品状态</dt><dd><span class="chip" :class="masterChipClass(currentDetail.product.masterStatus)">{{ masterStatusLabels[currentDetail.product.masterStatus] }}</span></dd></div>
-          <div><dt>启用状态</dt><dd><span class="chip" :class="currentDetail.product.enabled ? 'chip-success' : 'chip-muted'">{{ currentDetail.product.enabled ? '启用' : '停用' }}</span></dd></div>
-          <div><dt>商品效果图</dt><dd><MasterThumb :image-key="currentDetail.product.imageKey" :alt="currentDetail.product.name" fallback="◈" large /></dd></div>
+          <div><dt>商品图片</dt><dd><MasterThumb :image-key="currentDetail.product.imageKey" :alt="currentDetail.product.name" fallback="◈" large /></dd></div>
           <div class="full"><dt>商品描述</dt><dd>{{ currentDetail.product.description || '—' }}</dd></div>
         </dl>
       </section>
       <section v-if="detailTab === '规格单位信息'" class="form-section">
         <dl class="detail-kv cols-3">
-          <div><dt>主 / 辅单位与箱规</dt><dd>{{ units(currentDetail.product.unitName, currentDetail.product.auxUnitName, currentDetail.product.boxRatio) }}</dd></div>
+          <div><dt>主计量单位</dt><dd>{{ dictLabel(dicts, 'product_unit', currentDetail.product.unitName) }}</dd></div>
+          <div><dt>辅助计量单位</dt><dd>{{ dictLabel(dicts, 'product_aux_unit', currentDetail.product.auxUnitName) || '—' }}</dd></div>
+          <div><dt>换算比例</dt><dd>{{ currentDetail.product.boxRatio }}</dd></div>
         </dl>
       </section>
       <template v-if="detailTab === 'SPU 属性'">
         <section v-if="currentDetail.attributes.length" class="form-section">
-          <div class="form-section-head">
-            <h4>SPU 属性参数（{{ currentDetail.attributes.length }}）</h4>
+          <div class="panel-heading">
+            <h2>SPU 属性（可多行添加）</h2>
+            <span class="count-badge">共 {{ currentDetail.attributes.length }} 条</span>
           </div>
           <div class="sub-table-wrap">
             <table class="sub-table">
@@ -815,14 +832,14 @@ onMounted(() =>
                 <tr>
                   <th>属性名称</th>
                   <th>属性值</th>
-                  <th>前台展示</th>
+                  <th>是否前台展示</th>
                 </tr>
               </thead>
               <tbody>
                 <tr v-for="a in currentDetail.attributes" :key="a.id">
                   <td><strong>{{ a.attrName }}</strong></td>
                   <td>{{ a.attrValue }}</td>
-                  <td>{{ a.showFront ? '是' : '否' }}</td>
+                  <td><span class="chip" :class="a.showFront ? 'chip-info' : 'chip-muted'">{{ a.showFront ? '是' : '否' }}</span></td>
                 </tr>
               </tbody>
             </table>
@@ -832,41 +849,32 @@ onMounted(() =>
       </template>
       <template v-if="detailTab === 'SKU 规格'">
         <section class="form-section">
-          <div class="form-section-head">
-            <h4>SKU 规格明细（{{ currentDetail.skus.length }}）</h4>
+          <div class="panel-heading">
+            <h2>SKU 规格（可多行添加）</h2>
+            <span class="count-badge">共 {{ currentDetail.skus.length }} 条</span>
           </div>
           <div class="sub-table-wrap">
             <table class="sub-table">
               <thead>
                 <tr>
-                  <th>SKU 编码</th>
                   <th>规格组合</th>
+                  <th>SKU 编码</th>
                   <th>成本价</th>
                   <th>销售价</th>
                   <th>库存</th>
-                  <th>箱装件数</th>
-                  <th>销售方式</th>
-                  <th>起订量</th>
                   <th>条码</th>
-                  <th>状态</th>
                 </tr>
               </thead>
               <tbody>
                 <tr v-for="s in currentDetail.skus" :key="s.id">
-                  <td class="muted">{{ s.skuCode }}</td>
                   <td><strong>{{ s.specSummary }}</strong></td>
+                  <td class="muted">{{ s.skuCode }}</td>
                   <td class="money">{{ formatPrice(s.costPrice) }}</td>
                   <td class="money">{{ formatPrice(s.basePrice) }}</td>
-                  <td>{{ stock?.skus.get(s.skuCode) ?? '—' }}</td>
-                  <td>{{ s.piecesPerBox }} 件/箱</td>
-                  <td>{{ saleUomLabelMap.get(s.saleUom) || s.saleUom }}</td>
-                  <td>{{ s.minSaleQty }}</td>
+                  <td><strong :class="{ warning: (stock?.skus.get(s.skuCode) ?? 5) < 5 }">
+                    {{ stock?.skus.get(s.skuCode) ?? '—' }}<span v-if="(stock?.skus.get(s.skuCode) ?? 5) < 5"> ⚠</span>
+                  </strong></td>
                   <td class="muted">{{ s.barcode || '—' }}</td>
-                  <td>
-                    <span class="chip" :class="s.status === 'ENABLED' ? 'chip-success' : 'chip-muted'">
-                      {{ skuStatusLabels[s.status] }}
-                    </span>
-                  </td>
                 </tr>
               </tbody>
             </table>
@@ -874,47 +882,47 @@ onMounted(() =>
         </section>
       </template>
       <section v-if="detailTab === '供货信息'" class="form-section">
+        <div class="inline-note">选择商品名称后自动查询可供应该商品的供货商并回填列表，切换或清空商品时同步刷新并清除旧数据。</div>
         <dl class="detail-kv cols-3">
           <div><dt>绑定供应商</dt><dd>{{ currentDetail.product.supplierName || supplierLabel(currentDetail.product.supplierId) }}</dd></div>
+          <div><dt>最小起订量</dt><dd>{{ commonMinimum(currentDetail.skus) || currentDetail.skus.map(s => s.specSummary + ' × ' + s.minSaleQty).join('、') }}</dd></div>
           <div><dt>交货周期</dt><dd>{{ currentDetail.product.leadTimeDays !== null ? `${currentDetail.product.leadTimeDays} 天` : '—' }}</dd></div>
         </dl>
       </section>
       <section v-if="detailTab === '合规信息'" class="form-section">
         <dl class="detail-kv cols-3">
-          <div><dt>税率 / 资质要求</dt><dd>{{ dictLabel(dicts, 'tax_rate', currentDetail.product.taxRate) || '—' }} · {{ currentDetail.product.needCert ? '需要资质' : '无需资质' }}</dd></div>
+          <div><dt>商品税率</dt><dd>{{ dictLabel(dicts, 'tax_rate', currentDetail.product.taxRate) || '—' }}</dd></div>
+          <div><dt>是否需要资质</dt><dd><span class="chip" :class="currentDetail.product.needCert ? 'chip-info' : 'chip-muted'">{{ currentDetail.product.needCert ? '是' : '否' }}</span></dd></div>
         </dl>
       </section>
       <section v-if="detailTab === '其他'" class="form-section">
         <dl class="detail-kv cols-3">
-          <div class="full"><dt>商品标签</dt><dd>{{ currentDetail.product.tags || '—' }}</dd></div>
+          <div class="full"><dt>商品标签</dt><dd v-if="currentDetail.product.tags" class="tag-list">
+            <span v-for="(tag, index) in currentDetail.product.tags.split(/[,，]/).filter(t => t.trim())" :key="index" class="tag">{{ tag.trim() }}</span>
+          </dd><dd v-else>—</dd></div>
           <div class="full"><dt>备注</dt><dd>{{ currentDetail.product.remark || '—' }}</dd></div>
         </dl>
       </section>
       <section v-if="detailTab === '系统自动生成字段'" class="form-section">
-        <MasterAudit :item="current">
-          <div v-for="sku in currentDetail.skus" :key="sku.id" class="auto-item"><span>SKU ID · {{ sku.specSummary || '新规格' }}</span><strong>{{ sku.id || '系统自动生成' }}</strong></div>
-        </MasterAudit>
+        <MasterAudit :item="current" :skus="currentDetail.skus" />
       </section>
     </template>
     <template #footer>
+      <span class="dialog-footer-hint">记录 ID：{{ current?.id }}</span>
       <button type="button" class="btn" @click="closeDialog">关闭</button>
       <button v-if="current && can('products.edit')" type="button" class="btn btn-primary"
-        :disabled="busy" @click="openEdit(current)">编辑此记录</button>
+        :disabled="busy" @click="openEdit(current)">编辑该记录</button>
     </template>
   </EditorDialog>
 
-  <EditorDialog
-    v-if="dialogMode === 'delete' && Boolean(current)"
-    size="sm"
-    title="确认删除商品主档"
-    @close="closeDialog"
-  >
-    <p v-if="current">
-      确认逻辑删除商品「<strong>{{ current.name }}</strong>」（<code>{{ current.code }}</code>）吗？若存在在售商品引用将被系统拦截。
-    </p>
-    <template #footer>
-      <button type="button" class="btn" :disabled="busy || uploading" @click="closeDialog">取消</button>
-      <button type="button" class="btn btn-danger" :disabled="busy" @click="confirmDelete">确认删除</button>
-    </template>
-  </EditorDialog>
+  <MasterDelete v-if="dialogMode === 'delete' && current" :name="current.name" :busy="busy"
+    @close="closeDialog" @confirm="confirmDelete" />
+  <MasterBatch v-if="dialogMode === 'import' && canImport" module="products" title="商品列表"
+    @close="closeDialog" @imported="closeDialog(); reset()" />
 </template>
+
+<style scoped>
+@import '../views/masterList.css';
+.sub-foot { display: flex; align-items: center; gap: 10px; margin-top: 10px; font-size: 11px; color: var(--text-3); }
+.warning { color: var(--danger); }
+</style>

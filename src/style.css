@@ -225,6 +225,7 @@ body[data-theme="tech"] .btn-primary:hover { color: #0B0D20; }
 
 /* ============ 表格 ============ */
 .table-wrap { width: 100%; overflow-x: auto; }
+.supply-table { scroll-margin-top: 76px; }
 .data-table { width: 100%; border-collapse: collapse; font-size: 12px; min-width: 900px; }
 .data-table th { background: var(--surface-2); color: var(--text-2); font-weight: 700; font-size: 11px; text-align: left; padding: 11px 12px; white-space: nowrap; border-bottom: 1px solid var(--line); }
 .data-table td { padding: 11px 12px; border-bottom: 1px solid var(--line); color: var(--text-1); vertical-align: middle; white-space: nowrap; }

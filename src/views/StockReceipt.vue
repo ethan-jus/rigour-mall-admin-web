@@ -1,14 +1,15 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, nextTick, ref } from 'vue'
+import { checkRows, type RowLocator } from '../api/rowError'
 import {
   currentPrice, downloadReceiptTemplate, duplicateReceiptRows, previewReceipt, receiptLines, receiptQty, receiveStock,
   type Lot, type ReceiptPreview,
 } from '../api/inventory'
 import { newRequestKey, type Sku } from '../api/supply'
 import { useTask } from '../task'
+import SupplyPages from '../components/SupplyPages.vue'
 import EditorDialog from '../components/EditorDialog.vue'
 import SkuPicker from '../components/SkuPicker.vue'
-import Pager from '../components/Pager.vue'
 import StockSku from './StockSku.vue'
 
 const props = defineProps<{ warehouseId: string; warehouseName: string; bulk: boolean; lots: Lot[] }>()
@@ -16,7 +17,9 @@ const emit = defineEmits<{ close: []; saved: [message: string] }>()
 const { run, error, busy } = useTask()
 const requestKey = newRequestKey()
 const reason = ref('')
-const rows = ref<ReceiptPreview[]>([])
+const locator = ref<RowLocator>()
+let sequence = 0
+const rows = ref<(ReceiptPreview & { rowKey: number })[]>([])
 const selecting = ref(false)
 const keyword = ref('')
 const single = computed(() => !props.bulk && rows.value.length <= 1)
@@ -25,27 +28,18 @@ const sku = computed(() => line.value?.sku)
 const duplicates = computed(() => duplicateReceiptRows(rows.value))
 function skipDuplicates() {
   rows.value = rows.value.filter((_, i) => !duplicates.value.has(i))
-  page.value = 1
 }
 const filename = ref('')
-const page = ref(1)
-const size = ref(8)
-const start = computed(() => (page.value - 1) * size.value)
 const total = computed(() => rows.value.reduce((n, row) => n + receiptQty(row), 0))
 
-function resize(count: number) {
-  size.value = count
-  page.value = 1
-}
 function add(sku: Sku) {
   const previous = props.lots.find(lot => lot.skuId === sku.id)
-  rows.value.push({ sku, inputUnit: previous?.inputUnit ?? 'PIECE', inputQty: 1 })
+  rows.value.push({ rowKey: ++sequence, sku, inputUnit: previous?.inputUnit ?? 'PIECE', inputQty: 1 })
   keyword.value = ''
-  page.value = Math.ceil(rows.value.length / size.value)
+  void nextTick(() => locator.value?.reveal(rows.value.length - 1))
 }
 function remove(index: number) {
   rows.value.splice(index, 1)
-  if (page.value > 1 && start.value >= rows.value.length) page.value--
 }
 function selectFile(event: Event) {
   const input = event.target as HTMLInputElement
@@ -55,7 +49,6 @@ function selectFile(event: Event) {
 function importFile(files?: FileList | null) {
   if (!files?.length || busy.value) return
   rows.value = []
-  page.value = 1
   if (files.length > 1) {
     filename.value = ''
     error.value = '请每次选择一个文件'
@@ -63,11 +56,15 @@ function importFile(files?: FileList | null) {
   }
   const file = files[0]
   filename.value = file.name
-  void run(async () => { rows.value = await previewReceipt(props.warehouseId, file) })
+  void run(async () => {
+    const preview = await previewReceipt(props.warehouseId, file)
+    rows.value = preview.map(row => ({ ...row, rowKey: ++sequence }))
+  })
 }
 function save() {
   void run(async () => {
-    await receiveStock(props.warehouseId, requestKey, receiptLines(rows.value), reason.value)
+    const lines = checkRows(locator.value, () => receiptLines(rows.value))
+    await receiveStock(props.warehouseId, requestKey, lines, reason.value)
     emit('saved', '已入库 ' + total.value + ' 件，可在入库批次中查看来源')
   })
 }
@@ -150,34 +147,34 @@ function save() {
         </section>
       </template>
       <template v-else-if="rows.length">
-        <div class="table-wrap">
-          <table class="data-table">
-            <thead>
-              <tr><th>序号</th><th>商品资料 / 规格</th><th>整箱换算</th><th>单位方式</th><th>数量</th><th>折合件数</th><th class="op-cell">操作</th></tr>
-            </thead>
-            <tbody>
-              <tr v-for="(row, index) in rows.slice(start, start + size)" :key="start + index">
-                <td class="idx">{{ start + index + 1 }}<span v-if="duplicates.has(start + index)" class="cell-sub">重复</span></td>
-                <td class="wrap-cell"><StockSku :id="row.sku.id" :sku="row.sku" photo detail /></td>
-                <td>1 箱 = {{ row.sku.packQty }} 件</td>
-                <td><label class="field">
-                  <select v-model="row.inputUnit" aria-label="入库单位" :disabled="busy">
-                    <option value="PIECE">按件</option><option value="BOX">整箱</option>
-                  </select>
-                </label></td>
-                <td><label class="field">
-                  <input v-model.number="row.inputQty" type="number" required min="1" form="stock-receipt"
-                    :max="Math.floor(2147483647 / (row.inputUnit === 'BOX' ? row.sku.packQty : 1))"
-                    step="1" aria-label="入库数量" :disabled="busy" />
-                </label></td>
-                <td><b>{{ receiptQty(row) }}</b> 件</td>
-                <td class="op-cell"><button type="button" class="op-btn danger" :disabled="busy" @click="remove(start + index)">移除</button></td>
-              </tr>
-            </tbody>
-          </table>
-        </div>
-        <Pager selectable :page="page" :size="size" :total="rows.length" :busy="busy"
-          @change="page = $event" @resize="resize" />
+        <SupplyPages ref="locator" :busy="busy" :rows="rows" v-slot="{ part, offset: start }">
+          <div class="table-wrap">
+            <table class="data-table">
+              <thead>
+                <tr><th>序号</th><th>商品资料 / 规格</th><th>整箱换算</th><th>单位方式</th><th>数量</th><th>折合件数</th><th class="op-cell">操作</th></tr>
+              </thead>
+              <tbody>
+                <tr v-for="(row, index) in part" :key="row.rowKey">
+                  <td class="idx">{{ start + index + 1 }}<span v-if="duplicates.has(start + index)" class="cell-sub">重复</span></td>
+                  <td class="wrap-cell"><StockSku :id="row.sku.id" :sku="row.sku" photo detail /></td>
+                  <td>1 箱 = {{ row.sku.packQty }} 件</td>
+                  <td><label class="field">
+                    <select v-model="row.inputUnit" aria-label="入库单位" :disabled="busy">
+                      <option value="PIECE">按件</option><option value="BOX">整箱</option>
+                    </select>
+                  </label></td>
+                  <td><label class="field">
+                    <input v-model.number="row.inputQty" type="number" required min="1" form="stock-receipt"
+                      :max="Math.floor(2147483647 / (row.inputUnit === 'BOX' ? row.sku.packQty : 1))"
+                      step="1" aria-label="入库数量" :disabled="busy" />
+                  </label></td>
+                  <td><b>{{ receiptQty(row) }}</b> 件</td>
+                  <td class="op-cell"><button type="button" class="op-btn danger" :disabled="busy" @click="remove(start + index)">移除</button></td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </SupplyPages>
       </template>
       <label v-if="!bulk || rows.length" class="field">
         <span>入库说明</span><textarea v-model.trim="reason" maxlength="500" placeholder="如盘点补录、期初库存" :disabled="busy" />

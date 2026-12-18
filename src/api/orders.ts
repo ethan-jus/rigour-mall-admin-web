@@ -176,6 +176,8 @@ interface OrderItem {
   itemStatus?: OrderItemStatus | null
   /** 该商品行相关的售后状态。 */
   afterSaleStatus?: string | null
+  /** 唯一关联或本次查询定位的售后单号。 */
+  afterSaleNo?: string | null
 }
 
 interface OrderDeliveryLeg {
@@ -560,8 +562,9 @@ export async function getOrderList(filters: OrderFilters, tab: PaymentTab, page:
   return { result: current, query, tabStats: base?.stats ?? current.stats }
 }
 
-export function getOrder(orderNo: string, signal?: AbortSignal) {
-  return read<OrderDetail>(`${ordersPath}/${encodeURIComponent(orderNo)}`, signal)
+export function getOrder(orderNo: string, signal?: AbortSignal, focusAfterSaleNo?: string) {
+  const params = query({ focusAfterSaleNo })
+  return read<OrderDetail>(`${ordersPath}/${encodeURIComponent(orderNo)}${params ? `?${params}` : ''}`, signal)
 }
 
 export async function exportOrders(filters: OrderFilters = {}, orderNo?: string) {
