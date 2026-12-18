@@ -36,8 +36,10 @@ export function useWarehouseList(data: Ref<Inventory>, warehouseId: Ref<string>)
   const positions = new Map<string, Location>()
   const tab = computed({ get: () => activeTab.value, set: selectTab })
   const selected = ref<string[]>([])
-  const trail = ref<Location[]>([])
-  const previous = computed(() => trail.value.at(-1)?.view)
+  const trail = ref<{ source: Location; query: Partial<Filters>; tabs: Map<string, Location> }[]>([])
+  const trace = computed(() => trail.value.at(-1))
+  const previous = computed(() => trace.value?.source.view)
+  const tabPositions = computed(() => trace.value?.tabs ?? positions)
   const skus = computed(() => new Map(data.value.skus.map(s => [s.id, s])))
   const sku = (id: string | null) => id ? skus.value.get(id) : undefined
 
@@ -108,11 +110,12 @@ export function useWarehouseList(data: Ref<Inventory>, warehouseId: Ref<string>)
   // 普通标签各自查询。由汇总定位规格时，首次切换保留该规格及适用的出库阶段。
   function tabQuery(name: Tab) {
     if (name === tab.value) return filters
-    const saved = positions.get(name)
+    const saved = tabPositions.value.get(name)
     if (saved) return saved.filters
     if (name === '申请发票') return empty
-    const phase = name === '待出库' || name === '全部' ? filters.phase : ''
-    return filters.skuId || phase ? { ...empty, skuId: filters.skuId, phase } : empty
+    const { skuId = '', phase = '' } = trace.value?.query ?? filters
+    const stage = name === '待出库' || name === '全部' ? phase : ''
+    return skuId || stage ? { ...empty, skuId, phase: stage } : empty
   }
   // 徽标与目标标签使用相同筛选。无条件时复用全量行，不随翻页、勾选重新扫描。
   const counts = computed(() => new Map(tabs.map(name => {
@@ -157,10 +160,8 @@ export function useWarehouseList(data: Ref<Inventory>, warehouseId: Ref<string>)
   function remember() {
     const location = { view: view.value, tab: tab.value, page: page.value, size: size.value, filters: { ...filters } }
     // 追溯中的临时查询只放入返回栈，不覆盖从普通页签进入时保存的条件。
-    if (!trail.value.length) {
-      positions.set(view.value, location)
-      if (view.value === '库存明细') positions.set(tab.value, location)
-    }
+    if (!trace.value) positions.set(view.value, location)
+    if (view.value === '库存明细') tabPositions.value.set(tab.value, location)
     return location
   }
   function restore(location: Location) {
@@ -175,7 +176,7 @@ export function useWarehouseList(data: Ref<Inventory>, warehouseId: Ref<string>)
   function selectTab(name: Tab) {
     if (name === tab.value) return
     remember()
-    const saved = positions.get(name)
+    const saved = tabPositions.value.get(name)
     if (saved) return restore(saved)
     Object.assign(filters, tabQuery(name))
     activeTab.value = name
@@ -190,19 +191,19 @@ export function useWarehouseList(data: Ref<Inventory>, warehouseId: Ref<string>)
     Object.assign(filters, values)
   }
   function go(name: View, values: Partial<Filters>) {
-    trail.value.push(remember())
+    trail.value.push({ source: remember(), query: values, tabs: new Map() })
     show(name, values)
   }
   function clampPage() {
     page.value = Math.max(1, Math.min(page.value, Math.ceil(total.value / size.value)))
   }
   function back() {
-    const source = trail.value.pop()
+    const source = trail.value.pop()?.source
     if (source) restore(source)
   }
   function switchView(name: View, values?: Partial<Filters>, target?: Tab) {
     if (!values && name === view.value) return
-    const index = values ? -1 : trail.value.map(item => item.view).lastIndexOf(name)
+    const index = values ? -1 : trail.value.map(item => item.source.view).lastIndexOf(name)
     if (index >= 0) {
       trail.value.length = index + 1
       back()

@@ -200,3 +200,38 @@ test('完整快照的末页、清空和恢复覆盖全部流水，跳页不缩�
   filters.keyword = ''
   assert.equal(current(entries.value).length, 100)
 })
+
+test('规格追溯中各状态独立记页，跨路由恢复和徽标不读取普通标签的旧查询', () => {
+  const first = setup()
+  first.data.value = { ...first.data.value, lots: [
+    ...first.data.value.lots,
+    ...Array.from({ length: 15 }, (_, i) => ({ id: 'L' + i, skuId: '01', remainingQty: 1 })),
+  ] }
+  first.filters.keyword = '普通标签'
+  first.tab.value = '在库'
+  first.filters.keyword = '旧批次'
+  first.tab.value = '全部'
+  first.switchView('库存汇总')
+  first.go('库存明细', { skuId: '01', phase: 'reserved' })
+  assert.equal(first.count('在库'), 16)
+  first.tab.value = '在库'
+  first.size.value = 10
+  first.page.value = 2
+  assert.equal(first.count('全部'), 1)
+  first.tab.value = '申请发票'
+  assert.equal(first.filters.skuId, '')
+  assert.equal(first.count('待出库'), 1)
+  const next = setup()
+  next.data.value = first.data.value
+  next.resume(first.snapshot())
+  next.tab.value = '全部'
+  assert.equal(next.filters.skuId, '01')
+  assert.equal(next.filters.phase, 'reserved')
+  next.tab.value = '在库'
+  assert.deepEqual([next.page.value, next.size.value, next.total.value], [2, 10, 16])
+  next.back()
+  next.switchView('库存明细')
+  assert.equal(next.filters.keyword, '普通标签')
+  next.tab.value = '在库'
+  assert.equal(next.filters.keyword, '旧批次')
+})
