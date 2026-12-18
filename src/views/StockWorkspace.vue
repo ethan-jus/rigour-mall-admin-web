@@ -7,7 +7,7 @@ import {
 import { listWarehouseOptions, type WarehouseOption } from '../api/supply'
 import type { Page } from '../api/system'
 import { can, hasGlobalPermission } from '../router'
-import { useSupplyMemory } from './supplyMemory'
+import { useSupplyMemory, type PagePositions } from './supplyMemory'
 import { useTask } from '../task'
 import { toast } from '../toast'
 import EditorDialog from '../components/EditorDialog.vue'
@@ -38,6 +38,8 @@ const dateFilters = ref(false)
 const data = ref<Page<Plan>>({ items: [], page: 1, size: 20, total: 0 })
 const warehouses = ref<WarehouseOption[]>([])
 const detail = ref<PlanDetail>(), editor = ref<PlanDetail | 'new'>(), deleting = ref<Plan>()
+// 仅保存本次详情的分页。办理后自动重读沿用，手动打开任意详情均从首页开始。
+const detailPages: PagePositions = new Map()
 const mode = ref<PlanMode>('view')
 const canViewOrder = computed(() => hasGlobalPermission('orders'))
 const { current: order, open: readOrder, close: closeOrder } = useLinkedDetail<{ no: string; source: Plan; labels: OrderLabels }>()
@@ -119,6 +121,7 @@ function showOrder(source: Plan) {
 function open(row: Plan, next: PlanMode | 'edit') {
   void run(async () => {
     detail.value = undefined
+    detailPages.clear()
     const record = await getPlan(detailView(next, view), row.id)
     if (next === 'edit') {
       if (!record.plan.actions.includes('stockPlans.submit')) throw new Error('当前计划不可编辑，请刷新列表')
@@ -353,7 +356,8 @@ onMounted(() => {
     <Pager supply v-bind="data" selectable :busy="busy" @change="p => run(() => load(p))" @resize="resize" />
   </section>
   <StockPlanEditor v-if="editor" :original="editor === 'new' ? undefined : editor" @close="editor = undefined" @saved="saved" @invalidate="invalidate" />
-  <StockPlanDetail v-if="detail" :detail="detail" :mode="mode" :warehouse-id="applied.warehouseId" :arrivals="detailView(mode, view) === 'arrivals'"
+  <StockPlanDetail v-if="detail" :positions="detailPages" :detail="detail" :mode="mode"
+    :warehouse-id="applied.warehouseId" :arrivals="detailView(mode, view) === 'arrivals'"
     :can-view-order="canViewOrder" @order="showOrder" @cancel-order="closeOrder"
     @close="detail = undefined" @saved="saved" @invalidate="invalidate" @open="open" />
   <OrderDetailDialog v-if="order && canViewOrder" supply :order-no="order.no" :source="order.source" :labels="order.labels"

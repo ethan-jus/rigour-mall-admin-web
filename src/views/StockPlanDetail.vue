@@ -5,6 +5,7 @@ import {
 } from '../api/stockPlans'
 import { newRequestKey } from '../api/supply'
 import { useTask } from '../task'
+import type { PagePositions } from './supplyMemory'
 import SupplyPages from '../components/SupplyPages.vue'
 import EditorDialog from '../components/EditorDialog.vue'
 import EvidencePhotos from '../components/EvidencePhotos.vue'
@@ -20,8 +21,9 @@ import {
   statuses, timestamp, type BatchDetails, type PlanMode,
 } from './stockPlan'
 
-const { detail: original, warehouseId, arrivals, mode, canViewOrder } = defineProps<{
+const { detail: original, warehouseId, arrivals, mode, canViewOrder, positions } = defineProps<{
   detail: PlanDetail
+  positions?: PagePositions
   warehouseId?: string
   arrivals: boolean
   mode: PlanMode | 'linked' | 'source'
@@ -160,7 +162,7 @@ function download(selection?: { itemId?: string; categoryName?: string }) {
       <button v-if="exporting" class="btn btn-soft btn-sm" :disabled="busy" @click="download()">下载总Excel</button>
     </div>
     <template v-if="!batchList">
-      <SupplyPages :rows="groupedItems" v-slot="{ part, offset }">
+      <SupplyPages :positions="positions" list-key="products" :rows="groupedItems" v-slot="{ part, offset }">
         <section v-for="group in pageGroups(part, 'rows')" :key="group.category" class="panel">
           <div class="panel-heading">
             <h2>{{ group.category?.trim() || '未记录品类' }}</h2><span class="count-badge">{{ group.total }} 项商品</span>
@@ -208,7 +210,7 @@ function download(selection?: { itemId?: string; categoryName?: string }) {
     <template v-if="approved && (purchasing || batchList || linked)">
       <h3>采购发货与到货批次</h3>
       <p v-if="!batches.length" class="inline-note">暂无发货批次。</p>
-      <SupplyPages :rows="groupedBatches" v-slot="{ part, offset: start }">
+      <SupplyPages :positions="positions" list-key="batches" :rows="groupedBatches" v-slot="{ part, offset: start }">
         <template v-for="group in pageGroups(part, 'batches')" :key="group.category">
           <h4 v-if="group.batches.length">{{ group.category?.trim() || '未记录品类' }} · {{ group.total }} 个批次</h4>
           <section v-for="(entry, index) in group.batches" :key="entry.batch.id" class="panel">
@@ -225,7 +227,8 @@ function download(selection?: { itemId?: string; categoryName?: string }) {
                   class="btn btn-primary btn-sm" :disabled="busy" @click="operation = { receive: entry }">到货验收</button>
               </div>
             </div>
-            <SupplyPages :rows="entry.lines" v-slot="{ part, offset }">
+            <SupplyPages :positions="positions" :list-key="'lines:' + entry.batch.id"
+              :rows="entry.lines" v-slot="{ part, offset }">
               <div class="table-wrap">
                 <table class="data-table">
                   <thead><tr><th>序号</th><th>商品 / 规格</th><th>本批发货</th><th>累计合格</th><th>累计拒收</th><th>待验收</th><th>入库仓库</th></tr></thead>

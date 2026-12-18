@@ -1,17 +1,29 @@
 <script setup lang="ts" generic="T">
 import { computed, nextTick, ref, watch } from 'vue'
 import Pager from './Pager.vue'
+import type { PagePositions } from '../views/supplyMemory'
 
-const props = defineProps<{ rows: readonly T[]; focusIndex?: number; disabled?: boolean; busy?: boolean }>()
+const props = defineProps<{
+  rows: readonly T[]
+  focusIndex?: number
+  disabled?: boolean
+  busy?: boolean
+  positions?: PagePositions
+  listKey?: string
+}>()
 const emit = defineEmits<{ range: [offset: number, size: number] }>()
-const size = ref(10)
-const page = ref(1)
+const saved = props.listKey && props.positions?.get(props.listKey)
+const size = ref(saved ? saved.size : 10)
+const page = ref(saved ? saved.page : 1)
 const start = ref<HTMLElement>()
 const offset = computed(() => props.disabled ? 0 : (page.value - 1) * size.value)
 const part = computed(() => props.disabled ? props.rows : props.rows.slice(offset.value, offset.value + size.value))
 const last = computed(() => Math.max(1, Math.ceil(props.rows.length / size.value)))
 watch([offset, size], () => emit('range', offset.value, size.value))
-watch(last, value => { page.value = Math.min(page.value, value) }, { flush: 'sync' })
+watch(last, value => { page.value = Math.min(page.value, value) }, { immediate: true, flush: 'sync' })
+watch([page, size], () => {
+  if (props.listKey) props.positions?.set(props.listKey, { page: page.value, size: size.value })
+})
 watch(() => props.focusIndex, index => {
   if (index != null && index >= 0) page.value = Math.floor(index / size.value) + 1
 }, { immediate: true })
