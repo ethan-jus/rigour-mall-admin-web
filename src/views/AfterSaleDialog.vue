@@ -143,6 +143,7 @@ async function submit() {
         <strong>{{ saleTypes[detail.type] }} · {{ saleStatuses[detail.status] || detail.status }}</strong>
         <span>{{ detail.source === 'ADMIN' ? '销售代办' : '买家申请' }} · {{ stockTime(detail.createdAt) }}</span>
       </div>
+      <p v-if="detail.customer && detail.allowedActions?.includes('REVIEW')">客户编号 {{ detail.customer }}</p>
       <p>{{ detail.reason }} {{ detail.description }}</p>
       <p v-if="detail.status === 'INSPECTING'">本仓办完后，售后单仍在办。退款或换货签收需另行核实。</p>
       <div v-for="row in detail.items" :key="row.itemId" class="goods" :class="{ chosen: row.itemId === selectedId }">

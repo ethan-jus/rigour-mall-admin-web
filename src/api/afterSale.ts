@@ -72,6 +72,7 @@ export interface Detail {
   source: string
   status: string
   reason: string
+  customer?: string | null
   description?: string
   version: number | string
   createdAt: string
