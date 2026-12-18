@@ -1,56 +1,61 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
-import { masterWorkbook, type FilterValues } from '../api/workbook'
-import { hasGlobalPermission } from '../router'
+import { shallowRef } from 'vue'
+import { importCatalog } from '../api/catalogImport'
+import EditorDialog from './EditorDialog.vue'
 import { useTask } from '../task'
 import { toast } from '../toast'
 
-const props = defineProps<{
-  module: string
-  title: string
-  filters: FilterValues
-  disabled: boolean
-  state: string
-  hint?: string
-  templateLabel?: string
-  importLabel?: string
-  exportLabel?: string
-}>()
-const emit = defineEmits<{ imported: [] }>()
-const input = ref<HTMLInputElement>()
-const { run, busy } = useTask()
-const book = computed(() => masterWorkbook(props.module, props.title))
-const allowed = (action: string) => hasGlobalPermission(props.module) && hasGlobalPermission(props.module + '.' + action)
+const props = defineProps<{ module: 'categories' | 'products'; title: string }>()
+const emit = defineEmits<{ close: []; imported: [] }>()
+const file = shallowRef<File>()
+const { busy, run, error } = useTask()
 
-function download(template: boolean) {
-  void run(
-    () => template ? book.value.template() : book.value.export(props.filters),
-    props.title + (template ? '模板已下载' : '列表已导出'),
-  )
+function select(files: FileList | null) {
+  if (busy.value) return
+  file.value = files?.length === 1 ? files[0] : undefined
+  error.value = file.value ? '' : '请一次选择一个文件'
 }
 
-function upload() {
-  const file = input.value?.files?.[0]
-  if (!file || !input.value) return
-  input.value.value = ''
-  if (!window.confirm('将按「' + file.name + '」批量新增' + props.title + '，保存为' + props.state +
-    '。' + (props.hint ?? '') + '最多 500 行、2 MB，任一行有误将整批取消。确认导入？')) return
+function submit() {
   void run(async () => {
-    const created = await book.value.import(file)
+    if (!file.value) throw new Error('请先选择导入文件')
+    const { created, skipped } = await importCatalog(props.module, file.value)
+    toast('批量导入完成，新增 ' + created + ' 条，跳过 ' + skipped + ' 行')
     emit('imported')
-    toast('已新增 ' + created + ' 条' + props.title + '，状态为' + props.state + '。')
   })
 }
 </script>
 
 <template>
-  <template v-if="allowed('create') && allowed('import')">
-    <button type="button" class="btn" :disabled="busy || disabled" @click="download(true)">{{ templateLabel || '下载模板' }}</button>
-    <button type="button" class="btn" :disabled="busy || disabled" @click="input?.click()">{{ importLabel || '批量导入' }}</button>
-    <input ref="input" type="file" accept=".xlsx" hidden @change="upload" />
-  </template>
-  <button v-if="allowed('export')" type="button" class="btn" :disabled="busy || disabled" @click="download(false)">
-    {{ exportLabel || '导出当前筛选' }}
-  </button>
-  <span v-if="busy" role="status">处理中…</span>
+  <EditorDialog size="sm" :title="'批量导入 · ' + title" eyebrow="BATCH IMPORT" @close="!busy && emit('close')">
+    <div class="inline-note"><span class="note-ico">⇧</span>请先下载模板并按字段填写，支持 .xlsx / .xls / .csv，单次最多导入 500 行。</div>
+    <label class="upload-box" @dragover.prevent @drop.prevent="select($event.dataTransfer?.files ?? null)">
+      <input type="file" accept=".xlsx,.xls,.csv" :disabled="busy" @change="select(($event.target as HTMLInputElement).files)" />
+      <span class="plus">＋</span><span>{{ file?.name || '点击选择或拖拽文件到此处' }}</span><small>.xlsx / .xls / .csv</small>
+    </label>
+    <div class="form-grid">
+      <div class="form-item">
+        <label for="catalog-mode">导入方式</label>
+        <select id="catalog-mode"><option>仅新增</option><option disabled>新增并更新已有数据</option></select>
+      </div>
+      <div class="form-item">
+        <label for="catalog-dup">重复数据处理</label>
+        <select id="catalog-dup"><option>跳过</option><option disabled>覆盖</option></select>
+      </div>
+    </div>
+    <template #footer>
+      <button class="btn" :disabled="busy" @click="emit('close')">取消</button>
+      <button class="btn btn-primary" :disabled="busy" @click="submit">开始导入</button>
+    </template>
+  </EditorDialog>
 </template>
+
+<style scoped>
+.inline-note { margin-bottom: 14px; }
+.note-ico { margin-right: 8px; }
+.upload-box { position: relative; overflow-wrap: anywhere; margin-bottom: 14px; }
+.upload-box input { position: absolute; inset: 0; height: 100%; width: 100%; opacity: 0; cursor: pointer; }
+.upload-box { height: 86px; border: 1px dashed var(--line-strong); border-radius: 10px; background: var(--surface-2); display: grid; place-items: center; color: var(--text-3); font-size: 11.5px; text-align: center; gap: 4px; cursor: pointer; }
+.upload-box:hover { border-color: var(--brand); color: var(--brand); }
+.upload-box .plus { font-size: 20px; line-height: 1; }
+</style>

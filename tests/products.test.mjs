@@ -215,3 +215,67 @@ test('disabled categories, missing specifications and occupied listings cannot b
   }
   assert.match(listingChoices([], '').message, /暂无可售商品/)
 })
+
+test('名称唯一匹配已发布品类，清空、同名歧义和下架品类不回填', async () => {
+  const { matchedCategory } = await import('../src/views/productForm.ts')
+  const choices = [{ name: '测试球杆', categoryName: '球杆' }]
+  const active = [{ id: '126236643139534849', name: '球杆' }]
+  assert.equal(matchedCategory('测试球杆', choices, active), active[0].id)
+  assert.equal(matchedCategory('', choices, active), '')
+  assert.equal(matchedCategory('测试球杆', choices, []), '')
+  assert.equal(matchedCategory('测试球杆', [...choices, { name: '测试球杆', categoryName: '其他' }], active), '')
+})
+
+test('供货起订量未填写时保留历史差异，填写后同步各规格，独立箱规不变', async () => {
+  const { commonMinimum, supplySkus } = await import('../src/views/productForm.ts')
+  const rows = [
+    { id: '11', minSaleQty: 2, piecesPerBox: 5, saleUom: 'PIECE' },
+    { id: '12', minSaleQty: 3, piecesPerBox: 8, saleUom: 'BOX' },
+  ]
+  assert.equal(commonMinimum(rows), '')
+  assert.deepEqual(supplySkus(rows, '', 5, 5), rows)
+  const saved = supplySkus(rows, 6, 7, 5)
+  assert.equal(commonMinimum(saved), 6)
+  assert.deepEqual(saved.map(s => s.piecesPerBox), [7, 8])
+  assert.deepEqual(saved.map(s => s.saleUom), ['PIECE', 'BOX'])
+  assert.equal(rows[1].minSaleQty, 3)
+})
+
+test('启停不更改商品状态，授权仓库存量 4 件预警、5 件不预警，无权限不展示零库存', async t => {
+  const { productStock } = await import('../src/api/products.ts')
+  let available = true
+  t.mock.method(globalThis, 'fetch', async (path, init) => {
+    if (path.endsWith('/status')) {
+      assert.deepEqual(JSON.parse(init.body), { version: 3, enabled: true, masterStatus: 'DRAFT' })
+      return Response.json({})
+    }
+    return Response.json({ available, items: [
+      { productCode: 'A', skuCode: 'A1', quantity: 4 },
+      { productCode: 'B', skuCode: 'B1', quantity: 3 },
+      { productCode: 'B', skuCode: 'B2', quantity: 2 },
+      { productCode: 'C', skuCode: 'C1', quantity: 0 },
+    ] })
+  })
+  await updateProductStatus({ id: '1', masterStatus: 'DRAFT', version: 3 }, true)
+  const stock = await productStock()
+  assert.equal(stock.low, 2)
+  assert.equal(stock.products.get('C'), 0)
+  available = false
+  assert.equal(await productStock(), null)
+})
+
+test('品类和商品批量导入仅新增并跳过，全部重复也算成功', async t => {
+  const { importCatalog } = await import('../src/api/catalogImport.ts')
+  t.mock.method(globalThis, 'fetch', async (url, { body }) => {
+    assert.match(url, /master-data\/(products|categories)\/import$/)
+    assert.equal(body.get('mode'), 'CREATE')
+    assert.equal(body.get('duplicate'), 'SKIP')
+    return Response.json({ created: 0, skipped: 2 })
+  })
+  for (const module of ['products', 'categories']) {
+    for (const ext of ['csv', 'xls', 'xlsx']) {
+      assert.deepEqual(await importCatalog(module, new File(['示例'], '模板.' + ext)), { created: 0, skipped: 2 })
+    }
+    await assert.rejects(importCatalog(module, new File([], '空表.xlsx')), /非空/)
+  }
+})

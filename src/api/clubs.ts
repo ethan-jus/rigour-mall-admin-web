@@ -1,5 +1,5 @@
 import type { InvoiceStatus } from './orders.ts'
-import { mutate, query, read } from './http.ts'
+import { mutate, query, read, request } from './http.ts'
 import type { Page } from './system.ts'
 
 export type ClubStatus = 'ENABLED' | 'DISABLED'
@@ -141,7 +141,6 @@ export interface ClubFilters {
 
 export interface ClubDraft {
   clubCode: string
-  coordCode: string
   name: string
   status: ClubStatus
   levelCode: string
@@ -163,6 +162,20 @@ export interface ClubDraft {
 export const clubDictCodes = ['club_tier'] as const
 
 const basePath = '/api/admin/v1/customer/clubs'
+
+export function coordinateText(code?: string | null) {
+  return code?.replace(/@(tianditu|amap)$/, '') || ''
+}
+
+type Address = Pick<ClubDraft, 'provinceCode' | 'cityCode' | 'districtCode' | 'detailAddress'>
+export async function previewClubCoordinate(address: Address, signal?: AbortSignal) {
+  const { provinceCode, cityCode, districtCode, detailAddress } = address
+  const response = await request(basePath + '/coordinate', {
+    method: 'POST', signal, headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ provinceCode, cityCode, districtCode, detailAddress: detailAddress.trim() }),
+  })
+  return await response.json() as { coordCode: string | null; message: string }
+}
 
 export const listSystemRegions = () => read<SystemRegion[]>('/api/admin/v1/system/regions')
 
@@ -186,25 +199,38 @@ export const clubOptions = () => read<ClubOption[]>(basePath + '/options')
 export const getClubDetail = (id: string, page = 1) =>
   read<ClubDetail>(basePath + '/' + encodeURIComponent(id) + (page > 1 ? '?page=' + page : ''))
 
-export async function saveClub(draft: ClubDraft, existing?: ClubItem): Promise<ClubDetail> {
-  if (!draft.name.trim()) throw new Error('请填写俱乐部名称')
+export function clubIssues(draft: ClubDraft) {
+  const issues: { id: string; message: string }[] = []
+  const add = (id: string, message: string) => issues.push({ id: 'club-' + id, message })
+  if (!draft.name.trim()) add('name', '请填写俱乐部名称')
+  if (!draft.ownerName.trim()) add('owner', '请填写俱乐部负责人')
   const phones = new Set<string>()
-  function checkPerson(name: string, phone: string, role: string) {
-    if (!name.trim() || !/^1[3-9][0-9]{9}$/.test(phone.trim())) throw new Error(role + '须填写姓名和有效的 11 位手机号')
-    if (phones.has(phone.trim())) throw new Error('负责人和店长的手机号不能重复')
-    phones.add(phone.trim())
+  function checkPhone(id: string, phone: string, role: string) {
+    if (!/^1[3-9][0-9]{9}$/.test(phone)) add(id, role + '电话应为 11 位手机号')
+    else if (phones.has(phone)) add(id, '负责人和店长的手机号不能重复')
+    else phones.add(phone)
   }
-  checkPerson(draft.ownerName, draft.ownerPhone, '负责人')
-  const managers = draft.managers.filter((m, i) => {
-    if (!existing && !m.memberName.trim() && !m.memberPhone.trim()) return false
-    checkPerson(m.memberName, m.memberPhone, '第 ' + (i + 1) + ' 位店长')
-    return true
+  checkPhone('phone', draft.ownerPhone.trim(), '负责人')
+  let count = 0
+  draft.managers.forEach((m, i) => {
+    const role = '店长第 ' + (i + 1) + ' 行'
+    if (!m.memberName.trim() && !m.memberPhone.trim() && !m.id) return
+    count++
+    if (!m.memberName.trim()) add('manager-' + i, role + '缺少店长姓名')
+    checkPhone('tel-' + i, m.memberPhone.trim(), role)
   })
-  if (!draft.provinceCode.trim() || !draft.cityCode.trim() || !draft.districtCode.trim()) {
-    throw new Error('请选择完整的省、市、区县')
-  }
-  if (!draft.detailAddress.trim()) throw new Error('请填写俱乐部详细地址')
-  if (draft.photos.length > 5) throw new Error('俱乐部门店照片最多上传 5 张')
+  if (!count) add(draft.managers.length ? 'manager-0' : 'add-manager', '请至少填写一位店长的姓名与电话')
+  const missing = !draft.provinceCode?.trim() ? 'province' : !draft.cityCode?.trim() ? 'city' : !draft.districtCode?.trim() ? 'district' : ''
+  if (missing) add(missing, '请选择完整的省、市、区县')
+  if (!draft.detailAddress?.trim()) add('address', '请填写俱乐部详细地址')
+  if (draft.photos?.length > 5) add('photos', '俱乐部门店照片最多上传 5 张')
+  return issues
+}
+
+export async function saveClub(draft: ClubDraft, existing?: ClubItem): Promise<ClubDetail> {
+  const issues = clubIssues(draft)
+  if (issues.length) throw new Error(issues[0].message)
+  const managers = draft.managers.filter(m => m.memberName.trim() || m.memberPhone.trim())
   const attachments: ClubAttachment[] = []
   if (draft.licenseFileKey.trim()) {
     attachments.push({
@@ -224,7 +250,6 @@ export async function saveClub(draft: ClubDraft, existing?: ClubItem): Promise<C
   }
   const payload = {
     ...(existing ? { version: existing.version } : { clubCode: draft.clubCode.trim() || undefined }),
-    coordCode: draft.coordCode.trim() || null,
     name: draft.name.trim(),
     status: draft.status,
     levelCode: draft.levelCode || 'NORMAL',
@@ -275,4 +300,15 @@ export async function saveClubLevelRules(rules: ClubLevelRule[]): Promise<ClubLe
     })),
   })
   return res.json()
+}
+
+export async function importClubs(file: File) {
+  if (!/\.(xlsx|xls|csv)$/i.test(file.name) || !file.size || file.size > 2 * 1024 * 1024)
+    throw new Error('请选择不超过 2 MB 的非空 .xlsx / .xls / .csv 文件')
+  const body = new FormData()
+  body.append('file', file)
+  const response = await request('/api/admin/v1/master-data/clubs/import', { method: 'POST', body })
+  const { created } = await response.json()
+  if (!Number.isSafeInteger(created) || created < 0) throw new Error('导入结果异常，请先核对列表')
+  return created as number
 }

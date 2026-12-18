@@ -1,0 +1,12 @@
+.master-list .op-cell { width: 168px; min-width: 168px; max-width: 168px; }
+.master-list .op-group { gap: 1px; justify-content: space-between; }
+.master-list .op-btn { padding-inline: 3px; }
+@media (max-width: 650px) {
+  .master-list .state-cell, .master-list .op-cell { position: static; }
+}
+.form-grid .form-item { align-content: start; }
+.form-grid .hint { font-size: 10.5px; color: var(--text-3); }
+.auto-tag { margin-left: 6px; color: var(--brand); font-size: 10px; }
+@media (min-width: 1101px) {
+  .page-heading, .stat-grid, .panel { margin-inline: -8px; }
+}
