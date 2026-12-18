@@ -5,6 +5,8 @@ import {
 } from '../api/stockPlans'
 import { newRequestKey } from '../api/supply'
 import { useTask } from '../task'
+import type { PagePositions } from './supplyMemory'
+import SupplyPages from '../components/SupplyPages.vue'
 import EditorDialog from '../components/EditorDialog.vue'
 import EvidencePhotos from '../components/EvidencePhotos.vue'
 import CopyNumber from '../components/CopyNumber.vue'
@@ -19,8 +21,9 @@ import {
   statuses, timestamp, type BatchDetails, type PlanMode,
 } from './stockPlan'
 
-const { detail: original, warehouseId, arrivals, mode, canViewOrder } = defineProps<{
+const { detail: original, warehouseId, arrivals, mode, canViewOrder, positions } = defineProps<{
   detail: PlanDetail
+  positions?: PagePositions
   warehouseId?: string
   arrivals: boolean
   mode: PlanMode | 'linked' | 'source'
@@ -83,6 +86,21 @@ const groups = [...new Set(items.map(row => row.categoryName))].map(category => 
     batches: batches.filter(({ lines }) => lines[0]?.item?.categoryName === category),
   }
 })
+// 按商品和批次计页，跨页的品类仍展示全类合计及原来的导出入口。
+const groupedItems = groups.flatMap(group => group.rows)
+const groupedBatches = groups.flatMap(group => group.batches)
+function pageGroups<T>(part: readonly T[], key: 'rows' | 'batches') {
+  const visible = new Set<unknown>(part)
+  let index = 0
+  return groups.flatMap(group => {
+    const rows = group.rows.filter(row => visible.has(row))
+    const batches = group.batches.filter(entry => visible.has(entry))
+    const count = key === 'rows' ? rows.length : batches.length
+    const start = index
+    index += count
+    return count ? [{ ...group, start, total: group[key].length, rows, batches }] : []
+  })
+}
 const reviews = (purchasing || batchList || (linked && arrivals) ? [] : detail.reviews).map(review => ({
   ...review,
   snapshot: review.snapshotJson ? JSON.parse(review.snapshotJson) as Pick<PlanDetail, 'plan' | 'items'> : null,
@@ -144,105 +162,118 @@ function download(selection?: { itemId?: string; categoryName?: string }) {
       <button v-if="exporting" class="btn btn-soft btn-sm" :disabled="busy" @click="download()">下载总Excel</button>
     </div>
     <template v-if="!batchList">
-      <section v-for="group in groups" :key="group.category" class="panel">
-        <div class="panel-heading">
-          <h2>{{ group.category?.trim() || '未记录品类' }}</h2><span class="count-badge">{{ group.rows.length }} 项商品</span>
-          <div v-if="group.exportable" class="right">
-            <button class="btn btn-sm" :disabled="busy" @click="download({ categoryName: group.category })">下载此类Excel</button>
-          </div>
-        </div>
-        <div class="table-wrap">
-          <table class="data-table">
-            <thead>
-              <tr>
-                <th>商品 / 规格</th><th>录入单位</th><th>计划折合</th><th>期望到货日</th><th>实际收货仓 / 地址</th>
-                <template v-if="approved"><th>累计发货</th><th>验收合格</th><th>拒收</th><th>待验收</th><th>可继续发货</th></template>
-                <th v-if="shipping || exporting" class="op-cell">操作</th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr v-for="row in group.rows" :key="row.id">
-                <td class="wrap-cell"><StockProduct :item="row" /></td>
-                <td>
-                  {{ row.inputQty }} {{ row.unitMode === 'BOX' ? '箱' : '件' }}
-                  <span class="cell-sub">{{ row.packQty }} 件 / 箱</span>
-                </td>
-                <td><StockQuantity :qty="row.requestedQty" :pack="row.packQty" /></td><td>{{ row.expectedOn || '—' }}</td>
-                <td class="wrap-cell">{{ row.receivingWarehouseName }}<span class="cell-sub">{{ row.receivingAddress }}</span></td>
-                <template v-if="approved">
-                  <td><StockQuantity :qty="row.shippedQty" :pack="row.packQty" /></td>
-                  <td><StockQuantity :qty="row.qualifiedQty" :pack="row.packQty" /></td>
-                  <td><StockQuantity :qty="row.rejectedQty" :pack="row.packQty" /></td>
-                  <td><StockQuantity :qty="row.pendingQty" :pack="row.packQty" /></td>
-                  <td><StockQuantity :qty="row.remainingQty" :pack="row.packQty" /></td>
-                </template>
-                <td v-if="shipping || exporting" class="op-cell">
-                  <button v-if="exporting && row.actions.includes(exportCode)" class="op-btn" :disabled="busy" @click="download({ itemId: row.id })">下载Excel</button>
-                  <button v-if="shipping && row.actions.includes('arrivals.ship') && row.remainingQty > 0" class="btn btn-sm btn-primary" :disabled="busy" @click="operation = { ship: row }">登记采购发货</button>
-                </td>
-              </tr>
-            </tbody>
-          </table>
-        </div>
-      </section>
-    </template>
-    <template v-if="approved && (purchasing || batchList || linked)">
-      <h3>采购发货与到货批次</h3>
-      <p v-if="!batches.length" class="inline-note">暂无发货批次。</p>
-      <template v-for="group in groups" :key="group.category">
-        <h4 v-if="group.batches.length">{{ group.category?.trim() || '未记录品类' }} · {{ group.batches.length }} 个批次</h4>
-        <section v-for="entry in group.batches" :key="entry.batch.id" class="panel">
+      <SupplyPages :positions="positions" list-key="products" :rows="groupedItems" v-slot="{ part, offset }">
+        <section v-for="group in pageGroups(part, 'rows')" :key="group.category" class="panel">
           <div class="panel-heading">
-            <div>
-              <h2>批次 <CopyNumber :value="entry.batch.deliveryNo" /> <span class="chip chip-info">{{ batchStatus[entry.batch.status] }}</span></h2>
-              <p>{{ entry.batch.carrierName || '未记录承运商' }} · <CopyNumber :value="entry.batch.trackingNo" /> · {{ entry.batch.shippedOn || '—' }} 发货</p>
-              <p>登记人 {{ entry.batch.createdByName || entry.batch.createdBy }} · {{ timestamp(entry.batch.createdAt) }}</p>
-              <p v-if="entry.batch.remark">{{ entry.batch.remark }}</p>
-            </div>
-            <div class="right">
-              <span v-if="!entry.lines.some(line => line.pendingQty)" class="chip chip-success">已全部处理</span>
-              <button v-else-if="receiving && canReceive && entry.lines.some(line => line.pendingQty && line.item?.actions.includes('arrivals.receive'))"
-                class="btn btn-primary btn-sm" :disabled="busy" @click="operation = { receive: entry }">到货验收</button>
+            <h2>{{ group.category?.trim() || '未记录品类' }}</h2><span class="count-badge">{{ group.total }} 项商品</span>
+            <div v-if="group.exportable" class="right">
+              <button class="btn btn-sm" :disabled="busy" @click="download({ categoryName: group.category })">下载此类Excel</button>
             </div>
           </div>
           <div class="table-wrap">
             <table class="data-table">
-              <thead><tr><th>商品 / 规格</th><th>本批发货</th><th>累计合格</th><th>累计拒收</th><th>待验收</th><th>入库仓库</th></tr></thead>
+              <thead>
+                <tr>
+                  <th>序号</th><th>商品 / 规格</th><th>录入单位</th><th>计划折合</th><th>期望到货日</th><th>实际收货仓 / 地址</th>
+                  <template v-if="approved"><th>累计发货</th><th>验收合格</th><th>拒收</th><th>待验收</th><th>可继续发货</th></template>
+                  <th v-if="shipping || exporting" class="op-cell">操作</th>
+                </tr>
+              </thead>
               <tbody>
-                <tr v-for="line in entry.lines" :key="line.id">
-                  <td class="wrap-cell"><StockProduct v-if="line.item" :item="line.item" /></td>
-                  <td><StockQuantity :qty="line.shippedQty" :pack="line.item?.packQty" /></td>
-                  <td><StockQuantity :qty="line.qualifiedQty" :pack="line.item?.packQty" /></td>
-                  <td><StockQuantity :qty="line.rejectedQty" :pack="line.item?.packQty" /></td>
-                  <td><StockQuantity :qty="line.pendingQty" :pack="line.item?.packQty" /></td>
-                  <td class="wrap-cell">{{ line.item?.receivingWarehouseName }}<span class="cell-sub">{{ line.item?.receivingAddress }}</span></td>
+                <tr v-for="(row, i) in group.rows" :key="row.id">
+                  <td class="idx">{{ offset + group.start + i + 1 }}</td>
+                  <td class="wrap-cell"><StockProduct :item="row" /></td>
+                  <td>
+                    {{ row.inputQty }} {{ row.unitMode === 'BOX' ? '箱' : '件' }}
+                    <span class="cell-sub">{{ row.packQty }} 件 / 箱</span>
+                  </td>
+                  <td><StockQuantity :qty="row.requestedQty" :pack="row.packQty" /></td><td>{{ row.expectedOn || '—' }}</td>
+                  <td class="wrap-cell">{{ row.receivingWarehouseName }}<span class="cell-sub">{{ row.receivingAddress }}</span></td>
+                  <template v-if="approved">
+                    <td><StockQuantity :qty="row.shippedQty" :pack="row.packQty" /></td>
+                    <td><StockQuantity :qty="row.qualifiedQty" :pack="row.packQty" /></td>
+                    <td><StockQuantity :qty="row.rejectedQty" :pack="row.packQty" /></td>
+                    <td><StockQuantity :qty="row.pendingQty" :pack="row.packQty" /></td>
+                    <td><StockQuantity :qty="row.remainingQty" :pack="row.packQty" /></td>
+                  </template>
+                  <td v-if="shipping || exporting" class="op-cell">
+                    <button v-if="exporting && row.actions.includes(exportCode)" class="op-btn" :disabled="busy" @click="download({ itemId: row.id })">下载Excel</button>
+                    <button v-if="shipping && row.actions.includes('arrivals.ship') && row.remainingQty > 0" class="btn btn-sm btn-primary" :disabled="busy" @click="operation = { ship: row }">登记采购发货</button>
+                  </td>
                 </tr>
               </tbody>
             </table>
           </div>
-          <div class="toolbar">
-            <EvidencePhotos v-if="entry.batch.photoKeys?.length" :model-value="entry.batch.photoKeys" readonly />
-            <small v-else class="muted">本批暂无发货照片</small>
-          </div>
-          <StockReceiptHistory :history="entry.history" />
         </section>
-      </template>
+      </SupplyPages>
+    </template>
+    <template v-if="approved && (purchasing || batchList || linked)">
+      <h3>采购发货与到货批次</h3>
+      <p v-if="!batches.length" class="inline-note">暂无发货批次。</p>
+      <SupplyPages :positions="positions" list-key="batches" :rows="groupedBatches" v-slot="{ part, offset: start }">
+        <template v-for="group in pageGroups(part, 'batches')" :key="group.category">
+          <h4 v-if="group.batches.length">{{ group.category?.trim() || '未记录品类' }} · {{ group.total }} 个批次</h4>
+          <section v-for="(entry, index) in group.batches" :key="entry.batch.id" class="panel">
+            <div class="panel-heading">
+              <div>
+                <h2>{{ start + group.start + index + 1 }}. 批次 <CopyNumber :value="entry.batch.deliveryNo" /> <span class="chip chip-info">{{ batchStatus[entry.batch.status] }}</span></h2>
+                <p>{{ entry.batch.carrierName || '未记录承运商' }} · <CopyNumber :value="entry.batch.trackingNo" /> · {{ entry.batch.shippedOn || '—' }} 发货</p>
+                <p>登记人 {{ entry.batch.createdByName || entry.batch.createdBy }} · {{ timestamp(entry.batch.createdAt) }}</p>
+                <p v-if="entry.batch.remark">{{ entry.batch.remark }}</p>
+              </div>
+              <div class="right">
+                <span v-if="!entry.lines.some(line => line.pendingQty)" class="chip chip-success">已全部处理</span>
+                <button v-else-if="receiving && canReceive && entry.lines.some(line => line.pendingQty && line.item?.actions.includes('arrivals.receive'))"
+                  class="btn btn-primary btn-sm" :disabled="busy" @click="operation = { receive: entry }">到货验收</button>
+              </div>
+            </div>
+            <SupplyPages :positions="positions" :list-key="'lines:' + entry.batch.id"
+              :rows="entry.lines" v-slot="{ part, offset }">
+              <div class="table-wrap">
+                <table class="data-table">
+                  <thead><tr><th>序号</th><th>商品 / 规格</th><th>本批发货</th><th>累计合格</th><th>累计拒收</th><th>待验收</th><th>入库仓库</th></tr></thead>
+                  <tbody>
+                    <tr v-for="(line, i) in part" :key="line.id">
+                      <td class="idx">{{ offset + i + 1 }}</td>
+                      <td class="wrap-cell"><StockProduct v-if="line.item" :item="line.item" /></td>
+                      <td><StockQuantity :qty="line.shippedQty" :pack="line.item?.packQty" /></td>
+                      <td><StockQuantity :qty="line.qualifiedQty" :pack="line.item?.packQty" /></td>
+                      <td><StockQuantity :qty="line.rejectedQty" :pack="line.item?.packQty" /></td>
+                      <td><StockQuantity :qty="line.pendingQty" :pack="line.item?.packQty" /></td>
+                      <td class="wrap-cell">{{ line.item?.receivingWarehouseName }}<span class="cell-sub">{{ line.item?.receivingAddress }}</span></td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+            </SupplyPages>
+            <div class="toolbar">
+              <EvidencePhotos v-if="entry.batch.photoKeys?.length" :model-value="entry.batch.photoKeys" readonly />
+              <small v-else class="muted">本批暂无发货照片</small>
+            </div>
+            <StockReceiptHistory :history="entry.history" />
+          </section>
+        </template>
+      </SupplyPages>
     </template>
     <h3 v-if="reviews.length">审批记录</h3>
-    <div v-for="review in reviews" :key="review.revision" class="record">
-      <b>第 {{ review.revision }} 版 · {{ statuses[review.decision] }}</b> · {{ review.reviewerName }} · {{ timestamp(review.reviewedAt) }}
-      <div v-if="review.comment">审批意见 · {{ review.comment }}</div>
-      <details v-if="review.snapshot">
-        <summary>查看当次申请</summary>
-        <div>{{ review.snapshot.plan.planMonth }} · {{ review.snapshot.plan.warehouseName }} · {{ review.snapshot.plan.deliveryAddress }}</div>
-        <div v-if="review.snapshot.plan.remark">{{ review.snapshot.plan.remark }}</div>
-        <div v-for="line in review.snapshot.items" :key="line.id">
-          {{ line.productName }} · {{ line.skuCode }} {{ line.specSummary }} ·
-          {{ line.inputQty }} {{ line.unitMode === 'BOX' ? '箱' : '件' }}（{{ line.packQty }} 件 / 箱，共 {{ line.requestedQty }} 件）·
-          {{ line.expectedOn }} · {{ line.receivingWarehouseName }} · {{ line.receivingAddress }}
-        </div>
-      </details>
-    </div>
+    <SupplyPages :rows="reviews" v-slot="{ part: versions, offset: start }">
+      <div v-for="(review, index) in versions" :key="review.revision" class="record">
+        <b>{{ start + index + 1 }}. 第 {{ review.revision }} 版 · {{ statuses[review.decision] }}</b> · {{ review.reviewerName }} · {{ timestamp(review.reviewedAt) }}
+        <div v-if="review.comment">审批意见 · {{ review.comment }}</div>
+        <details v-if="review.snapshot">
+          <summary>查看当次申请</summary>
+          <div>{{ review.snapshot.plan.planMonth }} · {{ review.snapshot.plan.warehouseName }} · {{ review.snapshot.plan.deliveryAddress }}</div>
+          <div v-if="review.snapshot.plan.remark">{{ review.snapshot.plan.remark }}</div>
+          <SupplyPages :rows="review.snapshot.items" v-slot="{ part, offset }">
+            <div v-for="(line, i) in part" :key="line.id">
+              {{ offset + i + 1 }}. {{ line.productName }} · {{ line.skuCode }} {{ line.specSummary }} ·
+              {{ line.inputQty }} {{ line.unitMode === 'BOX' ? '箱' : '件' }}（{{ line.packQty }} 件 / 箱，共 {{ line.requestedQty }} 件）·
+              {{ line.expectedOn }} · {{ line.receivingWarehouseName }} · {{ line.receivingAddress }}
+            </div>
+          </SupplyPages>
+        </details>
+      </div>
+    </SupplyPages>
     <label v-if="reviewing" class="field">
       <span>审批意见（驳回时必填）</span><textarea v-model.trim="comment" rows="3" placeholder="填写审批意见" maxlength="500" :aria-invalid="missingComment" @input="missingComment = false" />
       <small v-if="missingComment" role="alert" class="field-feedback">驳回时请填写审批意见</small>

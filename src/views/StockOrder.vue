@@ -34,7 +34,7 @@ watch([() => props.orderNo, allowed], load, { immediate: true })
 </script>
 
 <template>
-  <OrderDetailDialog v-if="allowed && labels" :key="orderNo" readonly :order-no="orderNo" :labels="labels" @close="dismiss" />
+  <OrderDetailDialog v-if="allowed && labels" :key="orderNo" supply readonly :order-no="orderNo" :labels="labels" @close="dismiss" />
   <EditorDialog v-else-if="allowed" class="supply-dialog" :title="'订单详情（只读） · ' + orderNo" @close="dismiss">
     <p role="status">{{ loading ? '正在加载订单信息…' : '订单信息加载失败，请重试。' }}</p>
     <div class="form-actions">

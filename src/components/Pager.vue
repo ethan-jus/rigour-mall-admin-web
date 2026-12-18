@@ -4,6 +4,8 @@ const props = defineProps<{
   page: number
   total: number
   size: number
+  supply?: boolean
+  anchor?: HTMLElement
   numbered?: boolean
   selectable?: boolean
   busy?: boolean
@@ -15,7 +17,15 @@ const numbers = computed(() => {
   return [1, ...neighbours.filter((n) => n > 1 && n < last.value), last.value]
 })
 const emit = defineEmits<{ change: [page: number]; resize: [size: number] }>()
-const sizes = [8, 10, 20, 50, 100]
+const sizes = computed(() => props.supply ? [10, 20, 50, 100] : [8, 10, 20, 50, 100])
+const footer = ref<HTMLElement>()
+watch(() => [props.page, props.size] as const, ([page, size], [previous, count]) => {
+  if (!props.supply || (page === previous && size === count)) return
+  const target = props.anchor?.nextElementSibling ?? footer.value?.previousElementSibling
+  if (!target) return
+  target.scrollTop = 0
+  target.scrollIntoView({ block: 'start' })
+}, { flush: 'post' })
 const target = ref('')
 const destination = computed(() => /^[1-9]\d*$/.test(target.value) ? Number(target.value) : 0)
 const canJump = computed(() => !props.busy && destination.value > 0 &&
@@ -27,14 +37,14 @@ function resize(event: Event) {
   const size = Number(select.value)
   // 由列表查询成功后更新条数，失败时仍显示当前数据对应的分页。
   select.value = String(props.size)
-  if (!props.busy && size !== props.size && sizes.includes(size)) emit('resize', size)
+  if (!props.busy && size !== props.size && sizes.value.includes(size)) emit('resize', size)
 }
 function jump() {
   if (canJump.value) emit('change', destination.value)
 }
 </script>
 <template>
-  <footer v-if="numbered || selectable" class="pagination" :class="{ selectable }">
+  <footer v-if="numbered || selectable" ref="footer" class="pagination" :class="{ selectable, supply }">
     <span>共 <b>{{ total }}</b> 条<template v-if="!selectable"> · 每页 {{ size }} 条</template></span>
     <label v-if="selectable">
       每页
@@ -78,6 +88,11 @@ function jump() {
 </template>
 
 <style scoped>
+.supply { min-width: 0; padding-inline: 8px; gap: 8px; white-space: normal; }
+.supply .pages { max-width: 100%; margin-inline: auto; justify-content: center; }
+.supply .jump { flex-wrap: wrap; }
+.supply label { white-space: nowrap; }
+.supply .page-btn { flex-shrink: 0; }
 .selectable, .selectable .pages { flex-wrap: wrap; align-items: center; }
 .selectable label, .jump { display: inline-flex; align-items: center; gap: 5px; }
 .selectable input, .selectable select {

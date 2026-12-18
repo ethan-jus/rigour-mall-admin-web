@@ -12,6 +12,7 @@ import InvoiceFileActions from './InvoiceFileActions.vue'
 import OrderFulfillmentPanel from './OrderFulfillmentPanel.vue'
 import OrderContractDialog from './OrderContractDialog.vue'
 import { useOrderRead } from './useOrderRead'
+import SupplyPages from '../components/SupplyPages.vue'
 import EditorDialog from '../components/EditorDialog.vue'
 import { hasGlobalPermission as can, staff } from '../router'
 import { useTask } from '../task'
@@ -31,6 +32,7 @@ const props = defineProps<{
   mode?: OrderMode
   source?: OrderSource
   readonly?: boolean
+  supply?: boolean
 }>()
 const emit = defineEmits<{ close: []; saved: [] }>()
 const detail = ref<OrderDetail | null>(null)
@@ -306,50 +308,57 @@ onMounted(loadDetail)
       <section class="detail-section">
         <h3><span class="section-index" aria-hidden="true">02</span>商品明细 · SKU 级</h3>
         <div class="detail-goods">
-          <div v-if="detail.items.length" class="table-wrap goods-overflow">
-            <table class="data-table goods-table">
-              <thead>
-                <tr>
-                  <th scope="col">商品图</th><th scope="col">商品名称 / 品类</th><th scope="col">SKU 编码 / 规格</th><th scope="col">商品状态</th>
-                  <th scope="col">单价</th><th scope="col">数量</th><th scope="col">折扣</th>
-                  <th scope="col">小计</th><th scope="col">供应商 / 发货仓</th>
-                </tr>
-              </thead>
-              <tbody>
-                <tr v-for="{ item, pricing, focused } in visibleItems" :key="itemKey(item)"
-                  :class="{ 'after-sale-row': item.afterSaleStatus, 'source-row': item === focus?.item }">
-                  <td>
-                    <img
-                      v-if="item.image?.url && !unviewableImages.has(itemKey(item))" :src="item.image.url"
-                      :alt="item.productName + '商品图'" class="thumb" loading="lazy" referrerpolicy="no-referrer"
-                      @error="unviewableImages.add(itemKey(item))"
-                    />
-                    <span v-else class="thumb goods-photo-missing">无商品图</span>
-                  </td>
-                  <td class="wrap-cell">
-                    <b>{{ item.productName }}</b>
-                    <span v-if="source || item.itemKind === 'GIFT'" class="chip chip-brand gift-tag">{{ statusText(props.labels.itemKind, item.itemKind) }}</span>
-                    <span v-if="item === focus?.item" class="chip chip-warn gift-tag">本次加急商品</span>
-                    <span v-if="focused" class="chip chip-brand gift-tag">本次售后</span>
-                    <small class="cell-sub">{{ [item.categoryName, item.productCode].filter(Boolean).join(' · ') || '—' }}</small>
-                    <span v-if="item.afterSaleStatus" class="chip" :class="chipTone(item.afterSaleStatus)">{{ statusText(props.labels.afterSaleStatus, item.afterSaleStatus) }}</span>
-                  </td>
-                  <td><b>{{ item.skuCode || '—' }}</b><small class="cell-sub">{{ item.skuSpec || '—' }}</small></td>
-                  <td><span class="chip" :class="chipTone(item.itemStatus)">{{ statusText(props.labels.itemStatus, item.itemStatus) }}</span></td>
-                  <td class="money">
-                    {{ formatOrderAmount(pricing.unitPrice) }}
-                    <small v-if="pricing.baseUnitPrice !== undefined" class="cell-sub">基础单价 {{ formatOrderAmount(pricing.baseUnitPrice) }}</small>
-                  </td>
-                  <td>{{ pricing.quantity }}<small v-if="pricing.note" class="cell-sub">{{ pricing.note }}</small></td>
-                  <td :class="{ cut: item.discountRateBps != null && item.discountRateBps < 10000 }">{{ formatOrderDiscount(item.discountRateBps, props.labels.discountSource) }}</td>
-                  <td class="money">{{ formatOrderAmount(item.subtotal) }}</td>
-                  <td class="warehouse-cell">
-                    {{ joinNames(item.supplierNames) }}
-                    <small v-for="name in shippingWarehouses(item.warehouseNames)" :key="name" class="cell-sub">{{ name }}</small>
-                  </td>
-                </tr>
-              </tbody>
-            </table>
+          <div v-if="detail.items.length" class="goods-pages">
+            <SupplyPages :disabled="!supply"
+              :focus-index="visibleItems.findIndex(row => row.item === focus?.item)"
+              :rows="visibleItems" v-slot="{ part, offset }">
+              <div class="table-wrap goods-overflow">
+                <table class="data-table goods-table">
+                  <thead>
+                    <tr>
+                      <th v-if="supply" scope="col">序号</th><th scope="col">商品图</th><th scope="col">商品名称 / 品类</th><th scope="col">SKU 编码 / 规格</th><th scope="col">商品状态</th>
+                      <th scope="col">单价</th><th scope="col">数量</th><th scope="col">折扣</th>
+                      <th scope="col">小计</th><th scope="col">供应商 / 发货仓</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    <tr v-for="({ item, pricing, focused }, index) in part" :key="itemKey(item)"
+                      :class="{ 'after-sale-row': item.afterSaleStatus, 'source-row': item === focus?.item }">
+                      <td v-if="supply" class="idx">{{ offset + index + 1 }}</td>
+                      <td>
+                        <img
+                          v-if="item.image?.url && !unviewableImages.has(itemKey(item))" :src="item.image.url"
+                          :alt="item.productName + '商品图'" class="thumb" loading="lazy" referrerpolicy="no-referrer"
+                          @error="unviewableImages.add(itemKey(item))"
+                        />
+                        <span v-else class="thumb goods-photo-missing">无商品图</span>
+                      </td>
+                      <td class="wrap-cell">
+                        <b>{{ item.productName }}</b>
+                        <span v-if="source || item.itemKind === 'GIFT'" class="chip chip-brand gift-tag">{{ statusText(props.labels.itemKind, item.itemKind) }}</span>
+                        <span v-if="item === focus?.item" class="chip chip-warn gift-tag">本次加急商品</span>
+                        <span v-if="focused" class="chip chip-brand gift-tag">本次售后</span>
+                        <small class="cell-sub">{{ [item.categoryName, item.productCode].filter(Boolean).join(' · ') || '—' }}</small>
+                        <span v-if="item.afterSaleStatus" class="chip" :class="chipTone(item.afterSaleStatus)">{{ statusText(props.labels.afterSaleStatus, item.afterSaleStatus) }}</span>
+                      </td>
+                      <td><b>{{ item.skuCode || '—' }}</b><small class="cell-sub">{{ item.skuSpec || '—' }}</small></td>
+                      <td><span class="chip" :class="chipTone(item.itemStatus)">{{ statusText(props.labels.itemStatus, item.itemStatus) }}</span></td>
+                      <td class="money">
+                        {{ formatOrderAmount(pricing.unitPrice) }}
+                        <small v-if="pricing.baseUnitPrice !== undefined" class="cell-sub">基础单价 {{ formatOrderAmount(pricing.baseUnitPrice) }}</small>
+                      </td>
+                      <td>{{ pricing.quantity }}<small v-if="pricing.note" class="cell-sub">{{ pricing.note }}</small></td>
+                      <td :class="{ cut: item.discountRateBps != null && item.discountRateBps < 10000 }">{{ formatOrderDiscount(item.discountRateBps, props.labels.discountSource) }}</td>
+                      <td class="money">{{ formatOrderAmount(item.subtotal) }}</td>
+                      <td class="warehouse-cell">
+                        {{ joinNames(item.supplierNames) }}
+                        <small v-for="name in shippingWarehouses(item.warehouseNames)" :key="name" class="cell-sub">{{ name }}</small>
+                      </td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+            </SupplyPages>
           </div>
           <p v-else class="detail-placeholder">暂无订单商品明细。</p>
           <dl class="amount-summary" aria-label="金额汇总">
@@ -364,7 +373,7 @@ onMounted(loadDetail)
       <div class="detail-grid">
         <section class="detail-section">
           <h3><span class="section-index" aria-hidden="true">03</span>物流信息</h3>
-          <OrderFulfillmentPanel :progress="detail.fulfillment" :status="detail.order.displayStatus"
+          <OrderFulfillmentPanel :supply="supply" :progress="detail.fulfillment" :status="detail.order.displayStatus"
             :item-kinds="props.labels.itemKind" :focus="focus" :hide-plans="!canSeePlans"
             :can-open-plan="canOpenPlan" :busy="action.busy.value" @open-plan="openPlan" />
           <div v-if="detail.logistics" class="logistics">
@@ -383,25 +392,27 @@ onMounted(loadDetail)
                 <small v-if="detail.logistics.handlerName">处理人　{{ detail.logistics.handlerName }}</small>
               </div>
             </div>
-            <ol v-if="detail.logistics.legs?.length" class="detail-list shipping-legs">
-              <li v-for="(leg, index) in detail.logistics.legs" :key="leg.shipmentNo || index">
-                <header>
-                  <b>{{ String(index + 1).padStart(2, '0') }}　{{ statusText(props.labels.legType, leg.legType) }}</b>
-                  <span>{{ statusText(props.labels.shipmentStatus, leg.status) }}</span>
-                </header>
-                <p v-if="leg.fromName || leg.toName">{{ leg.fromName || '—' }} → {{ leg.toName || '—' }}</p>
-                <dl class="detail-facts">
-                  <div><dt>配送方式</dt><dd>{{ statusText(props.labels.deliveryMethod, leg.deliveryMethod) }}</dd></div>
-                  <div><dt>物流单号</dt><dd>{{ leg.trackingNo || (['SELF', 'SELF_DELIVERY'].includes(leg.deliveryMethod || '') ? '无快递单号' : '—') }}</dd></div>
-                  <div v-if="leg.carrierName"><dt>承运公司</dt><dd>{{ leg.carrierName }}</dd></div>
-                  <div v-if="leg.shipmentNo"><dt>配送批次</dt><dd>{{ leg.shipmentNo }}</dd></div>
-                  <div><dt>出库时间</dt><dd>{{ formatCatalogTime(leg.outboundAt) }}</dd></div>
-                  <div v-if="leg.arrivedAt"><dt>到仓时间</dt><dd>{{ formatCatalogTime(leg.arrivedAt) }}</dd></div>
-                  <div><dt>签收确认</dt><dd>{{ formatCatalogTime(leg.signedAt) }}</dd></div>
-                  <div v-if="leg.acceptanceNo && !detail.logistics.signatureNo"><dt>签收回执编号</dt><dd>{{ leg.acceptanceNo }}</dd></div>
-                </dl>
-              </li>
-            </ol>
+            <SupplyPages v-if="detail.logistics.legs?.length" :disabled="!supply" :rows="detail.logistics.legs" v-slot="{ part, offset }">
+              <ol class="detail-list shipping-legs">
+                <li v-for="(leg, index) in part" :key="leg.shipmentNo || index">
+                  <header>
+                    <b>{{ String(offset + index + 1).padStart(2, '0') }}　{{ statusText(props.labels.legType, leg.legType) }}</b>
+                    <span>{{ statusText(props.labels.shipmentStatus, leg.status) }}</span>
+                  </header>
+                  <p v-if="leg.fromName || leg.toName">{{ leg.fromName || '—' }} → {{ leg.toName || '—' }}</p>
+                  <dl class="detail-facts">
+                    <div><dt>配送方式</dt><dd>{{ statusText(props.labels.deliveryMethod, leg.deliveryMethod) }}</dd></div>
+                    <div><dt>物流单号</dt><dd>{{ leg.trackingNo || (['SELF', 'SELF_DELIVERY'].includes(leg.deliveryMethod || '') ? '无快递单号' : '—') }}</dd></div>
+                    <div v-if="leg.carrierName"><dt>承运公司</dt><dd>{{ leg.carrierName }}</dd></div>
+                    <div v-if="leg.shipmentNo"><dt>配送批次</dt><dd>{{ leg.shipmentNo }}</dd></div>
+                    <div><dt>出库时间</dt><dd>{{ formatCatalogTime(leg.outboundAt) }}</dd></div>
+                    <div v-if="leg.arrivedAt"><dt>到仓时间</dt><dd>{{ formatCatalogTime(leg.arrivedAt) }}</dd></div>
+                    <div><dt>签收确认</dt><dd>{{ formatCatalogTime(leg.signedAt) }}</dd></div>
+                    <div v-if="leg.acceptanceNo && !detail.logistics.signatureNo"><dt>签收回执编号</dt><dd>{{ leg.acceptanceNo }}</dd></div>
+                  </dl>
+                </li>
+              </ol>
+            </SupplyPages>
             <p v-else class="detail-placeholder">暂无物流记录。</p>
           </div>
           <p v-else class="detail-placeholder">暂无物流信息。</p>
@@ -439,41 +450,49 @@ onMounted(loadDetail)
 
         <section class="detail-section">
           <h3><span class="section-index" aria-hidden="true">06</span>操作日志</h3>
-          <ol v-if="newestLogs.length" class="detail-list history">
-            <li v-for="(entry, index) in newestLogs" :key="index" :class="nodeTones[entry.status]">
-              <span class="node-icon" aria-hidden="true">{{ nodeIcons[entry.status] || '·' }}</span>
-              <div>
-                <header>
-                  <b>{{ entry.title }}</b>
-                  <span class="node-status">{{ statusText(props.labels.nodeStatus, entry.status) }}</span>
-                  <span v-if="!index && entry.occurredAt" class="latest">最新</span>
-                  <time v-if="entry.occurredAt">{{ formatCatalogTime(entry.occurredAt) }}</time>
-                </header>
-                <p v-if="entry.actorName || entry.summary">{{ [entry.actorName, entry.summary].filter(Boolean).join(' · ') }}</p>
-              </div>
-            </li>
-          </ol>
+          <SupplyPages v-if="newestLogs.length" :disabled="!supply" :rows="newestLogs" v-slot="{ part, offset }">
+            <ol class="detail-list history">
+              <li v-for="(entry, index) in part" :key="offset + index" :class="nodeTones[entry.status]">
+                <span class="node-icon" aria-hidden="true">{{ nodeIcons[entry.status] || '·' }}</span>
+                <div>
+                  <header>
+                    <b><template v-if="supply">{{ offset + index + 1 }}. </template>{{ entry.title }}</b>
+                    <span class="node-status">{{ statusText(props.labels.nodeStatus, entry.status) }}</span>
+                    <span v-if="!offset && !index && entry.occurredAt" class="latest">最新</span>
+                    <time v-if="entry.occurredAt">{{ formatCatalogTime(entry.occurredAt) }}</time>
+                  </header>
+                  <p v-if="entry.actorName || entry.summary">{{ [entry.actorName, entry.summary].filter(Boolean).join(' · ') }}</p>
+                </div>
+              </li>
+            </ol>
+          </SupplyPages>
           <p v-else class="detail-placeholder">暂无操作日志。</p>
         </section>
 
         <section class="detail-section">
           <h3><span class="section-index" aria-hidden="true">05</span>售后信息</h3>
-          <ul v-if="visibleAfterSales.length" class="detail-list">
-            <li v-for="row in visibleAfterSales" :key="row.afterSaleNo" :class="{ 'current-after-sale': isCurrentAfterSale(row.afterSaleNo) }">
-              <header>
-                <b><template v-if="isCurrentAfterSale(row.afterSaleNo)">本次售后 · </template>{{ row.afterSaleNo }}</b>
-                <span class="chip" :class="chipTone(row.status)">{{ statusText(props.labels.afterSaleStatus, row.status) }}</span>
-              </header>
-              <dl class="detail-facts">
-                <div><dt>售后商品</dt><dd>{{ row.goods || '—' }}<template v-if="row.qty != null"> × {{ row.qty }}</template></dd></div>
-                <div><dt>售后类型</dt><dd>{{ statusText(props.labels.afterSaleType, row.requestedType) }}</dd></div>
-                <div><dt>售后阶段</dt><dd>{{ statusText(props.labels.afterSaleStage, row.stage) }}</dd></div>
-                <div><dt>处理结果</dt><dd>{{ statusText(props.labels.afterSaleResult, row.result) }}</dd></div>
-                <div v-if="row.logistics"><dt>售后快递单号</dt><dd>{{ row.logistics }}</dd></div>
-                <div v-if="row.taskNo"><dt>关联履约单</dt><dd>{{ row.taskNo }}</dd></div>
-              </dl>
-            </li>
-          </ul>
+          <SupplyPages v-if="visibleAfterSales.length" :disabled="!supply" :rows="visibleAfterSales" v-slot="{ part, offset }">
+            <ul class="detail-list">
+              <li v-for="(row, index) in part" :key="row.afterSaleNo"
+                :class="{ 'current-after-sale': isCurrentAfterSale(row.afterSaleNo) }">
+                <header>
+                  <b>
+                    <template v-if="supply">{{ offset + index + 1 }}. </template>
+                    <template v-if="isCurrentAfterSale(row.afterSaleNo)">本次售后 · </template>{{ row.afterSaleNo }}
+                  </b>
+                  <span class="chip" :class="chipTone(row.status)">{{ statusText(props.labels.afterSaleStatus, row.status) }}</span>
+                </header>
+                <dl class="detail-facts">
+                  <div><dt>售后商品</dt><dd>{{ row.goods || '—' }}<template v-if="row.qty != null"> × {{ row.qty }}</template></dd></div>
+                  <div><dt>售后类型</dt><dd>{{ statusText(props.labels.afterSaleType, row.requestedType) }}</dd></div>
+                  <div><dt>售后阶段</dt><dd>{{ statusText(props.labels.afterSaleStage, row.stage) }}</dd></div>
+                  <div><dt>处理结果</dt><dd>{{ statusText(props.labels.afterSaleResult, row.result) }}</dd></div>
+                  <div v-if="row.logistics"><dt>售后快递单号</dt><dd>{{ row.logistics }}</dd></div>
+                  <div v-if="row.taskNo"><dt>关联履约单</dt><dd>{{ row.taskNo }}</dd></div>
+                </dl>
+              </li>
+            </ul>
+          </SupplyPages>
           <p v-else class="detail-placeholder">暂无售后记录。</p>
         </section>
       </div>
@@ -580,6 +599,7 @@ onMounted(loadDetail)
 .detail-facts dd { margin: 4px 0 0; color: var(--text-1); font-size: 11.5px; font-weight: 600; overflow-wrap: anywhere; line-height: 1.5; }
 .invoice-links { display: flex; flex-wrap: wrap; gap: 3px 8px; }
 .detail-goods { display: grid; grid-template-columns: minmax(0, 1fr) 232px; gap: 14px; padding: 14px; align-items: start; }
+.goods-pages { min-width: 0; }
 .goods-overflow { max-height: 336px; overflow: auto; }
 .goods-table { min-width: 660px; font-size: 11.5px; }
 .goods-table th { position: sticky; top: 0; z-index: 1; font-size: 10.5px; }
