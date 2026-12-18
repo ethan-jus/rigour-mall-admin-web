@@ -89,7 +89,7 @@ function jump() {
 
 <style scoped>
 .supply { min-width: 0; padding-inline: 8px; gap: 8px; white-space: normal; }
-.supply .pages { max-width: 100%; margin-inline: auto; justify-content: center; }
+.supply .pages { max-width: 100%; justify-content: center; }
 .supply .jump { flex-wrap: wrap; }
 .supply label { white-space: nowrap; }
 .supply .page-btn { flex-shrink: 0; }
