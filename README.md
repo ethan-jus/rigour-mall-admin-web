@@ -236,3 +236,7 @@ npm run dev
 主档页面调用 `MasterBatch`，传入 module、title、state、disabled 和已查询成功的 filters，用 imported 事件刷新列表。俱乐部使用独立导入弹窗，模板和导出复用 `src/api/workbook.ts`，字段由后端声明。仅导出的用户页使用 downloadList，保留既有用户导出授权。
 
 主档批量操作要求页面和操作权限均覆盖全部数据。俱乐部模板与导入还需新增权限和导入权限，导出需导出权限。V202612171518 登记 clubs.import、clubs.export。批量新增按编码跳过重复，每行填一位店长，导出负责人电话脱敏。新增与编辑至少一位店长，可维护多位。等级配置输入折数，提交时换算为折扣率。
+
+### 售后照片上传
+
+管理端与小程序的 `/api/{端}/v1/orders/{订单号}/after-sales/photos` 每次接收一张不超过 8 MiB 的图片。发布时同步核对外层代理对这两个路径的请求上限，按示例配置 9 MiB，预留表单开销。
