@@ -28,6 +28,8 @@ import StockLotDetail from '../views/StockLotDetail.vue'
 import StockTransfer from '../views/StockTransfer.vue'
 import StockChecklist from '../views/StockChecklist.vue'
 import StockLogistics from '../views/StockLogistics.vue'
+import AfterSaleDialog from '../views/AfterSaleDialog.vue'
+import { actionLabels, saleStage, saleStatuses, saleTypes, type Action, type SaleTarget } from '../api/afterSale'
 import FulfillmentTasks from '../views/FulfillmentTasks.vue'
 
 const unitId = String(useRoute().meta.resourceId)
@@ -61,9 +63,21 @@ const cards = computed(() => {
   ]
 })
 const tabTitle = (name: typeof tabs[number]) => name === '待出库' ? '出库跟踪' : name
+const salesTab = computed(() => view.value === '库存明细' && ['待售后', '已售后'].includes(tab.value))
+const sale = shallowRef<SaleTarget>()
+function openSale(row: StockActivity, action: Action) {
+  if (!row.orderNo || !row.lineId || !warehouse.value) return
+  const context = { action, orderNo: row.orderNo, warehouseId: warehouse.value.id }
+  sale.value = action === 'APPLY' ? { ...context, shipmentItemId: row.lineId } :
+    { ...context, afterSaleNo: row.no, itemId: row.lineId }
+}
+function saleSaved(no: string) {
+  sale.value = undefined
+  load('售后单 ' + no + ' 已更新')
+}
 const invoice = computed(() => view.value === '库存明细' && tab.value === '申请发票')
 const searchHint = computed(() => ({
-  库存明细: invoice.value ? '发票申请单号' : inboundTab.value ? '商品、来源批次、调出仓、调拨或运单号' : '商品、规格、批次、订单或运单号',
+  库存明细: salesTab.value ? '售后单号、订单号、商品或规格' : invoice.value ? '发票申请单号' : inboundTab.value ? '商品、来源批次、调出仓、调拨或运单号' : '商品、规格、批次、订单或运单号',
   库存汇总: '商品、规格、编码或品类',
   入库批次: '商品、规格、批次或来源单号',
   调拨记录: '商品、仓库、批次、调拨或运单号',
@@ -205,6 +219,20 @@ onMounted(() => load())
             <option v-for="name in tabs" :key="name" :value="name">{{ name === '全部' ? '全部状态' : tabTitle(name) }}</option>
           </select>
         </label>
+        <template v-if="salesTab">
+          <label class="field">售后类型
+            <select v-model="filters.saleType">
+              <option value="">全部类型</option>
+              <option v-for="(label, key) in saleTypes" :key="key" :value="key">{{ label }}</option>
+            </select>
+          </label>
+          <label class="field">办理进度
+            <select v-model="filters.saleStatus">
+              <option value="">全部进度</option>
+              <option v-for="(label, key) in saleStatuses" :key="key" :value="key">{{ label }}</option>
+            </select>
+          </label>
+        </template>
         <label v-if="tab === '全部' || tab === '待出库'" class="field">
           <span>出库阶段</span>
           <select v-model="filters.phase">
@@ -386,7 +414,11 @@ onMounted(() => load())
               <template v-else>
                 <td><ProductPhoto v-if="id" :src="sku(id)?.imageKey" :name="sku(id)?.productName || id" /></td>
                 <td class="wrap-cell">
-                  <StockSku v-if="id" :id="id" :sku="sku(id)" :snapshot="record?.taskLine" />
+                  <template v-if="record?.afterSale">
+                    <b>{{ record.afterSale.productName }}</b>
+                    <span class="cell-sub">{{ record.afterSale.spec || sku(id)?.specSummary }} · {{ sku(id)?.skuCode }}</span>
+                  </template>
+                  <StockSku v-else-if="id" :id="id" :sku="sku(id)" :snapshot="record?.taskLine" />
                   <span v-else>暂无商品资料</span>
                   <span v-if="record?.itemKind" class="chip" :class="record.itemKind === 'GIFT' ? 'chip-warn' : 'chip-info'">
                     {{ record.itemKind === 'GIFT' ? '赠品' : '实购' }}
@@ -408,6 +440,8 @@ onMounted(() => load())
                 <td>
                   <span v-if="record?.status === 'PENDING' && qty == null" class="muted">缺少任务行</span>
                   <b v-else>{{ record ? quantityLabel(record) : '' }} {{ qty == null ? '—' : qty + ' 件' }}</b>
+                  <span v-if="record?.afterSale" class="cell-sub">实收 {{ record.afterSale.received }} 件</span>
+                  <span v-if="record?.applicableQty" class="cell-sub">可申请 {{ record.applicableQty }} 件</span>
                   <template v-if="record?.taskLine">
                     <span class="cell-sub">预占 {{ record.taskLine.reservedQty }} · 实发 {{ record.taskLine.shippedQty }}</span>
                     <span :class="record.taskLine.shortageQty ? 'chip chip-warn' : 'cell-sub'">缺货 {{ record.taskLine.shortageQty }} 件</span>
@@ -418,10 +452,15 @@ onMounted(() => load())
               </template>
               <td>
                 <span class="chip" :class="status === '在库' ? 'chip-success' : status === '已出清' ? 'chip-muted' : 'chip-info'">
-                  {{ record ? activityStatus[record.status] : status === '已出清' ? '暂无可用' : status }}
+                  {{ record?.afterSale ? saleStatuses[saleStage(record.afterSale)] :
+                    record ? activityStatus[record.status] : status === '已出清' ? '暂无可用' : status }}
                 </span>
               </td>
               <td>
+                <template v-if="record?.afterSale">
+                  <span class="cell-sub">{{ saleTypes[record.afterSale.type] }} · {{ record.afterSale.source === 'ADMIN' ? '销售代办' : '买家申请' }}</span>
+                  <span class="cell-sub">{{ record.afterSale.reason }}</span>
+                </template>
                 <CopyNumber :value="lot?.id || record?.no" />
                 <span v-if="record?.orderNo" class="cell-sub">订单 <CopyNumber :value="record.orderNo" /></span>
                 <span class="cell-sub">{{ stockTime(lot?.receivedAt || record?.occurredAt || '') }}</span>
@@ -434,7 +473,13 @@ onMounted(() => load())
                   <button v-if="can('adjust')" class="op-btn" :disabled="busy" @click="action = { adjust: true, lots: [lot] }">更正</button>
                   <button v-if="can('transfer') && movable(lot)" class="op-btn" :disabled="busy" @click="action = { adjust: false, lots: [lot] }">转出</button>
                 </template>
+                <template v-else-if="record?.afterSale?.allowedActions?.length && record.orderNo && record.lineId">
+                  <button v-for="op in record.afterSale.allowedActions" :key="op" class="op-btn"
+                    :disabled="busy" @click="openSale(record, op)">{{ actionLabels[op] }}</button>
+                </template>
                 <button v-else-if="record" class="op-btn" :disabled="busy" @click="activity = record">查看</button>
+                <button v-if="record?.applicableQty && record.orderNo && record.lineId" class="op-btn"
+                  :disabled="busy" @click="openSale(record, 'APPLY')">申请售后</button>
                 <button v-if="record && taskTarget(record)" class="op-btn" :disabled="busy" @click="taskSearch = taskTarget(record)">
                   {{ record.status === 'PENDING' ? '出库任务' : '签收任务' }}
                 </button>
@@ -534,6 +579,7 @@ onMounted(() => load())
       <p v-if="!total && !busy" class="empty-state">暂无符合条件的{{ view === '库存明细' && tab !== '全部' ? tabTitle(tab) + '记录' : view }}</p>
       <Pager selectable :page="page" :size="size" :total="total" :busy="busy" @change="page = $event" @resize="size = $event" />
     </section>
+    <AfterSaleDialog v-if="sale" :target="sale" @close="sale = undefined" @saved="saleSaved" />
     <EditorDialog v-if="details" class="supply-dialog" title="仓库资料" eyebrow="WAREHOUSE" @close="details = false">
       <WarehouseFacts :row="warehouse" :regions="regions" />
     </EditorDialog>

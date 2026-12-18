@@ -2,6 +2,7 @@ import { computed, reactive, ref, watch, type Ref } from 'vue'
 import {
   inventoryRows, pendingLines, stockTime, visibleStock, type Balance, type Entry, type Inventory,
 } from '../api/inventory.ts'
+import { saleStage } from '../api/afterSale.ts'
 
 export const views = ['库存明细', '库存汇总', '入库批次', '调拨记录', '库存流水'] as const
 export const tabs = ['全部', '待入库', '待出库', '待核实', '申请发票', '待售后', '已售后', '在库'] as const
@@ -21,6 +22,7 @@ const empty = {
   keyword: '', category: '', supplier: '', skuId: '', lotId: '', phase: '',
   balance: '' as keyof typeof balanceTests | '', source: '', remainder: '',
   direction: '', counterpart: '', status: '', from: '', to: '',
+  saleType: '', saleStatus: '',
   bizType: '', operatorName: '', transitOnly: false,
 }
 
@@ -88,8 +90,10 @@ export function useWarehouseList(data: Ref<Inventory>, warehouseId: Ref<string>)
     during(t.dispatchedAt) && matches(i.skuId, i.lotId, t.transferNo, t.trackingNo, t.fromName)))
   const rows = computed(() => inventoryRows(data.value))
   const matched = computed(() => rows.value.filter(({ skuId, lot, activity: a }) =>
+    (!filters.saleType || filters.saleType === a?.afterSale?.type) &&
+    (!filters.saleStatus || (a?.afterSale && filters.saleStatus === saleStage(a.afterSale))) &&
     during(lot?.receivedAt || a?.occurredAt) && matches(skuId, lot?.id, lot?.sourceNo, a?.no, a?.trackingNo,
-      a?.orderNo, a?.taskLine?.productName, a?.taskLine?.skuCode)))
+      a?.orderNo, a?.afterSale?.productName, a?.afterSale?.spec, a?.taskLine?.productName, a?.taskLine?.skuCode)))
   const visible = computed(() => visibleStock(matched.value, filters.phase))
   // 计数预告目标标签的结果。发票按单据查，切入时清除品类、供应商和规格。
   const invoices = computed(() => rows.value.filter(({ activity }) => activity?.status === 'INVOICE' &&
@@ -130,6 +134,7 @@ export function useWarehouseList(data: Ref<Inventory>, warehouseId: Ref<string>)
   watch(page, () => { selected.value = [] }, { flush: 'sync' })
   watch(tab, name => {
     if (name !== '全部' && name !== '待出库') filters.phase = ''
+    if (name !== '待售后' && name !== '已售后') filters.saleType = filters.saleStatus = ''
     if (name === '申请发票') filters.category = filters.supplier = filters.skuId = ''
     firstPage()
   }, { flush: 'sync' })

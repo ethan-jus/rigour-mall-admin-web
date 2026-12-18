@@ -127,6 +127,8 @@ export const activityStatus = {
 } as const
 
 export interface StockActivity {
+  afterSale?: import('./afterSale.ts').StockSale | null
+  applicableQty?: number | null
   orderNo?: string | null
   lineId?: string | null
   itemKind?: 'SALE' | 'GIFT' | null
