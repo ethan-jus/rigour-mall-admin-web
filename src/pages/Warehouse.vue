@@ -121,6 +121,7 @@ const orderNo = ref('')
 const planNo = ref('')
 const mayViewPlan = computed(() => sourcePlanViews(hasPage).length > 0)
 const taskSearch = ref<TaskTarget>()
+const matchedTransfer = shallowRef<{ transferNo: string; items: Transfer['items'] }>()
 const transfer = shallowRef<{ transfer: Transfer; itemId?: string; sign?: boolean }>()
 
 function load(message = '', refresh = false) {
@@ -523,15 +524,9 @@ onMounted(() => load())
               <td class="wrap-cell">
                 <StockSku :id="items[0].skuId" :sku="sku(items[0].skuId)" />
                 <span class="cell-sub">来源批次 {{ items[0].lotId || '—' }} · 命中 {{ items.length }} / 全单 {{ t.items.length }} 项</span>
-                <details v-if="items.length > 1">
-                  <summary>其他匹配商品（{{ items.length - 1 }}）</summary>
-                  <SupplyPages :rows="items.slice(1)" v-slot="{ part, offset: start }">
-                    <div v-for="(item, index) in part" :key="item.id">
-                      <StockSku :id="item.skuId" :sku="sku(item.skuId)" />
-                      <span class="cell-sub">{{ start + index + 2 }}. 来源批次 {{ item.lotId || '—' }} · 转出 {{ item.shippedQty }} 件</span>
-                    </div>
-                  </SupplyPages>
-                </details>
+                <button v-if="items.length > 1" class="op-btn" @click="matchedTransfer = { transferNo: t.transferNo, items }">
+                  查看匹配商品（{{ items.length }}）
+                </button>
               </td>
               <td>{{ t.carrierName }}<span class="cell-sub"><CopyNumber :value="t.trackingNo" /></span></td>
               <td>{{ t.items.reduce((n, i) => n + i.shippedQty, 0) }}</td><td><b>{{ pendingTotal(t) }}</b></td>
@@ -548,6 +543,25 @@ onMounted(() => load())
       <p v-if="!total && !busy" class="empty-state">暂无符合条件的{{ view === '库存明细' && tab !== '全部' ? tabTitle(tab) + '记录' : view }}</p>
       <Pager supply selectable :page="page" :size="size" :total="total" :busy="busy" @change="page = $event" @resize="size = $event" />
     </section>
+    <EditorDialog v-if="matchedTransfer" class="supply-dialog" :title="'匹配商品 · ' + matchedTransfer.transferNo"
+      @close="matchedTransfer = undefined">
+      <SupplyPages :rows="matchedTransfer.items" v-slot="{ part, offset: start }">
+        <div class="table-wrap">
+          <table class="data-table">
+            <thead><tr><th>序号</th><th>商品 / 规格</th><th>来源批次</th><th>转出件数</th></tr></thead>
+            <tbody>
+              <tr v-for="(item, index) in part" :key="item.id">
+                <td class="idx">{{ start + index + 1 }}</td>
+                <td class="wrap-cell"><StockSku :id="item.skuId" :sku="sku(item.skuId)" /></td>
+                <td>{{ item.lotId || '—' }}</td>
+                <td>{{ item.shippedQty }}</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </SupplyPages>
+      <div class="form-actions"><button class="btn" @click="matchedTransfer = undefined">返回调拨记录</button></div>
+    </EditorDialog>
     <EditorDialog v-if="details" class="supply-dialog" title="仓库资料" eyebrow="WAREHOUSE" @close="details = false">
       <WarehouseFacts :row="warehouse" :regions="regions" />
     </EditorDialog>
@@ -627,7 +641,6 @@ onMounted(() => load())
 .toolbar .role-chip { white-space: normal; overflow-wrap: anywhere; }
 .data-table .op-cell { position: sticky; right: 0; }
 .data-table td:has(.copy-no) { max-width: 180px; }
-summary { cursor: pointer; color: var(--brand); }
 .selection { background: var(--surface-2); padding: 6px 18px; border-bottom: 1px solid var(--line); font-size: 12px; }
 .selection span { margin-right: auto; color: var(--text-2); }
 .toolbar { align-items: end; background: var(--surface); border: 1px solid var(--line); padding: 10px 18px; gap: 10px; margin-bottom: 10px; }
