@@ -93,36 +93,56 @@ export interface InvoicePage extends Page<Invoice> {
     /** 累计含税金额，单位元。 */
     totalAmount: number
     /** 税率编码及对应发票张数。 */
-    taxRates: { taxRate: string; count: number }[]
+    taxRates: { taxRate: string | null; count: number }[]
   }
 }
 
-/** 真实税率按字典回显，统计接口以破折号表示未录入的税率。 */
-export function invoiceTaxLabel(labels: InvoiceLabels['taxHistory'], code?: string | null) {
-  if (!code || code === '—') return '未登记'
-  return Object.hasOwn(labels, code) && labels[code] ? labels[code] : '未识别'
+/** 只处理发票只读字段，空白和通用格式化器返回的长横线均显示半角短横线。 */
+export function invoiceText(value?: string | number | null) {
+  const text = value == null ? '' : String(value).trim()
+  return text && text !== '—' ? text : '-'
+}
+
+/** 旧版分布使用破折号表示空税率。财务只在展示时按 0% 处理，原编码留给编辑和保存。 */
+function taxKey(code?: string | null) {
+  const key = code?.trim()
+  return key === '—' ? '' : key
+}
+
+/** 发票与供应商账款共用历史税率。未识别的编码和免税均与零税率区分。 */
+export function invoiceTaxLabel(labels: InvoiceLabels['taxHistory'] | DictMap['tax_rate'], code?: string | null) {
+  const key = taxKey(code)
+  if (!key || key === '0%') return '0%'
+  const label = Array.isArray(labels) ? labels.find(item => item.code === key)?.label
+    : Object.hasOwn(labels, key) ? labels[key] : undefined
+  return label || '未识别'
+}
+
+export function invoiceTaxOptions(labels: InvoiceLabels, current: string | null) {
+  const missing = !taxKey(current)
+  const options = [{ code: missing ? current : null, label: '未填写（按 0% 展示）', disabled: false }]
+  if (current && !missing && !Object.hasOwn(labels.tax, current)) {
+    options.push({ code: current, label: invoiceTaxLabel(labels.taxHistory, current) + '（原值）', disabled: true })
+  }
+  for (const [code, label] of Object.entries(labels.tax)) options.push({ code, label, disabled: false })
+  return options
 }
 
 export function invoiceTaxSummary(labels: InvoiceLabels['taxHistory'], rates: InvoicePage['stats']['taxRates'] = []) {
   const counts = new Map<string, number>()
   for (const { taxRate, count } of rates) {
+    if (count <= 0) continue
     const label = invoiceTaxLabel(labels, taxRate)
     counts.set(label, (counts.get(label) ?? 0) + count)
   }
-  const known: string[] = []
-  const missing: string[] = []
-  const details: string[] = []
-  for (const [label, count] of counts) {
-    const detail = label + ' ' + count + ' 张'
-    details.push(detail)
-    if (label === '未登记' || label === '未识别') missing.push(detail)
-    else known.push(label)
-  }
+  const known = [...counts.keys()].filter(label => label !== '未识别')
   known.sort((a, b) => b.localeCompare(a, 'zh-CN', { numeric: true }))
+  const all = counts.has('未识别') ? [...known, '未识别'] : known
+  const detail = all.map(label => label + ' ' + counts.get(label) + ' 张').join(' · ')
   return {
-    value: known.join(' / ') || (missing.length ? '暂无税率' : '—'),
-    foot: missing.join(' · ') || '按商品与供应商',
-    detail: details.join(' · '),
+    value: known.join(' / ') || (counts.size ? '未识别' : '-'),
+    foot: detail || '按商品与供应商',
+    detail,
   }
 }
 

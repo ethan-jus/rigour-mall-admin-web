@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { canOperateInvoice, exportInvoices, getInvoices, invoiceOriginal, invoiceTaxLabel, invoiceTaxSummary, invoiceWriter, loadInvoiceLabels } from '../src/api/invoices.ts'
+import { canOperateInvoice, exportInvoices, getInvoices, invoiceLabels, invoiceOriginal, invoiceTaxLabel, invoiceTaxOptions, invoiceTaxSummary, invoiceText, invoiceWriter, loadInvoiceLabels } from '../src/api/invoices.ts'
 import { checkInvoiceFile, invoiceAccept } from '../src/views/invoiceFile.ts'
 
 const pdf = (value = '%PDF-1.7\n%%EOF\n', name = '发票.PDF') => new File([value], name, { type: 'application/pdf' })
@@ -160,17 +160,60 @@ test('私桶原件按次核验申请及权限，指定历史版本不串件，�
   await assert.rejects(invoiceOriginal('FP01'), /编号不匹配/)
 })
 
-test('发票税率卡片区分未登记和未知编码，税率去重且不虚构默认税率', () => {
+test('只读票面缺值和通用日期空值使用半角短横线，票号前导零、零金额和税率正常显示', () => {
+  for (const text of [undefined, null, '', '  ', '—']) assert.equal(invoiceText(text), '-')
+  assert.equal(invoiceText('00000123'), '00000123')
+  assert.equal(invoiceText(0), '0')
+  assert.equal(invoiceText(invoiceTaxLabel({}, null)), '0%')
+  assert.equal(invoiceText(invoiceTaxLabel({ E: '免税' }, 'E')), '免税')
+})
+
+test('发票与供应商账款缺失税率按 0% 展示，免税、历史税率和未知编码保留区别', () => {
+  const tax_rate = [{ code: 'A', label: '13%' }, { code: 'B', label: '9%', enabled: false }, { code: 'C', label: '免税' }]
+  for (const labels of [tax_rate, invoiceLabels({ tax_rate }).taxHistory]) {
+    for (const code of [undefined, null, '', '  ', '—', '0%']) assert.equal(invoiceTaxLabel(labels, code), '0%')
+    assert.equal(invoiceTaxLabel(labels, 'A'), '13%')
+    assert.equal(invoiceTaxLabel(labels, 'B'), '9%')
+    assert.equal(invoiceTaxLabel(labels, 'C'), '免税')
+    assert.equal(invoiceTaxLabel(labels, 'OLD'), '未识别')
+  }
+})
+
+test('发票税率分布合并缺失和已有 0%，按税率分别展示张数，空结果不生成零税率', () => {
   const labels = { A: '13%', B: '9%', C: '13%', Z: '0%' }
-  assert.equal(invoiceTaxLabel(labels, null), '未登记')
-  assert.equal(invoiceTaxLabel(labels, 'Z'), '0%')
-  assert.equal(invoiceTaxSummary(labels).value, '—')
+  const empty = { value: '-', foot: '按商品与供应商', detail: '' }
+  assert.deepEqual(invoiceTaxSummary(labels), empty)
+  assert.deepEqual(invoiceTaxSummary(labels, [{ taxRate: null, count: 0 }]), empty)
+  const zero = { value: '0%', foot: '0% 5 张', detail: '0% 5 张' }
+  assert.deepEqual(invoiceTaxSummary(labels, [{ taxRate: '0%', count: 5 }]), zero)
+  assert.deepEqual(invoiceTaxSummary(labels, [null, '', '—', 'Z', '0%'].map(taxRate => ({ taxRate, count: 1 }))), zero)
   const rates = [{ taxRate: '—', count: 5 }, { taxRate: 'A', count: 2 }]
   assert.deepEqual(invoiceTaxSummary(labels, rates), {
-    value: '13%', foot: '未登记 5 张', detail: '未登记 5 张 · 13% 2 张',
+    value: '13% / 0%', foot: '13% 2 张 · 0% 5 张', detail: '13% 2 张 · 0% 5 张',
   })
   const summary = invoiceTaxSummary(labels, [...rates, { taxRate: 'B', count: 1 }, { taxRate: 'C', count: 3 }, { taxRate: 'OLD', count: 2 }])
-  assert.equal(summary.value, '13% / 9%')
-  assert.match(summary.detail, /13% 5 张/)
-  assert.match(summary.foot, /未识别 2 张/)
+  assert.equal(summary.value, '13% / 9% / 0%')
+  assert.equal(summary.foot, '13% 5 张 · 9% 1 张 · 0% 5 张 · 未识别 2 张')
+  assert.equal(invoiceTaxSummary(labels, [{ taxRate: 'OLD', count: 2 }]).value, '未识别')
+})
+
+test('编辑税率保留未填写原值，字典没有 0% 时不能新增该值，历史值只读', async t => {
+  const labels = invoiceLabels({ tax_rate: [{ code: '13%', label: '13%' }, { code: 'OLD', label: '9%', enabled: false }] })
+  const saved = []
+  t.mock.method(globalThis, 'fetch', async (_url, { body }) => {
+    saved.push(JSON.parse(body).taxRate)
+    return Response.json({ requestNo: 'FP01' })
+  })
+  const writer = invoiceWriter()
+  for (const original of [null, '', '  ']) {
+    const options = invoiceTaxOptions(labels, original)
+    assert.equal(options[0].label, '未填写（按 0% 展示）')
+    assert.deepEqual(options.map(o => o.code), [original, '13%'])
+    await writer.edit('FP01', { title: '编辑抬头', taxRate: options[0].code, version: 7 })
+  }
+  assert.deepEqual(saved, [null, '', '  '])
+  assert.deepEqual(invoiceTaxOptions(labels, '0%')[1], { code: '0%', label: '0%（原值）', disabled: true })
+  assert.deepEqual(invoiceTaxOptions(labels, 'OLD')[1], { code: 'OLD', label: '9%（原值）', disabled: true })
+  const active = invoiceLabels({ tax_rate: [{ code: '0%', label: '0%' }] })
+  assert.deepEqual(invoiceTaxOptions(active, null).map(o => o.code), [null, '0%'])
 })
