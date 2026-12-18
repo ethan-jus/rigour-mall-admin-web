@@ -35,20 +35,28 @@ onMounted(() => load(1))
   <p v-else-if="error" class="error" role="alert"><button class="btn" @click="load(1)">重试</button></p>
   <p v-else-if="busy" class="muted">正在加载关联商品…</p>
   <template v-else-if="rows">
+    <div class="panel-heading"><h2>品类下关联商品</h2><span class="count-badge">共 {{ rows.total }} 条</span></div>
     <div class="sub-table-wrap">
       <table class="sub-table">
-        <thead><tr><th>商品名称</th><th>商品编码</th><th>所属品类</th><th>供应商</th><th>销售价</th><th>库存</th><th>状态</th></tr></thead>
+        <thead><tr><th>商品名称</th><th>商品编码</th><th>供应商</th><th>销售价</th><th>库存</th><th>状态</th></tr></thead>
         <tbody>
-          <tr v-if="!Number(rows.total)"><td colspan="7" class="sub-empty">暂无关联商品</td></tr>
+          <tr v-if="!Number(rows.total)"><td colspan="6" class="sub-empty">暂无关联商品</td></tr>
           <tr v-for="p in rows.items" :key="p.id">
-            <td>{{ p.name }}</td><td>{{ p.code }}</td><td>{{ p.categoryName }}</td>
+            <td>{{ p.name }}</td><td>{{ p.code }}</td>
             <td>{{ p.supplierId ? p.supplierName || '历史绑定' : '—' }}</td>
             <td>{{ p.minBasePrice == null ? '—' : '¥' + Number(p.minBasePrice).toFixed(2) }}</td>
-            <td>{{ stock?.products.get(p.code) ?? '—' }}</td><td>{{ masterStatusLabels[p.masterStatus] }}</td>
+            <td><strong :class="{ warning: (stock?.products.get(p.code) ?? 5) < 5 }">
+              {{ stock?.products.get(p.code) ?? '—' }}<span v-if="(stock?.products.get(p.code) ?? 5) < 5"> ⚠</span>
+            </strong></td>
+            <td><span class="chip" :class="p.masterStatus === 'ACTIVE' ? 'chip-success' : 'chip-muted'">{{ masterStatusLabels[p.masterStatus] }}</span></td>
           </tr>
         </tbody>
       </table>
     </div>
-    <Pager :total="rows.total" :size="rows.size" :page="rows.page" @change="load" />
+    <Pager v-if="rows.total > rows.size" numbered :busy="busy" :total="rows.total" :size="rows.size" :page="rows.page" @change="load" />
   </template>
 </template>
+
+<style scoped>
+.warning { color: var(--danger); }
+</style>

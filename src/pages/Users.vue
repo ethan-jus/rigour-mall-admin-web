@@ -1,29 +1,29 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref } from 'vue'
+import { ApiError } from '../api/http'
 import { clubOptions, type ClubOption } from '../api/clubs'
-import { loadDicts, type DictMap } from '../api/dicts'
 import { when, type Page } from '../api/system'
 import {
+  deleteUser,
   exportUsers,
   getUserDetail,
   listUsers,
   updateUser,
-  updateUserStatus,
-  userDictCodes,
   userSummary,
   type UserDetail,
   type UserDraft,
   type UserFilters,
   type UserItem,
-  type UserStatus,
   type UserSummary,
 } from '../api/users'
-import { can } from '../router'
+import { can, linkFor, router } from '../router'
 import { useTask } from '../task'
+import { toast } from '../toast'
 import PageTitle from '../components/PageTitle.vue'
-import StatStrip from '../components/StatStrip.vue'
+import { formatOrderAmount as formatMoney } from '../api/orderDisplay'
 import Pager from '../components/Pager.vue'
-import MemberRecords from '../components/MemberRecords.vue'
+import UserRecords from '../views/UserRecords.vue'
+import type { RecordTab } from '../views/userRecords'
 import EditorDialog from '../components/EditorDialog.vue'
 
 const { run, busy } = useTask()
@@ -31,60 +31,62 @@ const { run, busy } = useTask()
 const emptyFilters: UserFilters = {
   keyword: '',
   clubId: '',
-  status: '',
   regStart: '',
   regEnd: '',
 }
 const filters = reactive<UserFilters>({ ...emptyFilters })
 const applied = ref<UserFilters>({ ...emptyFilters })
-const data = ref<Page<UserItem>>({ items: [], page: 1, size: 20, total: 0 })
+const data = ref<Page<UserItem>>({ items: [], page: 1, size: 10, total: 0 })
 const summary = ref<UserSummary>()
 const clubs = ref<ClubOption[]>([])
-const dicts = ref<DictMap>({})
 
-type DetailTab = 'basic' | 'browse' | 'paid' | 'account' | 'after' | 'invoice'
-const dialogMode = ref<'closed' | 'view' | 'edit'>('closed')
-const detailTab = ref<DetailTab>('basic')
+const tabs = {
+  basic: '基础信息', browse: '浏览商品记录', paid: '已购订单记录',
+  account: '账期订单记录', after: '售后商品记录', invoice: '开票记录',
+} as const
+const dialogMode = ref<'closed' | 'view' | 'edit' | 'delete' | 'records'>('closed')
+const detailTab = ref<keyof typeof tabs>('basic')
+const canDelete = computed(() => can('users') && can('users.delete'))
 const current = ref<UserItem>()
 const currentDetail = ref<UserDetail>()
 
-const statusOptions = computed(() => dicts.value.user_status ?? [])
-const statusLabelMap = computed(() => {
-  const map = new Map<string, string>()
-  for (const item of statusOptions.value) map.set(item.code, item.label)
-  return map
-})
-
-function statusLabel(code: UserStatus): string {
-  return statusLabelMap.value.get(code) || code
-}
+const editClubs = computed(() => clubs.value.filter(c => current.value?.primaryClubId || current.value?.clubId !== c.id))
 
 const draft = reactive<UserDraft>({
   displayName: '',
   primaryClubId: '',
-  status: 'ACTIVE',
   remark: '',
 })
 
-function formatMoney(val: number | null | undefined): string {
-  const n = Number(val ?? 0)
-  return '¥' + (Number.isFinite(n) ? n : 0).toLocaleString('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
+const previousTotal = ref<number>()
+const growth = computed(() => {
+  if (!previousTotal.value || !summary.value) return '较上月 —'
+  const delta = (summary.value.totalUsers / previousTotal.value - 1) * 100
+  return `较上月 ${delta > 0 ? '+' : ''}${delta.toFixed(1)}%`
+})
+
+async function loadPreviousTotal() {
+  // 注册日期按上海自然日过滤。只取上月末累计人数，不使用原型的固定增幅。
+  const [year, month] = when(new Date().toISOString().slice(0, -1)).slice(0, 7).split('-').map(Number)
+  const regEnd = new Date(Date.UTC(year, month - 1, 0)).toISOString().slice(0, 10)
+  previousTotal.value = (await listUsers({ regEnd }, 1, 1)).total
 }
 
 const cards = computed(() => [
-  { label: '用户总数', value: summary.value?.totalUsers, unit: '人', tone: 'violet', icon: '◉', foot: '商城已注册用户' },
-  { label: '近 30 天活跃', value: summary.value?.activeLast30Days, unit: '人', tone: 'cyan', icon: '↗', foot: '有浏览或有效下单记录' },
-  { label: '账期未付金额', value: summary.value ? Number(summary.value.accountUnpaidAmount) : undefined, unit: '元', tone: 'orange', icon: '¥', foot: '含部分收款账期订单' },
-  { label: '待处理售后', value: summary.value?.pendingAfterSales, unit: '单', tone: 'red', icon: '◇', foot: '需优先响应处理' },
+  { label: '用户总数', value: summary.value?.totalUsers, unit: '人', tone: 'violet', icon: '◉', foot: growth.value, jump: 'users' },
+  { label: '本月活跃', value: summary.value?.activeLast30Days, unit: '人', tone: 'cyan', icon: '↗', foot: '近 30 天有浏览或下单', jump: 'users' },
+  { label: '账期未付金额', value: formatMoney(summary.value?.accountUnpaidAmount), unit: '', tone: 'orange', icon: '¥', foot: '含部分收款订单', jump: 'receivables' },
+  { label: '待处理售后', value: summary.value?.pendingAfterSales, unit: '单', tone: 'red', icon: '◇', foot: '需优先响应', jump: 'afterSales' },
 ])
 
-async function refreshReferences() {
-  const [dictMap, clubList] = await Promise.all([
-    loadDicts(userDictCodes),
-    clubOptions(),
-  ])
-  dicts.value = dictMap
-  clubs.value = clubList
+function jump(code: string) {
+  if (code === 'users') return reset()
+  const path = linkFor(code)
+  if (path && can(code)) void router.push(path)
+}
+
+async function refreshClubs() {
+  clubs.value = await clubOptions()
 }
 
 async function load(page = 1, updateFilters = false) {
@@ -93,7 +95,7 @@ async function load(page = 1, updateFilters = false) {
     listUsers(params, page, data.value.size),
     userSummary(),
   ])
-  // 状态或归属变更可能使筛选结果的末页消失，只回查一次新的末页。
+  // 删除或归属变更可能使筛选结果的末页消失，只回查一次新的末页。
   const last = Math.max(1, Math.ceil(rows.total / rows.size))
   data.value = page > last ? await listUsers(params, last, rows.size) : rows
   summary.value = totals
@@ -105,26 +107,24 @@ function reset() {
   void run(() => load(1, true))
 }
 
-function openView(item: UserItem, tab: DetailTab = 'basic') {
+function openView(item: UserItem, tab?: RecordTab) {
   void run(async () => {
     currentDetail.value = await getUserDetail(item.id)
     current.value = currentDetail.value.user
-    detailTab.value = tab
-    dialogMode.value = 'view'
+    detailTab.value = tab ?? 'basic'
+    dialogMode.value = tab ? 'records' : 'view'
   })
 }
 
 function openEdit(item: UserItem) {
   void run(async () => {
-    await refreshReferences()
-    const detail = await getUserDetail(item.id)
+    const [detail] = await Promise.all([getUserDetail(item.id), refreshClubs()])
     const u = detail.user
     current.value = u
     currentDetail.value = detail
     Object.assign(draft, {
       displayName: u.displayName || '',
       primaryClubId: u.primaryClubId || '',
-      status: u.status,
       remark: u.remark || '',
     })
     dialogMode.value = 'edit'
@@ -132,66 +132,103 @@ function openEdit(item: UserItem) {
 }
 
 function closeDialog() {
-  if (busy.value) return
+  if (!busy.value) clearDialog()
+}
+
+function clearDialog() {
   dialogMode.value = 'closed'
   current.value = undefined
   currentDetail.value = undefined
 }
 
-function confirmFreeze(item: UserItem) {
-  return window.confirm('确认冻结「' + (item.displayName || item.userNo) + '」？冻结后该用户将无法提交新订单。')
-}
-
 function submitEdit() {
   const editing = current.value
-  if (!editing || (editing.status === 'ACTIVE' && draft.status === 'FROZEN' && !confirmFreeze(editing))) return
+  if (!editing) return
   void run(async () => {
     await updateUser(draft, editing)
-    dialogMode.value = 'closed'
-    current.value = undefined
+    clearDialog()
     await load(data.value.page)
   }, '用户信息已更新')
 }
 
-function toggleFreeze(item: UserItem) {
-  if (item.status === 'ACTIVE' && !confirmFreeze(item)) return
-  const next: UserStatus = item.status === 'ACTIVE' ? 'FROZEN' : 'ACTIVE'
+function openDelete(item: UserItem) {
+  if (!canDelete.value || busy.value) return
+  current.value = item
+  dialogMode.value = 'delete'
+}
+
+function submitDelete() {
+  const target = current.value
+  if (!target || dialogMode.value !== 'delete' || !canDelete.value) return
   void run(async () => {
-    await updateUserStatus(item, next)
-    await load(data.value.page)
-  }, next === 'FROZEN' ? '用户已冻结' : '用户已恢复正常')
+    try {
+      await deleteUser(target)
+    } catch (error) {
+      clearDialog()
+      // 已被删除或版本过期时刷新，必须由操作人重新选择并确认。
+      if (error instanceof ApiError && [404, 409].includes(error.status)) await load(data.value.page)
+      throw error
+    }
+    clearDialog()
+    // 接口已确认删除，即使列表回查失败也不能继续操作该行。
+    data.value.items = data.value.items.filter(row => row.id !== target.id)
+    data.value.total = Math.max(0, data.value.total - 1)
+    summary.value = undefined
+    previousTotal.value = undefined
+    const last = Math.max(1, Math.ceil(data.value.total / data.value.size))
+    try {
+      await Promise.all([
+        load(Math.min(data.value.page, last)),
+        loadPreviousTotal().catch(() => { previousTotal.value = undefined }),
+      ])
+    } catch {
+      throw new Error('记录已删除，列表刷新失败，请重新查询')
+    }
+  }, '记录已删除')
 }
 
-const exportFormat = ref<'xlsx' | 'csv'>('xlsx')
 function handleExport() {
-  void run(() => exportUsers(applied.value, exportFormat.value), '用户列表已开始下载')
+  void run(() => exportUsers(applied.value, 'xlsx'), '用户列表已开始下载')
 }
 
-onMounted(() =>
-  run(async () => {
-    await Promise.all([refreshReferences(), load()])
-  }),
-)
+function handleSync() {
+  void run(async () => {
+    // 暂无小程序用户补同步接口，只读取已入库的用户。
+    await Promise.all([refreshClubs(), load(1, true)])
+    toast('小程序同步暂未接入，仅刷新了商城已有用户', 'info')
+  })
+}
+
+onMounted(() => {
+  void loadPreviousTotal().catch(() => { previousTotal.value = undefined })
+  void run(async () => { await Promise.all([refreshClubs(), load()]) })
+})
 </script>
 
 <template>
-  <PageTitle
+  <PageTitle class="users-heading"
     eyebrow="MODULE 02 · USER MANAGEMENT"
-    description="查看商城用户档案、浏览记录、已购订单、账期账款、售后和开票记录。"
+    description="用户从「瑞盖体育商城」小程序登录后自动同步，浏览行为、下单、账期、售后与开票数据统一归集。"
   />
-  <StatStrip :cards="cards" />
+  <div class="stat-grid">
+    <button v-for="card in cards" :key="card.label" type="button"
+      :class="['stat-card', 'tone-' + card.tone, { 'is-clickable': card.jump === 'users' || linkFor(card.jump) }]"
+      :disabled="busy || (card.jump !== 'users' && (!can(card.jump) || !linkFor(card.jump)))" @click="jump(card.jump)">
+      <span class="stat-head"><span class="stat-label">{{ card.label }}</span><span class="stat-icon" :class="'tone-' + card.tone" aria-hidden="true">{{ card.icon }}</span></span>
+      <div class="stat-value">{{ card.value ?? '—' }}<span v-if="card.unit" class="unit">{{ card.unit }}</span></div>
+      <div class="stat-foot">{{ card.foot }}</div>
+    </button>
+  </div>
 
-  <section class="panel supply-operations">
-    <div class="supply-actions">
-      <template v-if="can('users.export')">
-        <select v-model="exportFormat" class="btn" aria-label="用户导出格式" :disabled="busy">
-          <option value="xlsx">Excel</option>
-          <option value="csv">CSV</option>
-        </select>
-        <button class="btn" :disabled="busy" @click="handleExport">⇩ 导出用户数据</button>
-      </template>
-      <button class="btn btn-soft" title="重新查询商城已有用户，不会从小程序拉取新账号" :disabled="busy" @click="run(async () => { await refreshReferences(); await load(1, true) }, '已刷新商城用户数据')">
-        ⟳ 刷新用户数据
+  <section class="panel users-panel">
+    <div class="toolbar" style="border-bottom: 0; border-radius: 15px">
+      <span class="toolbar-title operations-title" aria-hidden="true">OPERATIONS · 操作区</span>
+      <span class="spacer" aria-hidden="true"></span>
+      <button v-if="can('users.export')" type="button" class="btn" :disabled="busy" @click="handleExport">
+        <span>⇩</span>导出用户数据
+      </button>
+      <button type="button" class="btn btn-soft" title="小程序同步暂未接入，仅刷新商城已有用户" :disabled="busy" @click="handleSync">
+        <span>⟳</span>同步小程序用户
       </button>
     </div>
   </section>
@@ -200,20 +237,13 @@ onMounted(() =>
     <div class="filter-row">
       <label class="field">
         <span>用户姓名 / 手机号</span>
-        <input v-model.trim="filters.keyword" placeholder="请输入姓名、手机号或编号" maxlength="80" />
+        <input v-model.trim="filters.keyword" placeholder="请输入姓名或手机号" maxlength="80" />
       </label>
       <label class="field">
         <span>所属俱乐部</span>
         <select v-model="filters.clubId">
           <option value="">全部俱乐部</option>
-          <option v-for="c in clubs" :key="c.id" :value="c.id">{{ c.name }}（{{ c.clubCode }}）</option>
-        </select>
-      </label>
-      <label class="field">
-        <span>用户状态</span>
-        <select v-model="filters.status">
-          <option value="">全部状态</option>
-          <option v-for="s in statusOptions" :key="s.code" :value="s.code">{{ s.label }}</option>
+          <option v-for="c in clubs" :key="c.id" :value="c.id">{{ c.name }}</option>
         </select>
       </label>
       <label class="field">
@@ -231,12 +261,11 @@ onMounted(() =>
     </div>
   </form>
 
-
-  <section class="panel" :aria-busy="busy">
-    <div class="panel-heading supply-heading">
-      <h2>用户档案清单</h2>
+  <section class="panel users-panel" :aria-busy="busy">
+    <div class="panel-heading">
+      <div><span class="eyebrow">DATA LIST</span><h2>用户列表清单</h2></div>
       <div class="right">
-        <span class="count-badge">共 {{ data.total }} 人</span>
+        <span class="count-badge">共 {{ data.total }} 条</span>
       </div>
     </div>
 
@@ -244,7 +273,7 @@ onMounted(() =>
       <table class="data-table">
         <thead>
           <tr>
-            <th>序号</th>
+            <th style="width: 56px">序号</th>
             <th>用户名字</th>
             <th>手机号</th>
             <th>浏览商品</th>
@@ -256,32 +285,25 @@ onMounted(() =>
             <th>账期未付金额</th>
             <th>售后数量</th>
             <th>申请开票数量</th>
-            <th>状态</th>
-            <th class="op-cell">操作</th>
+            <th class="op-cell" style="width: 130px">操作</th>
           </tr>
         </thead>
         <tbody>
           <tr v-if="!data.items.length">
-            <td colspan="14" class="empty-state">
-              <span class="empty-icon">◉</span>
-              暂无符合条件的用户记录
-            </td>
+            <td colspan="13"><div class="empty-state"><span class="empty-icon">▤</span>暂无符合条件的数据，请调整筛选条件</div></td>
           </tr>
           <tr v-for="(item, idx) in data.items" :key="item.id">
-            <td class="idx">{{ (data.page - 1) * data.size + idx + 1 }}</td>
-            <td>
-              <strong class="strong">{{ item.displayName || '未命名用户' }}</strong>
-              <span class="cell-sub">{{ item.userNo }}</span>
-            </td>
-            <td class="muted">{{ item.verifiedPhone || '未绑定' }}</td>
+            <td><span class="idx">{{ (data.page - 1) * data.size + idx + 1 }}</span></td>
+            <td><b>{{ item.displayName || '—' }}</b></td>
+            <td>{{ item.verifiedPhone || '—' }}</td>
             <td>
               {{ item.browseCount }} 次
               <button type="button" class="link-btn" :disabled="busy" @click="openView(item, 'browse')">查看</button>
             </td>
             <td><strong>{{ item.orderGoodsCount }}</strong> 件</td>
             <td>
-              <div>{{ item.clubName || '个人用户' }}</div>
-              <span class="cell-sub">{{ item.primaryClubId ? '手动指定' : item.clubName ? '自动匹配' : '暂未绑定俱乐部' }}</span>
+              {{ item.clubName || '—' }}
+              <span v-if="item.clubName" class="cell-sub">{{ item.primaryClubId && item.primaryClubId === item.clubId ? '手动指定' : '按最后下单自动填写' }}</span>
             </td>
             <td class="money">{{ formatMoney(item.paidAmount) }}</td>
             <td>
@@ -301,39 +323,39 @@ onMounted(() =>
               {{ item.invoiceCount }} 单
               <button type="button" class="link-btn" :disabled="busy" @click="openView(item, 'invoice')">查看</button>
             </td>
-            <td>
-              <span class="chip" :class="item.status === 'ACTIVE' ? 'chip-success' : 'chip-danger'">
-                {{ statusLabel(item.status) }}
-              </span>
-            </td>
             <td class="op-cell">
               <div class="op-group">
-                <button class="op-btn" :disabled="busy" @click="openView(item, 'basic')">查看</button>
+                <button class="op-btn" :disabled="busy" @click="openView(item)">查看</button>
                 <button v-if="can('users.edit')" class="op-btn" :disabled="busy" @click="openEdit(item)">编辑</button>
-                <button
-                  v-if="can('users.status')"
-                  class="op-btn"
-                  :class="{ danger: item.status === 'ACTIVE' }"
-                  :disabled="busy"
-                  @click="toggleFreeze(item)"
-                >
-                  {{ item.status === 'ACTIVE' ? '冻结' : '解冻' }}
-                </button>
+                <button v-if="canDelete" type="button" class="op-btn danger" :disabled="busy" @click="openDelete(item)">删除</button>
               </div>
             </td>
           </tr>
         </tbody>
       </table>
     </div>
-    <Pager :page="data.page" :size="data.size" :total="data.total" @change="(p) => run(() => load(p))" />
+    <Pager numbered :busy="busy" :page="data.page" :size="data.size" :total="data.total" @change="(p) => run(() => load(p))" />
   </section>
+
+  <EditorDialog v-if="dialogMode === 'delete' && current && canDelete"
+    size="sm" title="删除确认" eyebrow="DELETE CONFIRMATION" @close="closeDialog">
+    <div class="confirm-box">
+      <div class="confirm-icon" aria-hidden="true">!</div>
+      <h4>删除确认</h4>
+      <p>确定删除「{{ current.displayName || current.userNo }}」吗？删除后该记录将从列表移除，操作不可恢复。</p>
+    </div>
+    <template #footer>
+      <button type="button" class="btn" :disabled="busy" @click="closeDialog">取消</button>
+      <button type="button" class="btn btn-danger" :disabled="busy" @click="submitDelete">确认删除</button>
+    </template>
+  </EditorDialog>
 
   <EditorDialog
     v-if="dialogMode === 'edit' && Boolean(current)"
     size="lg"
-    eyebrow="MODULE 02 · USER FORM"
-    title="编辑用户信息"
-    description="手动指定的俱乐部优先展示。自动匹配优先取最近有效订单，其次取当前采购身份。更改档案归属不会授予采购权限。"
+    eyebrow="EDIT RECORD"
+    title="编辑 · 用户列表"
+    description="修改后点击「保存修改」，列表即时更新。"
     @close="closeDialog"
   >
     <form v-if="current" id="user-edit-form" @submit.prevent="submitEdit">
@@ -344,38 +366,33 @@ onMounted(() =>
         </div>
         <div class="form-grid">
           <div class="form-item">
-            <label>用户名字</label>
-            <input v-model.trim="draft.displayName" maxlength="128" placeholder="请输入用户姓名或昵称" />
+            <label for="user-name">用户名字<span class="req">*</span></label>
+            <input v-model.trim="draft.displayName" id="user-name" maxlength="128" />
           </div>
           <div class="form-item">
-            <label>手机号（只读，换号需本人核验）</label>
-            <input :value="current.verifiedPhone || '未绑定'" readonly />
+            <label for="user-phone">手机号<span class="req">*</span></label>
+            <input id="user-phone" title="已核验手机号只读，换号需本人核验" :value="current.verifiedPhone || '未绑定'" readonly />
           </div>
           <div class="form-item">
-            <label>所属俱乐部</label>
-            <select v-model="draft.primaryClubId">
-              <option value="">自动匹配{{ !current.primaryClubId && current.clubName ? '（' + current.clubName + '）' : '' }}</option>
+            <label for="user-club">所属俱乐部<span class="req">*</span></label>
+            <select id="user-club" v-model="draft.primaryClubId">
+              <option value="">{{ !current.primaryClubId && current.clubName ? current.clubName : '自动匹配' }}</option>
               <option v-if="current.primaryClubId && !clubs.some(c => c.id === current?.primaryClubId)" :value="current.primaryClubId" disabled>{{ current.clubName || '原俱乐部' }}（已停用）</option>
-              <option v-for="c in clubs" :key="c.id" :value="c.id">{{ c.name }}（{{ c.clubCode }}）</option>
+              <option v-for="c in editClubs" :key="c.id" :value="c.id">{{ c.name }}</option>
             </select>
           </div>
           <div class="form-item">
-            <label>用户状态</label>
-            <select v-model="draft.status" :disabled="!can('users.status')">
-              <option v-for="s in statusOptions" :key="s.code" :value="s.code">{{ s.label }}</option>
-            </select>
+            <label for="user-source">来源渠道<span class="auto-tag">自动生成</span></label>
+            <input id="user-source" :value="current.sourceChannel || '—'" readonly />
+            <span class="hint">瑞盖体育商城小程序</span>
           </div>
           <div class="form-item">
-            <label>来源渠道</label>
-            <input :value="current.sourceChannel || '—'" readonly />
+            <label for="user-registered">注册时间<span class="auto-tag">自动生成</span></label>
+            <input id="user-registered" :value="when(current.createdAt).slice(0, 10)" readonly />
           </div>
           <div class="form-item">
-            <label>注册时间</label>
-            <input :value="when(current.createdAt)" readonly />
-          </div>
-          <div class="form-item span-2">
-            <label>最后登录时间</label>
-            <input :value="current.lastLoginAt ? when(current.lastLoginAt) : '暂无登录记录'" readonly />
+            <label for="user-last">最后登录<span class="auto-tag">自动生成</span></label>
+            <input id="user-last" :value="when(current.lastLoginAt).slice(0, 16)" readonly />
           </div>
         </div>
       </section>
@@ -386,71 +403,84 @@ onMounted(() =>
           <h4>备注</h4>
         </div>
         <div class="form-item">
-          <label>用户备注（选填）</label>
-          <textarea v-model.trim="draft.remark" rows="3" maxlength="500" placeholder="可填写客服跟进说明或身份备注" />
+          <label for="user-remark">用户备注<span class="req">*</span></label>
+          <textarea id="user-remark" v-model.trim="draft.remark" rows="3" maxlength="500" placeholder="可填写客服跟进说明" />
+          <span class="hint">可填写客服跟进说明</span>
         </div>
       </section>
     </form>
 
     <template #footer>
-      <span class="dialog-footer-hint">用户编号：{{ current?.userNo }} · v{{ current?.version }}</span>
+      <span class="dialog-footer-hint">记录 ID：{{ current?.userNo }}</span>
       <button type="button" class="btn" :disabled="busy" @click="closeDialog">取消</button>
       <button type="submit" form="user-edit-form" class="btn btn-primary" :disabled="busy">
-        {{ busy ? '保存中…' : '保存' }}
+        {{ busy ? '保存中…' : '保存修改' }}
       </button>
     </template>
   </EditorDialog>
 
-  <EditorDialog
-    v-if="dialogMode === 'view' && Boolean(currentDetail)"
-    size="xl"
-    eyebrow="MODULE 02 · USER DETAIL"
-    :title="currentDetail ? `${currentDetail.user.displayName || currentDetail.user.userNo} · 用户全景档案` : '用户详情'"
-    @close="closeDialog"
-  >
-    <template v-if="currentDetail">
-      <div class="tabs" style="padding: 0; margin-bottom: 16px">
-        <button type="button" class="tab" :class="{ 'is-active': detailTab === 'basic' }" @click="detailTab = 'basic'">基础信息</button>
-        <button type="button" class="tab" :class="{ 'is-active': detailTab === 'browse' }" @click="detailTab = 'browse'">
-          浏览商品记录 <span class="tab-count">{{ currentDetail.user.browseCount }}</span>
-        </button>
-        <button type="button" class="tab" :class="{ 'is-active': detailTab === 'paid' }" @click="detailTab = 'paid'">
-          已购订单记录 <span class="tab-count">{{ currentDetail.user.paidOrderCount }}</span>
-        </button>
-        <button type="button" class="tab" :class="{ 'is-active': detailTab === 'account' }" @click="detailTab = 'account'">
-          账期订单记录 <span class="tab-count">{{ currentDetail.user.accountOrderCount }}</span>
-        </button>
-        <button type="button" class="tab" :class="{ 'is-active': detailTab === 'after' }" @click="detailTab = 'after'">
-          售后商品记录 <span class="tab-count">{{ currentDetail.user.afterSaleCount }}</span>
-        </button>
-        <button type="button" class="tab" :class="{ 'is-active': detailTab === 'invoice' }" @click="detailTab = 'invoice'">
-          开票记录 <span class="tab-count">{{ currentDetail.user.invoiceCount }}</span>
-        </button>
-      </div>
-
-      <dl v-if="detailTab === 'basic'" class="detail-kv cols-3">
-        <div><dt>用户 ID</dt><dd>{{ currentDetail.user.id }}</dd></div>
-        <div><dt>用户编号</dt><dd>{{ currentDetail.user.userNo }}</dd></div>
-        <div><dt>用户名字</dt><dd>{{ currentDetail.user.displayName || '—' }}</dd></div>
-        <div><dt>手机号</dt><dd>{{ currentDetail.user.verifiedPhone || '—' }}</dd></div>
-        <div><dt>所属俱乐部</dt><dd>{{ currentDetail.user.clubName || '个人用户' }}</dd></div>
-        <div><dt>来源渠道</dt><dd>{{ currentDetail.user.sourceChannel || '—' }}</dd></div>
-        <div><dt>用户状态</dt><dd><span class="chip" :class="currentDetail.user.status === 'ACTIVE' ? 'chip-success' : 'chip-danger'">{{ statusLabel(currentDetail.user.status) }}</span></dd></div>
-        <div><dt>注册时间</dt><dd>{{ when(currentDetail.user.createdAt) }}</dd></div>
-        <div><dt>最后登录</dt><dd>{{ currentDetail.user.lastLoginAt ? when(currentDetail.user.lastLoginAt) : '—' }}</dd></div>
-        <div><dt>下单商品总数</dt><dd>{{ currentDetail.user.orderGoodsCount }} 件</dd></div>
-        <div><dt>已购金额</dt><dd class="money">{{ formatMoney(currentDetail.user.paidAmount) }}</dd></div>
-        <div><dt>已购订单数</dt><dd>{{ currentDetail.user.paidOrderCount }} 单</dd></div>
-        <div><dt>账期订单数</dt><dd>{{ currentDetail.user.accountOrderCount }} 单</dd></div>
-        <div><dt>账期未付金额</dt><dd class="money">{{ formatMoney(currentDetail.user.accountUnpaidAmount) }}</dd></div>
-        <div><dt>浏览 / 售后 / 开票</dt><dd>{{ currentDetail.user.browseCount }} 次 / {{ currentDetail.user.afterSaleCount }} 单 / {{ currentDetail.user.invoiceCount }} 单</dd></div>
-        <div class="full"><dt>备注</dt><dd>{{ currentDetail.user.remark || '—' }}</dd></div>
-      </dl>
-
-      <MemberRecords v-else :key="detailTab" :tab="detailTab" :detail="currentDetail" />
-    </template>
+  <EditorDialog v-if="dialogMode === 'view' && currentDetail && current" size="lg"
+    eyebrow="RECORD DETAIL · 用户列表" :title="'查看 · ' + (current.displayName || '—')" @close="closeDialog">
+    <div class="tabs">
+      <button v-for="(label, key) in tabs" :key="key" type="button" class="tab"
+        :class="{ 'is-active': detailTab === key }" @click="detailTab = key">{{ label }}</button>
+    </div>
+    <dl v-if="detailTab === 'basic'" class="detail-grid">
+      <div><dt>用户 ID</dt><dd>{{ current.userNo }}</dd></div>
+      <div><dt>用户名字</dt><dd>{{ current.displayName || '—' }}</dd></div>
+      <div><dt>手机号</dt><dd>{{ current.verifiedPhone || '—' }}</dd></div>
+      <div><dt>所属俱乐部</dt><dd>{{ current.clubName || '—' }}</dd></div>
+      <div><dt>来源渠道</dt><dd>{{ current.sourceChannel || '—' }}</dd></div>
+      <div><dt>最后登录</dt><dd>{{ when(current.lastLoginAt).slice(0, 16) }}</dd></div>
+      <div><dt>下单商品总数</dt><dd>{{ current.orderGoodsCount }} 件</dd></div>
+      <div><dt>已购金额</dt><dd>{{ formatMoney(current.paidAmount) }}</dd></div>
+      <div><dt>已购订单数</dt><dd>{{ current.paidOrderCount }} 单</dd></div>
+      <div><dt>账期订单数</dt><dd>{{ current.accountOrderCount }} 单</dd></div>
+      <div><dt>账期未付金额</dt><dd>{{ formatMoney(current.accountUnpaidAmount) }}</dd></div>
+      <div><dt>售后数量</dt><dd>{{ current.afterSaleCount }} 单</dd></div>
+      <div><dt>申请开票数量</dt><dd>{{ current.invoiceCount }} 单</dd></div>
+      <div><dt>浏览商品次数</dt><dd>{{ current.browseCount }} 次</dd></div>
+    </dl>
+    <UserRecords v-else :key="detailTab" :tab="detailTab" :detail="currentDetail" embedded />
     <template #footer>
-      <button type="button" class="btn btn-primary" @click="closeDialog">关闭</button>
+      <span class="dialog-footer-hint">记录 ID：{{ current.userNo }}</span>
+      <button type="button" class="btn" :disabled="busy" @click="closeDialog">关闭</button>
+      <button v-if="can('users.edit')" type="button" class="btn btn-primary" :disabled="busy" @click="openEdit(current)">编辑该记录</button>
     </template>
   </EditorDialog>
+
+  <UserRecords v-if="dialogMode === 'records' && currentDetail && detailTab !== 'basic'"
+    :tab="detailTab" :detail="currentDetail" @close="closeDialog" />
 </template>
+
+<style scoped>
+.confirm-box { text-align: center; padding: 12px 8px 4px; }
+.confirm-icon {
+  width: 52px; height: 52px; margin: 0 auto 14px; border-radius: 50%;
+  background: var(--danger-soft); color: var(--danger); display: grid; place-items: center; font-size: 24px;
+}
+.confirm-box h4 { margin: 0 0 8px; font-size: 15px; }
+.confirm-box p { margin: 0; font-size: 12px; color: var(--text-2); line-height: 1.7; overflow-wrap: anywhere; }
+/* 在原型的桌面断点下将用户页边距从公共布局的 28px 收到 20px。 */
+@media (min-width: 1051px) and (max-width: 1500px) {
+  .users-heading { margin-top: -4px; }
+  .users-heading, .stat-grid, .users-panel, .filter-panel { margin-inline: -8px; }
+}
+.stat-card:disabled { opacity: 1; cursor: default; color: ButtonText; }
+.table-wrap { scroll-padding-inline-end: 130px; }
+#user-phone { color: var(--text-1); background: var(--surface-2); }
+.stat-value { overflow-wrap: anywhere; }
+.tabs { padding: 0; margin-bottom: 16px; }
+.detail-grid {
+  display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 1px; background: var(--line);
+  border: 1px solid var(--line); border-radius: 12px; overflow: hidden; margin: 0 0 18px;
+}
+.detail-grid div { background: var(--surface); padding: 12px 14px; }
+.detail-grid dt, .hint { font-size: 10.5px; color: var(--text-3); }
+.detail-grid dd { font-size: 13px; font-weight: 700; margin: 5px 0 0; word-break: break-all; }
+.auto-tag { font-size: 10px; color: var(--brand); background: var(--brand-soft); padding: 1px 6px; border-radius: 5px; margin-left: 5px; }
+@media (max-width: 650px) {
+  .detail-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .form-grid { grid-template-columns: 1fr; }
+}
+</style>

@@ -1,5 +1,5 @@
 import { checkChoice, type DictMap } from './dicts.ts'
-import { mutate, query, read } from './http.ts'
+import { mutate, query, read, request } from './http.ts'
 import type { Page } from './system.ts'
 
 export type CooperationStatus = 'PENDING_REVIEW' | 'COOPERATING' | 'PAUSED' | 'TERMINATED'
@@ -40,7 +40,7 @@ export interface SupplierOffer {
   spuId: string
   productCode?: string | null
   productName?: string | null
-  supplyPrice: number
+  supplyPrice: number | null
   quoteUnit: string
   minOrderQty: number
   supplyCycleDays: number
@@ -85,6 +85,9 @@ export interface SupplierItem {
   updatedAt: string
   creatorName: string | null
   updaterName: string | null
+  auditorName?: string | null
+  auditedAt?: string | null
+  auditStatus?: string | null
 }
 
 export interface SupplierDetail {
@@ -204,9 +207,9 @@ export async function saveSupplier(
   detail?: SupplierDetail,
 ): Promise<SupplierDetail> {
   if (!draft.name.trim()) throw new Error('请填写供应商全称')
-  if (draft.enabled !== (draft.cooperationStatus === 'COOPERATING')) throw new Error('供应商状态与启用状态不一致')
-  if (draft.enabled && !draft.shortName.trim()) throw new Error('正式合作前请填写供应商简称')
-  if ((draft.enabled || draft.creditCode.trim()) && !/^[A-Za-z0-9]{18}$/.test(draft.creditCode.trim()))
+  const cooperating = draft.cooperationStatus === 'COOPERATING'
+  if (cooperating && !draft.shortName.trim()) throw new Error('正式合作前请填写供应商简称')
+  if ((cooperating || draft.creditCode.trim()) && !/^[A-Za-z0-9]{18}$/.test(draft.creditCode.trim()))
     throw new Error('统一社会信用代码须为 18 位字母或数字')
   if (draft.legalPhone && (!/^[+0-9() -]{6,24}$/.test(draft.legalPhone) || draft.legalPhone.replace(/[^0-9]/g, '').length < 6))
     throw new Error('请填写有效的法人联系电话')
@@ -216,6 +219,8 @@ export async function saveSupplier(
   if (draft.mainCategoryName && !draft.mainCategoryCode &&
       (existing?.mainCategoryCode || existing?.mainCategoryName !== draft.mainCategoryName))
     throw new Error('请从品类档案中选择主营供货品类')
+  if (!Number.isInteger(draft.settlementDays) || draft.settlementDays < 0 || draft.settlementDays > 3650)
+    throw new Error('账期天数须为 0 至 3650 的整数')
   if (dicts) {
     for (const [field, type, label] of [
       ['supplierType','supplier_type','供应商类型'], ['supplierLevel','supplier_level','供应商等级'],
@@ -247,18 +252,22 @@ export async function saveSupplier(
     if (seen.has(key)) throw new Error('同一商品规格不能重复报价')
     seen.add(key)
     if (unchangedOffer(o, detail)) return
-    if (!o.spuId || !o.quoteUnit || !(o.supplyPrice >= 0.01) || !/^[0-9]{1,16}(?:[.][0-9]{1,2})?$/.test(String(o.supplyPrice))
+    if (!o.spuId || !o.quoteUnit || o.supplyPrice == null || o.supplyPrice < 0.01 || !/^[0-9]{1,16}(?:[.][0-9]{1,2})?$/.test(String(o.supplyPrice))
         || !Number.isInteger(o.supplyCycleDays) || o.supplyCycleDays < 1 || o.supplyCycleDays > 365)
       throw new Error(`可供应商品第 ${i + 1} 行请选择商品，填写有效单价和 1 至 365 天的供货周期`)
     if (!o.validTo || o.validTo <= today || (o.validFrom && o.validTo < o.validFrom))
       throw new Error(`可供应商品第 ${i + 1} 行到期日须晚于今天且不早于生效日`)
   })
-  if (draft.enabled && !draft.offers.some(o => o.enabled && (!o.validFrom || o.validFrom <= today) && (!o.validTo || o.validTo >= today)))
-    throw new Error('正式合作前请至少维护一条有效报价，也可以先保存为待审核')
+  if (cooperating && !draft.offers.some(o => o.enabled && (!o.validFrom || o.validFrom <= today) && (!o.validTo || o.validTo >= today)))
+    throw new Error('正式合作前请至少维护一条有效报价')
   draft.certificates.forEach((c, i) => {
-    if (!c.certType || !c.certName.trim()) throw new Error(`资质第 ${i + 1} 行请选择类型并填写名称，或移除该行`)
+    if (!c.certName?.trim()) throw new Error(`资质第 ${i + 1} 行请填写资质名称`)
+    if (!c.certType) throw new Error(`资质第 ${i + 1} 行没有可用的证照类型，请检查字典`)
     if (dicts) checkChoice(dicts, 'supplier_cert_type', '证照类型', c.certType, detail?.certificates.find(old => old.id === c.id)?.certType)
   })
+  if (!draft.shortName.trim()) throw new Error('请填写供应商简称')
+  if (!draft.creditCode.trim()) throw new Error('请填写统一社会信用代码')
+  if (!draft.offers.length) throw new Error('请至少添加 1 条可供应商品')
   const payload = {
     ...(existing ? { version: existing.version } : { supplierCode: draft.supplierCode.trim() || undefined }),
     name: draft.name.trim(),
@@ -345,18 +354,27 @@ export async function saveSupplier(
 export async function updateSupplierStatus(
   item: SupplierItem,
   enabled: boolean,
-  cooperationStatus?: CooperationStatus,
 ): Promise<SupplierItem> {
-  if (enabled && (!item.shortName?.trim() || !/^[A-Za-z0-9]{18}$/.test(item.creditCode ?? '') || !(item.offerCount > 0)))
+  if (enabled && item.cooperationStatus === 'COOPERATING' && (!item.shortName?.trim() || !/^[A-Za-z0-9]{18}$/.test(item.creditCode ?? '') || !(item.offerCount > 0)))
     throw new Error('请先编辑供应商，补齐简称、18 位统一社会信用代码及有效报价，再启用')
   const res = await mutate(basePath + '/' + encodeURIComponent(item.id) + '/status', 'PUT', {
     version: item.version,
     enabled,
-    cooperationStatus: cooperationStatus ?? item.cooperationStatus,
   })
   return res.json()
 }
 
 export async function deleteSupplier(item: SupplierItem): Promise<void> {
   await mutate(basePath + '/' + encodeURIComponent(item.id) + '?version=' + item.version, 'DELETE')
+}
+
+export async function importSuppliers(file: File, mode: 'CREATE' | 'UPSERT', duplicate: 'SKIP' | 'OVERWRITE') {
+  if (!/\.(xlsx|xls|csv)$/i.test(file.name) || !file.size || file.size > 2 * 1024 * 1024)
+    throw new Error('请选择不超过 2 MB 的非空 .xlsx / .xls / .csv 文件')
+  const body = new FormData()
+  body.append('file', file)
+  const response = await request('/api/admin/v1/master-data/suppliers/import?' + query({ mode, duplicate }), { method: 'POST', body })
+  const { created, updated, skipped } = await response.json()
+  if (![created, updated, skipped].every(n => Number.isSafeInteger(n) && n >= 0)) throw new Error('导入结果异常，请先核对列表')
+  return { created, updated, skipped }
 }

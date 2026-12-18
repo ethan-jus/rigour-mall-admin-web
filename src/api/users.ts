@@ -96,7 +96,6 @@ export interface UserDetail {
 export interface UserFilters {
   keyword?: string
   clubId?: string
-  status?: '' | UserStatus
   regStart?: string
   regEnd?: string
 }
@@ -104,11 +103,8 @@ export interface UserFilters {
 export interface UserDraft {
   displayName: string
   primaryClubId: string
-  status: UserStatus
   remark: string
 }
-
-export const userDictCodes = ['user_status'] as const
 
 const basePath = '/api/admin/v1/identity/users'
 
@@ -117,17 +113,18 @@ function checkDates(filters: UserFilters) {
     throw new Error('注册开始时间不能晚于结束时间')
 }
 
-export const listUsers = (filters: UserFilters, page = 1, size = 20) => {
+function userQuery(filters: UserFilters) {
   checkDates(filters)
-  const qs = query({
+  return {
     keyword: filters.keyword?.trim() || undefined,
     clubId: filters.clubId || undefined,
-    status: filters.status || undefined,
     regStart: filters.regStart || undefined,
     regEnd: filters.regEnd || undefined,
-    page,
-    size,
-  })
+  }
+}
+
+export const listUsers = (filters: UserFilters, page = 1, size = 20) => {
+  const qs = query({ ...userQuery(filters), page, size })
   return read<Page<UserItem>>(basePath + (qs ? '?' + qs : ''))
 }
 
@@ -141,25 +138,19 @@ export async function updateUser(draft: UserDraft, existing: UserItem): Promise<
     version: existing.version,
     displayName: draft.displayName.trim() || null,
     primaryClubId: draft.primaryClubId || null,
-    status: draft.status === existing.status ? undefined : draft.status,
     remark: draft.remark.trim() || null,
   }
   const res = await mutate(basePath + '/' + encodeURIComponent(existing.id), 'PUT', payload)
   return res.json()
 }
 
-export async function updateUserStatus(item: UserItem, status: UserStatus): Promise<UserItem> {
-  const res = await mutate(basePath + '/' + encodeURIComponent(item.id) + '/status', 'PUT', {
-    version: item.version,
-    status,
-  })
-  return res.json()
+export async function deleteUser(item: Pick<UserItem, 'id' | 'version'>): Promise<void> {
+  await mutate(basePath + '/' + encodeURIComponent(item.id) + '?' + query({ version: item.version }), 'DELETE')
 }
 
 export async function exportUsers(filters: UserFilters, format: 'csv' | 'xlsx') {
-  checkDates(filters)
   return downloadList(basePath + '/export', '用户列表.' + format, {
-    ...filters,
+    ...userQuery(filters),
     format: format === 'xlsx' ? format : undefined,
   })
 }
