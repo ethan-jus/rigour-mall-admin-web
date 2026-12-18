@@ -2,9 +2,9 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { newRequestKey } from '../src/api/http.ts'
 import {
-  formatOrderAmount, formatOrderDiscount, invoiceStatusCode, itemPricing, loadOrderLabels, orderLabels, shippingWarehouses, statusText,
+  formatOrderAmount, formatOrderDiscount, formatRefundAmount, invoiceStatusCode, itemPricing, loadOrderLabels, orderLabels, shippingWarehouses, statusText,
 } from '../src/api/orderDisplay.ts'
-import { deleteOrder, exportOrders, getOrder, getOrderList, getOrders, orderTabMatches, saveOrderPrice } from '../src/api/orders.ts'
+import { deleteOrder, exportOrders, getOrder, getOrderList, getOrders, orderTabMatches, pendingReviews, saveOrderPrice } from '../src/api/orders.ts'
 import {
   riskStage, confirmContractTemplate, daysUntilDue, deleteCashRule, getOrderContract, publishContractTemplate, saveAccountRules,
   saveCashRule, setCashRuleEnabled, validateTerms, saveRisk,
@@ -255,6 +255,54 @@ test('订单页每页十条，基础筛选统计不受当前分组影响，导�
   assert.equal(orderTabMatches({ settlementMode: 'CASH' }, tab), false)
   await assert.rejects(getOrderList({ paymentStatus: 'CANCELED' }, tab, 1), /筛选条件/)
   assert.equal(requests.length, 2)
+})
+
+test('待审核查询、支付分组与导出使用同一范围，末页失效回退，售后单与销售订单分开统计', async t => {
+  const calls = []
+  const filters = { keyword: '示例', afterSalePendingReview: true }
+  const tab = { mode: 'CREDIT', paymentStatus: 'UNPAID' }
+  t.mock.method(globalThis, 'fetch', async path => {
+    const params = Object.fromEntries(new URL(path, 'http://localhost').searchParams)
+    calls.push(params)
+    if (!params.page) return Response.json({})
+    const total = params.settlementMode ? 1 : 5
+    return Response.json({
+      items: +params.page === 1 ? [{ pendingReviewCount: 2 }] : [], page: +params.page, size: +params.size, total,
+      stats: { orderCount: total, pendingReviewOrderCount: total, pendingReviewCount: total + 1 },
+    })
+  })
+  const { result, query, tabStats } = await getOrderList(filters, tab, 2)
+  assert.equal(result.page, 1)
+  assert.deepEqual(pendingReviews(result.stats), { orders: 1, cases: 2 })
+  assert.deepEqual(pendingReviews(tabStats), { orders: 5, cases: 6 })
+  await assert.rejects(exportOrders(query), /订单 Excel/)
+  const base = { keyword: '示例', afterSalePendingReview: 'true' }
+  const filtered = { ...base, settlementMode: 'CREDIT', paymentStatus: 'UNPAID' }
+  assert.deepEqual(calls, [
+    { ...filtered, page: '2', size: '10' }, { ...base, page: '1', size: '1' },
+    { ...filtered, page: '1', size: '10' }, filtered,
+  ])
+})
+
+test('旧服务缺待审统计、忽略待审条件或混入非待审行时拒绝展示筛选结果', async t => {
+  const filters = { afterSalePendingReview: true }
+  const stats = { pendingReviewOrderCount: 1, pendingReviewCount: 1 }
+  const empty = { pendingReviewOrderCount: 0, pendingReviewCount: 0 }
+  assert.equal(pendingReviews({}), undefined)
+  assert.deepEqual(pendingReviews(empty), { orders: 0, cases: 0 })
+  const pages = [
+    { stats: {}, items: [] }, { stats: empty, items: [{ pendingReviewCount: 0 }] },
+    { stats, items: [{}] }, { stats, items: [{ pendingReviewCount: 0 }] },
+  ]
+  t.mock.method(globalThis, 'fetch', async () => Response.json({ page: 1, total: 1, size: 10, ...pages.shift() }))
+  for (let i = pages.length; i > 0; i--) await assert.rejects(getOrderList(filters, {}, 1), /待审核范围/)
+})
+
+test('逐笔退款使用实际币种，未知币种和无效金额不回填人民币或零', () => {
+  assert.match(formatRefundAmount(10, 'CNY'), /^CNY\s*10\.00$/)
+  assert.match(formatRefundAmount(2.25, 'USD'), /^USD\s*2\.25$/)
+  assert.equal(formatRefundAmount(10, ''), '-')
+  assert.equal(formatRefundAmount(null, 'CNY'), '-')
 })
 
 test('切换分组时列表和统计请求一起取消，过时数据不能再触发末页回查', async t => {

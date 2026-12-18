@@ -1,11 +1,11 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, shallowRef } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
 import { formatCatalogTime } from '../api/catalogTime'
 import { ApiError, newRequestKey } from '../api/http'
 import {
   chipTone, paymentModeLabel, formatOrderAmount, formatOrderDiscount, invoiceStatusCode, loadOrderLabels, orderLabels, shippingWarehouses, statusText,
 } from '../api/orderDisplay'
-import { deleteOrder, exportOrders, getOrderList, getOrders, orderTabMatches, type OrderFilters, type OrderPage, type OrderSummary, type OrderPaymentStatus, type SettlementMode } from '../api/orders'
+import { deleteOrder, exportOrders, getOrderList, getOrders, orderTabMatches, pendingReviews, type OrderFilters, type OrderPage, type OrderSummary, type OrderPaymentStatus, type SettlementMode } from '../api/orders'
 import { daysUntilDue, getAccountRules, riskStage, type AccountRules } from '../api/orderSettings'
 import { useOrderRead } from '../views/useOrderRead'
 import EditorDialog from '../components/EditorDialog.vue'
@@ -51,7 +51,7 @@ function loadLabels() {
 
 const filters = ref<OrderFilters>({})
 const activeTab = shallowRef<OrderTab>(allOrders)
-const selectedOrder = ref<{ orderNo: string; mode: OrderMode }>()
+const selectedOrder = ref<{ orderNo: string; mode: OrderMode; focusPendingReview: boolean }>()
 const removing = ref<{ orderNo: string; version: number; key: string }>()
 const settings = ref<'cash' | 'account'>()
 const accountRules = ref<AccountRules>()
@@ -70,6 +70,10 @@ function rulesSaved(rules: AccountRules) {
 }
 const applied = shallowRef<OrderFilters>({})
 const tabStats = shallowRef<OrderPage['stats']>()
+const canReadAfterSales = computed(() => can('orders') && can('orders.afterSale'))
+const pendingSummary = computed(() => canReadAfterSales.value ? pendingReviews(table.value?.stats) : undefined)
+const canExportList = computed(() => can('orders') && can('orders.export') && !loading.value && !exporting.value &&
+  !error.value && !!table.value && (!applied.value.afterSalePendingReview || !!pendingSummary.value))
 let lastPage = 1
 let exportFilters: OrderFilters = {}
 
@@ -97,7 +101,7 @@ onBeforeUnmount(() => {
 function loadPage(page = lastPage, refresh = false) {
   const filters = applied.value
   const key = JSON.stringify([page, activeTab.value.total, filters.keyword || '', filters.settlementMode,
-    filters.paymentStatus, filters.displayStatus, filters.orderDate || ''])
+    filters.paymentStatus, filters.displayStatus, filters.orderDate || '', filters.afterSalePendingReview])
   if (pending && pendingKey === key && !refresh) return
   pendingKey = key
   lastPage = page
@@ -136,8 +140,19 @@ function jumpToOrders() {
 }
 
 function applyFilters() {
+  if (filters.value.afterSalePendingReview && !pendingSummary.value) {
+    toast('售后待审核筛选暂不可用，请重置筛选后重试。', 'error')
+    return
+  }
   applied.value = { ...filters.value, keyword: filters.value.keyword?.trim() }
   if (!orderTabMatches(applied.value, activeTab.value)) activeTab.value = allOrders
+  void loadPage(1)
+}
+
+function showPendingReviews() {
+  if (!pendingSummary.value?.orders || !can('orders.afterSaleReview') || loading.value) return
+  filters.value.afterSalePendingReview = true
+  applied.value = { ...applied.value, afterSalePendingReview: true }
   void loadPage(1)
 }
 
@@ -152,13 +167,26 @@ function resetFilters() {
   applyFilters()
 }
 
+// 权限收回时清掉待审条件并让用户重新查询，避免悄悄按更宽的范围导出。
+watch(canReadAfterSales, allowed => {
+  if (allowed) return
+  delete filters.value.afterSalePendingReview
+  if (!applied.value.afterSalePendingReview) return
+  pending?.abort()
+  pending = undefined
+  applied.value = { ...applied.value, afterSalePendingReview: undefined }
+  table.value = null
+  tabStats.value = undefined
+  error.value = '售后查看权限已变化，已清除待审核筛选，请重新查询。'
+})
+
 function canRun(order: OrderSummary, action: string, permission = 'orders') {
   return canOpenOrder('view', order.allowedActions, can) && can(permission) && order.allowedActions.includes(action)
 }
 
-function openDetail(order: OrderSummary, mode: OrderMode = 'view') {
+function openDetail(order: OrderSummary, mode: OrderMode = 'view', focusPendingReview = false) {
   if (!canOpenOrder(mode, order.allowedActions, can)) return
-  selectedOrder.value = { orderNo: order.orderNo, mode }
+  selectedOrder.value = { orderNo: order.orderNo, mode, focusPendingReview }
 }
 
 function startDelete(order: OrderSummary) {
@@ -192,13 +220,13 @@ function confirmDelete() {
   })
 }
 
-function onPriceSaved() {
+function refreshOrders() {
   overview.value = null
   void loadPage(lastPage, true)
 }
 
 function downloadList() {
-  if (!can('orders') || !can('orders.export') || loading.value || exporting.value || error.value || !table.value) return
+  if (!canExportList.value) return
   void runExport(() => exportOrders(exportFilters), '已按当前查询条件导出订单清单。')
 }
 
@@ -257,7 +285,7 @@ onMounted(() => {
       class="panel order-toolbar" aria-label="订单操作">
       <span class="eyebrow">OPERATIONS · 操作区</span>
       <div class="order-toolbar-buttons">
-        <button v-if="can('orders.export')" class="btn" type="button" title="按当前查询条件导出全部匹配订单" :disabled="loading || exporting || !!error || !table" @click="downloadList">
+        <button v-if="can('orders.export')" class="btn" type="button" title="按当前查询条件导出全部匹配订单" :disabled="!canExportList" @click="downloadList">
           {{ exporting ? '正在导出…' : '⇩ 导出订单' }}
         </button>
         <button v-if="can('orders.cashRules')" class="btn btn-soft" type="button" @click="settings = 'cash'">现金折扣定期配置</button>
@@ -298,6 +326,13 @@ onMounted(() => {
           <span>下单日期</span>
           <input v-model="filters.orderDate" type="date" />
         </label>
+        <label v-if="pendingSummary" class="field">
+          <span>售后审核</span>
+          <select v-model="filters.afterSalePendingReview">
+            <option :value="undefined">全部订单</option>
+            <option :value="true">售后待审核</option>
+          </select>
+        </label>
         <div class="filter-actions">
           <button class="btn btn-primary" type="submit" :aria-busy="loading">查询</button>
           <button class="btn" type="button" @click="resetFilters">重置</button>
@@ -317,11 +352,15 @@ onMounted(() => {
           <span v-if="tabStats?.[tab.total] != null" class="tab-count">{{ tabStats[tab.total] }}</span>
         </button>
       </nav>
+      <div v-if="!loading && !error && pendingSummary?.orders && can('orders.afterSaleReview')" class="review-notice" role="status">
+        <span>当前分组有 <b>{{ pendingSummary.orders }}</b> 笔订单，共 <b>{{ pendingSummary.cases }}</b> 张售后单待审核。</span>
+        <button v-if="!applied.afterSalePendingReview" class="link-btn" type="button" @click="showPendingReviews">仅看待审核订单</button>
+      </div>
       <div class="panel-heading">
         <div><span class="eyebrow">DATA LIST</span><h2 id="order-list-title">订单列表清单</h2></div>
         <div class="right">
           <span class="count-badge">共 {{ error ? '—' : table?.total ?? '—' }} 条</span>
-          <button v-if="can('orders.export')" class="btn btn-sm" type="button" title="按当前查询条件导出全部匹配订单" :disabled="loading || exporting || !!error || !table" @click="downloadList">
+          <button v-if="can('orders.export')" class="btn btn-sm" type="button" title="按当前查询条件导出全部匹配订单" :disabled="!canExportList" @click="downloadList">
             {{ exporting ? '正在导出…' : '导出列表' }}
           </button>
         </div>
@@ -349,7 +388,14 @@ onMounted(() => {
               </tr>
               <tr v-for="(order, index) in table.items" :key="order.orderNo">
                 <td class="idx">{{ (table.page - 1) * table.size + index + 1 }}</td>
-                <td><strong>{{ order.orderNo }}</strong><small class="order-cell-note">{{ formatCatalogTime(order.createdAt) }}</small></td>
+                <td>
+                  <strong>{{ order.orderNo }}</strong><small class="order-cell-note">{{ formatCatalogTime(order.createdAt) }}</small>
+                  <button v-if="pendingSummary && (order.pendingReviewCount ?? 0) > 0 && canRun(order, 'VIEW_ORDER') &&
+                    (can('orders.afterSaleReview') || applied.afterSalePendingReview)"
+                    type="button" class="link-btn" @click="openDetail(order, 'view', true)">
+                    售后待审核 {{ order.pendingReviewCount }} 张
+                  </button>
+                </td>
                 <td>{{ order.clubName || '—' }}</td>
                 <td>{{ order.buyerName || '—' }}</td>
                 <td class="order-goods-cell">
@@ -419,7 +465,8 @@ onMounted(() => {
     </EditorDialog>
     <OrderDetailDialog
       v-if="selectedOrder" :key="selectedOrder.orderNo" :order-no="selectedOrder.orderNo" :mode="selectedOrder.mode" :labels="labels"
-      @close="selectedOrder = undefined" @saved="onPriceSaved"
+      manage-after-sales :focus-pending-review="selectedOrder.focusPendingReview"
+      @close="selectedOrder = undefined" @saved="refreshOrders" @refresh="refreshOrders"
     />
     <CashDiscountDialog :labels="labels" v-if="settings === 'cash' && can('orders.cashRules')" @close="settings = undefined" @changed="loadPage(lastPage, true)" />
     <OrderAccountSettingsDialog :labels="labels" v-if="settings === 'account' && (can('orders.accountRules') || can('orders.contractTemplates'))"
@@ -440,6 +487,7 @@ onMounted(() => {
 .order-panel { scroll-margin-top: 76px; }
 .stat-value, .review-link { display: block; }
 .review-link { margin-top: 4px; }
+.review-notice { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; padding: 10px 18px; font-size: 12px; background: var(--warn-soft); }
 .stat-value { overflow-wrap: anywhere; }
 @media (max-width: 1120px) { .stat-card.tone-cyan .stat-value { font-size: 20px; } }
 .order-list-table { min-width: 1280px; --pin-right: 238px; }
@@ -447,6 +495,8 @@ onMounted(() => {
 .order-list-table .op-cell { width: var(--pin-right); min-width: var(--pin-right); max-width: var(--pin-right); }
 .order-list-table .empty-state { position: sticky; left: 0; width: fit-content; }
 @media (max-width: 900px) { .order-list-table { --pin-right: 108px; } }
+/* 整页只有查看按钮时缩窄固定列，让相邻的仓库与发票信息有更多展示空间。 */
+.order-list-table:not(:has(.order-row-actions > button:nth-child(2))) { --pin-right: 82px; }
 @media (max-width: 620px) { .order-list-table .state-cell { position: static; box-shadow: none; } }
 .order-toolbar, .order-toolbar-buttons, .order-row-actions { display: flex; flex-wrap: wrap; gap: 7px; }
 .order-toolbar { align-items: center; justify-content: space-between; padding: 12px 16px; background: var(--surface-2); }

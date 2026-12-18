@@ -1,11 +1,14 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, onMounted, ref, shallowRef, watch } from 'vue'
 import { toast } from '../toast'
 import { formatCatalogTime } from '../api/catalogTime'
 import { ApiError, newRequestKey } from '../api/http'
 import { invoiceText } from '../api/invoices'
+import { actionLabels, type Action, type SaleTarget } from '../api/afterSale'
+import AfterSaleDialog from './AfterSaleDialog.vue'
+import { orderSaleActions } from './orderAfterSales'
 import {
-  chipTone, formatOrderAmount, formatOrderDiscount, invoiceStatusCode, itemPricing, paymentModeLabel,
+  chipTone, formatOrderAmount, formatOrderDiscount, formatRefundAmount, invoiceStatusCode, itemPricing, paymentModeLabel,
   shippingWarehouses, statusText, type OrderLabels,
 } from '../api/orderDisplay'
 import { exportOrders, getOrder, saveOrderPrice, type OrderDetail, type OrderPriceAdjustment } from '../api/orders'
@@ -29,13 +32,15 @@ import {
 const props = defineProps<{
   orderNo: string
   focusAfterSaleNo?: string
+  manageAfterSales?: boolean
+  focusPendingReview?: boolean
   labels: OrderLabels
   mode?: OrderMode
   source?: OrderSource
   readonly?: boolean
   supply?: boolean
 }>()
-const emit = defineEmits<{ close: []; saved: [] }>()
+const emit = defineEmits<{ close: []; saved: []; refresh: [] }>()
 const detail = ref<OrderDetail | null>(null)
 const unviewableImages = ref(new Set<string>())
 const itemKey = (item: OrderDetail['items'][number]) => `${item.itemKind}:${item.orderItemId}`
@@ -46,10 +51,15 @@ const sourceOrder = readOnly.value ? useSourceOrder(props.orderNo) : undefined
 const mode = ref<OrderMode>(readOnly.value ? 'view' : props.mode ?? 'view')
 const focus = computed(() => detail.value && props.source ? locateSource(detail.value, props.source) : undefined)
 const detailBody = ref<HTMLElement>()
+const savedAfterSaleNo = ref<string>()
+const focusedSale = computed(() => savedAfterSaleNo.value ?? props.focusAfterSaleNo)
+const revealAfterSales = ref(props.focusPendingReview)
 watch(detailBody, element => {
   if (element && props.source) scrollToSource(element)
-  else if (element && props.focusAfterSaleNo) {
+  else if (element && focusedSale.value) {
     element.querySelector('.current-after-sale')?.scrollIntoView({ block: 'center', inline: 'nearest' })
+  } else if (element && revealAfterSales.value) {
+    element.querySelector('.after-sales')?.scrollIntoView({ block: 'start', inline: 'nearest' })
   }
 }, { flush: 'post' })
 const { current: linkedPlan, open: readPlan, close: closePlan } = useLinkedDetail<Awaited<ReturnType<typeof loadLinkedPlan>>>()
@@ -97,16 +107,19 @@ const orderTimeline = computed(() => {
 })
 // 接口的操作记录按发生时间正序，最近一次处理置顶，明细中的售后商品优先展示。
 const newestLogs = computed(() => detail.value?.logs?.slice().reverse() ?? [])
-const isCurrentAfterSale = (no?: string | null) => !!props.focusAfterSaleNo && no === props.focusAfterSaleNo
+const isCurrentAfterSale = (no?: string | null) => !!focusedSale.value && no === focusedSale.value
 const visibleAfterSales = computed(() => {
   const rows = detail.value?.afterSales ?? []
   const selected = rows.find(row => isCurrentAfterSale(row.afterSaleNo))
+  if (!selected && props.focusPendingReview) {
+    return [...rows.filter(row => row.status === 'PENDING_REVIEW'), ...rows.filter(row => row.status !== 'PENDING_REVIEW')]
+  }
   return selected ? [selected, ...rows.filter(row => row !== selected)] : rows
 })
 const visibleItems = computed(() => {
   const items = detail.value?.items ?? []
   return items.map(item => {
-    const focused = item.itemKind === 'SALE' && isCurrentAfterSale(item.afterSaleNo)
+    const focused = (item.itemKind === 'SALE' || (!!props.manageAfterSales && item.itemKind === 'GIFT')) && isCurrentAfterSale(item.afterSaleNo)
     const hasService = !!item.afterSaleStatus || item.itemStatus === 'PENDING_AFTER_SALE' || item.itemStatus === 'AFTER_SALE_COMPLETED'
     return { item, pricing: itemPricing(item), focused, priority: focused ? 0 : hasService ? 1 : 2 }
   }).sort((a, b) => a.priority - b.priority)
@@ -123,6 +136,10 @@ const moneyRows = computed(() => {
     { label: '未收金额', value: receivable?.outstandingAmount ?? amount?.outstandingAmount },
   ]
 })
+const afterSaleAccess = computed(() => props.manageAfterSales && !props.supply && !readOnly.value &&
+  can('orders') && can('orders.afterSale') && detail.value?.order.orderNo === props.orderNo &&
+  canOpenOrder('view', detail.value.order.allowedActions, can))
+const refunds = computed(() => afterSaleAccess.value ? detail.value?.payment?.refunds ?? [] : [])
 const paymentFacts = computed(() => {
   const order = detail.value?.order
   const payment = detail.value?.payment
@@ -135,7 +152,7 @@ const paymentFacts = computed(() => {
     ['支付状态', statusText(props.labels.paymentStatus, order?.paymentStatus), chipTone(order?.paymentStatus)],
     [cash ? '系统核销' : '财务确认', statusText(props.labels.financialStatus, label),
       payment?.financialStatus === 'CONFIRMED' ? 'chip-success' : 'chip-warn'],
-    ['退款状态', statusText(props.labels.refundStatus, payment?.refundStatus), chipTone(payment?.refundStatus)],
+    [refunds.value.length ? '最新退款状态' : '退款状态', statusText(props.labels.refundStatus, payment?.refundStatus), chipTone(payment?.refundStatus)],
   ] as const
 })
 const editing = computed(() => !readOnly.value && mode.value !== 'view')
@@ -155,6 +172,47 @@ const showSales = computed(() => !readOnly.value && can('orders.priceAdjust') &&
 const writable = computed(() => !readOnly.value && !stale.value && !!detail.value?.salesDiscount &&
   (detail.value.salesDiscount.eligible || detail.value.salesDiscount.canRestore) &&
   canOpenOrder(mode.value === 'edit' ? 'edit' : 'discount', actions.value, can))
+
+// 售后处理仅在订单查看入口开放，避免刷新时覆盖销售折扣草稿或给其他反查入口增加操作。
+const saleTarget = shallowRef<SaleTarget>()
+const manageSales = computed(() => afterSaleAccess.value && !editing.value && !stale.value)
+const canApply = computed(() => manageSales.value && !detail.value?.order.closedAt && can('orders.afterSaleApply'))
+const saleActions = computed(() => manageSales.value
+  ? orderSaleActions(visibleAfterSales.value, can, code => !!staff.value?.permissions[code])
+  : new Map<string, Action[]>())
+
+function saleAllowed(op: Action, no?: string) {
+  return op === 'APPLY' ? canApply.value && !no : !!no && saleActions.value.get(no)?.includes(op)
+}
+
+function openSale(op: Action, no?: string) {
+  if (busy.value || action.busy.value || saleTarget.value || !saleAllowed(op, no)) return
+  saleTarget.value = { orderNo: props.orderNo, action: op, afterSaleNo: no }
+}
+
+watch(() => saleTarget.value && !saleAllowed(saleTarget.value.action, saleTarget.value.afterSaleNo), revoked => {
+  if (revoked) {
+    saleTarget.value = undefined
+    toast('售后权限或进度已变化，请刷新后核对。', 'error')
+  }
+})
+
+function saleSaved(no: string) {
+  const target = saleTarget.value
+  if (!target || target.action === 'DETAIL' || !no || (target.afterSaleNo && target.afterSaleNo !== no)) return
+  saleTarget.value = undefined
+  savedAfterSaleNo.value = no
+  toast(`售后单 ${no} 已保存。`)
+  emit('saved')
+  void loadDetail()
+}
+
+function refreshAfterSales() {
+  if (!manageSales.value || saleTarget.value || busy.value || action.busy.value) return
+  revealAfterSales.value = true
+  emit('refresh')
+  void loadDetail()
+}
 
 function joinNames(names?: string[] | null) {
   return names?.length ? names.join('、') : '—'
@@ -176,12 +234,13 @@ const detailRead = useOrderRead()
 function loadDetail() {
   return run(async () => {
     detail.value = null
-    const current = await detailRead.load(signal => sourceOrder ? sourceOrder.load() : getOrder(props.orderNo, signal, props.focusAfterSaleNo))
+    const saleNo = focusedSale.value
+    const current = await detailRead.load(signal => sourceOrder ? sourceOrder.load() : getOrder(props.orderNo, signal, saleNo))
     if (current === undefined) return
     if (current.order.orderNo !== props.orderNo || !canOpenOrder('view', current.order.allowedActions, can)) {
       throw new Error('订单编号或查看权限发生变化，请返回列表重新选择')
     }
-    if (props.focusAfterSaleNo && current.afterSales?.filter(row => row.afterSaleNo === props.focusAfterSaleNo).length !== 1) {
+    if (saleNo && current.afterSales?.filter(row => row.afterSaleNo === saleNo).length !== 1) {
       throw new Error('未能唯一定位本次售后单，请返回售后记录核对单号。')
     }
     detail.value = current
@@ -224,6 +283,7 @@ function download() {
 }
 
 function close() {
+  if (saleTarget.value) return
   if (action.busy.value) {
     toast(downloading.value ? '正在导出，请稍后关闭。' : '正在保存，请稍后关闭。', 'info')
     return
@@ -427,8 +487,24 @@ onMounted(loadDetail)
               <dt>{{ label }}</dt><dd><span class="chip" :class="tone">{{ value }}</span></dd>
             </div>
             <div v-if="deferred"><dt>账期到期日</dt><dd>{{ formatCatalogTime(detail.payment?.dueAt ?? detail.receivable?.dueAt).split(' ')[0] }}</dd></div>
-            <div v-if="detail.payment?.refundNo"><dt>退款单号</dt><dd>{{ detail.payment.refundNo }}</dd></div>
+            <div v-if="detail.payment?.refundNo && !refunds.length"><dt>退款单号</dt><dd>{{ detail.payment.refundNo }}</dd></div>
           </dl>
+          <template v-if="refunds.length">
+            <h4 class="detail-subheading">退款记录（最新在前）</h4>
+            <ul class="detail-list">
+              <li v-for="refund in refunds" :key="refund.refundNo">
+                <header>
+                  <b>退款单号　{{ refund.refundNo }}</b>
+                  <span class="chip" :class="chipTone(refund.status)">{{ statusText(props.labels.refundStatus, refund.status) }}</span>
+                </header>
+                <dl class="detail-facts">
+                  <div><dt>关联售后单号</dt><dd>{{ refund.afterSaleNo || '-' }}</dd></div>
+                  <div><dt>退款金额</dt><dd>{{ formatRefundAmount(refund.amount, refund.currency) }}</dd></div>
+                  <div><dt>退款时间</dt><dd>{{ refund.refundedAt ? formatCatalogTime(refund.refundedAt) : '-' }}</dd></div>
+                </dl>
+              </li>
+            </ul>
+          </template>
           <h4 class="detail-subheading">发票确认</h4>
           <dl class="detail-facts">
             <div>
@@ -470,11 +546,18 @@ onMounted(loadDetail)
           <p v-else class="detail-placeholder">暂无操作日志。</p>
         </section>
 
-        <section class="detail-section">
-          <h3><span class="section-index" aria-hidden="true">05</span>售后信息</h3>
+        <section class="detail-section after-sales">
+          <h3>
+            <span class="section-index" aria-hidden="true">05</span>售后信息
+            <span v-if="manageSales" class="sale-actions">
+              <button class="btn btn-sm" type="button" :disabled="action.busy.value" @click="refreshAfterSales">刷新进度</button>
+              <button v-if="canApply" class="btn btn-sm btn-soft" type="button" :disabled="action.busy.value"
+                @click="openSale('APPLY')">代申请售后</button>
+            </span>
+          </h3>
           <SupplyPages v-if="visibleAfterSales.length" :disabled="!supply" :rows="visibleAfterSales" v-slot="{ part, offset }">
             <ul class="detail-list">
-              <li v-for="(row, index) in part" :key="row.afterSaleNo"
+              <li v-for="(row, index) in part" :key="row.afterSaleNo + ':' + index"
                 :class="{ 'current-after-sale': isCurrentAfterSale(row.afterSaleNo) }">
                 <header>
                   <b>
@@ -491,6 +574,11 @@ onMounted(loadDetail)
                   <div v-if="row.logistics"><dt>售后快递单号</dt><dd>{{ row.logistics }}</dd></div>
                   <div v-if="row.taskNo"><dt>关联履约单</dt><dd>{{ row.taskNo }}</dd></div>
                 </dl>
+                <div v-if="saleActions.get(row.afterSaleNo)?.length" class="sale-actions">
+                  <button v-for="op in saleActions.get(row.afterSaleNo)" :key="op" class="btn btn-sm" type="button"
+                    :class="{ 'btn-soft': op !== 'DETAIL' }" :disabled="action.busy.value"
+                    @click="openSale(op, row.afterSaleNo)">{{ actionLabels[op] }}</button>
+                </div>
               </li>
             </ul>
           </SupplyPages>
@@ -521,6 +609,7 @@ onMounted(loadDetail)
   <StockPlanDetail v-if="linkedPlan" mode="linked" :detail="linkedPlan.detail" :arrivals="linkedPlan.arrivals"
     @close="closePlan" />
   <OrderPrintPreview v-if="printable" :fields="printable" @close="previewOpen = false" />
+  <AfterSaleDialog v-if="saleTarget" :target="saleTarget" @close="saleTarget = undefined" @saved="saleSaved" />
 </template>
 
 <style scoped>
@@ -628,6 +717,9 @@ onMounted(loadDetail)
 .detail-list:not(.history) header { padding: 7px 10px; background: var(--surface-3); }
 .detail-list:not(.history) > li.current-after-sale { border-color: var(--brand); }
 .detail-list:not(.history) .current-after-sale header { color: var(--brand); background: var(--brand-soft); }
+.after-sales h3 { flex-wrap: wrap; }
+.sale-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; margin-left: auto; }
+.detail-list .sale-actions { padding: 8px 10px; border-top: 1px solid var(--line); }
 .detail-list header > span, .detail-list small { color: var(--text-3); font-size: 10px; }
 .detail-list p { margin: 5px 10px; overflow-wrap: anywhere; line-height: 1.55; }
 .history { max-height: 356px; overflow: auto; }

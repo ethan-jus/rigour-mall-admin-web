@@ -33,6 +33,8 @@ export interface OrderFilters {
   displayStatus?: OrderDisplayStatus
   /** 北京时间自然日，格式为 YYYY-MM-DD。 */
   orderDate?: string
+  /** 仅查询当前存在待审核售后单的销售订单。 */
+  afterSalePendingReview?: true
   /** 仅供旧调用方按支付或授权阶段查询，后台新页面使用 paymentStatus。 */
   paymentStage?: PaymentStage
 }
@@ -55,6 +57,9 @@ interface OrderStats {
   releasedCashOrderCount?: number
   /** 已支付的账期订单数。 */
   releasedCreditOrderCount?: number
+  /** 当前筛选范围内待审核售后单数及去重后的销售订单数。无权或旧服务不返回。 */
+  pendingReviewCount?: number | null
+  pendingReviewOrderCount?: number | null
 }
 
 export interface OrderPage extends Page<OrderSummary> {
@@ -66,6 +71,8 @@ export interface OrderPage extends Page<OrderSummary> {
 export interface OrderSummary {
   /** 订单业务编号，以字符串交互。 */
   orderNo: string
+  /** 本订单待审核的售后单数。 */
+  pendingReviewCount?: number | null
   /** 当前订单版本，删除及改价使用该值校验并发变更。 */
   version: number
   /** 下单时点，RFC 3339 UTC。 */
@@ -502,6 +509,15 @@ export interface OrderDetail {
     refundStatus?: string | null
     /** 关联退款业务编号。 */
     refundNo?: string | null
+    /** 有售后查看权限时返回的退款记录，最新在前。旧版本仅提供最新退款单号和状态。 */
+    refunds?: {
+      refundNo: string
+      afterSaleNo?: string | null
+      amount: number
+      currency: string
+      status: 'SUCCESS' | 'PROCESSING' | 'FAILED'
+      refundedAt?: string | null
+    }[] | null
   } | null
   /** 授权读取的账期合同文件。 */
   contractFile?: OrderFileReference | null
@@ -542,6 +558,15 @@ export function getOrders(filters: OrderFilters, page: number, size: number, sig
   return read<OrderPage>(`${ordersPath}?${query({ ...filters, keyword: filters.keyword?.trim(), page, size })}`, signal)
 }
 
+/** 计数来自同一次授权查询。缺字段与确实为零须区分，不能用本页行数代替。 */
+export function pendingReviews(stats?: OrderStats) {
+  const orders = stats?.pendingReviewOrderCount
+  const cases = stats?.pendingReviewCount
+  if (orders == null || cases == null || !Number.isSafeInteger(orders) || !Number.isSafeInteger(cases)
+    || orders < 0 || cases < orders || (orders === 0 && cases !== 0)) return
+  return { orders, cases }
+}
+
 type PaymentTab = { mode?: SettlementMode; paymentStatus?: OrderPaymentStatus }
 
 /** 基础筛选与支付页签取交集。冲突页签不可选，不能静默覆盖已查询的支付条件。 */
@@ -559,6 +584,12 @@ export async function getOrderList(filters: OrderFilters, tab: PaymentTab, page:
   const [result, base] = await Promise.all([getOrders(query, page, size, signal), narrowed ? getOrders(filters, 1, 1, signal) : null])
   const lastPage = Math.max(1, Math.ceil(result.total / result.size))
   const current = page > lastPage ? await getOrders(query, lastPage, size, signal) : result
+  if (query.afterSalePendingReview && [current, base].some(page => page && (
+    pendingReviews(page.stats)?.orders !== page.total ||
+    page.items.some(row => !Number.isSafeInteger(row.pendingReviewCount) || (row.pendingReviewCount ?? 0) <= 0)
+  ))) {
+    throw new Error('暂时无法核对售后待审核范围，请重试或重置筛选。')
+  }
   return { result: current, query, tabStats: base?.stats ?? current.stats }
 }
 
