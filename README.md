@@ -224,3 +224,7 @@ npm run dev
 主档页面调用 `MasterBatch`，传入 module、title、state、disabled 和已查询成功的 filters，用 imported 事件刷新列表。见 `src/pages/Clubs.vue`。文件请求统一使用 `src/api/workbook.ts`，字段由后端声明。仅导出的用户页使用 downloadList，保留既有用户导出授权。
 
 主档批量操作要求页面和操作权限均覆盖全部数据。俱乐部模板与导入还需新增权限和导入权限，导出需导出权限。当前未登记俱乐部导入导出专项权限，故默认隐藏。批量新增按编码防重，每行最多一位店长，导出负责人电话脱敏。
+
+### 售后照片上传
+
+管理端与小程序的 `/api/{端}/v1/orders/{订单号}/after-sales/photos` 每次接收一张不超过 8 MiB 的图片。发布时同步核对外层代理对这两个路径的请求上限，按示例配置 9 MiB，预留表单开销。
