@@ -3,7 +3,7 @@ import test from 'node:test'
 import {
   exportLedger, getLedger, getLedgerDetail, ledgerDicts, ledgerWriter, uploadVoucher, voucherPreviewUrl,
 } from '../src/api/ledgers.ts'
-import { canCollect, collectionBlockReason, collectionNotice, collectionTotal, ledgerForm, receivableOverdueDays, validateBatch, validateConfirmation } from '../src/views/ledgerForm.ts'
+import { canCollect, collectionBlockReason, collectionTotal, ledgerForm, receivableOverdueDays, validateBatch, validateConfirmation } from '../src/views/ledgerForm.ts'
 
 const credit = { receivableNo: 'AR01', status: 'OPEN', canConfirm: true, payMode: 'CREDIT', paidAmount: 0, unpaidAmount: 4.07, version: 7 }
 const cash = { ...credit, receivableNo: 'AR02', payMode: 'CASH', transactionNo: 'WX02', transactionAmount: 4.07 }
@@ -201,14 +201,25 @@ test('缺合同、金额冲突与退款阻断单笔及批量收款，提示本�
       const account = { ...credit, canConfirm, confirmBlockReason: reason, receiptWarning: reason }
       assert.equal(canCollect(account), false)
       assert.equal(collectionBlockReason(account), reason)
-      assert.equal(collectionNotice(account), '')
       assert.throws(() => validateConfirmation(account, form), new RegExp(reason))
       assert.throws(() => validateBatch([{ account, form }]), new RegExp(reason))
     }
   }
   assert.equal(canCollect({ ...credit, receiptWarning: '请核对历史记录' }), true)
-  assert.equal(collectionNotice({ ...cash, canConfirm: false, receiptWarning: '缺少已核实凭据' }), '')
-  assert.equal(collectionNotice({ ...credit, canConfirm: false, confirmBlockReason: '订单尚未放行' }), '订单尚未放行')
+})
+
+test('只有拦截原因时，单笔和批量仍被阻止，列表与详情不渲染内部诊断', async () => {
+  const { readFile } = await import('node:fs/promises')
+  for (const canConfirm of [false, true]) {
+    const account = { ...credit, canConfirm, confirmBlockReason: '请核对应收余额与订单金额', receiptWarning: null }
+    assert.equal(canCollect(account), false)
+    assert.throws(() => validateConfirmation(account, form), /应收余额/)
+    assert.throws(() => validateBatch([{ account, form }]), /应收余额/)
+  }
+  for (const file of ['pages/Receivables.vue', 'views/LedgerDialog.vue']) {
+    const text = await readFile(new URL('../src/' + file, import.meta.url), 'utf8')
+    assert.doesNotMatch(text.split('<template>')[1], /collectionNotice|receiptWarning|confirmBlockReason|collectionBlockReason/)
+  }
 })
 
 test('账款列表与详情只展示未结清、无核验异常的账期逾期天数', () => {

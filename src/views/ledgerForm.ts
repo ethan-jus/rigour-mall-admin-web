@@ -23,11 +23,6 @@ export function collectionBlockReason(row: Receivable) {
   return ''
 }
 
-/** 普通业务限制可见，内部核验结果只参与操作校验。 */
-export function collectionNotice(row: Receivable) {
-  return row.receiptWarning?.trim() ? '' : collectionBlockReason(row)
-}
-
 /** 仅展示有效的未结清账期逾期天数，列表和详情使用同一口径。 */
 export function receivableOverdueDays(row: Receivable) {
   if (row.receiptWarning?.trim() || row.payMode !== 'CREDIT' || row.status === 'PAID' || row.status === 'CLOSED') return 0

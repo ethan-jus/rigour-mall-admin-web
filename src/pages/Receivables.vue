@@ -11,7 +11,7 @@ import LedgerHeader from '../views/LedgerHeader.vue'
 import LedgerList from '../views/LedgerList.vue'
 import { useFinanceOrder } from '../views/useFinanceOrder'
 import OrderDetailDialog from '../views/OrderDetailDialog.vue'
-import { canCollect, collectionNotice, collectionTotal, receivableOverdueDays } from '../views/ledgerForm'
+import { canCollect, collectionTotal, receivableOverdueDays } from '../views/ledgerForm'
 import { useLedger } from '../views/useLedger'
 
 const { table, labels, query, load, busy, error, downloadList, exporting } = useLedger('receivables')
@@ -94,9 +94,9 @@ function saved(message: string) {
         <tbody>
           <tr v-if="!table.items.length"><td :colspan="canBatch ? 15 : 14"><div class="empty-state" role="status">暂无符合条件的账款</div></td></tr>
           <tr v-for="(row, index) in table.items" :key="row.receivableNo">
-            <td v-if="canBatch" class="selection" :title="collectionNotice(row)">
+            <td v-if="canBatch" class="selection">
               <input v-model="chosen" type="checkbox" :disabled="!canCollect(row)" :value="row.receivableNo"
-                :aria-label="canCollect(row) ? '选择 ' + row.receivableNo : [row.receivableNo, collectionNotice(row)].filter(Boolean).join(' · ')" />
+                :aria-label="canCollect(row) ? '选择 ' + row.receivableNo : row.receivableNo" />
             </td>
             <td class="idx">{{ (table.page - 1) * table.size + index + 1 }}</td>
             <td><strong>{{ row.receivableNo }}</strong></td>
@@ -116,8 +116,6 @@ function saved(message: string) {
             <td class="op-cell">
               <button type="button" class="link-btn" @click="dialog = { no: row.receivableNo, mode: 'view' }">查看</button>
               <button v-if="can('receivables.confirm') && canCollect(row)" type="button" class="link-btn" @click="dialog = { no: row.receivableNo, mode: 'confirm' }">确认收款</button>
-              <small v-else-if="collectionNotice(row)">{{ collectionNotice(row) }}</small>
-              <small v-else-if="canCollect(row)">{{ canBatch ? '仅可批量确认' : '无收款确认权限' }}</small>
             </td>
           </tr>
         </tbody>

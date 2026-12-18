@@ -9,7 +9,7 @@ import EditorDialog from '../components/EditorDialog.vue'
 import { hasGlobalPermission as can } from '../router'
 import { validateRequired } from '../fieldValidation'
 import { useTask } from '../task'
-import { canCollect, collectionNotice, ledgerForm, receivableOverdueDays, validateConfirmation, type LedgerForm } from './ledgerForm'
+import { canCollect, ledgerForm, receivableOverdueDays, validateConfirmation, type LedgerForm } from './ledgerForm'
 import InvoiceDialog from './InvoiceDialog.vue'
 import { useFinanceOrder } from './useFinanceOrder'
 import OrderDetailDialog from './OrderDetailDialog.vue'
@@ -130,8 +130,6 @@ onMounted(load)
     <p v-else-if="error" role="alert" class="error"><button type="button" class="link-btn" @click="load">重试</button></p>
     <div v-else-if="account && can(kind)" class="ledger-detail">
       <p v-if="supplement" class="inline-note">已结清账款仅补传付款凭证，原付款金额与时间保持不变。</p>
-      <p v-if="receive?.payMode === 'CASH' && receive.status === 'OPEN' && !receive.confirmBlockReason && !receive.receiptWarning" class="inline-note">现金订单由系统按微信到账流水自动核销，无需手动确认。</p>
-      <p v-else-if="receive && collectionNotice(receive)" class="inline-note">{{ collectionNotice(receive) }}</p>
       <p v-else-if="editing && !allowed" class="error" role="alert">当前账款状态或权限已变化，请关闭后刷新列表。</p>
       <dl class="facts">
         <div v-for="[label, value] in rows" :key="label || ''"><dt>{{ label }}</dt><dd>{{ value || '—' }}</dd></div>
