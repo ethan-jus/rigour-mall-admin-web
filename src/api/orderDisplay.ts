@@ -81,16 +81,25 @@ export function formatOrderAmount(amount?: number | null) {
 }
 
 /** 成交数量和单价必须取自同一快照，不能用当前商品箱规倒推旧单。 */
-export function itemPricing(item: OrderDetail['items'][number]) {
-  const base = `${item.quantity} ${item.saleUnitName ?? ''}`.trim()
+export function itemSale(item: OrderDetail['items'][number]) {
   const sale = item.itemKind === 'SALE' ? item.sale : null
   if (!sale || !['SINGLE', 'CASE'].includes(sale.unit) || !Number.isInteger(sale.quantity) ||
-      sale.quantity <= 0 || !Number.isFinite(sale.unitPrice)) {
+      sale.quantity <= 0 || !Number.isFinite(sale.unitPrice)) return null
+  return sale
+}
+
+export function itemPricing(item: OrderDetail['items'][number]): {
+  quantity: string; note: string; unitPrice: number | null; baseUnitPrice?: number | null
+} {
+  const base = `${item.quantity} ${item.saleUnitName ?? ''}`.trim()
+  const sale = itemSale(item)
+  if (!sale) {
     return { unitPrice: item.unitPrice, quantity: base, note: '基础数量' }
   }
   const unit = sale.unitName || (sale.unit === 'CASE' ? '箱' : item.saleUnitName)
   return {
     unitPrice: sale.unitPrice,
+    ...(sale.unit === 'CASE' ? { baseUnitPrice: item.unitPrice } : {}),
     quantity: `${sale.quantity} ${unit ?? ''}`.trim(),
     note: sale.unit === 'CASE' ? '折合 ' + base : '',
   }

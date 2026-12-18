@@ -148,8 +148,8 @@ export function validateTerms(modes: TermOption[], preferred: number) {
   }
 }
 
-export function getAccountRules() {
-  return read<AccountRules>(accountRulesPath)
+export function getAccountRules(signal?: AbortSignal) {
+  return read<AccountRules>(accountRulesPath, signal)
 }
 
 export async function saveAccountRules(version: number, modes: TermOption[], preferred: number) {
@@ -247,8 +247,8 @@ export interface OrderContract {
   signedAt: string | null
 }
 
-export function getContractTemplates() {
-  return read<ContractTemplate[]>(templatesPath)
+export function getContractTemplates(signal?: AbortSignal) {
+  return read<ContractTemplate[]>(templatesPath, signal)
 }
 
 /** 不传电子章时沿用，null 明确移除，传文件只上传新章。私桶键及签名地址一律由服务端生成。 */
@@ -271,12 +271,15 @@ export async function publishContractTemplate(template: ContractTemplate, candid
   return (await writeJson(path, 'POST', { version: template.version })).json() as Promise<ContractTemplate>
 }
 
-export function getOrderContract(orderNo: string) {
-  return read<OrderContract>(`${adminPath}/trade/orders/${encodeURIComponent(orderNo)}/contract`)
+export function getOrderContract(orderNo: string, signal?: AbortSignal) {
+  return read<OrderContract>(`${adminPath}/trade/orders/${encodeURIComponent(orderNo)}/contract`, signal)
 }
 
 /** 按北京时间自然日计算到期差，避免部署主机或浏览器时区影响。 */
 export function daysUntilDue(date: string, now: Date = new Date()) {
+  // Date.parse 会把 2 月 30 日顺延到 3 月，异常到期日不能参与预警。
+  const day = new Date(date + 'T00:00:00Z')
+  if (!Number.isFinite(day.valueOf()) || day.toISOString().slice(0, 10) !== date) return NaN
   const deadline = Date.parse(`${date}T00:00:00+08:00`)
   const today = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Shanghai' }).format(now)
   return (deadline - Date.parse(`${today}T00:00:00+08:00`)) / 86_400_000

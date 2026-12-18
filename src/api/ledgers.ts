@@ -1,5 +1,6 @@
 import { loadDicts } from './dicts.ts'
 import { uploadFiles } from './media.ts'
+import { safeFileUrl } from './orderDisplay.ts'
 import { downloadFile, newRequestKey, query, read, request } from './http.ts'
 
 /** 应收与应付按单据类型分开授权，显示名称由各自的公共字典提供。 */
@@ -28,6 +29,8 @@ interface Account {
 }
 
 export interface Receivable extends Account {
+  /** 服务端核对放行、权限、金额和到账流水后的不可确认原因。 */
+  confirmBlockReason?: string | null
   /** 应收单号。 */
   receivableNo: string
   /** 商城订单编号。 */
@@ -40,16 +43,16 @@ export interface Receivable extends Account {
   payMode: 'CASH' | 'CREDIT' | null
   /** 按服务端业务日期计算的逾期天数。 */
   overdueDays: number
-  /** 可核实的支付流水号。 */
+  /** 已结清账期单的唯一有效全额核销流水号，其他订单为可核验的渠道流水号。 */
   transactionNo: string | null
-  /** 可核销的实际支付流水金额。 */
+  /** 对应核销或渠道到账金额。 */
   transactionAmount: number | null
 }
 
 export interface Payable extends Account {
   /** 供应商应付单号。 */
   payableNo: string
-  /** 关联采购单号。 */
+  /** 关联采购验收单号。 */
   purchaseNo: string | null
   /** 供应商编码。 */
   supplierCode: string
@@ -86,7 +89,7 @@ export interface LedgerSummary {
   unpaidAmount: number
   /** 逾期应收订单数。 */
   overdueCount: number
-  /** 供应商待开票数量。 */
+  /** 未登记有效进项票的应付单数，含已关闭账款。 */
   pendingInvoiceCount: number
   /** 待收付笔数。 */
   openCount: number
@@ -107,7 +110,7 @@ export interface LedgerPage<T> {
   page: number
   /** 每页记录数。 */
   size: number
-  /** 按授权范围、关键词和方式统计，不受状态页签限制。 */
+  /** 按授权范围、关键词和方式统计，不受付款、收款或进项票状态限制。 */
   summary: LedgerSummary
 }
 
@@ -151,6 +154,8 @@ export interface LedgerFilters {
   payMode?: string
   /** 应付结算方式。 */
   settlementMode?: string
+  /** 供应商进项票状态，不变更付款和开票业务。 */
+  invoiceStatus?: 'PENDING' | 'ISSUED'
 }
 
 export interface Confirmation {
@@ -169,8 +174,8 @@ const accountPath = (kind: Ledger, no: string) => base + kind + '/' + encodeURIC
 
 function params(kind: Ledger, filters: LedgerFilters, page?: number) {
   return query({
-    keyword: filters.keyword?.trim(), status: filters.status, page, size: page ? 20 : undefined,
-    ...(kind === 'receivables' ? { payMode: filters.payMode } : { settlementMode: filters.settlementMode }),
+    keyword: filters.keyword?.trim(), status: filters.status, page, size: page ? 10 : undefined,
+    ...(kind === 'receivables' ? { payMode: filters.payMode } : { settlementMode: filters.settlementMode, invoiceStatus: filters.invoiceStatus }),
   })
 }
 
@@ -182,6 +187,18 @@ export function getLedgerDetail(kind: Ledger, no: string) {
   return read<LedgerDetail>(accountPath(kind, no))
 }
 
+/** 预览已登记凭证时重查本单，避免使用过期私链或按列表位置取错附件。 */
+export async function voucherPreviewUrl(kind: Ledger, no: string, key: string) {
+  const { account, history } = await getLedgerDetail(kind, no)
+  const matches = kind === 'receivables' ? 'receivableNo' in account && account.receivableNo === no
+    : 'payableNo' in account && account.payableNo === no
+  if (!matches) throw new Error('账款编号不匹配，请重新打开详情')
+  const image = history.flatMap(record => record.attachments).find(item => item.file_key === key)
+  const url = safeFileUrl(image?.url)
+  if (!url) throw new Error('未找到可预览的凭证，请刷新详情')
+  return url
+}
+
 export function exportLedger(kind: Ledger, filters: LedgerFilters) {
   const search = params(kind, filters)
   return downloadFile(base + kind + '/export' + (search ? '?' + search : ''),
@@ -191,20 +208,22 @@ export function exportLedger(kind: Ledger, filters: LedgerFilters) {
 /** 表单独享一次写入会话。网络异常重试沿用原键，更换流水或凭证后再生成新键。 */
 export function ledgerWriter() {
   let last: { path: string; body: string; key: string } | undefined
-  async function submit(path: string, data: object) {
+  async function submit(path: string, data: object, expected = 1) {
     const body = JSON.stringify(data)
     if (last?.path !== path || last.body !== body) last = { path, body, key: newRequestKey() }
     const response = await request(path, {
       method: 'POST', body,
       headers: { 'Content-Type': 'application/json', 'Idempotency-Key': last.key },
     })
-    return response.json() as Promise<{ confirmedCount: number }>
+    const result = await response.json() as { confirmedCount: number }
+    if (result?.confirmedCount !== expected) throw new Error('账款回执笔数与提交不符，请刷新核对收付款历史')
+    return result
   }
   return {
     confirm: (kind: Ledger, no: string, data: Confirmation) => submit(accountPath(kind, no) + '/confirm', data),
     supplement: (payableNo: string, version: number, fileKeys: string[]) =>
       submit(accountPath('payables', payableNo) + '/vouchers', { version, fileKeys }),
-    batch: (items: (Confirmation & { receivableNo: string })[]) => submit(base + 'receivables/batch-confirm', { items }),
+    batch: (items: (Confirmation & { receivableNo: string })[]) => submit(base + 'receivables/batch-confirm', { items }, items.length),
   }
 }
 

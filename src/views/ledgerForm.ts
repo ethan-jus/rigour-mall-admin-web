@@ -9,9 +9,33 @@ export interface LedgerForm {
   fileKeys: string[]
 }
 
-/** 现金由系统自动核销。账期只允许整单确认，历史部分到账保留只读。 */
+/** 完整保留服务端校验，旧账部分到账只能查历史。 */
+export function collectionBlockReason(row: Receivable) {
+  const reason = row.confirmBlockReason?.trim()
+  if (!row.canConfirm && reason) return reason
+  if (row.status === 'CLOSED') return '账款已关闭'
+  if (row.payMode === 'CASH') return '现金订单由系统自动核销'
+  if (row.status === 'PAID') return '账款已结清'
+  if (row.status === 'PARTIAL_PAID' || row.paidAmount > 0) return '已有收款记录，请核对收款历史'
+  if (row.payMode !== 'CREDIT' || row.status !== 'OPEN' || row.paidAmount !== 0 || !(row.unpaidAmount > 0) || !row.canConfirm) {
+    return '当前账款不可确认，请核对放行状态与到账流水'
+  }
+  return ''
+}
+
 export function canCollect(row: Receivable) {
-  return row.canConfirm && row.payMode === 'CREDIT' && row.status === 'OPEN' && row.paidAmount === 0 && row.unpaidAmount > 0
+  return !collectionBlockReason(row)
+}
+
+/** 本页每单须一次收齐，逐笔按分合计，超过安全精度时不显示估算值。 */
+export function collectionTotal(items: Receivable[]) {
+  let total = 0
+  for (const item of items) {
+    const amount = Math.round(item.unpaidAmount * 100)
+    if (!Number.isSafeInteger(amount) || amount / 100 !== item.unpaidAmount) return null
+    total += amount
+  }
+  return Number.isSafeInteger(total) ? total / 100 : null
 }
 
 export function ledgerForm(row: Receivable | Payable): LedgerForm {

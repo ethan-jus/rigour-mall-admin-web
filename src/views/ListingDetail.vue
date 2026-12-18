@@ -6,7 +6,7 @@ import { productUnitLabel, type ListingLabels } from '../api/listingDisplay'
 import EditorDialog from '../components/EditorDialog.vue'
 
 const props = defineProps<{ listing: Listing; labels: ListingLabels }>()
-const currency = new Intl.NumberFormat('zh-CN', { style: 'currency', currency: 'CNY' })
+const currency = new Intl.NumberFormat('zh-CN', { style: 'currency', currency: 'CNY', maximumFractionDigits: 4 })
 const failedImages = ref(new Set<string>())
 const preview = ref<{ url: string; label: string } | null>(null)
 const previewFailed = ref(false)
@@ -16,8 +16,12 @@ const facts = computed(() => {
   return [
     ['商品名称', row.productName],
     ['商品编码', row.productCode],
+    ['在售编号', row.saleProductNo],
+    ['SKU 编码', row.skuCode],
+    ['规格', row.spec || '—'],
+    ['单位方式', props.labels.unit[row.saleUnitMode] ?? '—'],
     ['品类', row.categoryName],
-    ['售价', currency.format(row.baseSalePrice)],
+    ['基础单位售价', currency.format(row.baseSalePrice)],
     ['供应商', row.supplierName || '—'],
     ['基础单位', productUnitLabel(props.labels.productUnit, row.baseUnit) || '—'],
     ['整箱数量', listingCasePackQty(row) ?? '—'],

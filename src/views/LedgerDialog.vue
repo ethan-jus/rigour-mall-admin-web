@@ -3,13 +3,14 @@ import { computed, onMounted, ref, shallowRef } from 'vue'
 import { formatCatalogTime } from '../api/catalogTime'
 import { dictLabel, type DictMap } from '../api/dicts'
 import { getLedgerDetail, ledgerDicts, ledgerWriter, statusGroup, type LedgerDetail } from '../api/ledgers'
-import { formatOrderAmount as money, loadOrderLabels, type OrderLabels } from '../api/orderDisplay'
+import { formatOrderAmount as money } from '../api/orderDisplay'
 import EditorDialog from '../components/EditorDialog.vue'
 import { hasGlobalPermission as can } from '../router'
 import { validateRequired } from '../fieldValidation'
 import { useTask } from '../task'
-import { canCollect, ledgerForm, validateConfirmation, type LedgerForm } from './ledgerForm'
+import { canCollect, collectionBlockReason, ledgerForm, validateConfirmation, type LedgerForm } from './ledgerForm'
 import InvoiceDialog from './InvoiceDialog.vue'
+import { useFinanceOrder } from './useFinanceOrder'
 import OrderDetailDialog from './OrderDetailDialog.vue'
 import VoucherImages from './VoucherImages.vue'
 
@@ -31,7 +32,6 @@ const title = supplement ? '补传付款凭证' : editing ? (incoming ? '确认�
 const eyebrow = supplement ? 'PAYMENT VOUCHER' : editing ? 'FINANCE VOUCHER' : incoming ? 'RECEIVABLE' : 'SUPPLIER PAYABLE'
 const detail = shallowRef<LedgerDetail>()
 const labels = shallowRef<DictMap>({})
-const order = shallowRef<{ no: string; labels: OrderLabels }>()
 const invoice = ref<'view' | 'upload'>()
 const fields = ref<HTMLFieldSetElement>()
 const voucherMissing = ref(false)
@@ -53,9 +53,9 @@ const rows = computed(() => {
   const facts = 'receivableNo' in row
     ? [['订单编号', row.orderNo], ['俱乐部', row.clubName], ['下单用户', row.buyerName],
       ['支付方式', dictLabel(labels.value, 'trade_order_pay_mode', row.payMode)], ['逾期天数', row.overdueDays ? row.overdueDays + ' 天' : '—'],
-      ['交易流水号', row.transactionNo]]
+      ['交易流水号', row.transactionNo], ['流水金额', money(row.transactionAmount)]]
     : [['供应商', row.supplierName], ['采购商品', row.goods], ['结算方式', dictLabel(labels.value, 'settlement_mode', row.settlementMode)],
-      ['关联采购单', row.purchaseNo], ['发票类型', dictLabel(labels.value, 'invoice_type', row.invoiceType)],
+      ['采购验收单号', row.purchaseNo], ['发票类型', dictLabel(labels.value, 'invoice_type', row.invoiceType)],
       ['税率', dictLabel(labels.value, 'tax_rate', row.taxRate)]]
   return [
     ['账款编号', no], ...facts,
@@ -86,7 +86,7 @@ function load() {
 }
 
 function confirm() {
-  if (blocked.value || !allowed.value || !editing) return
+  if (openingOrder.value || blocked.value || !allowed.value || !editing) return
   voucherMissing.value = supplement && !form.value?.fileKeys.length
   if (voucherMissing.value || (fields.value && !validateRequired(fields.value))) return
   void action.run(async () => {
@@ -102,12 +102,9 @@ function confirm() {
   })
 }
 
-function showOrder() {
-  const row = receive.value
-  if (row && can('orders')) void action.run(async () => {
-    order.value = { no: row.orderNo, labels: await loadOrderLabels() }
-  })
-}
+const { order, openingOrder, showOrder, closeOrder } = useFinanceOrder(() =>
+  can(kind) && can('orders') && !blocked.value && !action.busy.value,
+)
 
 function invoiceSaved() {
   invoice.value = undefined
@@ -116,7 +113,9 @@ function invoiceSaved() {
 }
 
 function close() {
-  if (!action.busy.value && !uploading.value) emit('close')
+  if (action.busy.value || uploading.value) return
+  closeOrder()
+  emit('close')
 }
 onMounted(load)
 </script>
@@ -127,7 +126,8 @@ onMounted(load)
     <p v-else-if="error" role="alert" class="error"><button type="button" class="link-btn" @click="load">重试</button></p>
     <div v-else-if="account && can(kind)" class="ledger-detail">
       <p v-if="supplement" class="inline-note">已结清账款仅补传付款凭证，原付款金额与时间保持不变。</p>
-      <p v-if="receive?.payMode === 'CASH' && receive.status === 'OPEN'" class="inline-note">现金订单由系统按微信到账流水自动核销，无需手动确认。</p>
+      <p v-if="receive?.payMode === 'CASH' && receive.status === 'OPEN' && !receive.confirmBlockReason" class="inline-note">现金订单由系统按微信到账流水自动核销，无需手动确认。</p>
+      <p v-else-if="receive && !canCollect(receive)" class="inline-note">{{ collectionBlockReason(receive) }}</p>
       <p v-else-if="editing && !allowed" class="error" role="alert">当前账款状态或权限已变化，请关闭后刷新列表。</p>
       <dl class="facts">
         <div v-for="[label, value] in rows" :key="label || ''"><dt>{{ label }}</dt><dd>{{ value || '—' }}</dd></div>
@@ -175,7 +175,10 @@ onMounted(load)
         </div>
         <dl class="facts">
           <div><dt>发票状态</dt><dd>{{ dictLabel(labels, 'finance_invoice_status', pay.invoiceStatus) || '—' }}</dd></div>
-          <div><dt>发票号码</dt><dd>{{ pay.invoiceNo || '—' }}</dd></div>
+          <div><dt>发票号码</dt><dd>{{ pay.invoiceNo || (pay.invoiceStatus === 'ISSUED' ? '未登记' : '—') }}</dd></div>
+          <div v-if="pay.invoiceStatus === 'ISSUED'"><dt>开票日期</dt>
+            <dd>{{ pay.invoiceIssuedAt ? formatCatalogTime(pay.invoiceIssuedAt).slice(0, 10) : '未登记' }}</dd>
+          </div>
           <div v-if="pay.invoiceRequestNo && pay.invoiceStatus === 'ISSUED' && can('invoiceDone')">
             <button type="button" class="link-btn" @click="invoice = 'view'">查看发票</button>
           </div>
@@ -184,14 +187,17 @@ onMounted(load)
     </div>
     <template #footer>
       <button type="button" class="btn" :disabled="uploading || action.busy.value" @click="close">{{ editing ? '取消' : '关闭' }}</button>
-      <button v-if="receive && can('orders')" type="button" class="btn" :disabled="blocked || action.busy.value" @click="showOrder">订单详情</button>
+      <button v-if="receive && can(kind) && can('orders')" type="button" class="btn" :disabled="blocked || action.busy.value || !!openingOrder"
+        :aria-busy="!!openingOrder" @click="showOrder(receive.orderNo)">
+        {{ openingOrder ? '正在打开订单…' : '订单详情' }}
+      </button>
       <button v-if="editing && allowed" class="btn btn-primary" type="button"
-        :disabled="blocked || action.busy.value || (supplement && !form?.fileKeys.length)" @click="confirm">
+        :disabled="blocked || action.busy.value || !!openingOrder || (supplement && !form?.fileKeys.length)" @click="confirm">
         {{ action.busy.value ? '正在处理…' : supplement ? '保存付款凭证' : '确认' + verb }}
       </button>
     </template>
   </EditorDialog>
-  <OrderDetailDialog v-if="order && can('orders')" :order-no="order.no" :labels="order.labels" @close="order = undefined" @saved="load" />
+  <OrderDetailDialog v-if="order && can('orders')" :order-no="order.no" :labels="order.labels" @close="closeOrder" @saved="load" />
   <InvoiceDialog v-if="invoice === 'upload' && pay && can('payables.invoice')" mode="upload" :payable="pay" @close="invoice = undefined" @saved="invoiceSaved" />
   <InvoiceDialog v-if="invoice === 'view' && pay?.invoiceRequestNo && can('invoiceDone')" mode="view" :request-no="pay.invoiceRequestNo" @close="invoice = undefined" />
 </template>

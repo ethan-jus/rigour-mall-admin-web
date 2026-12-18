@@ -1,16 +1,17 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, shallowRef } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, shallowRef } from 'vue'
 import { formatCatalogTime } from '../api/catalogTime'
-import { newRequestKey } from '../api/http'
+import { ApiError, newRequestKey } from '../api/http'
 import {
   chipTone, paymentModeLabel, formatOrderAmount, formatOrderDiscount, invoiceStatusCode, loadOrderLabels, orderLabels, shippingWarehouses, statusText,
 } from '../api/orderDisplay'
-import { deleteOrder, exportOrders, getOrders, type OrderFilters, type OrderPage, type OrderSummary, type OrderPaymentStatus, type SettlementMode } from '../api/orders'
+import { deleteOrder, exportOrders, getOrderList, getOrders, orderTabMatches, type OrderFilters, type OrderPage, type OrderSummary, type OrderPaymentStatus, type SettlementMode } from '../api/orders'
 import { daysUntilDue, getAccountRules, riskStage, type AccountRules } from '../api/orderSettings'
+import { useOrderRead } from '../views/useOrderRead'
 import EditorDialog from '../components/EditorDialog.vue'
 import PageTitle from '../components/PageTitle.vue'
 import Pager from '../components/Pager.vue'
-import { hasGlobalPermission as can } from '../router'
+import { hasGlobalPermission as can, linkFor } from '../router'
 import { useTask } from '../task'
 import { toast } from '../toast'
 import OrderDetailDialog from '../views/OrderDetailDialog.vue'
@@ -48,7 +49,6 @@ function loadLabels() {
   })
 }
 
-const pageSize = 20
 const filters = ref<OrderFilters>({})
 const activeTab = shallowRef<OrderTab>(allOrders)
 const selectedOrder = ref<{ orderNo: string; mode: OrderMode }>()
@@ -61,8 +61,20 @@ const { busy: loading, error, run } = useTask()
 const { busy: exporting, run: runExport } = useTask()
 const { busy: deleting, run: runDelete } = useTask()
 const accountTask = useTask()
-let lastRequest: { page: number; filters: OrderFilters } = { page: 1, filters: {} }
+const initialRules = useOrderRead()
 
+function rulesSaved(rules: AccountRules) {
+  initialRules.cancel()
+  accountTask.error.value = ''
+  accountRules.value = rules
+}
+const applied = shallowRef<OrderFilters>({})
+const tabStats = shallowRef<OrderPage['stats']>()
+let lastPage = 1
+let exportFilters: OrderFilters = {}
+
+const orderPanel = ref<HTMLElement>()
+const review = ref<{ orderNo: string; overdueDays: number }>()
 const cards = computed(() => {
   const stats = overview.value
   const { paymentStatus, payMode } = labels.value
@@ -70,44 +82,78 @@ const cards = computed(() => {
     { label: '订单总数', value: stats?.orderCount, unit: '单', tone: 'violet', icon: '▧', foot: paymentStatus.UNPAID ? '含' + paymentStatus.UNPAID : '' },
     { label: '订单总金额', value: stats && formatOrderAmount(stats.totalPayableAmount), unit: '', tone: 'cyan', icon: '¥', foot: '折后应付' },
     { label: paymentStatus.UNPAID ? paymentStatus.UNPAID + '订单' : '—', value: stats?.pendingPaymentOrderCount, unit: '单', tone: 'orange', icon: '○', foot: Object.values(payMode).join(' / ') },
-    { label: paymentStatus.PAID ? paymentStatus.PAID + '订单' : '—', value: stats?.paidOrderCount, unit: '单', tone: 'green', icon: '✓', foot: '按实际结清统计' },
+    { label: paymentStatus.PAID ? paymentStatus.PAID + '订单' : '—', value: stats?.paidOrderCount, unit: '单', tone: 'green', icon: '✓', foot: '按实际结清统计', ledger: true, url: can('receivables') ? linkFor('receivables') : undefined },
   ]
 })
 
-function loadPage(page = lastRequest.page, query = lastRequest.filters) {
+// 保留最后一次查询，旧请求即便晚到也不能覆盖新筛选、页签和导出范围。
+let pending: AbortController | undefined
+let pendingKey = ''
+onBeforeUnmount(() => {
+  pending?.abort()
+  pending = undefined
+})
+
+function loadPage(page = lastPage, refresh = false) {
+  const filters = applied.value
+  const key = JSON.stringify([page, activeTab.value.total, filters.keyword || '', filters.settlementMode,
+    filters.paymentStatus, filters.displayStatus, filters.orderDate || ''])
+  if (pending && pendingKey === key && !refresh) return
+  pendingKey = key
+  lastPage = page
+  tabStats.value = undefined
+  pending?.abort()
+  pending = new AbortController()
   if (loading.value) return
-  lastRequest = { page, filters: { ...query } }
   return run(async () => {
-    const result = await getOrders(lastRequest.filters, page, pageSize)
-    if (!Object.values(lastRequest.filters).some(Boolean)) overview.value = result.stats
-    else if (!overview.value) overview.value = (await getOrders({}, 1, 1)).stats
-    const lastPage = Math.max(1, Math.ceil(result.total / result.size))
-    table.value = page > lastPage ? await getOrders(lastRequest.filters, lastPage, pageSize) : result
-    lastRequest.page = table.value.page
+    while (pending) {
+      const { signal } = pending
+      const filtered = Object.values(applied.value).some(Boolean)
+      try {
+        const [{ result, query, tabStats: stats }, total] = await Promise.all([
+          getOrderList(applied.value, activeTab.value, lastPage, signal),
+          filtered && !overview.value ? getOrders({}, 1, 1, signal) : null,
+        ])
+        if (signal.aborted) continue
+        if (!filtered) overview.value = stats
+        else if (total) overview.value = total.stats
+        tabStats.value = stats
+        table.value = result
+        lastPage = result.page
+        exportFilters = query
+      } catch (cause) {
+        if (!signal.aborted) throw cause
+      } finally {
+        if (!signal.aborted) pending = undefined
+      }
+    }
   })
 }
 
+function jumpToOrders() {
+  if (lastPage !== 1) void loadPage(1)
+  orderPanel.value?.scrollIntoView({ block: 'start' })
+}
+
 function applyFilters() {
-  if (loading.value) return
-  const { settlementMode, paymentStatus } = filters.value
-  activeTab.value = tabs.value.find(tab => tab.mode === settlementMode && tab.paymentStatus === paymentStatus) ?? allOrders
-  void loadPage(1, { ...filters.value, keyword: filters.value.keyword?.trim() })
+  applied.value = { ...filters.value, keyword: filters.value.keyword?.trim() }
+  if (!orderTabMatches(applied.value, activeTab.value)) activeTab.value = allOrders
+  void loadPage(1)
 }
 
 function selectTab(tab: OrderTab) {
-  if (loading.value) return
-  filters.value.settlementMode = tab.mode
-  filters.value.paymentStatus = tab.paymentStatus
-  applyFilters()
+  if (!orderTabMatches(applied.value, tab)) return
+  activeTab.value = tab
+  void loadPage(1)
 }
 
 function resetFilters() {
-  filters.value = { settlementMode: activeTab.value.mode, paymentStatus: activeTab.value.paymentStatus }
+  filters.value = {}
   applyFilters()
 }
 
 function canRun(order: OrderSummary, action: string, permission = 'orders') {
-  return can(permission) && order.allowedActions.includes(action)
+  return canOpenOrder('view', order.allowedActions, can) && can(permission) && order.allowedActions.includes(action)
 }
 
 function openDetail(order: OrderSummary, mode: OrderMode = 'view') {
@@ -126,9 +172,19 @@ function closeDelete() {
 
 function confirmDelete() {
   const order = removing.value
-  if (!order || !can('orders.delete')) return
+  if (!order || !can('orders') || !can('orders.delete')) return
   void runDelete(async () => {
-    await deleteOrder(order.orderNo, order.version, order.key)
+    try {
+      await deleteOrder(order.orderNo, order.version, order.key)
+    } catch (cause) {
+      // 网络异常可原键重试，权限或版本已变时必须重新选单确认。
+      if (cause instanceof ApiError && [403, 404, 409].includes(cause.status)) {
+        removing.value = undefined
+        overview.value = null
+        void loadPage()
+      }
+      throw cause
+    }
     removing.value = undefined
     toast(`订单 ${order.orderNo} 已删除。`)
     overview.value = null
@@ -138,35 +194,42 @@ function confirmDelete() {
 
 function onPriceSaved() {
   overview.value = null
-  void loadPage()
+  void loadPage(lastPage, true)
 }
 
 function downloadList() {
-  if (!can('orders.export') || loading.value || exporting.value || error.value || !table.value) return
-  const applied = { ...lastRequest.filters }
-  void runExport(() => exportOrders(applied), '已按当前查询条件导出订单清单。')
+  if (!can('orders') || !can('orders.export') || loading.value || exporting.value || error.value || !table.value) return
+  void runExport(() => exportOrders(exportFilters), '已按当前查询条件导出订单清单。')
 }
 
 function creditWarning(order: OrderSummary) {
-  if (order.settlementMode !== 'CREDIT' || !order.dueDate || order.paymentStatus === 'CANCELED') return null
+  if (order.settlementMode !== 'CREDIT' || order.creditDays === 0 || order.paymentStatus === 'CANCELED') return null
   const dueStatus = labels.value.creditDueStatus
   if (order.paymentStatus === 'PAID') return { label: statusText(dueStatus, 'SETTLED') }
-  const remaining = daysUntilDue(order.dueDate)
-  if (!Number.isFinite(remaining)) return null
-  const ordered = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Shanghai' }).format(new Date(order.createdAt))
+  const remaining = daysUntilDue(order.dueDate ?? '')
+  if (!Number.isFinite(remaining)) return { label: '到期日待核验' }
+  const ordered = formatCatalogTime(order.createdAt).split(' ')[0]
   const stage = riskStage(accountRules.value?.risk, remaining, -daysUntilDue(ordered))
   return {
     label: statusText(dueStatus, stage),
+    overdueDays: stage === 'LEGAL_REVIEW' ? -remaining : undefined,
     color: stage === 'LEGAL_REVIEW' || stage === 'CONTROL' ? '#ba2640' : remaining < 0 || stage === 'FOLLOW_UP' ? '#e99b22' : '#387fed',
     days: remaining < 0 ? `逾期 ${Math.abs(remaining)} 天` : `剩 ${remaining} 天`,
   }
+}
+
+function loadRules() {
+  void accountTask.run(async () => {
+    const initial = await initialRules.load(getAccountRules)
+    if (initial && !accountRules.value) accountRules.value = initial
+  })
 }
 
 onMounted(() => {
   if (!can('orders')) return
   loadLabels()
   void loadPage()
-  void accountTask.run(async () => { accountRules.value = await getAccountRules() })
+  loadRules()
 })
 </script>
 
@@ -175,13 +238,19 @@ onMounted(() => {
     <PageTitle eyebrow="MODULE 11 · ORDER CENTER" />
 
     <div class="stat-grid">
-      <article v-for="card in cards" :key="card.tone" :class="['stat-card', 'tone-' + card.tone]">
-        <div class="stat-head">
+      <component
+        v-for="card in cards" :key="card.tone" :is="card.url ? 'RouterLink' : card.ledger ? 'article' : 'button'"
+        :to="card.url" :type="card.ledger ? undefined : 'button'"
+        :title="card.url ? '查看订单账款' : card.ledger ? undefined : '查看订单清单'"
+        :class="['stat-card', 'tone-' + card.tone, { 'is-clickable': card.url || !card.ledger }]"
+        @click="!card.ledger && jumpToOrders()"
+      >
+        <span class="stat-head">
           <span class="stat-label">{{ card.label }}</span><span class="stat-icon" aria-hidden="true">{{ card.icon }}</span>
-        </div>
-        <div class="stat-value">{{ card.value ?? '—' }}<small v-if="card.unit" class="unit">{{ card.unit }}</small></div>
-        <div class="stat-foot">{{ card.foot }}</div>
-      </article>
+        </span>
+        <span class="stat-value">{{ card.value ?? '—' }}<small v-if="card.unit" class="unit">{{ card.unit }}</small></span>
+        <span class="stat-foot">{{ card.foot }}</span>
+      </component>
     </div>
 
     <section v-if="can('orders.export') || can('orders.cashRules') || can('orders.accountRules') || can('orders.contractTemplates')"
@@ -197,6 +266,7 @@ onMounted(() => {
     </section>
 
     <section class="panel">
+      <button v-if="accountTask.error.value" class="btn btn-sm" type="button" @click="loadRules">重新加载账期预警规则</button>
       <button v-if="dictTask.error.value" class="btn btn-sm" type="button" @click="loadLabels">重新加载订单字典</button>
       <form class="filter-panel filter-row" aria-label="筛选订单" @submit.prevent="applyFilters">
         <label class="field">
@@ -229,35 +299,38 @@ onMounted(() => {
           <input v-model="filters.orderDate" type="date" />
         </label>
         <div class="filter-actions">
-          <button class="btn btn-primary" type="submit" :disabled="loading">查询</button>
-          <button class="btn" type="button" :disabled="loading" @click="resetFilters">重置</button>
+          <button class="btn btn-primary" type="submit" :aria-busy="loading">查询</button>
+          <button class="btn" type="button" @click="resetFilters">重置</button>
         </div>
       </form>
     </section>
 
-    <section class="panel" :aria-busy="loading" aria-labelledby="order-list-title">
+    <section ref="orderPanel" class="panel order-panel" :aria-busy="loading" aria-labelledby="order-list-title">
       <nav class="tabs" aria-label="订单支付分组">
         <button
           v-for="tab in tabs" :key="tab.total" type="button" class="tab" :class="{ 'is-active': activeTab === tab }"
-          :aria-pressed="activeTab === tab" :disabled="loading" @click="selectTab(tab)"
+          :aria-pressed="activeTab === tab" :disabled="!orderTabMatches(applied, tab)"
+          :title="!orderTabMatches(applied, tab) ? '请先调整支付方式或支付状态筛选' : undefined" @click="selectTab(tab)"
         >
           <template v-if="tab.paymentStatus && tab.mode">{{ labels.paymentStatus[tab.paymentStatus] }} · {{ labels.payMode[tab.mode] }}</template>
           <template v-else>全部订单</template>
-          <span v-if="overview?.[tab.total] != null" class="tab-count">{{ overview[tab.total] }}</span>
+          <span v-if="tabStats?.[tab.total] != null" class="tab-count">{{ tabStats[tab.total] }}</span>
         </button>
       </nav>
       <div class="panel-heading">
         <div><span class="eyebrow">DATA LIST</span><h2 id="order-list-title">订单列表清单</h2></div>
         <div class="right">
           <span class="count-badge">共 {{ error ? '—' : table?.total ?? '—' }} 条</span>
-          <button v-if="can('orders.export')" class="btn btn-sm" type="button" title="按当前查询条件导出全部匹配订单" :disabled="loading || exporting || !!error || !table" @click="downloadList">导出列表</button>
+          <button v-if="can('orders.export')" class="btn btn-sm" type="button" title="按当前查询条件导出全部匹配订单" :disabled="loading || exporting || !!error || !table" @click="downloadList">
+            {{ exporting ? '正在导出…' : '导出列表' }}
+          </button>
         </div>
       </div>
       <p v-if="loading" class="empty-state" role="status">正在加载订单…</p>
       <div v-else-if="error" class="order-list-feedback" role="alert">
         <button class="btn btn-sm" type="button" @click="loadPage()">重试</button>
       </div>
-      <template v-else-if="table?.items.length">
+      <template v-else-if="table">
         <div class="table-wrap">
           <table class="data-table order-list-table">
             <thead>
@@ -266,11 +339,14 @@ onMounted(() => {
                 <th scope="col">下单用户</th><th scope="col">商品明细</th><th scope="col">订单金额</th>
                 <th scope="col">支付方式</th><th scope="col">支付状态</th>
                 <th scope="col" :title="accountTask.error.value">账期预警</th><th scope="col">折扣</th><th scope="col">应付金额</th>
-                <th scope="col">发货仓</th><th scope="col">订单状态</th><th scope="col">发票</th>
+                <th scope="col">发货仓</th><th scope="col">发票</th><th scope="col" class="state-cell">订单状态</th>
                 <th scope="col" class="op-cell">操作</th>
               </tr>
             </thead>
             <tbody>
+              <tr v-if="!table.items.length">
+                <td colspan="15"><div class="empty-state" role="status">暂无符合条件的订单。</div></td>
+              </tr>
               <tr v-for="(order, index) in table.items" :key="order.orderNo">
                 <td class="idx">{{ (table.page - 1) * table.size + index + 1 }}</td>
                 <td><strong>{{ order.orderNo }}</strong><small class="order-cell-note">{{ formatCatalogTime(order.createdAt) }}</small></td>
@@ -295,6 +371,10 @@ onMounted(() => {
                       <i v-if="warning.color" aria-hidden="true" />{{ warning.label }} <small v-if="warning.days">{{ warning.days }}</small>
                     </span>
                     <span v-else class="order-warning">—</span>
+                    <button v-if="warning?.overdueDays && canRun(order, 'VIEW_ORDER')" type="button" class="link-btn review-link"
+                      @click="review = { orderNo: order.orderNo, overdueDays: warning.overdueDays }">
+                      内部 · 逾期90天人工法务评估
+                    </button>
                   </template>
                 </td>
                 <td>
@@ -310,10 +390,10 @@ onMounted(() => {
                     :class="warehouse === '-' ? 'chip-muted' : 'chip-brand'"
                   >{{ warehouse }}</span>
                 </td>
-                <td><span class="chip" :class="chipTone(order.displayStatus)">{{ statusText(labels.orderStatus, order.displayStatus) }}</span></td>
                 <td>
                   <span class="chip" :class="chipTone(order.invoiceStatus)">{{ statusText(labels.invoiceStatus, invoiceStatusCode(order.invoiceStatus)) }}</span>
                 </td>
+                <td class="state-cell"><span class="chip" :class="chipTone(order.displayStatus)">{{ statusText(labels.orderStatus, order.displayStatus) }}</span></td>
                 <td class="op-cell">
                   <div class="order-row-actions">
                     <button v-if="canRun(order, 'VIEW_ORDER')" type="button" class="link-btn" @click="openDetail(order)">查看</button>
@@ -326,19 +406,25 @@ onMounted(() => {
             </tbody>
           </table>
         </div>
-        <Pager :page="table.page" :total="table.total" :size="table.size" @change="loadPage($event)" />
+        <Pager numbered :busy="loading" :page="table.page" :total="table.total" :size="table.size" @change="loadPage($event)" />
       </template>
-      <p v-else class="empty-state" role="status">暂无符合条件的订单。</p>
     </section>
 
+    <EditorDialog v-if="review && can('orders')" :title="'人工法务评估 · ' + review.orderNo" eyebrow="MANUAL REVIEW ONLY" @close="review = undefined">
+      <p>此订单已逾期 {{ review.overdueDays }} 天。此处仅提供人工核对说明，不创建诉讼、扣款或自动法务任务。</p>
+      <p>请由授权人员核对合同版本、签收履约凭证、应收及回款记录和沟通记录，再决定后续处理方式。</p>
+      <template #footer>
+        <button class="btn btn-primary" type="button" @click="review = undefined">关闭</button>
+      </template>
+    </EditorDialog>
     <OrderDetailDialog
       v-if="selectedOrder" :key="selectedOrder.orderNo" :order-no="selectedOrder.orderNo" :mode="selectedOrder.mode" :labels="labels"
       @close="selectedOrder = undefined" @saved="onPriceSaved"
     />
-    <CashDiscountDialog :labels="labels" v-if="settings === 'cash' && can('orders.cashRules')" @close="settings = undefined" @changed="loadPage()" />
+    <CashDiscountDialog :labels="labels" v-if="settings === 'cash' && can('orders.cashRules')" @close="settings = undefined" @changed="loadPage(lastPage, true)" />
     <OrderAccountSettingsDialog :labels="labels" v-if="settings === 'account' && (can('orders.accountRules') || can('orders.contractTemplates'))"
-      @close="settings = undefined" @saved="accountRules = $event" />
-    <EditorDialog v-if="removing" title="删除订单" eyebrow="ORDER DELETE" size="sm" @close="closeDelete">
+      @close="settings = undefined" @saved="rulesSaved" />
+    <EditorDialog v-if="removing && can('orders') && can('orders.delete')" title="删除订单" eyebrow="ORDER DELETE" size="sm" @close="closeDelete">
       <p>确定删除订单 <strong>{{ removing.orderNo }}</strong>？删除后该订单将从列表中移除。</p>
       <template #footer>
         <button class="btn" type="button" :disabled="deleting" @click="closeDelete">取消</button>
@@ -351,9 +437,17 @@ onMounted(() => {
 </template>
 
 <style scoped>
-.order-list-table { min-width: 1280px; }
+.order-panel { scroll-margin-top: 76px; }
+.stat-value, .review-link { display: block; }
+.review-link { margin-top: 4px; }
+.stat-value { overflow-wrap: anywhere; }
+@media (max-width: 1120px) { .stat-card.tone-cyan .stat-value { font-size: 20px; } }
+.order-list-table { min-width: 1280px; --pin-right: 238px; }
 .order-list-table th:first-child { width: 56px; }
-.order-list-table .op-cell { min-width: 80px; }
+.order-list-table .op-cell { width: var(--pin-right); min-width: var(--pin-right); max-width: var(--pin-right); }
+.order-list-table .empty-state { position: sticky; left: 0; width: fit-content; }
+@media (max-width: 900px) { .order-list-table { --pin-right: 108px; } }
+@media (max-width: 620px) { .order-list-table .state-cell { position: static; box-shadow: none; } }
 .order-toolbar, .order-toolbar-buttons, .order-row-actions { display: flex; flex-wrap: wrap; gap: 7px; }
 .order-toolbar { align-items: center; justify-content: space-between; padding: 12px 16px; background: var(--surface-2); }
 .tab-count { margin-left: 4px; padding: 2px 6px; border-radius: 99px; background: var(--brand-soft); color: var(--brand-ink); font-size: 10px; }

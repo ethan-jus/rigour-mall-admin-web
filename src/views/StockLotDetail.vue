@@ -1,7 +1,11 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, shallowRef } from 'vue'
-import { getLotSource, sourceNames, stockTime, type Inventory, type Lot, type LotSource, type Transfer } from '../api/inventory'
+import { getLotSource, ledgerLabel, sourceNames, stockTime, type Inventory, type Lot, type LotSource, type Transfer } from '../api/inventory'
 import type { Warehouse } from '../api/warehouses'
+import { can } from '../router'
+import { sourcePlanViews } from './stockPlan'
+import StockSourcePlan from './StockSourcePlan.vue'
+import CopyNumber from '../components/CopyNumber.vue'
 import { useTask } from '../task'
 import EditorDialog from '../components/EditorDialog.vue'
 import EvidencePhotos from '../components/EvidencePhotos.vue'
@@ -19,6 +23,7 @@ const incoming = computed(() => data.transfers.find((t) => t.transferNo === sour
 const receipt = computed(() => incoming.value?.receipts.find((r) => r.receiptNo === source.value?.receiptNo))
 const { busy, error, run } = useTask()
 const logistics = ref(false)
+const planOpen = ref(false)
 const load = () => run(async () => { source.value = await getLotSource(warehouse.id, lot.id) })
 onMounted(load)
 </script>
@@ -31,22 +36,28 @@ onMounted(load)
       </div>
       <h3>商品与数量</h3>
       <dl class="facts">
-        <dt>库存批次</dt><dd>{{ lot.id }}</dd>
+        <dt>库存批次</dt><dd><CopyNumber :value="lot.id" /></dd>
         <dt>当前仓库</dt><dd>{{ warehouse.name }}</dd>
         <dt>原始登记</dt><dd>{{ lot.inputQty }} {{ lot.inputUnit === 'BOX' ? '箱' : '件' }} · 每箱 {{ lot.packQty }} 件</dd>
         <dt>批次可用</dt><dd><b>{{ lot.remainingQty }} 件</b> / 原入库 {{ lot.originalQty }} 件</dd>
         <dt>入库时间</dt><dd>{{ stockTime(lot.receivedAt) }}</dd>
-        <dt>入库来源</dt><dd>{{ sourceNames[lot.sourceType] || lot.sourceType }} · {{ lot.sourceNo }}</dd>
+        <dt>入库来源</dt><dd>{{ sourceNames[lot.sourceType] || lot.sourceType }} · <CopyNumber :value="lot.sourceNo" /></dd>
       </dl>
       <h3>来源单据及收货信息</h3>
       <p v-if="busy" role="status" class="muted">正在加载来源单据…</p>
       <button v-if="error" class="btn btn-sm" @click="load">重试</button>
       <dl v-if="source" class="facts">
-        <template v-if="source.planNo"><dt>备货计划</dt><dd>{{ source.planNo }}</dd></template>
-        <template v-if="source.deliveryNo"><dt>发货单</dt><dd>{{ source.deliveryNo }}</dd></template>
-        <template v-if="source.receiptNo"><dt>验收单</dt><dd>{{ source.receiptNo }}</dd></template>
+        <template v-if="source.planNo">
+          <dt>备货计划</dt>
+          <dd>
+            <CopyNumber :value="source.planNo" />
+            <button v-if="sourcePlanViews(can).length" class="op-btn" @click="planOpen = true">查看来源计划</button>
+          </dd>
+        </template>
+        <template v-if="source.deliveryNo"><dt>发货单</dt><dd><CopyNumber :value="source.deliveryNo" /></dd></template>
+        <template v-if="source.receiptNo"><dt>验收单</dt><dd><CopyNumber :value="source.receiptNo" /></dd></template>
         <template v-if="source.transferNo">
-          <dt>调拨单</dt><dd>{{ source.transferNo }}
+          <dt>调拨单</dt><dd><CopyNumber :value="source.transferNo" />
             <button v-if="incoming" class="op-btn" @click="$emit('transfer', incoming)">查看调拨详情</button>
           </dd>
         </template>
@@ -55,7 +66,7 @@ onMounted(load)
         <template v-if="source.toName"><dt>收货仓库</dt><dd>{{ source.toName }}</dd></template>
         <template v-if="source.address"><dt>收货地址</dt><dd>{{ source.address }}</dd></template>
         <template v-if="source.trackingNo">
-          <dt>物流信息</dt><dd>{{ source.carrierName }} · {{ source.trackingNo }}
+          <dt>物流信息</dt><dd>{{ source.carrierName }} · <CopyNumber :value="source.trackingNo" />
             <button class="op-btn" @click="logistics = true">物流详情</button>
           </dd>
         </template>
@@ -75,10 +86,10 @@ onMounted(load)
         <div v-for="(entry, i) in history" :key="i" class="timeline-item done">
           <span class="timeline-dot"></span>
           <div class="timeline-copy">
-            <strong>{{ sourceNames[entry.bizType] || entry.bizType }} · 可用变动 {{ entry.deltaAvailable }} 件
+            <strong>{{ ledgerLabel(entry) }} · 可用变动 {{ entry.deltaAvailable }} 件
               <template v-if="entry.deltaReserved"> · 预占变动 {{ entry.deltaReserved }} 件</template>
             </strong>
-            <small>{{ stockTime(entry.occurredAt) }} · {{ entry.bizNo }} · {{ entry.operatorName || '—' }}</small>
+            <small>{{ stockTime(entry.occurredAt) }} · <CopyNumber :value="entry.bizNo" /> · {{ entry.operatorName || '—' }}</small>
             <small v-if="entry.reason">{{ entry.reason }}</small>
           </div>
         </div>
@@ -91,6 +102,8 @@ onMounted(load)
       </div>
     </div>
   </EditorDialog>
+  <StockSourcePlan v-if="planOpen && source?.planNo" :warehouse-id="warehouse.id"
+    :plan-no="source.planNo" @close="planOpen = false" />
   <StockLogistics v-if="logistics && source" :no="source.transferNo || source.deliveryNo || lot.sourceNo" :from-name="source.fromName"
     :to-name="source.toName" :address="source.address" :carrier-name="source.carrierName" :tracking-no="source.trackingNo"
     :dispatched-at="source.dispatchedAt" :shipped-on="source.shippedOn"

@@ -18,6 +18,11 @@ export interface Sku {
   imageKey?: string | null
   unitName?: string
   supplierName?: string | null
+  categoryCode?: string | null
+  supplierCode?: string | null
+  unitLabel?: string | null
+  saleUnitMode?: 'CASE' | 'SINGLE' | null
+  saleUnitQty?: number | null
 }
 
 const base = '/api/admin/v1/supply/'
@@ -27,8 +32,11 @@ export { newRequestKey } from './http.ts'
 export const listCarriers = () => read<string[]>(base + 'carriers')
 export const listWarehouseOptions = (purpose: 'PLAN' | 'ARRIVAL' | 'TRANSFER' | 'SUBMIT') =>
   read<WarehouseOption[]>(base + 'warehouse-options?' + query({ purpose }))
-export const searchSkus = (keyword: string, page = 1) =>
-  read<Page<Sku>>(base + 'skus?' + query({ keyword, page }))
+export async function searchSkus(keyword: string, page = 1, size = 20): Promise<Page<Sku>> {
+  const rows = await read<Page<Sku>>(base + 'skus?' + query({ keyword, page, size }))
+  const last = Math.max(1, Math.ceil(rows.total / rows.size))
+  return page > last ? searchSkus(keyword, last, size) : rows
+}
 export const activeSkus = (ids: string[]) =>
   ids.length ? read<Sku[]>(base + 'skus/active?' + query({ ids: ids.join(',') })) : Promise.resolve<Sku[]>([])
 

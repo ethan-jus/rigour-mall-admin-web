@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import {
-  exportLedger, getLedger, getLedgerDetail, ledgerDicts, ledgerWriter, uploadVoucher,
+  exportLedger, getLedger, getLedgerDetail, ledgerDicts, ledgerWriter, uploadVoucher, voucherPreviewUrl,
 } from '../src/api/ledgers.ts'
-import { canCollect, ledgerForm, validateBatch, validateConfirmation } from '../src/views/ledgerForm.ts'
+import { canCollect, collectionBlockReason, collectionTotal, ledgerForm, validateBatch, validateConfirmation } from '../src/views/ledgerForm.ts'
 
 const credit = { receivableNo: 'AR01', status: 'OPEN', canConfirm: true, payMode: 'CREDIT', paidAmount: 0, unpaidAmount: 4.07, version: 7 }
 const cash = { ...credit, receivableNo: 'AR02', payMode: 'CASH', transactionNo: 'WX02', transactionAmount: 4.07 }
@@ -46,6 +46,22 @@ test('供应商可多次付款，精确到分，不超过余额，拒绝负数�
   assert.equal(validateConfirmation(supplier, { ...form, transactionNo: 'z'.repeat(128) }).transactionNo.length, 128)
 })
 
+test('批量勾选说明禁选原因，已选余额逐笔按分相加', () => {
+  assert.equal(collectionBlockReason(credit), '')
+  assert.equal(collectionBlockReason({ ...cash, canConfirm: false, confirmBlockReason: '订单已取消或关闭' }), '订单已取消或关闭')
+  assert.equal(collectionBlockReason({ ...credit, canConfirm: false, confirmBlockReason: '订单尚未放行' }), '订单尚未放行')
+  assert.equal(canCollect({ ...credit, canConfirm: false, confirmBlockReason: '  ' }), false)
+  assert.match(collectionBlockReason(cash), /系统自动核销/)
+  assert.match(collectionBlockReason({ ...credit, status: 'PAID' }), /已结清/)
+  assert.match(collectionBlockReason({ ...credit, status: 'CLOSED' }), /关闭/)
+  assert.match(collectionBlockReason({ ...credit, status: 'PARTIAL_PAID' }), /已有收款/)
+  assert.match(collectionBlockReason({ ...credit, canConfirm: false }), /不可确认/)
+  assert.equal(collectionTotal([]), 0)
+  assert.equal(collectionTotal([{ unpaidAmount: 0.1 }, { unpaidAmount: 0.2 }]), 0.3)
+  assert.equal(collectionTotal([{ unpaidAmount: 0.001 }]), null)
+  assert.equal(collectionTotal([{ unpaidAmount: Number.MAX_SAFE_INTEGER }]), null)
+})
+
 test('批量核销校验逐单回执、可核销笔数以及重复单据和流水', () => {
   const a = { account: credit, form }
   const b = { account: { ...cash, payMode: 'CREDIT' }, form: ledgerForm(cash) }
@@ -83,7 +99,7 @@ test('分页和导出使用同一筛选条件，导出所有匹配行，详情�
   const downloads = []
   globalThis.document = { createElement: () => ({ click() { downloads.push(this.download) } }) }
   t.after(() => { delete globalThis.document })
-  const filters = { keyword: ' 台呢 & 球 ', status: 'OPEN', payMode: 'CREDIT', settlementMode: 'MONTHLY' }
+  const filters = { keyword: ' 台呢 & 球 ', status: 'OPEN', payMode: 'CREDIT', settlementMode: 'MONTHLY', invoiceStatus: 'PENDING' }
   for (const kind of ['receivables', 'payables']) {
     await getLedger(kind, filters, 2)
     await exportLedger(kind, filters)
@@ -91,10 +107,11 @@ test('分页和导出使用同一筛选条件，导出所有匹配行，详情�
     const list = new URL(paths.shift(), 'https://localhost')
     assert.equal(list.searchParams.get('keyword'), '台呢 & 球')
     assert.equal(list.searchParams.get('page'), '2')
-    assert.equal(list.searchParams.get('size'), '20')
+    assert.equal(list.searchParams.get('size'), '10')
     assert.equal(list.searchParams.get('status'), 'OPEN')
     assert.equal(list.searchParams.has('payMode'), kind === 'receivables')
     assert.equal(list.searchParams.has('settlementMode'), kind === 'payables')
+    assert.equal(list.searchParams.get('invoiceStatus'), kind === 'payables' ? 'PENDING' : null)
     list.searchParams.delete('page')
     list.searchParams.delete('size')
     assert.equal(paths.shift(), list.pathname + '/export' + list.search)
@@ -126,6 +143,37 @@ test('网络失败后重试同一笔沿用防重键，更换内容或操作换�
   assert.deepEqual(attempts[3].body, { version: 4, fileKeys: ['finance/test.png'] })
   assert.match(attempts[4].path, /receivables\/batch-confirm$/)
   assert.equal(attempts[4].body.items[0].receivableNo, 'AR01')
+})
+
+test('已入账凭证按单号和文件键重取预览链接，重签失败、错单和无权时不复用旧链接', async t => {
+  const image = { file_key: 'proof.png', url: 'https://test.invalid/first' }
+  const data = { account: credit, history: [{ attachments: [image] }] }
+  t.mock.method(globalThis, 'fetch', async (path, init) => {
+    assert.equal(path, '/api/admin/v1/finance/receivables/AR01')
+    assert.equal(init.cache, 'no-store')
+    return Response.json(data)
+  })
+  const preview = () => voucherPreviewUrl('receivables', 'AR01', 'proof.png')
+  assert.equal(await preview(), image.url)
+  image.url = 'https://test.invalid/second'
+  assert.equal(await preview(), image.url)
+  image.url = 'http://test.invalid/unsafe'
+  await assert.rejects(preview(), /预览/)
+  data.account = supplier
+  await assert.rejects(preview(), /账款/)
+  data.account = credit
+  data.history = []
+  await assert.rejects(preview(), /凭证/)
+  globalThis.fetch.mock.mockImplementation(async () => Response.json({}, { status: 403 }))
+  await assert.rejects(preview(), /权限/)
+})
+
+test('收付款响应缺失或笔数异常时不提示核销成功', async t => {
+  t.mock.method(globalThis, 'fetch', async () => Response.json({ confirmedCount: 1 }))
+  const write = ledgerWriter()
+  await assert.rejects(write.batch([{ receivableNo: 'AR01' }, { receivableNo: 'AR02' }]), /回执/)
+  globalThis.fetch.mock.mockImplementation(async () => Response.json({}))
+  await assert.rejects(write.confirm('receivables', 'AR01', validateConfirmation(credit, form)), /回执/)
 })
 
 test('账款凭证走私桶专用接口，拒绝空文件、超限、错误类型、无权限和缺失文件键', async t => {

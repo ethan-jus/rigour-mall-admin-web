@@ -1,12 +1,12 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useToastError } from '../toast'
 import { ApiError, saveDownload } from '../api/http'
 import { chipTone, safeFileUrl, statusText, type OrderLabels } from '../api/orderDisplay'
 import { getOrderContract, type OrderContract } from '../api/orderSettings'
+import { useOrderRead } from './useOrderRead'
 import EditorDialog from '../components/EditorDialog.vue'
-import { useTask } from '../task'
-import { contractCopyHtml, contractFacts } from './orderContractCopy'
+import { contractCopyHtml, contractFacts, printContractCopy, signedOriginal } from './orderContractCopy'
 
 const props = defineProps<{
   orderNo: string
@@ -17,45 +17,72 @@ const props = defineProps<{
 }>()
 const emit = defineEmits<{ close: [] }>()
 const contract = ref<OrderContract>()
-const { busy, error, run } = useTask()
+const busy = ref(false)
+const error = ref('')
+const contractRead = useOrderRead()
+let requested = 0
 const modalOpen = ref(!props.embedded)
 const sealFailed = ref(false)
 const printDocument = ref('')
 const outputError = useToastError()
+const printing = ref(false)
+const printLabel = computed(() => printing.value ? '等待打印窗口结束…' : printDocument.value ? '准备打印…' : '打印 / 另存 PDF（副本）')
+let frameTimer: ReturnType<typeof setTimeout> | undefined
 const facts = computed(() => contract.value ? contractFacts(contract.value, props.labels) : [])
-const originalUrl = computed(() => contract.value?.status === 'SIGNED' ? safeFileUrl(contract.value.contractFile?.url) : '')
+const original = computed(() => contract.value && signedOriginal(contract.value))
+let finishPrint: (() => void) | undefined
 const sealUrl = computed(() => !sealFailed.value && safeFileUrl(contract.value?.sealUrl))
 const signatureStatus = computed(() => statusText(props.labels.contractStatus, contract.value?.status))
 
-function load() {
-  return run(async () => {
-    try {
-      contract.value = undefined
-      sealFailed.value = false
-      const current = await getOrderContract(props.orderNo)
-      if (current.orderNo !== props.orderNo || !current.contractNo) throw new Error('合同与当前订单不匹配，请重新打开')
-      contract.value = current
-    } catch (cause) {
-      if (cause instanceof ApiError && cause.status === 404) throw new Error('未查到该订单的独立合同，请核对订单编号或合同权限。')
-      throw cause
+async function load() {
+  const sequence = ++requested
+  const orderNo = props.orderNo
+  busy.value = true
+  error.value = ''
+  contract.value = undefined
+  sealFailed.value = false
+  // 打开订单会自动读取合同，缺失合同只在合同区提示，不干扰其他订单操作。
+  try {
+    const current = await contractRead.load(signal => getOrderContract(orderNo, signal))
+    if (!current || sequence !== requested) return
+    if (current.orderNo !== orderNo || !current.contractNo?.trim()) {
+      error.value = '合同与当前订单不匹配，请重新打开。'
+      return
     }
-  })
+    contract.value = current
+  } catch (cause) {
+    if (sequence !== requested) return
+    if (cause instanceof ApiError) {
+      error.value = cause.status === 404 && !cause.detail ? '未查到该订单的独立合同，请核对订单编号或合同权限。' : cause.message
+    } else {
+      error.value = cause instanceof TypeError ? '网络连接失败，请检查网络后重试。' : '合同读取失败，请重试。'
+    }
+  } finally {
+    if (sequence === requested) busy.value = false
+  }
 }
 
 function open() {
   modalOpen.value = true
   outputError.value = ''
-  if (!contract.value && !busy.value) void load()
+  // 签署原件与电子章均是短期授权，重开弹窗须重新核对合同及访问权限。
+  if (!busy.value) void load()
 }
 
 function close() {
   modalOpen.value = false
+  if (busy.value) {
+    requested++
+    contractRead.cancel()
+    busy.value = false
+  }
+  if (!printing.value) resetPrint()
   outputError.value = ''
   if (!props.embedded) emit('close')
 }
 
 function output(action: 'download' | 'print') {
-  if (!props.allowExport || !contract.value) return
+  if (!props.allowExport || !contract.value || (action === 'print' && printDocument.value)) return
   outputError.value = ''
   try {
     const html = contractCopyHtml(props.orderNo, contract.value, props.labels)
@@ -63,25 +90,54 @@ function output(action: 'download' | 'print') {
       saveDownload(new Blob([html], { type: 'text/html;charset=utf-8' }), '订单合同-' + contract.value.contractNo + '-留存副本.html')
     } else {
       printDocument.value = html
+      frameTimer = setTimeout(() => {
+        resetPrint()
+        outputError.value = '打印文档加载超时，请重试或下载合同副本。'
+      }, 10_000)
     }
   } catch (cause) {
     outputError.value = cause instanceof Error ? cause.message : '生成合同副本失败，请重试。'
   }
 }
 
+function resetPrint() {
+  clearTimeout(frameTimer)
+  printing.value = false
+  printDocument.value = ''
+  finishPrint = undefined
+}
+
 function printFrame(event: Event) {
-  if (!props.allowExport || !printDocument.value) return
+  if (!props.allowExport || !printDocument.value || printing.value) return
+  clearTimeout(frameTimer)
+  printing.value = true
   const target = (event.currentTarget as HTMLIFrameElement).contentWindow
   try {
     if (!target) throw new Error()
-    target.print()
+    const finish = printContractCopy(target, resetPrint)
+    if (printDocument.value) finishPrint = finish
   } catch {
     outputError.value = '无法启动打印，请下载合同副本后重试。'
-  } finally {
-    printDocument.value = ''
+    resetPrint()
   }
 }
 
+function cancelPrint() {
+  finishPrint?.()
+  resetPrint()
+}
+
+watch(() => props.allowExport, allowed => {
+  if (!allowed) cancelPrint()
+})
+watch(() => props.orderNo, () => {
+  cancelPrint()
+  void load()
+})
+onBeforeUnmount(() => {
+  requested++
+  cancelPrint()
+})
 defineExpose({ open })
 onMounted(load)
 </script>
@@ -96,7 +152,7 @@ onMounted(load)
       <span v-if="contract" class="chip" :class="chipTone(contract.status)">{{ signatureStatus }}</span>
     </header>
     <p v-if="busy" role="status">正在读取账期合同…</p>
-    <p v-else-if="error" class="contract-error" role="alert"><button type="button" class="btn btn-sm" @click="load">重试</button></p>
+    <p v-else-if="error" class="contract-error" role="alert">{{ error }} <button type="button" class="btn btn-sm" @click="load">重试</button></p>
     <template v-else-if="contract">
       <dl class="contract-facts">
         <div v-for="[label, value] in facts.slice(0, 4)" :key="label"><dt>{{ label }}</dt><dd>{{ value }}</dd></div>
@@ -106,28 +162,33 @@ onMounted(load)
           <strong>甲方手写签名</strong>
           <p>订单用户　{{ buyerName || '—' }}</p>
         </div>
-        <span>{{ originalUrl ? '签名请查阅合同原件' : '尚未提供签署原件' }}</span>
+        <span>{{ original?.message }}</span>
       </div>
       <div class="contract-actions">
         <button type="button" class="btn btn-soft" @click="open">查看合同</button>
         <template v-if="allowExport">
-          <button type="button" class="btn" :disabled="!contract.content?.trim()" @click="output('download')">下载合同 HTML</button>
-          <button type="button" class="btn" :disabled="!contract.content?.trim() || !!printDocument" @click="output('print')">打印 / 另存 PDF</button>
+          <button type="button" class="btn" :disabled="!contract.content?.trim()" @click="output('download')">下载合同 HTML（副本）</button>
+          <button type="button" class="btn" :disabled="!contract.content?.trim() || !!printDocument" @click="output('print')">{{ printLabel }}</button>
         </template>
       </div>
     </template>
+    <button v-else type="button" class="btn btn-sm" @click="load">重新加载合同</button>
   </section>
 
   <EditorDialog v-if="modalOpen" :title="contract ? '账期采购合同 · ' + contract.contractNo : '电子合同'"
     eyebrow="ORDER CONTRACT · 订单独立留存" :description="'关联订单　' + orderNo" size="xl" @close="close">
     <p v-if="busy" role="status">正在读取电子合同…</p>
-    <p v-else-if="error" class="contract-error" role="alert"><button type="button" class="btn btn-sm" @click="load">重试</button></p>
+    <p v-else-if="error" class="contract-error" role="alert">{{ error }} <button type="button" class="btn btn-sm" @click="load">重试</button></p>
     <template v-else-if="contract">
       <div class="contract-notice">
         <b>订单合同留存副本</b>
         <p>正文按下单时保存的模板版本展示，签名及电子章请以签署原件为准。</p>
         <p v-if="contract.unresolvedVariables?.length">未留存字段　{{ contract.unresolvedVariables.join('、') }}</p>
-        <a v-if="originalUrl" :href="originalUrl" class="btn btn-sm" target="_blank" rel="noopener noreferrer">电子合同文件</a>
+        <div class="contract-files">
+          <a v-if="original?.url" :href="original.url" class="btn btn-primary btn-sm" target="_blank" rel="noopener noreferrer">查看签署原件 PDF</a>
+          <span v-if="original?.url">原件链接限时有效，失效后请刷新合同。</span>
+          <button type="button" class="btn btn-sm" @click="load">刷新合同</button>
+        </div>
       </div>
       <article class="contract-document">
         <h3>{{ contract.title || '账期采购合同' }}</h3>
@@ -137,10 +198,10 @@ onMounted(load)
         <div v-if="contract.content?.trim()" class="contract-body">{{ contract.content }}</div>
         <p v-else>未留存合同正文。</p>
         <div class="contract-signature">
-          <div><strong>甲方手写签名</strong><p>{{ originalUrl ? '请查阅合同原件' : '尚未提供签署原件' }}</p></div>
+          <div><strong>甲方手写签名</strong><p>{{ original?.message }}</p></div>
           <div><strong>乙方电子章</strong>
             <img v-if="sealUrl" :src="sealUrl" alt="下单时留存的乙方电子章" referrerpolicy="no-referrer" @error="sealFailed = true">
-            <p v-else>{{ sealFailed ? '加载失败，请重新打开合同' : '未提供' }}</p>
+            <p v-else>{{ sealFailed ? '加载失败，请刷新合同' : '未提供可查看的电子章' }}</p>
           </div>
         </div>
       </article>
@@ -148,8 +209,8 @@ onMounted(load)
     <template #footer>
       <button class="btn" type="button" @click="close">{{ embedded ? '返回订单' : '关闭' }}</button>
       <template v-if="allowExport && contract">
-        <button type="button" class="btn" :disabled="!contract.content?.trim()" @click="output('download')">下载合同 HTML</button>
-        <button type="button" class="btn btn-primary" :disabled="!contract.content?.trim() || !!printDocument" @click="output('print')">打印 / 另存 PDF</button>
+        <button type="button" class="btn" :disabled="!contract.content?.trim()" @click="output('download')">下载合同 HTML（副本）</button>
+        <button type="button" class="btn btn-primary" :disabled="!contract.content?.trim() || !!printDocument" @click="output('print')">{{ printLabel }}</button>
       </template>
     </template>
   </EditorDialog>
@@ -159,7 +220,7 @@ onMounted(load)
 
 <style scoped>
 .contract-card { min-width: 0; border-radius: 12px; border: 1px solid var(--line); padding: 20px 22px; background: linear-gradient(115deg,var(--surface),var(--brand-soft)); }
-.contract-card header, .contract-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; justify-content: space-between; }
+.contract-card header, .contract-actions, .contract-files { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; justify-content: space-between; }
 .contract-card h3 { margin: 5px 0; font-size: 17px; }
 .contract-card .eyebrow { font-size: 10px; color: var(--brand); letter-spacing: .16em; }
 .contract-facts { display: grid; grid-template-columns: 1.2fr 1.5fr .65fr .9fr; gap: 14px; margin: 16px 0; padding: 15px 0; border-block: 1px solid var(--line); }
@@ -170,6 +231,7 @@ onMounted(load)
 .contract-signature p, .contract-notice p { margin: 6px 0; font-size: 11px; color: var(--text-2); }
 .contract-signature > span { border: 1px dashed var(--line-strong); border-radius: 6px; background: var(--surface-2); color: var(--text-3); padding: 20px 12px; font-size: 11px; }
 .contract-signature img { display: block; width: 126px; max-width: 100%; height: 126px; object-fit: contain; }
+.contract-files { justify-content: flex-start; font-size: 12px; }
 .contract-actions { justify-content: flex-end; margin-top: 16px; }
 .contract-actions button { font-size: 11px; }
 .contract-error { color: var(--danger); overflow-wrap: anywhere; }

@@ -84,7 +84,7 @@ export interface Invoice extends InvoiceEdit {
 }
 
 export interface InvoicePage extends Page<Invoice> {
-  /** 按开票状态及查询条件汇总的全量统计。 */
+  /** 分类计数不受业务类型选择影响，金额和税率按已生效的全部条件汇总。 */
   stats: {
     /** 商户订单发票数。 */
     orderCount: number
@@ -94,6 +94,35 @@ export interface InvoicePage extends Page<Invoice> {
     totalAmount: number
     /** 税率编码及对应发票张数。 */
     taxRates: { taxRate: string; count: number }[]
+  }
+}
+
+/** 真实税率按字典回显，统计接口以破折号表示未录入的税率。 */
+export function invoiceTaxLabel(labels: InvoiceLabels['taxHistory'], code?: string | null) {
+  if (!code || code === '—') return '未登记'
+  return Object.hasOwn(labels, code) && labels[code] ? labels[code] : '未识别'
+}
+
+export function invoiceTaxSummary(labels: InvoiceLabels['taxHistory'], rates: InvoicePage['stats']['taxRates'] = []) {
+  const counts = new Map<string, number>()
+  for (const { taxRate, count } of rates) {
+    const label = invoiceTaxLabel(labels, taxRate)
+    counts.set(label, (counts.get(label) ?? 0) + count)
+  }
+  const known: string[] = []
+  const missing: string[] = []
+  const details: string[] = []
+  for (const [label, count] of counts) {
+    const detail = label + ' ' + count + ' 张'
+    details.push(detail)
+    if (label === '未登记' || label === '未识别') missing.push(detail)
+    else known.push(label)
+  }
+  known.sort((a, b) => b.localeCompare(a, 'zh-CN', { numeric: true }))
+  return {
+    value: known.join(' / ') || (missing.length ? '暂无税率' : '—'),
+    foot: missing.join(' · ') || '按商品与供应商',
+    detail: details.join(' · '),
   }
 }
 
@@ -124,7 +153,7 @@ const invoicePath = (no: string) => base + '/' + encodeURIComponent(no)
 
 function params(status: InvoiceStage, filters: InvoiceFilters, page?: number) {
   return query({ status, keyword: filters.keyword?.trim(), businessType: filters.businessType,
-    invoiceType: filters.invoiceType, page, size: page ? 20 : undefined })
+    invoiceType: filters.invoiceType, page, size: page ? 10 : undefined })
 }
 
 export function getInvoices(status: InvoiceStage, filters: InvoiceFilters, page: number) {

@@ -55,6 +55,9 @@ export async function uploadFiles<T>(path: string, files: readonly File[], field
     const response = await request(path, { method: 'POST', body })
     return await response.json()
   } catch (error) {
+    // 上传的具体校验原因优先，签名及第三方存储错误仍由文件服务统一兜底。
+    if (error instanceof ApiError && !error.code?.startsWith('OBJECT_STORAGE_')
+        && (error.status === 500 || (error.status < 500 && (error.detail || error.errors.length)))) throw error
     throw friendlyError(error)
   }
 }

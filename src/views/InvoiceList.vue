@@ -2,10 +2,10 @@
 import { computed, onMounted, ref, shallowRef } from 'vue'
 import { formatCatalogTime } from '../api/catalogTime'
 import {
-  canOperateInvoice, exportInvoices, getInvoices, invoiceLabels, loadInvoiceLabels,
+  canOperateInvoice, exportInvoices, getInvoices, invoiceLabels, invoiceTaxLabel, invoiceTaxSummary, loadInvoiceLabels,
   type InvoiceFilters, type InvoicePage, type InvoiceStage,
 } from '../api/invoices'
-import { chipTone, formatOrderAmount, loadOrderLabels, statusText, type OrderLabels } from '../api/orderDisplay'
+import { chipTone, formatOrderAmount, statusText } from '../api/orderDisplay'
 import PageTitle from '../components/PageTitle.vue'
 import Pager from '../components/Pager.vue'
 import { hasGlobalPermission as can } from '../router'
@@ -14,6 +14,7 @@ import { toast } from '../toast'
 import InvoiceDialog from './InvoiceDialog.vue'
 import InvoiceFileActions from './InvoiceFileActions.vue'
 import LedgerDialog from './LedgerDialog.vue'
+import { useFinanceOrder } from './useFinanceOrder'
 import OrderDetailDialog from './OrderDetailDialog.vue'
 
 const props = defineProps<{ status: InvoiceStage }>()
@@ -24,10 +25,10 @@ const ready = ref(false)
 const filters = ref<InvoiceFilters>({})
 const applied = shallowRef<InvoiceFilters>({})
 const table = shallowRef<InvoicePage>()
+let requested = { page: 1, filters: applied.value }
 const listing = useTask()
 const action = useTask()
 const selected = ref<{ requestNo: string; mode: 'view' | 'edit' | 'upload' | 'delete' }>()
-const order = shallowRef<{ no: string; labels: OrderLabels }>()
 const payableNo = ref('')
 const canExport = computed(() => can(menu) && can(menu + '.export'))
 const blocked = computed(() => !table.value || listing.busy.value || !!listing.error.value || action.busy.value)
@@ -38,9 +39,8 @@ const cards = computed(() => {
   return [
     { tone: 'violet', label: statusText(groups.business, 'MERCHANT_ORDER'), icon: '▧', value: data?.orderCount, unit: '张', foot: '销项发票' },
     { tone: 'cyan', label: statusText(groups.business, 'SUPPLIER_PAYABLE'), icon: '◈', value: data?.supplierCount, unit: '张', foot: '进项发票' },
-    { tone: 'green', label: '发票金额合计', icon: '¥', value: formatOrderAmount(data?.totalAmount), foot: '含税金额' },
-    { tone: 'orange', label: '税率分布', icon: '%', foot: '按商品与供应商',
-      value: data?.taxRates.map(r => `${statusText(groups.taxHistory, r.taxRate)}（${r.count} 张）`).join(' / ') || '—' },
+    { tone: 'green', label: '发票金额合计', icon: '¥', value: formatOrderAmount(data?.totalAmount), foot: '当前筛选的含税金额' },
+    { tone: 'orange', label: '税率分布', icon: '%', ...invoiceTaxSummary(groups.taxHistory, data?.taxRates) },
   ]
 })
 const tabs = computed(() => {
@@ -62,6 +62,7 @@ function load(page = 1, draft = applied.value) {
   if (!can(menu) || listing.busy.value) return
   table.value = undefined
   const search = { ...draft, keyword: draft.keyword?.trim() }
+  requested = { page, filters: search }
   return listing.run(async () => {
     const [result, dict] = await Promise.all([
       getInvoices(props.status, search, page),
@@ -85,18 +86,15 @@ function changeTab(businessType?: string) {
   void load(1, filters.value)
 }
 
-function viewOrder(no: string) {
-  if (!can('orders')) return
-  void action.run(async () => {
-    const data = await loadOrderLabels()
-    if (can('orders')) order.value = { no, labels: data }
-  })
-}
+const { order, openingOrder, showOrder, closeOrder } = useFinanceOrder(() =>
+  can(menu) && can('orders') && !listing.busy.value && !selected.value && !payableNo.value,
+)
 
 async function saved() {
   const mode = selected.value?.mode
   selected.value = undefined
   await load(table.value?.page)
+  if (listing.error.value) return
   toast(mode === 'delete' ? '已删除发票申请。' : mode === 'upload' ? '发票原件已保存。' : '已保存发票信息。')
 }
 
@@ -107,19 +105,20 @@ onMounted(() => load())
   <div class="invoice-page">
     <PageTitle :eyebrow="pending ? 'MODULE 16 · INVOICE' : 'MODULE 17 · INVOICE'" />
     <div class="stat-grid">
-      <article v-for="card in cards" :key="card.tone" class="stat-card" :class="'tone-' + card.tone">
-        <div class="stat-head">
+      <button v-for="card in cards" :key="card.tone" class="stat-card is-clickable" :class="'tone-' + card.tone"
+        type="button" title="按当前筛选刷新并返回第一页" :disabled="listing.busy.value || !table" @click="load(1)">
+        <span class="stat-head">
           <span class="stat-label">{{ card.label }}</span>
           <span class="stat-icon" aria-hidden="true">{{ card.icon }}</span>
-        </div>
-        <div class="stat-value">{{ card.value ?? '—' }}<small v-if="card.unit" class="unit">{{ card.unit }}</small></div>
-        <div class="stat-foot">{{ card.foot }}</div>
-      </article>
+        </span>
+        <span class="stat-value" :title="'detail' in card ? card.detail : undefined">{{ card.value ?? '—' }}<small v-if="card.unit" class="unit">{{ card.unit }}</small></span>
+        <span class="stat-foot">{{ card.foot }}</span>
+      </button>
     </div>
     <section v-if="canExport" class="panel toolbar">
       <span class="toolbar-title">OPERATIONS · 操作区</span>
       <span class="spacer"></span>
-      <button class="btn" type="button" :disabled="blocked" @click="download">⇩ 导出发票台账</button>
+      <button class="btn" type="button" :disabled="blocked" @click="download">{{ action.busy.value ? '正在导出…' : '⇩ 导出发票台账' }}</button>
     </section>
 
     <section class="panel">
@@ -149,7 +148,7 @@ onMounted(() => load())
       </form>
     </section>
 
-    <section class="panel" :aria-busy="listing.busy.value">
+    <section class="panel invoice-panel" :aria-busy="listing.busy.value">
       <nav class="tabs" aria-label="发票业务分组">
         <button v-for="tab in tabs" :key="tab.code ?? 'all'" class="tab" type="button"
           :class="{ 'is-active': applied.businessType === tab.code }" :aria-pressed="applied.businessType === tab.code"
@@ -166,21 +165,28 @@ onMounted(() => load())
       </div>
       <p v-if="listing.busy.value" class="empty-state" role="status">正在加载发票…</p>
       <div v-else-if="listing.error.value" class="empty-state" role="alert">
-        <button class="btn btn-sm" type="button" @click="load(1, filters)">重试</button>
+        <button class="btn btn-sm" type="button" @click="load(requested.page, requested.filters)">重试</button>
       </div>
-      <template v-else-if="table?.items.length">
-        <div class="table-wrap">
+      <template v-else-if="table">
+        <p v-if="table.items.length" class="scroll-hint">左右滚动查看全部列</p>
+        <div class="table-wrap" tabindex="0" role="region" :aria-label="pending ? '待开票清单' : '已开票清单'">
           <table class="data-table invoice-table">
+            <colgroup>
+              <col style="width: 38px" /><col /><col style="width: 86px" /><col span="4" />
+              <col style="width: 86px" /><col style="width: 96px" /><col style="width: 54px" />
+              <col /><col style="width: 70px" /><col style="width: var(--pin-right)" />
+            </colgroup>
             <thead>
               <tr>
                 <th scope="col">序号</th><th scope="col">发票申请单</th><th scope="col">业务类型</th>
                 <th scope="col">申请方</th><th scope="col">关联单号</th><th scope="col">发票抬头</th>
                 <th scope="col">纳税人识别号</th><th scope="col">开票金额</th><th scope="col">发票类型</th>
-                <th scope="col">税率</th><th scope="col">发票号码</th><th scope="col">状态</th>
+                <th scope="col">税率</th><th scope="col">发票号码</th><th scope="col" class="state-cell">状态</th>
                 <th scope="col" class="op-cell">操作</th>
               </tr>
             </thead>
             <tbody>
+              <tr v-if="!table.items.length"><td colspan="13"><div class="empty-state" role="status">暂无符合条件的发票。</div></td></tr>
               <tr v-for="(row, index) in table.items" :key="row.requestNo">
                 <td class="idx">{{ (table.page - 1) * table.size + index + 1 }}</td>
                 <td><b>{{ row.requestNo }}</b><small class="cell-sub">{{ formatCatalogTime(row.createdAt) }}</small></td>
@@ -195,7 +201,10 @@ onMounted(() => load())
                   </div>
                   <div v-else-if="row.orderNos?.length" class="related">
                     <template v-for="no in row.orderNos" :key="no">
-                      <button v-if="can('orders')" class="link-btn" type="button" :disabled="action.busy.value" @click="viewOrder(no)">{{ no }}</button>
+                      <button v-if="can(menu) && can('orders')" class="link-btn" type="button" :disabled="openingOrder === no"
+                        :aria-busy="openingOrder === no" @click="showOrder(no)">
+                        {{ no }}<span v-if="openingOrder === no" role="status"> · 正在打开…</span>
+                      </button>
                       <span v-else>{{ no }}</span>
                     </template>
                   </div>
@@ -205,9 +214,12 @@ onMounted(() => load())
                 <td>{{ row.taxNo || '—' }}</td>
                 <td class="money">{{ formatOrderAmount(row.totalAmount) }}</td>
                 <td>{{ statusText(labels.type, row.invoiceType) }}</td>
-                <td>{{ statusText(labels.taxHistory, row.taxRate) }}</td>
-                <td>{{ row.invoiceNo || '—' }}</td>
-                <td><span class="chip" :class="chipTone(row.status)">{{ statusText(labels.status, row.status) }}</span></td>
+                <td>{{ invoiceTaxLabel(labels.taxHistory, row.taxRate) }}</td>
+                <td>
+                  {{ row.invoiceNo || (pending ? '—' : '未登记') }}
+                  <small v-if="!pending && row.issuedAt" class="cell-sub">开票日期 {{ formatCatalogTime(row.issuedAt).slice(0, 10) }}</small>
+                </td>
+                <td class="state-cell"><span class="chip" :class="chipTone(row.status)">{{ statusText(labels.status, row.status) }}</span></td>
                 <td class="op-cell">
                   <div class="op-group">
                     <button v-if="can(menu)" class="op-btn" type="button" @click="selected = { requestNo: row.requestNo, mode: 'view' }">查看</button>
@@ -224,23 +236,37 @@ onMounted(() => load())
             </tbody>
           </table>
         </div>
-        <Pager :page="table.page" :size="table.size" :total="table.total" @change="load($event)" />
+        <Pager numbered :busy="listing.busy.value" :page="table.page" :size="table.size" :total="table.total" @change="load($event)" />
       </template>
-      <p v-else class="empty-state" role="status">暂无符合条件的发票。</p>
     </section>
 
     <InvoiceDialog v-if="selected" v-bind="selected" :stage="status" :labels="labels" @saved="saved" @close="selected = undefined" />
-    <OrderDetailDialog v-if="order" :order-no="order.no" :labels="order.labels" @close="order = undefined" />
+    <OrderDetailDialog v-if="order && can(menu) && can('orders')" :order-no="order.no" :labels="order.labels" @close="closeOrder" />
     <LedgerDialog v-if="payableNo" :payable-no="payableNo" @close="payableNo = ''" />
   </div>
 </template>
 
 <style scoped>
 [role='alert'] { color: var(--danger); }
-.invoice-table { min-width: 1200px; }
-.invoice-table .wrap-cell { overflow-wrap: anywhere; }
+.invoice-panel { container-type: inline-size; }
+.scroll-hint { display: none; font-size: 12px; color: var(--text-2); margin: 0 16px 8px; }
+@container (width < 950px) {
+  .scroll-hint { display: block; }
+}
+.invoice-table { min-width: 950px; --pin-right: 134px; table-layout: fixed; }
+.invoice-table th, .invoice-table td { padding-inline: 5px; white-space: normal; overflow-wrap: anywhere; }
+.invoice-table .chip { padding-inline: 5px; white-space: normal; }
+.invoice-table .related .link-btn { max-width: 100%; text-align: left; overflow-wrap: anywhere; }
+.invoice-table .wrap-cell { min-width: 0; }
+.invoice-table .op-cell { width: var(--pin-right); min-width: var(--pin-right); max-width: var(--pin-right); }
+.invoice-table .op-group { flex-wrap: wrap; gap: 2px; }
+@media (max-width: 800px) {
+  .invoice-table .state-cell { position: static; box-shadow: none; }
+}
+.invoice-table .empty-state { position: sticky; left: 0; width: fit-content; }
+.tone-orange .stat-value { font-size: clamp(18px, 1.55vw, 27px); }
 .related { display: grid; gap: 5px; justify-items: start; }
-.stat-value { overflow-wrap: anywhere; }
+.stat-value { display: block; color: var(--text-1); overflow-wrap: anywhere; }
 @media (max-width: 960px) {
   .stat-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .stat-value { font-size: 20px; }

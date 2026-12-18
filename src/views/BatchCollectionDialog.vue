@@ -6,7 +6,7 @@ import { formatOrderAmount as money } from '../api/orderDisplay'
 import EditorDialog from '../components/EditorDialog.vue'
 import { hasGlobalPermission as can } from '../router'
 import { useTask } from '../task'
-import { canCollect, ledgerForm, validateBatch } from './ledgerForm'
+import { canCollect, collectionTotal, ledgerForm, validateBatch } from './ledgerForm'
 import VoucherImages from './VoucherImages.vue'
 
 const props = defineProps<{ items: Receivable[]; labels: DictMap }>()
@@ -44,6 +44,7 @@ function confirm() {
         @blocked="$event ? blocked.add(account.receivableNo) : blocked.delete(account.receivableNo)" />
     </section>
     <template #footer>
+      <span v-if="eligible" class="money">合计 {{ money(collectionTotal(items)) }}</span>
       <button type="button" class="btn" :disabled="busy || !!uploading.size" @click="emit('close')">取消</button>
       <button v-if="eligible && can('receivables') && can('receivables.batchConfirm')" type="button" class="btn btn-primary" :disabled="busy || !!blocked.size" @click="confirm">
         {{ busy ? '正在确认…' : '确认收款（' + lines.length + ' 笔）' }}
