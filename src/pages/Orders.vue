@@ -370,8 +370,16 @@ onMounted(() => {
         <button class="btn btn-sm" type="button" @click="loadPage()">重试</button>
       </div>
       <template v-else-if="table">
-        <div class="table-wrap">
+        <p v-if="table.items.length" class="order-scroll-hint">左右滚动查看全部列</p>
+        <div class="table-wrap" tabindex="0" role="region" aria-label="订单数据表">
           <table class="data-table order-list-table">
+            <colgroup>
+              <col style="width: 32px" /><col style="width: 11.5%" /><col style="width: 6.75%" /><col style="width: 6%" />
+              <col /><col span="2" style="width: 7%" /><col style="width: 6%" />
+              <col style="width: 7.5%" /><col style="width: 5%" /><col style="width: 7%" />
+              <col style="width: 6.25%" /><col style="width: 6%" /><col style="width: 7%" />
+              <col style="width: var(--pin-right)" />
+            </colgroup>
             <thead>
               <tr>
                 <th scope="col">序号</th><th scope="col">订单编号</th><th scope="col">下单俱乐部</th>
@@ -388,7 +396,7 @@ onMounted(() => {
               </tr>
               <tr v-for="(order, index) in table.items" :key="order.orderNo">
                 <td class="idx">{{ (table.page - 1) * table.size + index + 1 }}</td>
-                <td>
+                <td class="order-number">
                   <strong>{{ order.orderNo }}</strong><small class="order-cell-note">{{ formatCatalogTime(order.createdAt) }}</small>
                   <button v-if="pendingSummary && (order.pendingReviewCount ?? 0) > 0 && canRun(order, 'VIEW_ORDER') &&
                     (can('orders.afterSaleReview') || applied.afterSalePendingReview)"
@@ -398,7 +406,7 @@ onMounted(() => {
                 </td>
                 <td>{{ order.clubName || '—' }}</td>
                 <td>{{ order.buyerName || '—' }}</td>
-                <td class="order-goods-cell">
+                <td>
                   <strong>{{ order.goods.productName || '—' }}</strong>
                   <small class="order-cell-note">
                     {{ order.goods.quantity }} {{ order.goods.unitName ?? '' }}<template v-if="order.goods.categoryName"> · {{ order.goods.categoryName }}</template>
@@ -423,7 +431,7 @@ onMounted(() => {
                     </button>
                   </template>
                 </td>
-                <td>
+                <td class="order-discount-cell">
                   <b :class="{ 'order-discount': order.discountRateBps != null && order.discountRateBps < 10000 }">
                     {{ order.discountSource === 'NONE' ? statusText(labels.discountSource, order.discountSource) : formatOrderDiscount(order.discountRateBps, labels.discountSource) }}
                   </b>
@@ -484,35 +492,40 @@ onMounted(() => {
 </template>
 
 <style scoped>
-.order-panel { scroll-margin-top: 76px; }
+.order-panel { scroll-margin-top: 76px; container-type: inline-size; }
 .stat-value, .review-link { display: block; }
 .review-link { margin-top: 4px; }
 .review-notice { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; padding: 10px 18px; font-size: 12px; background: var(--warn-soft); }
 .stat-value { overflow-wrap: anywhere; }
 @media (max-width: 1120px) { .stat-card.tone-cyan .stat-value { font-size: 20px; } }
-.order-list-table { min-width: 1280px; --pin-right: 238px; }
-.order-list-table th:first-child { width: 56px; }
-.order-list-table .op-cell { width: var(--pin-right); min-width: var(--pin-right); max-width: var(--pin-right); }
+.order-scroll-hint { display: none; margin: 0 16px 8px; color: var(--text-2); font-size: 12px; }
+@container (width < 950px) {
+  .order-scroll-hint { display: block; }
+}
+/* 状态列偏移与操作列共用同一宽度，商品明细吸收余量，长文本不得撑开表格。 */
+.order-list-table { min-width: 950px; table-layout: fixed; --pin-right: max(68px, 7cqi); }
+.order-list-table th, .order-list-table td { padding-inline: 4px; white-space: normal; overflow-wrap: anywhere; }
+.order-list-table .money, .order-number strong, .order-discount-cell b { font-size: clamp(11px, 1cqi, 12px); letter-spacing: -.15px; }
+.order-number strong { display: block; word-break: break-all; text-wrap: balance; }
+.order-list-table .order-discount-cell { padding-inline: 2px; }
+.order-list-table .chip { max-width: 100%; padding-inline: 4px; gap: 3px; white-space: normal; word-break: keep-all; }
+.order-list-table .chip::before { flex-shrink: 0; }
+.order-list-table .op-cell { position: sticky; }
 .order-list-table .empty-state { position: sticky; left: 0; width: fit-content; }
-@media (max-width: 900px) { .order-list-table { --pin-right: 108px; } }
-/* 整页只有查看按钮时缩窄固定列，让相邻的仓库与发票信息有更多展示空间。 */
-.order-list-table:not(:has(.order-row-actions > button:nth-child(2))) { --pin-right: 82px; }
+.order-list-table:not(:has(.order-row-actions > button:nth-child(2))) { --pin-right: max(46px, 4cqi); }
 @media (max-width: 620px) { .order-list-table .state-cell { position: static; box-shadow: none; } }
 .order-toolbar, .order-toolbar-buttons, .order-row-actions { display: flex; flex-wrap: wrap; gap: 7px; }
 .order-toolbar { align-items: center; justify-content: space-between; padding: 12px 16px; background: var(--surface-2); }
 .tab-count { margin-left: 4px; padding: 2px 6px; border-radius: 99px; background: var(--brand-soft); color: var(--brand-ink); font-size: 10px; }
 .order-row-actions .link-btn { white-space: nowrap; }
-.order-warning-cell { min-width: 124px; }
-.order-warning { display: inline-flex; align-items: center; gap: 4px; margin-top: 3px; padding: 3px 7px; border: 1px solid var(--line); border-left: 3px solid var(--warning-color, var(--line)); border-radius: 12px; font-size: 11px; white-space: nowrap; }
-.order-warning i { width: 7px; height: 7px; border-radius: 50%; background: var(--warning-color); }
-.order-warning small { color: var(--text-3); }
+.order-warning { display: inline-block; max-width: 100%; margin-top: 3px; padding: 3px 4px; border: 1px solid var(--line); border-left: 3px solid var(--warning-color, var(--line)); border-radius: 12px; font-size: 11px; }
+.order-warning i { display: inline-block; width: 7px; height: 7px; margin-right: 3px; border-radius: 50%; background: var(--warning-color); }
+.order-warning small { display: block; color: var(--text-3); }
 .order-danger { color: var(--danger); }
-.order-list-table .order-goods-cell { min-width: 140px; max-width: 245px; white-space: normal; overflow-wrap: anywhere; }
 .order-cell-note { display: block; margin-top: 3px; color: var(--text-3); font-size: 11px; }
-.order-list-table .link-btn { margin-top: 2px; }
+.order-list-table .link-btn { max-width: 100%; margin-top: 2px; overflow-wrap: anywhere; text-align: left; }
 .order-discount { color: var(--danger); }
-.order-tags { min-width: 122px; max-width: 180px; }
-.order-tags .chip { display: flex; width: fit-content; max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
+.order-tags .chip { display: flex; width: fit-content; }
 .order-tags .chip + .chip { margin-top: 4px; }
 .order-list-feedback { display: flex; align-items: center; justify-content: center; gap: 10px; padding: 32px 16px; color: var(--danger); }
 </style>
