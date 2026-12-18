@@ -28,7 +28,7 @@ const emit = defineEmits<{
       <span v-else>{{ no }}</span>
     </template>
   </div>
-  <span v-else>—</span>
+  <span v-else>-</span>
 </template>
 
 <style scoped>

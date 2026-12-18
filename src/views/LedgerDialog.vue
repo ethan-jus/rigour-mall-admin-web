@@ -2,6 +2,7 @@
 import { computed, onMounted, ref, shallowRef } from 'vue'
 import { formatCatalogTime } from '../api/catalogTime'
 import { dictLabel, type DictMap } from '../api/dicts'
+import { invoiceTaxLabel, invoiceText } from '../api/invoices'
 import { getLedgerDetail, ledgerDicts, ledgerWriter, statusGroup, type LedgerDetail } from '../api/ledgers'
 import { formatOrderAmount as money } from '../api/orderDisplay'
 import EditorDialog from '../components/EditorDialog.vue'
@@ -56,8 +57,8 @@ const rows = computed(() => {
       ['支付方式', dictLabel(labels.value, 'trade_order_pay_mode', row.payMode)], ['逾期天数', row.overdueDays ? row.overdueDays + ' 天' : '—'],
       ['交易流水号', row.transactionNo], ['流水金额', money(row.transactionAmount)]]
     : [['供应商', row.supplierName], ['采购商品', row.goods], ['结算方式', dictLabel(labels.value, 'settlement_mode', row.settlementMode)],
-      ['采购验收单号', row.purchaseNo], ['发票类型', dictLabel(labels.value, 'invoice_type', row.invoiceType)],
-      ['税率', dictLabel(labels.value, 'tax_rate', row.taxRate)]]
+      ['采购验收单号', row.purchaseNo], ['发票类型', invoiceText(dictLabel(labels.value, 'invoice_type', row.invoiceType))],
+      ['税率', invoiceTaxLabel(labels.value.tax_rate, row.taxRate)]]
   return [
     ['账款编号', no], ...facts,
     [incoming ? '应收金额' : '应付金额', money(row.amount)],
@@ -175,10 +176,10 @@ onMounted(load)
           </button>
         </div>
         <dl class="facts">
-          <div><dt>发票状态</dt><dd>{{ dictLabel(labels, 'finance_invoice_status', pay.invoiceStatus) || '—' }}</dd></div>
-          <div><dt>发票号码</dt><dd>{{ pay.invoiceNo || (pay.invoiceStatus === 'ISSUED' ? '未登记' : '—') }}</dd></div>
+          <div><dt>发票状态</dt><dd>{{ invoiceText(dictLabel(labels, 'finance_invoice_status', pay.invoiceStatus)) }}</dd></div>
+          <div><dt>发票号码</dt><dd>{{ invoiceText(pay.invoiceNo) }}</dd></div>
           <div v-if="pay.invoiceStatus === 'ISSUED'"><dt>开票日期</dt>
-            <dd>{{ pay.invoiceIssuedAt ? formatCatalogTime(pay.invoiceIssuedAt).slice(0, 10) : '未登记' }}</dd>
+            <dd>{{ invoiceText(formatCatalogTime(pay.invoiceIssuedAt).slice(0, 10)) }}</dd>
           </div>
           <div v-if="!readonly && pay.invoiceRequestNo && pay.invoiceStatus === 'ISSUED' && can('invoiceDone')">
             <button type="button" class="link-btn" @click="invoice = 'view'">查看发票</button>

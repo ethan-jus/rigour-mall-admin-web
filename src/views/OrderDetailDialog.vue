@@ -3,6 +3,7 @@ import { computed, onMounted, ref, watch } from 'vue'
 import { toast } from '../toast'
 import { formatCatalogTime } from '../api/catalogTime'
 import { ApiError, newRequestKey } from '../api/http'
+import { invoiceText } from '../api/invoices'
 import {
   chipTone, formatOrderAmount, formatOrderDiscount, invoiceStatusCode, itemPricing, paymentModeLabel,
   shippingWarehouses, statusText, type OrderLabels,
@@ -432,13 +433,13 @@ onMounted(loadDetail)
           <dl class="detail-facts">
             <div>
               <dt>发票状态</dt>
-              <dd><span class="chip" :class="chipTone(detail.invoice?.status)">{{ statusText(props.labels.invoiceStatus, invoiceStatusCode(detail.invoice?.status)) }}</span></dd>
+              <dd><span class="chip" :class="chipTone(detail.invoice?.status)">{{ invoiceText(statusText(props.labels.invoiceStatus, invoiceStatusCode(detail.invoice?.status))) }}</span></dd>
             </div>
-            <div v-if="detail.invoice?.businessType"><dt>业务类型</dt><dd>{{ statusText(props.labels.invoiceBusiness, detail.invoice.businessType) }}</dd></div>
-            <div><dt>发票类型</dt><dd>{{ statusText(props.labels.invoiceType, detail.invoice?.invoiceType) }}</dd></div>
-            <div v-if="detail.invoice?.documentType"><dt>票据方向</dt><dd>{{ statusText(props.labels.documentType, detail.invoice.documentType) }}</dd></div>
-            <div><dt>申请时间</dt><dd>{{ formatCatalogTime(detail.invoice?.appliedAt) }}</dd></div>
-            <div><dt>开票时间</dt><dd>{{ formatCatalogTime(detail.invoice?.issuedAt) }}</dd></div>
+            <div v-if="detail.invoice?.businessType"><dt>业务类型</dt><dd>{{ invoiceText(statusText(props.labels.invoiceBusiness, detail.invoice.businessType)) }}</dd></div>
+            <div><dt>发票类型</dt><dd>{{ invoiceText(statusText(props.labels.invoiceType, detail.invoice?.invoiceType)) }}</dd></div>
+            <div v-if="detail.invoice?.documentType"><dt>票据方向</dt><dd>{{ invoiceText(statusText(props.labels.documentType, detail.invoice.documentType)) }}</dd></div>
+            <div><dt>申请时间</dt><dd>{{ invoiceText(formatCatalogTime(detail.invoice?.appliedAt)) }}</dd></div>
+            <div><dt>开票时间</dt><dd>{{ invoiceText(formatCatalogTime(detail.invoice?.issuedAt)) }}</dd></div>
             <div v-if="detail.invoice?.blockedReason"><dt>暂缓原因</dt><dd>{{ detail.invoice.blockedReason }}</dd></div>
             <div v-if="!readonly && detail.invoice?.status === 'ISSUED' && detail.invoice.requestNo && detail.invoice.hasFile
               && can('invoiceDone') && can('invoiceDone.preview')">
