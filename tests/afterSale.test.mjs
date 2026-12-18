@@ -20,14 +20,16 @@ test('仓库筛选按申请时间、原商品及进度，刷新回退到有效�
     afterSale: { ...goods, progress: 'DIFFERENCE' },
   }))
   const invoice = { status: 'INVOICE', no: 'F1', occurredAt: rows[0].occurredAt }
-  const data = shallowRef({ lots: [], skus: [], activities: [...rows, invoice] })
+  const lot = { id: 'lot', skuId: 'other', remainingQty: 2, receivedAt: rows[0].occurredAt }
+  const data = shallowRef({ lots: [lot], skus: [{ id: 'other', productName: '标准' }], activities: [...rows, invoice] })
   const { tab, page, count, total, clampPage, filters } = useWarehouseList(data, ref('W'))
   tab.value = '待售后'
   page.value = 2
   Object.assign(filters, { keyword: '标准', saleType: 'EXCHANGE', saleStatus: 'DIFFERENCE', from: '2026-12-18' })
   assert.equal(page.value, 1)
   assert.equal(count('待售后'), 9)
-  count('在库')
+  assert.equal(count('在库'), 1)
+  assert.equal(count('全部'), 10)
   assert.equal(filters.saleStatus, 'DIFFERENCE')
   page.value = 2
   data.value = { ...data.value, activities: [...rows.slice(1), invoice] }

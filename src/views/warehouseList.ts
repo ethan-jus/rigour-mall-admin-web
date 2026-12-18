@@ -90,10 +90,14 @@ export function useWarehouseList(data: Ref<Inventory>, warehouseId: Ref<string>)
     during(t.dispatchedAt) && matches(i.skuId, i.lotId, t.transferNo, t.trackingNo, t.fromName)))
   const rows = computed(() => inventoryRows(data.value))
   const matched = computed(() => rows.value.filter(({ skuId, lot, activity: a }) =>
-    (!filters.saleType || filters.saleType === a?.afterSale?.type) &&
-    (!filters.saleStatus || (a?.afterSale && filters.saleStatus === saleStage(a.afterSale))) &&
     during(lot?.receivedAt || a?.occurredAt) && matches(skuId, lot?.id, lot?.sourceNo, a?.no, a?.trackingNo,
       a?.orderNo, a?.afterSale?.productName, a?.afterSale?.spec, a?.taskLine?.productName, a?.taskLine?.skuCode)))
+  // 其他标签切入时会清除售后专属条件，预告数量也只对售后标签使用这两个条件。
+  const saleRows = computed(() => matched.value.filter(({ activity }) => {
+    const sale = activity?.afterSale
+    return (!filters.saleType || filters.saleType === sale?.type) &&
+      (!filters.saleStatus || (sale && filters.saleStatus === saleStage(sale)))
+  }))
   const visible = computed(() => visibleStock(matched.value, filters.phase))
   // 计数预告目标标签的结果。发票按单据查，切入时清除品类、供应商和规格。
   const invoices = computed(() => rows.value.filter(({ activity }) => activity?.status === 'INVOICE' &&
@@ -102,6 +106,7 @@ export function useWarehouseList(data: Ref<Inventory>, warehouseId: Ref<string>)
     if (name === '待入库') return incoming.value.length
     if (name === '全部') return visible.value.length
     if (name === '申请发票') return invoices.value.length
+    if (name === '待售后' || name === '已售后') return saleRows.value.filter(r => r.status === name).length
     const list = name === '待出库' ? visible.value : matched.value
     return list.filter(r => r.status === name).length
   }
@@ -112,6 +117,7 @@ export function useWarehouseList(data: Ref<Inventory>, warehouseId: Ref<string>)
         (!filters.remainder || (filters.remainder === 'zero' ? lot.remainingQty === 0 : lot.remainingQty > 0)))
     }
     if (tab.value === '申请发票') return invoices.value
+    if (tab.value === '待售后' || tab.value === '已售后') return saleRows.value.filter(r => r.status === tab.value)
     return tab.value === '全部' ? visible.value : visible.value.filter(r => r.status === tab.value)
   })
   const total = computed(() => {
