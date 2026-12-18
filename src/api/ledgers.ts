@@ -43,7 +43,13 @@ export interface Receivable extends Account {
   payMode: 'CASH' | 'CREDIT' | null
   /** 按服务端业务日期计算的逾期天数。 */
   overdueDays: number
-  /** 已结清账期单的唯一有效全额核销流水号，其他订单为可核验的渠道流水号。 */
+  /** 系统生成的收款单编号，未核销或无法唯一关联时为空。 */
+  receiptNo?: string | null
+  /** 商户支付流水号，与微信交易号及银行流水号分别存储。 */
+  paymentTxnNo?: string | null
+  /** 回款证据缺失或不一致时的服务端核验说明。 */
+  receiptWarning?: string | null
+  /** 经核验且唯一有效的微信交易号或银行流水号。 */
   transactionNo: string | null
   /** 对应核销或渠道到账金额。 */
   transactionAmount: number | null

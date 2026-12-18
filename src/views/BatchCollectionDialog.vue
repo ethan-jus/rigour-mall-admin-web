@@ -35,8 +35,8 @@ function confirm() {
       <p>订单编号 {{ account.orderNo }}　未收金额 {{ money(account.unpaidAmount) }}</p>
       <div class="form-grid">
         <label class="field"><span>本次收款金额（元）</span><input v-model="form.amount" readonly /></label>
-        <label class="field"><span>交易流水号 *</span>
-          <input v-model="form.transactionNo" :readonly="!!account.transactionNo" :disabled="busy" maxlength="128" placeholder="请输入本单交易流水号" required />
+        <label class="field"><span>{{ account.paymentTxnNo ? '微信交易号' : '银行流水号' }} *</span>
+          <input v-model="form.transactionNo" :readonly="!!account.transactionNo" :disabled="busy" maxlength="128" placeholder="请输入本单实际到账流水号" required />
         </label>
       </div>
       <VoucherImages v-model="form.fileKeys" kind="receivables" :no="account.receivableNo" :disabled="busy"

@@ -51,7 +51,7 @@ function loadLabels() {
 
 const filters = ref<OrderFilters>({})
 const activeTab = shallowRef<OrderTab>(allOrders)
-const selectedOrder = ref<{ orderNo: string; mode: OrderMode; focusPendingReview: boolean }>()
+const selectedOrder = ref<{ orderNo: string; mode: OrderMode; allowedActions: string[]; focusPendingReview: boolean }>()
 const removing = ref<{ orderNo: string; version: number; key: string }>()
 const settings = ref<'cash' | 'account'>()
 const accountRules = ref<AccountRules>()
@@ -186,7 +186,7 @@ function canRun(order: OrderSummary, action: string, permission = 'orders') {
 
 function openDetail(order: OrderSummary, mode: OrderMode = 'view', focusPendingReview = false) {
   if (!canOpenOrder(mode, order.allowedActions, can)) return
-  selectedOrder.value = { orderNo: order.orderNo, mode, focusPendingReview }
+  selectedOrder.value = { orderNo: order.orderNo, mode, allowedActions: order.allowedActions, focusPendingReview }
 }
 
 function startDelete(order: OrderSummary) {
@@ -231,18 +231,20 @@ function downloadList() {
 }
 
 function creditWarning(order: OrderSummary) {
-  if (order.settlementMode !== 'CREDIT' || order.creditDays === 0 || order.paymentStatus === 'CANCELED') return null
+  if (order.settlementMode !== 'CREDIT' || order.paymentStage !== 'RELEASED' || order.creditDays === 0 || order.paymentStatus === 'CANCELED') return null
+  if (order.paymentWarning?.trim()) return null
   const dueStatus = labels.value.creditDueStatus
   if (order.paymentStatus === 'PAID') return { label: statusText(dueStatus, 'SETTLED') }
   const remaining = daysUntilDue(order.dueDate ?? '')
-  if (!Number.isFinite(remaining)) return { label: '到期日待核验' }
+  if (!Number.isFinite(remaining)) return null
   const ordered = formatCatalogTime(order.createdAt).split(' ')[0]
   const stage = riskStage(accountRules.value?.risk, remaining, -daysUntilDue(ordered))
+  const reminder = remaining >= 0 && remaining <= (accountRules.value?.remindDays ?? -1)
   return {
-    label: statusText(dueStatus, stage),
+    label: reminder && stage === 'NOT_DUE' ? '到期提醒' : statusText(dueStatus, stage),
     overdueDays: stage === 'LEGAL_REVIEW' ? -remaining : undefined,
-    color: stage === 'LEGAL_REVIEW' || stage === 'CONTROL' ? '#ba2640' : remaining < 0 || stage === 'FOLLOW_UP' ? '#e99b22' : '#387fed',
-    days: remaining < 0 ? `逾期 ${Math.abs(remaining)} 天` : `剩 ${remaining} 天`,
+    color: stage === 'LEGAL_REVIEW' || stage === 'CONTROL' ? '#ba2640' : remaining < 0 || reminder || stage === 'FOLLOW_UP' ? '#e99b22' : '#387fed',
+    days: remaining < 0 ? `逾期 ${Math.abs(remaining)} 天` : remaining === 0 ? '今日到期' : `剩 ${remaining} 天`,
   }
 }
 
@@ -262,7 +264,7 @@ onMounted(() => {
 </script>
 
 <template>
-  <div class="orders-page">
+  <div v-if="can('orders')" class="orders-page">
     <PageTitle eyebrow="MODULE 11 · ORDER CENTER" />
 
     <div class="stat-grid">
@@ -417,10 +419,8 @@ onMounted(() => {
                 <td><span class="chip" :class="chipTone(order.settlementMode)">{{ paymentModeLabel(labels, order.settlementMode, order.termCode, order.creditDays) }}</span></td>
                 <td><span class="chip" :class="chipTone(order.paymentStatus)">{{ statusText(labels.paymentStatus, order.paymentStatus) }}</span></td>
                 <td class="order-warning-cell">
-                  <small v-if="order.settlementMode === 'CREDIT' && order.dueDate" class="order-cell-note">
-                    {{ order.dueDate }} 到期
-                  </small>
                   <template v-for="warning in [creditWarning(order)]" :key="order.orderNo">
+                    <small v-if="warning && order.dueDate" class="order-cell-note">{{ order.dueDate }} 到期</small>
                     <span v-if="warning" class="order-warning" :style="{ '--warning-color': warning.color }" :title="order.dueDate || undefined">
                       <i v-if="warning.color" aria-hidden="true" />{{ warning.label }} <small v-if="warning.days">{{ warning.days }}</small>
                     </span>
@@ -472,7 +472,7 @@ onMounted(() => {
       </template>
     </EditorDialog>
     <OrderDetailDialog
-      v-if="selectedOrder" :key="selectedOrder.orderNo" :order-no="selectedOrder.orderNo" :mode="selectedOrder.mode" :labels="labels"
+      v-if="selectedOrder && canOpenOrder(selectedOrder.mode, selectedOrder.allowedActions, can)" :key="selectedOrder.orderNo" :order-no="selectedOrder.orderNo" :mode="selectedOrder.mode" :labels="labels"
       manage-after-sales :focus-pending-review="selectedOrder.focusPendingReview"
       @close="selectedOrder = undefined" @saved="refreshOrders" @refresh="refreshOrders"
     />

@@ -486,3 +486,36 @@ test('现金规则删除冲突关闭旧确认，刷新后需重新选中，避�
   assert.equal(writes, 1)
   assert.equal(reads, 2)
 })
+
+test('退款后详情独立展示支付、核销和退款状态，内部核验信息不覆盖业务状态', async t => {
+  const order = { orderNo: 'DD771', allowedActions: ['VIEW_ORDER'], settlementMode: 'CASH',
+    paymentStage: 'RELEASED', paymentStatus: 'PAID', paymentWarning: '已全额退款' }
+  t.mock.method(globalThis, 'fetch', async () => Response.json({ order, items: [],
+    payment: { financialStatus: 'CONFIRMED', refundStatus: 'SUCCESS' } }))
+  const labels = { paymentStatus: { PAID: '已支付' }, financialStatus: { AUTO_SETTLED: '已核销' },
+    payMode: { CASH: '现金支付' }, refundStatus: { SUCCESS: '退款成功' } }
+  const { state } = await dialog(t, 'OrderDetailDialog', { orderNo: 'DD771', labels })
+  await setImmediate()
+  assert(!state.paymentFacts.flat().includes(order.paymentWarning))
+  assert.deepEqual(state.paymentFacts[1], ['支付状态', '已支付', 'chip-success'])
+  assert.deepEqual(state.paymentFacts[2], ['系统核销', '已核销', 'chip-success'])
+  assert.equal(state.paymentFacts[3][1], '退款成功')
+})
+
+test('订单账期异常不展示额外文案、错误逾期天数或催收动作', async t => {
+  t.mock.method(globalThis, 'fetch', async path => {
+    if (path.includes('/dicts')) {
+      const params = new URL(path, 'http://localhost').searchParams
+      return Response.json(Object.fromEntries(params.get('codes').split(',').map(code => [code, [{ code: 'TEST', label: '测试' }]])))
+    }
+    if (path.includes('/account-rules')) return Response.json({})
+    return Response.json({ page: 1, size: 10, total: 0, items: [], stats: { pendingReviewOrderCount: 0, pendingReviewCount: 0 } })
+  })
+  const { state } = await dialog(t, 'Orders', {}, salePermissions)
+  await setImmediate()
+  const order = { settlementMode: 'CREDIT', paymentStage: 'RELEASED', paymentStatus: 'UNPAID', creditDays: 30, createdAt: '2021-01-01', dueDate: '2021-01-31' }
+  assert(state.creditWarning(order).days.includes('逾期'))
+  assert.equal(state.creditWarning({ ...order, paymentWarning: '账期合同缺失' }), null)
+  assert.equal(state.creditWarning({ ...order, dueDate: null }), null)
+  assert.equal(state.creditWarning({ ...order, paymentStage: 'PENDING_SIGN' }), null)
+})

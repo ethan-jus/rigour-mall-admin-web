@@ -28,7 +28,7 @@ export function salesChoices(detail: OrderDetail) {
   const goods = detail.amounts.goodsAmount
   const cash = detail.order.settlementMode === 'CASH' && detail.order.paymentStatus === 'UNPAID' && !detail.order.closedAt
   const options = cash && discount?.eligible ? discount.options.filter(option =>
-    option.ruleId && option.rateBps >= 9500 && option.rateBps <= 9900 && option.rateBps % 100 === 0 &&
+    option.ruleId && Number.isInteger(option.rateBps) && option.rateBps >= 1000 && option.rateBps <= 10000 && option.rateBps % 100 === 0 &&
     validAmount(option.previewPayableAmount) && validAmount(goods) &&
     (option.minOrderAmount == null || (validAmount(option.minOrderAmount) && goods >= option.minOrderAmount)),
   ) : []
@@ -40,7 +40,14 @@ export function salesChoices(detail: OrderDetail) {
 /** 仅列出通过规则筛选的实际档位，多条规则的授权可能不连续。 */
 export function salesRateText(options: SalesDiscountOption[]) {
   const rates = [...new Set(options.map(option => option.rateBps))].sort((a, b) => a - b)
-  return rates.length ? rates.map(bps => bps / 1000).join('、') + ' 折' : '—'
+  const ranges: string[] = []
+  for (let i = 0; i < rates.length; i++) {
+    const start = i
+    while (rates[i + 1] === rates[i] + 100) i++
+    if (i - start >= 2) ranges.push(rates[start] / 1000 + '～' + rates[i] / 1000)
+    else ranges.push(...rates.slice(start, i + 1).map(rate => String(rate / 1000)))
+  }
+  return ranges.length ? ranges.join('、') + ' 折' : '—'
 }
 
 /** 保留当前报价时不产生改价记录，撤销时只提交 RESTORE，不回传旧规则或客户金额。 */

@@ -8,8 +8,8 @@ const templatesPath = `${adminPath}/contract/templates`
 
 /** 后台维护的定期现金折扣及销售折扣授权范围。 */
 export interface CashRuleDraft {
-  /** 稳定的规则编码，由管理者维护。 */
-  ruleCode: string
+  /** 新增时省略，编辑时保持原编码。 */
+  ruleCode?: string
   /** 展示给管理者和适用订单的规则名称。 */
   ruleName: string
   /** 适用省级区划码，空数组表示全国。 */
@@ -32,6 +32,8 @@ export interface CashRuleDraft {
 
 /** 服务端存储的一条现金折扣规则。 */
 export interface CashRule extends CashRuleDraft {
+  /** 服务器分配的业务编号，历史规则沿用原号。 */
+  ruleCode: string
   /** 规则主键，以字符串传递。 */
   id: string
   /** 人工启用状态，命中时还需核对实际有效时间。 */
@@ -88,9 +90,11 @@ function writeJson(path: string, method: string, payload?: unknown, key?: string
 }
 
 export function saveCashRule(draft: CashRuleDraft, key: string, existing?: CashRule) {
-  return existing
-    ? writeJson(cashRuleUrl(existing.id), 'PUT', { ...draft, version: existing.version }, key)
-    : writeJson(cashRulesPath, 'POST', draft, key)
+  if (existing) return writeJson(cashRuleUrl(existing.id), 'PUT', {
+    ...draft, ruleCode: existing.ruleCode, version: existing.version,
+  }, key)
+  if (draft.ruleCode !== undefined) throw new Error('新增折扣规则由系统生成编号')
+  return writeJson(cashRulesPath, 'POST', draft, key)
 }
 
 export function setCashRuleEnabled(rule: CashRule, enabled: boolean, key: string) {
@@ -116,12 +120,55 @@ export interface RiskSettings {
   stageOneDays: number
   stageTwoDays: number
 }
-/** 全局折扣、额度和提醒在本窗口只读。 */
-export interface AccountRules {
-  version: number
+/** 与支付档位共同保存、按版本生效的商城规则。 */
+export interface CheckoutSettings {
+  /** 基础折扣须明确启用，不能按已有折数推定。 */
+  cashDiscountEnabled: boolean
+  /** 基础现金折数，10 为原价。 */
   cashDiscount: number
+  /** 单俱乐部新授信默认额度，单位为元。 */
   accountLimit: number
+  /** 到期前提醒的自然日数，0 表示到期当天。 */
   remindDays: number
+}
+
+/** 文本框保留用户输入，提交前统一校验精度与范围。 */
+export interface CheckoutEditor {
+  cashDiscountEnabled: boolean
+  cashDiscount: string
+  accountLimit: string
+  remindDays: string
+}
+
+export function checkoutDraft(saved: CheckoutSettings): CheckoutEditor {
+  return {
+    cashDiscountEnabled: saved.cashDiscountEnabled,
+    cashDiscount: String(saved.cashDiscount ?? ''),
+    accountLimit: String(saved.accountLimit ?? ''),
+    remindDays: String(saved.remindDays ?? ''),
+  }
+}
+
+export function checkoutValues(input: CheckoutEditor): CheckoutSettings {
+  const { cashDiscountEnabled } = input
+  const cashDiscount = Number(input.cashDiscount)
+  const accountLimit = Number(input.accountLimit)
+  const remindDays = Number(input.remindDays)
+  const decimal = /^\d+(?:\.\d{1,2})?$/
+  if (typeof cashDiscountEnabled !== 'boolean') throw new Error('请确认基础现金折扣启用状态')
+  if (!decimal.test(input.cashDiscount) || cashDiscount < 0.01 || cashDiscount > 10) {
+    throw new Error('基础现金折扣须为 0.01 至 10 折，最多两位小数')
+  }
+  // 超过 2^46 元时 JS 无法逐分区分相邻金额，须避免已读取金额被静默舍入写回。
+  if (!decimal.test(input.accountLimit) || accountLimit >= 2 ** 46) {
+    throw new Error('账期额度须为非负金额，最多两位小数，且小于 70,368,744,177,664 元')
+  }
+  if (!/^\d+$/.test(input.remindDays) || remindDays > 30) throw new Error('到期提醒须为 0 至 30 的整数')
+  return { cashDiscountEnabled, cashDiscount, accountLimit, remindDays }
+}
+
+export interface AccountRules extends CheckoutSettings {
+  version: number
   defaultTermCode: string
   modes: TermOption[]
   risk: RiskSettings
@@ -152,9 +199,9 @@ export function getAccountRules(signal?: AbortSignal) {
   return read<AccountRules>(accountRulesPath, signal)
 }
 
-export async function saveAccountRules(version: number, modes: TermOption[], preferred: number) {
+export async function saveAccountRules(version: number, modes: TermOption[], preferred: number, editor?: CheckoutEditor) {
   validateTerms(modes, preferred)
-  const body = { version, modes: modes.map(({ termCode, name, days, enabled }, index) =>
+  const body = { version, ...(editor && checkoutValues(editor)), modes: modes.map(({ termCode, name, days, enabled }, index) =>
     ({ termCode, name, days, enabled, preferred: index === preferred })) }
   return (await writeJson(accountRulesPath, 'PUT', body)).json() as Promise<AccountRules>
 }

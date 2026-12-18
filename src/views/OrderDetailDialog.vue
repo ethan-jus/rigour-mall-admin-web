@@ -516,7 +516,7 @@ onMounted(loadDetail)
             <div v-if="detail.invoice?.documentType"><dt>票据方向</dt><dd>{{ invoiceText(statusText(props.labels.documentType, detail.invoice.documentType)) }}</dd></div>
             <div><dt>申请时间</dt><dd>{{ invoiceText(formatCatalogTime(detail.invoice?.appliedAt)) }}</dd></div>
             <div><dt>开票时间</dt><dd>{{ invoiceText(formatCatalogTime(detail.invoice?.issuedAt)) }}</dd></div>
-            <div v-if="detail.invoice?.blockedReason"><dt>暂缓原因</dt><dd>{{ detail.invoice.blockedReason }}</dd></div>
+            <div v-if="detail.invoice?.blockedReason && !detail.order.paymentWarning?.trim()"><dt>暂缓原因</dt><dd>{{ detail.invoice.blockedReason }}</dd></div>
             <div v-if="!readonly && detail.invoice?.status === 'ISSUED' && detail.invoice.requestNo && detail.invoice.hasFile
               && can('invoiceDone') && can('invoiceDone.preview')">
               <dt>发票原件</dt>

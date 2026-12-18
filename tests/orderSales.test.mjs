@@ -44,13 +44,14 @@ test('折前金额达到门槛时可按服务端报价覆盖 8 折，价格包�
   assert.equal(salesChange(data, key, '').body, undefined)
 })
 
-test('同一授权只展示一次，折扣值限定 9.5 至 9.9 折、步长 0.1', () => {
+test('同一授权只展示一次，按接口返回的授权校验 1 至 10 折、步长 0.1', () => {
   const data = order()
-  data.salesDiscount.options = [9400,9500,9550,9800,9900,10000].map(rateBps => ({ ...option, rateBps }))
+  data.salesDiscount.options = [900,1000,7300,9400,9500,9550,9800,9900,10000,10100,'7800'].map(rateBps => ({ ...option, rateBps }))
   const { options, rules } = salesChoices(data)
-  assert.deepEqual(options.map(o=>o.rateBps), [9500,9800,9900])
+  assert.deepEqual(options.map(o=>o.rateBps), [1000,7300,9400,9500,9800,9900,10000])
   assert.equal(rules.length, 1)
-  assert.equal(salesChange(data, '427:9400', '').body, undefined)
+  assert.equal(salesChange(data, '427:9400', '').body.rateBps, 9400)
+  assert.equal(salesChange(data, '427:9300', '').body, undefined)
   data.salesDiscount.options = [{ ...option, previewPayableAmount: null }]
   assert.deepEqual(salesChoices(data).options, [])
 })
@@ -146,4 +147,24 @@ test('打印整箱成交保留成交和基础单价，赠品、旧快照及多�
   assert.equal(values('商品名称')[1], '赠送品 · 体验款')
   assert.equal(values('折扣')[0], '9.8 折')
   assert.match(values('小计')[0], /235\.20/)
+})
+
+test('支付冲突、退款及缺合同保持实际支付状态，打印不新增内部核验信息', () => {
+  const dict = { ...labels, paymentStatus: { PAID: '已支付', UNPAID: '待支付' } }
+  const data = { ...order(), items: [] }
+  for (const [settlementMode, paymentStatus, paymentWarning] of [
+    ['CASH', 'PAID', '缺少有效收款凭据'],
+    ['CASH', 'PAID', '已退款'],
+    ['CREDIT', 'UNPAID', '账期合同缺失'],
+  ]) {
+    data.order = { ...data.order, settlementMode, paymentStage: 'RELEASED', paymentStatus, paymentWarning }
+    const facts = Object.fromEntries(printFields(data, dict).facts)
+    assert.equal(facts['支付状态'], dict.paymentStatus[paymentStatus])
+    assert.equal(facts['核查提示'], undefined)
+    assert(!Object.values(facts).includes(paymentWarning))
+  }
+  data.order.paymentWarning = ' '
+  const normal = Object.fromEntries(printFields(data, dict).facts)
+  assert.equal(normal['支付状态'], '待支付')
+  assert.equal(normal['核查提示'], undefined)
 })

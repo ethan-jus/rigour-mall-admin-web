@@ -155,7 +155,7 @@ test('普通 HTTP 未提供 randomUUID 时，调价、删除订单和现金折�
   await saveOrderPrice('DD01', change, adjustmentKey)
   await saveOrderPrice('DD01', change, adjustmentKey)
   await deleteOrder('DD01', 8, newRequestKey())
-  await saveCashRule({ ruleCode: 'QA-CASH-01' }, newRequestKey())
+  await saveCashRule({ ruleName: '器材优惠' }, newRequestKey())
   await setCashRuleEnabled(rule, false, newRequestKey())
   await deleteCashRule(rule, newRequestKey())
   assert.equal(keys.length, 6)
@@ -170,12 +170,13 @@ test('cash rules, account rules and contract publication use their independent e
     seen.push([path, init.method, init.headers.get('Idempotency-Key'), init.body && JSON.parse(init.body)])
     return Response.json({})
   })
-  const cash = { ruleCode: 'QA-CASH-01', provinceCodes: ['410000'], validTo: null, salesMinRateBps: 9500 }
-  const rule = { ...cash, id: '81', version: 2 }
+  const cash = { provinceCodes: ['410000'], validTo: null, salesMinRateBps: 9500 }
+  const rule = { ...cash, ruleCode: 'CD81', id: '81', version: 2 }
   const settings = { version: 3, modes: [{ termCode: 'CASH', name: '现金即时支付', days: 0, enabled: true, preferred: true }] }
   const template = { templateCode: 'CT-03', version: 4 }
+  assert.throws(() => saveCashRule({ ...cash, ruleCode: 'CD81' }, 'bad-create'), /生成编号/)
   await saveCashRule(cash, 'cash-create')
-  await saveCashRule(cash, 'cash-update', rule)
+  await saveCashRule({ ...cash, ruleCode: 'CD99' }, 'cash-update', rule)
   await setCashRuleEnabled(rule, true, 'cash-status')
   await saveAccountRules(settings.version, settings.modes, 0)
   await confirmContractTemplate(template, '真实合同正文')
@@ -183,7 +184,7 @@ test('cash rules, account rules and contract publication use their independent e
   await getOrderContract('DD-08')
   assert.deepEqual(seen, [
     ['/api/admin/v1/trade/order-cash-discount-rules', 'POST', 'cash-create', cash],
-    ['/api/admin/v1/trade/order-cash-discount-rules/81', 'PUT', 'cash-update', { ...cash, version: 2 }],
+    ['/api/admin/v1/trade/order-cash-discount-rules/81', 'PUT', 'cash-update', { ...cash, ruleCode: 'CD81', version: 2 }],
     ['/api/admin/v1/trade/order-cash-discount-rules/81/status', 'PATCH', 'cash-status', { version: 2, enabled: true }],
     ['/api/admin/v1/credit/account-rules', 'PUT', null, settings],
     ['/api/admin/v1/contract/templates/CT-03/versions', 'POST', null, { version: 4, content: '真实合同正文' }],
