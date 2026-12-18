@@ -1,4 +1,5 @@
 import { query, read, request, saveDownload } from './http.ts'
+import type { Action as AfterSaleAction } from './afterSale.ts'
 import type { PlanView } from './stockPlans.ts'
 import type { Page } from './system.ts'
 
@@ -207,6 +208,8 @@ interface OrderDeliveryLeg {
 }
 
 interface OrderAfterSale {
+  /** 缺失时仅展示已有摘要，不推断办理权限。 */
+  allowedActions?: AfterSaleAction[]
   /** 售后业务编号。 */
   afterSaleNo: string
   /** 申请退换的商品名称。 */
