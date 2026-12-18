@@ -1,16 +1,19 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, shallowRef } from 'vue'
+import { checkRows, type RowLocator } from '../api/rowError'
 import { ApiError } from '../api/http'
 import { acceptTask, listFulfillmentTasks, shipTask, stockTime, type FulfillmentTask, type TaskTarget } from '../api/inventory'
 import { listCarriers, newRequestKey } from '../api/supply'
 import type { Page } from '../api/system'
 import type { Warehouse } from '../api/warehouses'
+import SupplyPages from '../components/SupplyPages.vue'
 import EditorDialog from '../components/EditorDialog.vue'
 import EvidencePhotos from '../components/EvidencePhotos.vue'
 import CopyNumber from '../components/CopyNumber.vue'
 import Pager from '../components/Pager.vue'
 import { hasGlobalPermission } from '../router'
 import StockOrder from './StockOrder.vue'
+import { useSupplyMemory } from './supplyMemory'
 import { useTask } from '../task'
 import { acceptanceBody, acceptanceDraft, canRegister } from './customerAcceptance'
 import { timestamp } from './stockPlan'
@@ -22,7 +25,8 @@ const orderNo = ref('')
 const keyword = ref('')
 const stage = ref('')
 const target = ref(initial)
-const size = ref(20)
+const size = ref(10)
+const locator = ref<RowLocator>()
 const data = shallowRef<Page<FulfillmentTask>>()
 const selected = shallowRef<FulfillmentTask>()
 const draft = ref<ReturnType<typeof acceptanceDraft>>()
@@ -40,32 +44,41 @@ let requestKey = ''
 function preciseTime(value: string | null) {
   return timestamp(value) + (value?.match(/\.\d+/)?.[0] ?? '')
 }
-async function load(page: number, count = size.value) {
-  data.value = undefined
-  const result = await listFulfillmentTasks(warehouse.id, page, applied.keyword, {
-    ...target.value, stage: applied.stage, size: count,
+const precise = !!(initial.shipmentNo || initial.taskNo)
+const position = useSupplyMemory('tasks:' + warehouse.id, () => !precise && data.value ? {
+  page: data.value.page, size: size.value, ...applied,
+} : undefined)
+
+async function load(page: number, count = size.value, query = applied, focus = target.value) {
+  const result = await listFulfillmentTasks(warehouse.id, page, query.keyword, {
+    ...focus, stage: query.stage, size: count,
   })
   const last = Math.max(1, Math.ceil(result.total / result.size))
   if (page > last) {
-    await load(last, count)
+    await load(last, count, query, focus)
     return
   }
   size.value = result.size
   data.value = result
+  applied = query
+  target.value = focus
 }
 function search(reset = false) {
-  void run(() => {
-    if (reset) {
-      target.value = {}
-      keyword.value = stage.value = ''
-    }
-    applied = { keyword: keyword.value, stage: stage.value }
-    return load(1)
+  void run(async () => {
+    const query = reset ? { keyword: '', stage: '' } : { keyword: keyword.value, stage: stage.value }
+    await load(1, size.value, query, reset ? {} : target.value)
+    if (reset) keyword.value = stage.value = ''
   })
 }
 onMounted(async () => {
+  if (!precise && position) {
+    keyword.value = position.keyword
+    stage.value = position.stage
+    await run(() => load(position.page, position.size, { keyword: keyword.value, stage: stage.value }))
+    return
+  }
   await run(() => load(1))
-  if ((initial.shipmentNo || initial.taskNo) && data.value?.items.length === 1) open(data.value.items[0])
+  if (precise && data.value?.items.length === 1) open(data.value.items[0])
 })
 
 function open(task: FulfillmentTask) {
@@ -85,8 +98,10 @@ function open(task: FulfillmentTask) {
 
 async function refresh(message = '') {
   selected.value = undefined
+  const page = data.value?.page ?? 1
+  data.value = undefined
   try {
-    await load(data.value?.page ?? 1)
+    await load(page)
   } catch (cause) {
     emit('refresh')
     if (message) throw new Error(message + '。任务刷新失败，请刷新列表核对，勿重复提交。')
@@ -104,7 +119,7 @@ function closeDetail() {
 function submit(task: FulfillmentTask) {
   if (locked.value || (!task.canShip && !(draft.value && mayAccept.value))) return
   void run(async () => {
-    const acceptance = draft.value && acceptanceBody(task, draft.value, requestKey)
+    const acceptance = draft.value && checkRows(locator.value, () => acceptanceBody(task, draft.value!, requestKey))
     let message
     try {
       if (acceptance) {
@@ -151,6 +166,9 @@ function submit(task: FulfillmentTask) {
       <span class="spacer" />
       <button class="btn" type="button" :disabled="busy" @click="run(() => load(data?.page ?? 1))">刷新</button>
     </form>
+    <p v-if="data && !busy && (keyword !== applied.keyword || stage !== applied.stage)" class="muted">
+      列表仍沿用上次成功查询的条件。
+    </p>
     <div v-if="data" class="table-wrap">
       <table class="data-table">
         <thead><tr>
@@ -194,40 +212,47 @@ function submit(task: FulfillmentTask) {
       </p>
     </div>
     <p v-else-if="busy" class="empty-state" role="status">正在加载出库任务…</p>
-    <Pager v-if="data" v-bind="data" selectable :busy="busy"
+    <Pager supply v-if="data" v-bind="data" selectable :busy="busy"
       @change="page => run(() => load(page))" @resize="count => run(() => load(1, count))" />
   </EditorDialog>
   <EditorDialog v-if="selected" :size="draft || selected.acceptanceNo ? 'xl' : 'lg'" :title="warehouse.name + ' · ' + selected.orderNo"
     :description="'任务号 ' + selected.taskNo + ' · ' + stages[selected.stage] + ' · 数量单位为件'" @close="closeDetail">
-    <div class="table-wrap">
-      <table class="data-table line-table">
-        <thead><tr>
-          <th>商品 / SKU</th><th>订单行</th><th>需求</th><th>预占</th><th>缺货</th><th>实发</th><th>加急备货单号</th>
-          <template v-if="draft || selected.acceptanceNo"><th>客户实签</th><th>客户拒收</th></template>
-        </tr></thead>
-        <tbody>
-          <tr v-for="(line, index) in selected.lines" :key="line.itemKind + ':' + line.lineId">
-            <td class="wrap-cell">{{ line.productName }}<span class="cell-sub">{{ line.skuCode }}</span></td>
-            <td>{{ line.itemKind === 'GIFT' ? '赠品' : '实购' }}<span class="cell-sub">{{ line.lineId }}</span></td>
-            <td>{{ line.quantity }}</td><td>{{ line.reservedQty }}</td>
-            <td><b :class="{ shortage: line.shortageQty }">{{ line.shortageQty }}</b></td>
-            <td>{{ line.shippedQty }}</td><td>{{ line.urgentPlanNo || '—' }}</td>
-            <template v-if="draft">
-              <td v-for="field in (['acceptedQty', 'rejectedQty'] as const)" :key="field">
-                <label class="field">
-                  <input v-model.number="draft.quantities[index][field]" type="number" form="customer-acceptance" required
-                    min="0" :max="line.shippedQty" step="1" :disabled="locked || uncertain"
-                    :aria-label="'第 ' + (index + 1) + ' 行' + (field === 'acceptedQty' ? '实签件数' : '拒收件数')" />
-                </label>
-              </td>
-            </template>
-            <template v-else-if="selected.acceptanceNo">
-              <td>{{ line.acceptedQty ?? '—' }}</td><td>{{ line.rejectedQty ?? '—' }}</td>
-            </template>
-          </tr>
-        </tbody>
-      </table>
-    </div>
+    <SupplyPages ref="locator" :busy="locked" :rows="selected.lines" v-slot="{ part, offset }">
+      <div class="table-wrap">
+        <table class="data-table line-table">
+          <thead><tr>
+            <th>序号</th><th>商品 / SKU</th><th>订单行</th><th>需求</th><th>预占</th><th>缺货</th><th>实发</th><th>加急备货单号</th>
+            <template v-if="draft || selected.acceptanceNo"><th>客户实签</th><th>客户拒收</th></template>
+          </tr></thead>
+          <tbody>
+            <tr v-for="(line, index) in part" :key="line.itemKind + ':' + line.lineId">
+              <td class="idx">{{ offset + index + 1 }}</td>
+              <td class="wrap-cell">{{ line.productName }}<span class="cell-sub">{{ line.skuCode }}</span></td>
+              <td>{{ line.itemKind === 'GIFT' ? '赠品' : '实购' }}<span class="cell-sub">{{ line.lineId }}</span></td>
+              <td>{{ line.quantity }}</td><td>{{ line.reservedQty }}</td>
+              <td><b :class="{ shortage: line.shortageQty }">{{ line.shortageQty }}</b></td>
+              <td>{{ line.shippedQty }}</td><td>{{ line.urgentPlanNo || '—' }}</td>
+              <template v-if="draft">
+                <td v-for="field in (['acceptedQty', 'rejectedQty'] as const)" :key="field">
+                  <label class="field">
+                    <input v-model.number="draft.quantities[offset + index][field]" type="number" form="customer-acceptance" required
+                      min="0" :max="line.shippedQty" step="1" :disabled="locked || uncertain"
+                      :aria-label="'第 ' + (offset + index + 1) + ' 行' + (field === 'acceptedQty' ? '实签件数' : '拒收件数')" />
+                  </label>
+                </td>
+              </template>
+              <template v-else-if="selected.acceptanceNo">
+                <td>{{ line.acceptedQty ?? '—' }}</td><td>{{ line.rejectedQty ?? '—' }}</td>
+              </template>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </SupplyPages>
+    <p v-if="draft" class="inline-note">
+      共 {{ selected.lines.length }} 行 · 全部页实签 {{ draft.quantities.reduce((n, r) => n + Number(r.acceptedQty), 0) }} 件，
+      拒收 {{ draft.quantities.reduce((n, r) => n + Number(r.rejectedQty), 0) }} 件。提交时核对整批明细。
+    </p>
     <p v-if="selected.blockedReason" class="inline-note">{{ selected.blockedReason }}</p>
     <dl v-if="selected.shipmentNo" class="facts">
       <dt>配送批次</dt><dd><CopyNumber :value="selected.shipmentNo" /></dd>

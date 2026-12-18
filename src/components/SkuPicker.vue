@@ -15,7 +15,7 @@ const { busy, run } = useTask()
 const keyword = ref(searchTerm)
 const products = ref<Page<Sku>>()
 let applied = searchTerm
-function search(page = 1, term = keyword.value, size = products.value?.size ?? 20) {
+function search(page = 1, term = keyword.value, size = products.value?.size ?? 10) {
   void run(async () => {
     products.value = await searchSkus(term, page, size)
     applied = term
@@ -31,6 +31,7 @@ onMounted(() => search())
       <button class="btn btn-primary" :disabled="busy">查询</button>
       <button type="button" class="btn" :disabled="busy" @click="keyword = ''; search()">重置</button>
     </form>
+    <p v-if="products && !busy && keyword !== applied" class="muted">列表仍沿用上次成功查询的条件。</p>
     <div v-if="products" class="table-wrap">
       <table class="data-table">
         <thead>
@@ -52,7 +53,7 @@ onMounted(() => search())
       </table>
       <p v-if="!products.items.length && !busy" class="empty-state">暂无符合条件的可用商品</p>
     </div>
-    <Pager v-if="products" v-bind="products" selectable :busy="busy"
+    <Pager supply v-if="products" v-bind="products" selectable :busy="busy"
       @change="search($event, applied)" @resize="search(1, applied, $event)" />
     <div class="form-actions"><button class="btn btn-primary" :disabled="busy" @click="emit('close')">完成选择（{{ selected.length }} / {{ limit }}）</button></div>
   </EditorDialog>

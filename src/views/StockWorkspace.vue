@@ -7,6 +7,7 @@ import {
 import { listWarehouseOptions, type WarehouseOption } from '../api/supply'
 import type { Page } from '../api/system'
 import { can, hasGlobalPermission } from '../router'
+import { useSupplyMemory } from './supplyMemory'
 import { useTask } from '../task'
 import { toast } from '../toast'
 import EditorDialog from '../components/EditorDialog.vue'
@@ -96,6 +97,7 @@ async function load(page = data.value.page, params = applied.value, size = data.
   warehouses.value = options
 }
 function search(reset = false) {
+  if (busy.value) return
   if (reset) {
     Object.assign(filters, initial)
     dateFilters.value = false
@@ -155,7 +157,16 @@ function remove(row: Plan) {
     if (!removed) throw new Error(error.value)
   }, '已删除草稿')
 }
-onMounted(() => search())
+const position = useSupplyMemory(view, () => summary.value && ({
+  filters: { ...applied.value }, page: data.value.page, size: data.value.size, dates: dateFilters.value,
+}))
+onMounted(() => {
+  if (position) {
+    Object.assign(filters, position.filters)
+    dateFilters.value = position.dates
+  }
+  void run(() => load(position?.page, { ...filters }, position?.size))
+})
 </script>
 
 <template>
@@ -243,7 +254,7 @@ onMounted(() => search())
         <button class="btn btn-sm" :disabled="busy" @click="run(() => load())">刷新</button>
       </div>
     </div>
-    <div class="table-wrap">
+    <div class="table-wrap supply-table">
       <table class="data-table">
         <thead>
           <tr>
@@ -339,13 +350,13 @@ onMounted(() => search())
     <p v-if="!data.items.length && !busy && !error" class="empty-state">
       {{ arrivals ? '暂无符合条件的已批准计划' : '暂无符合条件的备货计划' }}
     </p>
-    <Pager v-bind="data" selectable :busy="busy" @change="p => run(() => load(p))" @resize="resize" />
+    <Pager supply v-bind="data" selectable :busy="busy" @change="p => run(() => load(p))" @resize="resize" />
   </section>
   <StockPlanEditor v-if="editor" :original="editor === 'new' ? undefined : editor" @close="editor = undefined" @saved="saved" @invalidate="invalidate" />
   <StockPlanDetail v-if="detail" :detail="detail" :mode="mode" :warehouse-id="applied.warehouseId" :arrivals="detailView(mode, view) === 'arrivals'"
     :can-view-order="canViewOrder" @order="showOrder" @cancel-order="closeOrder"
     @close="detail = undefined" @saved="saved" @invalidate="invalidate" @open="open" />
-  <OrderDetailDialog v-if="order && canViewOrder" :order-no="order.no" :source="order.source" :labels="order.labels"
+  <OrderDetailDialog v-if="order && canViewOrder" supply :order-no="order.no" :source="order.source" :labels="order.labels"
     @close="closeOrder" />
   <EditorDialog v-if="deleting" class="supply-dialog" eyebrow="STOCK PLAN · 草稿" title="删除备货草稿" @close="!busy && (deleting = undefined)">
     <p>确认删除草稿「{{ deleting.planNo }}」及其全部明细？</p>

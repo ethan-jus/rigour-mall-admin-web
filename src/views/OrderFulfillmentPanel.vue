@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import SupplyPages from '../components/SupplyPages.vue'
 import type { OrderDisplayStatus, OrderFulfillment } from '../api/orders'
 import { statusText, type OrderLabels } from '../api/orderDisplay'
 import type { FulfillmentLine, locateSource } from './urgentPlan'
@@ -9,6 +10,7 @@ defineProps<{
   itemKinds: OrderLabels['itemKind']
   focus?: ReturnType<typeof locateSource>
   hidePlans?: boolean
+  supply?: boolean
   canOpenPlan?: (line: FulfillmentLine) => boolean
   busy?: boolean
 }>()
@@ -25,33 +27,37 @@ defineEmits<{ openPlan: [line: FulfillmentLine] }>()
       <small v-if="progress?.lines?.length">按基础件计</small>
     </header>
     <p v-if="focus?.message" class="warning">{{ focus.message }}</p>
-    <ul v-if="progress?.lines?.length">
-      <li v-for="line in progress.lines" :key="`${line.itemKind}:${line.lineId}:${line.taskNo}`"
-        :class="{ 'source-line': line === focus?.line }">
-        <div class="product">
-          <span class="kind">{{ statusText(itemKinds, line.itemKind) }}</span>
-          <strong>{{ line.productName || '—' }}</strong>
-          <span>{{ line.skuCode }}</span>
-          <span v-if="line === focus?.line" class="chip chip-warn">本次加急商品</span>
-        </div>
-        <div class="task">
-          <span>发货仓　{{ line.warehouseName?.trim() || line.warehouseCode || '-' }}</span>
-          <span>履约单号　{{ line.taskNo || '—' }}</span>
-          <span v-if="!hidePlans && line.urgentPlanNo" class="warning">加急备货单号
-            <button v-if="canOpenPlan?.(line)" class="link-btn" type="button" :disabled="busy" @click="$emit('openPlan', line)">
-              {{ line.urgentPlanNo }} ↗
-            </button>
-            <template v-else>{{ line.urgentPlanNo }}</template>
-          </span>
-        </div>
-        <dl>
-          <div><dt>应发</dt><dd>{{ line.quantity ?? '—' }}</dd></div>
-          <div><dt>已预占</dt><dd>{{ line.reservedQty ?? '—' }}</dd></div>
-          <div :class="{ warning: line.shortageQty > 0 }"><dt>缺货</dt><dd>{{ line.shortageQty ?? '—' }}</dd></div>
-          <div><dt>客户已发</dt><dd>{{ line.shippedQty ?? '—' }}</dd></div>
-        </dl>
-      </li>
-    </ul>
+    <SupplyPages v-if="progress?.lines?.length" :disabled="!supply"
+      :focus-index="progress.lines.findIndex(line => line === focus?.line)"
+      :rows="progress.lines" v-slot="{ part, offset }">
+      <ul>
+        <li v-for="(line, index) in part" :key="`${line.itemKind}:${line.lineId}:${line.taskNo}`"
+          :class="{ 'source-line': line === focus?.line }">
+          <div class="product">
+            <span class="kind">{{ statusText(itemKinds, line.itemKind) }}</span>
+            <strong><template v-if="supply">{{ offset + index + 1 }}. </template>{{ line.productName || '—' }}</strong>
+            <span>{{ line.skuCode }}</span>
+            <span v-if="line === focus?.line" class="chip chip-warn">本次加急商品</span>
+          </div>
+          <div class="task">
+            <span>发货仓　{{ line.warehouseName?.trim() || line.warehouseCode || '-' }}</span>
+            <span>履约单号　{{ line.taskNo || '—' }}</span>
+            <span v-if="!hidePlans && line.urgentPlanNo" class="warning">加急备货单号
+              <button v-if="canOpenPlan?.(line)" class="link-btn" type="button" :disabled="busy" @click="$emit('openPlan', line)">
+                {{ line.urgentPlanNo }} ↗
+              </button>
+              <template v-else>{{ line.urgentPlanNo }}</template>
+            </span>
+          </div>
+          <dl>
+            <div><dt>应发</dt><dd>{{ line.quantity ?? '—' }}</dd></div>
+            <div><dt>已预占</dt><dd>{{ line.reservedQty ?? '—' }}</dd></div>
+            <div :class="{ warning: line.shortageQty > 0 }"><dt>缺货</dt><dd>{{ line.shortageQty ?? '—' }}</dd></div>
+            <div><dt>客户已发</dt><dd>{{ line.shippedQty ?? '—' }}</dd></div>
+          </dl>
+        </li>
+      </ul>
+    </SupplyPages>
   </section>
 </template>
 

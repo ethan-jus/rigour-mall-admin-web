@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import SupplyPages from '../components/SupplyPages.vue'
 import { computed, ref } from 'vue'
 import { exportChecklist, exportPending, pending, pendingLines, printableChecklist, type Transfer } from '../api/inventory'
 import type { Sku } from '../api/supply'
@@ -46,23 +47,26 @@ function download(print: boolean) {
         <button :class="['btn btn-sm', { 'btn-soft': all }]" :disabled="busy" :aria-pressed="all" @click="all = true">本仓全部待入库</button>
       </template>
     </div>
-    <div class="table-wrap">
-      <table class="data-table">
-        <thead><tr><th>调拨单号 / 运单</th><th>商品 / 编码</th><th>调出仓库</th><th>包装参考</th><th>发出</th><th>待核件数</th><th>核对提示</th></tr></thead>
-        <tbody>
-          <tr v-for="{ transfer: t, item } in rows" :key="t.id + '-' + item.id">
-            <td>{{ t.transferNo }}<span class="cell-sub">{{ t.carrierName }} · {{ t.trackingNo }}</span></td>
-            <td class="wrap-cell">
-              <StockSku :id="item.skuId" :sku="skus.get(item.skuId)" />
-              <span class="cell-sub">来源批次 {{ item.lotId || '—' }}</span>
-            </td>
-            <td>{{ t.fromName }}</td><td>{{ item.packQty ? item.packQty + ' 件 / 箱' : '—' }}</td>
-            <td>{{ item.shippedQty }} 件</td><td><b>{{ pending(item) }}</b> 件</td>
-            <td>{{ pending(item) ? '核对商品、数量及包装' : '已核清' }}</td>
-          </tr>
-        </tbody>
-      </table>
-    </div>
+    <SupplyPages :key="String(all)" :busy="busy" :rows="rows" v-slot="{ part, offset }">
+      <div class="table-wrap">
+        <table class="data-table">
+          <thead><tr><th>序号</th><th>调拨单号 / 运单</th><th>商品 / 编码</th><th>调出仓库</th><th>包装参考</th><th>发出</th><th>待核件数</th><th>核对提示</th></tr></thead>
+          <tbody>
+            <tr v-for="({ transfer: t, item }, i) in part" :key="t.id + '-' + item.id">
+              <td class="idx">{{ offset + i + 1 }}</td>
+              <td>{{ t.transferNo }}<span class="cell-sub">{{ t.carrierName }} · {{ t.trackingNo }}</span></td>
+              <td class="wrap-cell">
+                <StockSku :id="item.skuId" :sku="skus.get(item.skuId)" />
+                <span class="cell-sub">来源批次 {{ item.lotId || '—' }}</span>
+              </td>
+              <td>{{ t.fromName }}</td><td>{{ item.packQty ? item.packQty + ' 件 / 箱' : '—' }}</td>
+              <td>{{ item.shippedQty }} 件</td><td><b>{{ pending(item) }}</b> 件</td>
+              <td>{{ pending(item) ? '核对商品、数量及包装' : '已核清' }}</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </SupplyPages>
     <p class="inline-note">
       {{ all ? '汇总本仓全部待收调拨行，不受列表筛选和分页影响。' : '包含本单全部商品，已核清的行无需再次签收。' }}
       点击下载时读取最新数据。打开可打印版后，可打印或保存为 PDF。

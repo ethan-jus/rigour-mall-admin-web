@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { stockTime } from '../api/inventory'
+import SupplyPages from '../components/SupplyPages.vue'
 import CopyNumber from '../components/CopyNumber.vue'
 import EditorDialog from '../components/EditorDialog.vue'
 
@@ -37,10 +38,12 @@ defineEmits<{ close: [] }>()
           <small>{{ dispatchedAt ? stockTime(dispatchedAt) : shippedOn }}</small>
         </div>
       </div>
-      <div v-for="item in receipts" :key="item.receiptNo || item.receivedAt" class="timeline-item done">
-        <span class="timeline-dot"></span>
-        <div class="timeline-copy"><strong>收货登记 · {{ item.receiptNo || no }}</strong><small>{{ stockTime(item.receivedAt) }}</small></div>
-      </div>
+      <SupplyPages v-if="receipts?.length" :rows="receipts" v-slot="{ part, offset }">
+        <div v-for="(item, i) in part" :key="item.receiptNo || item.receivedAt" class="timeline-item done">
+          <span class="timeline-dot"></span>
+          <div class="timeline-copy"><strong>{{ offset + i + 1 }}. 收货登记 · {{ item.receiptNo || no }}</strong><small>{{ stockTime(item.receivedAt) }}</small></div>
+        </div>
+      </SupplyPages>
     </template>
     <div class="form-actions"><button class="btn" @click="$emit('close')">返回详情</button></div>
   </EditorDialog>

@@ -1,3 +1,4 @@
+import { RowError } from '../api/rowError.ts'
 import type { CustomerAcceptance, FulfillmentTask } from '../api/inventory.ts'
 import { timestamp } from './stockPlan.ts'
 
@@ -40,11 +41,10 @@ export function acceptanceBody(
   if (!task.lines.length || task.lines.length !== quantities.length) throw new Error('请核对本批所有实发明细')
   const lines = task.lines.map(({ itemKind, lineId, shippedQty }, index) => {
     const { acceptedQty, rejectedQty } = quantities[index]
-    const label = '第 ' + (index + 1) + ' 行'
     if (acceptedQty === '' || rejectedQty === '' || !Number.isInteger(acceptedQty) || !Number.isInteger(rejectedQty) ||
-        acceptedQty < 0 || rejectedQty < 0) throw new Error(label + '实签和拒收件数须填写非负整数')
+        acceptedQty < 0 || rejectedQty < 0) throw new RowError(index, '实签和拒收件数须填写非负整数')
     if (acceptedQty + rejectedQty !== shippedQty || shippedQty <= 0) {
-      throw new Error(label + '实签与拒收之和必须等于实发件数，请先核清差异')
+      throw new RowError(index, '实签与拒收之和必须等于实发件数，请先核清差异')
     }
     return { itemKind, lineId, acceptedQty, rejectedQty }
   })

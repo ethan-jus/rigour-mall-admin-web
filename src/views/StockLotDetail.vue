@@ -5,6 +5,7 @@ import type { Warehouse } from '../api/warehouses'
 import { can } from '../router'
 import { sourcePlanViews } from './stockPlan'
 import StockSourcePlan from './StockSourcePlan.vue'
+import SupplyPages from '../components/SupplyPages.vue'
 import CopyNumber from '../components/CopyNumber.vue'
 import { useTask } from '../task'
 import EditorDialog from '../components/EditorDialog.vue'
@@ -77,24 +78,28 @@ onMounted(load)
       </dl>
       <template v-if="outgoing.length">
         <h3>关联转出</h3>
-        <div class="button-row">
-          <button v-for="t in outgoing" :key="t.id" class="btn btn-sm" @click="$emit('transfer', t)">{{ t.transferNo }} → {{ t.toName }}</button>
-        </div>
+        <SupplyPages :rows="outgoing" v-slot="{ part, offset }">
+          <div class="button-row">
+            <button v-for="(t, i) in part" :key="t.id" class="btn btn-sm" @click="$emit('transfer', t)">{{ offset + i + 1 }}. {{ t.transferNo }} → {{ t.toName }}</button>
+          </div>
+        </SupplyPages>
       </template>
       <h3>操作记录</h3>
-      <div>
-        <div v-for="(entry, i) in history" :key="i" class="timeline-item done">
-          <span class="timeline-dot"></span>
-          <div class="timeline-copy">
-            <strong>{{ ledgerLabel(entry) }} · 可用变动 {{ entry.deltaAvailable }} 件
-              <template v-if="entry.deltaReserved"> · 预占变动 {{ entry.deltaReserved }} 件</template>
-            </strong>
-            <small>{{ stockTime(entry.occurredAt) }} · <CopyNumber :value="entry.bizNo" /> · {{ entry.operatorName || '—' }}</small>
-            <small v-if="entry.reason">{{ entry.reason }}</small>
+      <SupplyPages :rows="history" v-slot="{ part, offset }">
+        <div>
+          <div v-for="(entry, i) in part" :key="offset + i" class="timeline-item done">
+            <span class="timeline-dot"></span>
+            <div class="timeline-copy">
+              <strong>{{ offset + i + 1 }}. {{ ledgerLabel(entry) }} · 可用变动 {{ entry.deltaAvailable }} 件
+                <template v-if="entry.deltaReserved"> · 预占变动 {{ entry.deltaReserved }} 件</template>
+              </strong>
+              <small>{{ stockTime(entry.occurredAt) }} · <CopyNumber :value="entry.bizNo" /> · {{ entry.operatorName || '—' }}</small>
+              <small v-if="entry.reason">{{ entry.reason }}</small>
+            </div>
           </div>
+          <span v-if="!history.length" class="muted">暂无关联记录</span>
         </div>
-        <span v-if="!history.length" class="muted">暂无关联记录</span>
-      </div>
+      </SupplyPages>
       <div class="form-actions">
         <button class="btn" @click="$emit('close')">关闭</button>
         <button v-if="warehouse.actions.includes('warehouseDetail.adjust')" class="btn btn-soft" @click="$emit('action', true)">库存更正</button>
