@@ -2,7 +2,7 @@
 import { computed, nextTick, onMounted, ref, shallowRef, watch } from 'vue'
 import { formatCatalogTime } from '../api/catalogTime'
 import {
-  canOperateInvoice, exportInvoices, getInvoices, invoiceLabels, invoiceTaxLabel, invoiceTaxSummary, loadInvoiceLabels,
+  canOperateInvoice, exportInvoices, getInvoices, invoiceLabels, invoiceTaxLabel, invoiceTaxSummary, invoiceText, loadInvoiceLabels,
   type InvoiceFilters, type InvoicePage, type InvoiceStage,
 } from '../api/invoices'
 import { chipTone, formatOrderAmount, statusText } from '../api/orderDisplay'
@@ -165,7 +165,7 @@ onMounted(() => load())
           <span class="stat-label">{{ card.label }}</span>
           <span class="stat-icon" aria-hidden="true">{{ card.icon }}</span>
         </span>
-        <span class="stat-value" :title="'detail' in card ? card.detail : undefined">{{ card.value ?? '—' }}<small v-if="card.unit" class="unit">{{ card.unit }}</small></span>
+        <span class="stat-value" :title="'detail' in card ? card.detail : undefined">{{ invoiceText(card.value) }}<small v-if="card.unit" class="unit">{{ card.unit }}</small></span>
         <span class="stat-foot">{{ card.foot }}</span>
       </button>
     </div>
@@ -213,7 +213,7 @@ onMounted(() => load())
       <div class="panel-heading">
         <div><span class="eyebrow">DATA LIST</span><h2>{{ statusText(labels.status, status) }}列表清单</h2></div>
         <div class="right">
-          <span class="count-badge">共 {{ listing.error.value ? '—' : table?.total ?? '—' }} 条</span>
+          <span class="count-badge">共 {{ listing.error.value ? '-' : table?.total ?? '-' }} 条</span>
           <button v-if="canExport" class="btn btn-sm" type="button" :disabled="blocked" @click="download">导出列表</button>
         </div>
       </div>
@@ -244,26 +244,26 @@ onMounted(() => load())
               <tr v-for="(row, index) in table.items" :key="row.requestNo">
                 <td class="idx">{{ (table.page - 1) * table.size + index + 1 }}</td>
                 <td v-if="row.payableNo">
-                  供应商进项票<small class="cell-sub">登记时间 {{ formatCatalogTime(row.createdAt) }}</small>
+                  供应商进项票<small class="cell-sub">登记时间 {{ invoiceText(formatCatalogTime(row.createdAt)) }}</small>
                 </td>
-                <td v-else><b>{{ row.requestNo }}</b><small class="cell-sub">{{ formatCatalogTime(row.createdAt) }}</small></td>
+                <td v-else><b>{{ invoiceText(row.requestNo) }}</b><small class="cell-sub">{{ invoiceText(formatCatalogTime(row.createdAt)) }}</small></td>
                 <td><span class="chip" :class="row.businessType === 'MERCHANT_ORDER' ? 'chip-brand' : 'chip-cyan'">
-                  {{ statusText(labels.business, row.businessType) }}
+                  {{ invoiceText(statusText(labels.business, row.businessType)) }}
                 </span></td>
-                <td>{{ row.applicant || '—' }}</td>
+                <td>{{ invoiceText(row.applicant) }}</td>
                 <td>
                   <InvoiceRelations :row="row" :opening-order="openingOrder" @order="openOrder" @payable="openPayable" />
                 </td>
-                <td class="wrap-cell">{{ row.title || '—' }}</td>
-                <td>{{ row.taxNo || '—' }}</td>
-                <td class="money">{{ formatOrderAmount(row.totalAmount) }}</td>
-                <td>{{ statusText(labels.type, row.invoiceType) }}</td>
+                <td class="wrap-cell">{{ invoiceText(row.title) }}</td>
+                <td>{{ invoiceText(row.taxNo) }}</td>
+                <td class="money">{{ invoiceText(formatOrderAmount(row.totalAmount)) }}</td>
+                <td>{{ invoiceText(statusText(labels.type, row.invoiceType)) }}</td>
                 <td>{{ invoiceTaxLabel(labels.taxHistory, row.taxRate) }}</td>
                 <td>
-                  {{ row.invoiceNo || (pending ? '—' : '未登记') }}
-                  <small v-if="!pending && row.issuedAt" class="cell-sub">开票日期 {{ formatCatalogTime(row.issuedAt).slice(0, 10) }}</small>
+                  {{ invoiceText(row.invoiceNo) }}
+                  <small v-if="!pending && row.issuedAt" class="cell-sub">开票日期 {{ invoiceText(formatCatalogTime(row.issuedAt).slice(0, 10)) }}</small>
                 </td>
-                <td class="state-cell"><span class="chip" :class="chipTone(row.status)">{{ statusText(labels.status, row.status) }}</span></td>
+                <td class="state-cell"><span class="chip" :class="chipTone(row.status)">{{ invoiceText(statusText(labels.status, row.status)) }}</span></td>
                 <td class="op-cell">
                   <div class="op-group">
                     <button v-if="can(menu)" class="op-btn" type="button" @click="showDetail(row.requestNo, $event.currentTarget as HTMLElement)">查看</button>

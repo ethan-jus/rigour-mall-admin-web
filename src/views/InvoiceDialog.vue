@@ -4,7 +4,7 @@ import { formatCatalogTime } from '../api/catalogTime'
 import { dictLabel, loadDicts } from '../api/dicts'
 import { ApiError } from '../api/http'
 import {
-  canOperateInvoice, invoiceTaxLabel, getInvoice, invoiceLabels, invoiceWriter, loadInvoiceLabels,
+  canOperateInvoice, invoiceTaxLabel, invoiceTaxOptions, invoiceText, getInvoice, invoiceLabels, invoiceWriter, loadInvoiceLabels,
   type InvoiceDetail, type InvoiceEdit, type InvoiceLabels, type InvoiceStage,
 } from '../api/invoices'
 import { statusGroup, type Payable } from '../api/ledgers'
@@ -162,12 +162,12 @@ onMounted(readDetail)
     <p v-else-if="!allowed" role="alert">当前权限或单据状态不允许此操作，请返回列表重新查询。</p>
     <form v-else id="invoice-form" :class="{ supplier: payable }" @submit.prevent="save">
       <dl class="invoice-meta">
-        <div v-for="[label, value] in facts" :key="label ?? ''"><dt>{{ label }}</dt><dd>{{ value || '—' }}</dd></div>
+        <div v-for="[label, value] in facts" :key="label ?? ''"><dt>{{ label }}</dt><dd>{{ invoiceText(value) }}</dd></div>
         <div v-if="row">
           <dt>{{ row.payableNo ? '关联供应商账款' : '关联商户订单' }}</dt>
           <dd>
             <slot v-if="mode === 'view' && $slots.related" name="related" :row="row" />
-            <template v-else>{{ row.payableNo ? '应付单号 ' + row.payableNo : row.orderNos?.join('、') || '—' }}</template>
+            <template v-else>{{ row.payableNo ? '应付单号 ' + row.payableNo : invoiceText(row.orderNos?.join('、')) }}</template>
           </dd>
         </div>
       </dl>
@@ -180,8 +180,8 @@ onMounted(readDetail)
           <option v-for="(label, code) in labels.type" :key="code" :value="code">{{ label }}</option>
         </select></label>
         <label class="field"><span>税率</span><select v-model="edit.taxRate">
-          <option :value="null">请选择税率</option>
-          <option v-for="(label, code) in labels.tax" :key="code" :value="code">{{ label }}</option>
+          <option v-for="option in invoiceTaxOptions(labels, edit.taxRate)" :key="option.code ?? ''"
+            :value="option.code" :disabled="option.disabled">{{ option.label }}</option>
         </select></label>
       </fieldset>
       <template v-if="mode === 'upload'">
@@ -202,9 +202,9 @@ onMounted(readDetail)
         <h3>{{ mode === 'upload' ? '当前已保存原件' : '发票原件及历史版本' }}</h3>
         <article v-for="item in row.files" :key="item.versionNo">
           <div>
-            <b>{{ item.current ? '当前原件' : '历史原件' }} · V{{ item.versionNo }} · {{ item.fileName }}</b>
-            <small>发票号码 {{ item.invoiceNo || '未登记' }} · 开票日期 {{ item.issuedAt ? formatCatalogTime(item.issuedAt).slice(0, 10) : '未登记' }}</small>
-            <small>上传时间 {{ formatCatalogTime(item.uploadedAt) }}</small>
+            <b>{{ item.current ? '当前原件' : '历史原件' }} · V{{ item.versionNo }} · {{ invoiceText(item.fileName) }}</b>
+            <small>发票号码 {{ invoiceText(item.invoiceNo) }} · 开票日期 {{ invoiceText(formatCatalogTime(item.issuedAt).slice(0, 10)) }}</small>
+            <small>上传时间 {{ invoiceText(formatCatalogTime(item.uploadedAt)) }}</small>
           </div>
           <InvoiceFileActions :request-no="row.requestNo" :version-no="item.versionNo" />
         </article>

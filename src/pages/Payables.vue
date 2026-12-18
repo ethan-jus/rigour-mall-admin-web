@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, shallowRef } from 'vue'
 import { dictLabel } from '../api/dicts'
+import { invoiceTaxLabel } from '../api/invoices'
 import { statusGroup, type Payable } from '../api/ledgers'
 import { formatOrderAmount as money } from '../api/orderDisplay'
 import EditorDialog from '../components/EditorDialog.vue'
@@ -75,7 +76,7 @@ function saved(message: string) {
             <td class="wrap-cell">{{ row.goods || '—' }}</td>
             <td class="money">{{ money(row.amount) }}</td><td class="money">{{ money(row.paidAmount) }}</td><td class="money">{{ money(row.unpaidAmount) }}</td>
             <td>{{ dictLabel(labels, 'settlement_mode', row.settlementMode) || '—' }}</td><td>{{ row.dueDate || '—' }}</td>
-            <td>{{ dictLabel(labels, 'tax_rate', row.taxRate) || '—' }}</td>
+            <td>{{ invoiceTaxLabel(labels.tax_rate, row.taxRate) }}</td>
             <td class="state-cell"><span class="chip" :class="row.status === 'PAID' ? 'chip-success' : row.status === 'CLOSED' ? 'chip-muted' : 'chip-warn'">{{ dictLabel(labels, statusGroup.payables, row.status) }}</span></td>
             <td class="op-cell">
               <button type="button" class="link-btn" @click="dialog = { no: row.payableNo, mode: 'view' }">查看</button>
