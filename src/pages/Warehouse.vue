@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, shallowRef } from 'vue'
 import { useRoute } from 'vue-router'
+import { ApiError } from '../api/http'
 import {
   activityStatus, currentPrice, downloadReceiptTemplate, exportInventory, exportLedger, getInventory,
   inventoryTotals, ledgerLabel, needsVerification, pending, pendingTaskCount, pendingTotal,
@@ -12,8 +13,10 @@ import { can as hasPage, hasGlobalPermission } from '../router'
 import StockOrder from '../views/StockOrder.vue'
 import StockSourcePlan from '../views/StockSourcePlan.vue'
 import { sourcePlanViews } from '../views/stockPlan'
+import { useSupplyMemory } from '../views/supplyMemory'
 import { useTask } from '../task'
 import { balanceTests, tabs, useWarehouseList, views } from '../views/warehouseList'
+import SupplyPages from '../components/SupplyPages.vue'
 import CopyNumber from '../components/CopyNumber.vue'
 import PageTitle from '../components/PageTitle.vue'
 import StatStrip from '../components/StatStrip.vue'
@@ -37,9 +40,12 @@ const regions = shallowRef(new Map<string, Region>())
 const data = shallowRef<Inventory>({ skus: [], balances: [], ledger: [], lots: [], transfers: [], activities: [] })
 const can = (action: string) => warehouse.value?.actions.includes('warehouseDetail.' + action)
 const {
-  view, tab, filters, page, size, selected, previous, skus, sku, balances, entries, ledgerQuery, transfers,
+  snapshot, resume, view, tab, filters, page, size, selected, previous, skus, sku, balances, entries, ledgerQuery, transfers,
   released, relatedTask, pendingRows, incoming, count, inboundTab, stock, total, offset, current, reset, go, back, switchView, clampPage,
 } = useWarehouseList(data, computed(() => warehouse.value?.id ?? ''))
+const position = useSupplyMemory('warehouse:' + unitId, () => warehouse.value && ({
+  id: warehouse.value.id, list: snapshot(),
+}))
 const sums = computed(() => inventoryTotals(data.value))
 const cards = computed(() => {
   const all = data.value.balances
@@ -115,22 +121,29 @@ const orderNo = ref('')
 const planNo = ref('')
 const mayViewPlan = computed(() => sourcePlanViews(hasPage).length > 0)
 const taskSearch = ref<TaskTarget>()
+const matchedTransfer = shallowRef<{ transferNo: string; items: Transfer['items'] }>()
 const transfer = shallowRef<{ transfer: Transfer; itemId?: string; sign?: boolean }>()
 
-function load(message = '') {
+function load(message = '', refresh = false) {
   void run(async () => {
+    const originView = view.value
+    const originTab = tab.value
     try {
       const row = await warehouseByUnit(unitId)
       const [inventory, areas] = await Promise.all([
         getInventory(row.id), regions.value.size ? undefined : listRegions(),
       ])
       if (areas) regions.value = new Map(areas.map((area) => [area.code, area]))
+      const initial = !warehouse.value
       warehouse.value = row
       data.value = inventory
+      if (initial && position?.id === row.id) resume(position.list)
+      if (refresh && view.value === originView && tab.value === originTab) page.value = 1
       selected.value = []
       clampPage()
     } catch (cause) {
-      warehouse.value = undefined
+      const unavailable = cause instanceof ApiError && [401, 403, 404].includes(cause.status)
+      if (!refresh || unavailable) warehouse.value = undefined
       if (message) throw new Error(message + '。刷新失败，请重新加载，勿重复提交。')
       throw cause
     }
@@ -163,7 +176,7 @@ onMounted(() => load())
       <span>在库及累计发货 {{ sums.total == null ? '—' : sums.total + ' 件' }}</span>
       <span>已售 {{ sums.sold == null ? '实签统计待核实' : sums.sold + ' 件' }}</span>
       <span>退货回仓 {{ sums.returned == null ? '—' : sums.returned + ' 件' }}</span>
-      <button class="op-btn" @click="switchView('库存明细', {}); tab = '待入库'">
+      <button class="op-btn" @click="switchView('库存明细', {}, '待入库')">
         调拨待收 {{ pendingRows.reduce((n, row) => n + pending(row.item), 0) }} 件
       </button>
     </div>
@@ -179,7 +192,7 @@ onMounted(() => load())
         <button class="btn btn-sm btn-primary" :disabled="busy" @click="receipt = 'manual'">＋ 新增入库商品</button>
       </div>
     </div>
-    <form class="panel toolbar" @submit.prevent="page = 1; load()">
+    <form class="panel toolbar" @submit.prevent="load('', true)">
       <label class="field">
         <span>关键词</span>
         <input v-model.trim="filters.keyword" type="search" :placeholder="searchHint" maxlength="128" />
@@ -330,7 +343,7 @@ onMounted(() => load())
           本仓全部核货清单（{{ pendingRows.length }} 项）
         </button>
       </div>
-      <div class="table-wrap">
+      <div class="table-wrap supply-table">
         <table v-if="inboundTab" class="data-table">
           <thead>
             <tr><th>序号</th><th>效果图</th><th>商品名称 / 编码</th><th>商品类型</th><th>调出仓库</th><th>默认供应商</th>
@@ -511,13 +524,9 @@ onMounted(() => load())
               <td class="wrap-cell">
                 <StockSku :id="items[0].skuId" :sku="sku(items[0].skuId)" />
                 <span class="cell-sub">来源批次 {{ items[0].lotId || '—' }} · 命中 {{ items.length }} / 全单 {{ t.items.length }} 项</span>
-                <details v-if="items.length > 1">
-                  <summary>其他匹配商品（{{ items.length - 1 }}）</summary>
-                  <div v-for="item in items.slice(1)" :key="item.id">
-                    <StockSku :id="item.skuId" :sku="sku(item.skuId)" />
-                    <span class="cell-sub">来源批次 {{ item.lotId || '—' }} · 转出 {{ item.shippedQty }} 件</span>
-                  </div>
-                </details>
+                <button v-if="items.length > 1" class="op-btn" @click="matchedTransfer = { transferNo: t.transferNo, items }">
+                  查看匹配商品（{{ items.length }}）
+                </button>
               </td>
               <td>{{ t.carrierName }}<span class="cell-sub"><CopyNumber :value="t.trackingNo" /></span></td>
               <td>{{ t.items.reduce((n, i) => n + i.shippedQty, 0) }}</td><td><b>{{ pendingTotal(t) }}</b></td>
@@ -532,8 +541,27 @@ onMounted(() => load())
         </table>
       </div>
       <p v-if="!total && !busy" class="empty-state">暂无符合条件的{{ view === '库存明细' && tab !== '全部' ? tabTitle(tab) + '记录' : view }}</p>
-      <Pager selectable :page="page" :size="size" :total="total" :busy="busy" @change="page = $event" @resize="size = $event" />
+      <Pager supply selectable :page="page" :size="size" :total="total" :busy="busy" @change="page = $event" @resize="size = $event" />
     </section>
+    <EditorDialog v-if="matchedTransfer" class="supply-dialog" :title="'匹配商品 · ' + matchedTransfer.transferNo"
+      @close="matchedTransfer = undefined">
+      <SupplyPages :rows="matchedTransfer.items" v-slot="{ part, offset: start }">
+        <div class="table-wrap">
+          <table class="data-table">
+            <thead><tr><th>序号</th><th>商品 / 规格</th><th>来源批次</th><th>转出件数</th></tr></thead>
+            <tbody>
+              <tr v-for="(item, index) in part" :key="item.id">
+                <td class="idx">{{ start + index + 1 }}</td>
+                <td class="wrap-cell"><StockSku :id="item.skuId" :sku="sku(item.skuId)" /></td>
+                <td>{{ item.lotId || '—' }}</td>
+                <td>{{ item.shippedQty }}</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </SupplyPages>
+      <div class="form-actions"><button class="btn" @click="matchedTransfer = undefined">返回调拨记录</button></div>
+    </EditorDialog>
     <EditorDialog v-if="details" class="supply-dialog" title="仓库资料" eyebrow="WAREHOUSE" @close="details = false">
       <WarehouseFacts :row="warehouse" :regions="regions" />
     </EditorDialog>
@@ -613,7 +641,6 @@ onMounted(() => load())
 .toolbar .role-chip { white-space: normal; overflow-wrap: anywhere; }
 .data-table .op-cell { position: sticky; right: 0; }
 .data-table td:has(.copy-no) { max-width: 180px; }
-summary { cursor: pointer; color: var(--brand); }
 .selection { background: var(--surface-2); padding: 6px 18px; border-bottom: 1px solid var(--line); font-size: 12px; }
 .selection span { margin-right: auto; color: var(--text-2); }
 .toolbar { align-items: end; background: var(--surface); border: 1px solid var(--line); padding: 10px 18px; gap: 10px; margin-bottom: 10px; }

@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
+import { checkRows } from '../src/api/rowError.ts'
 import { createServer } from 'vite'
 import { createSSRApp } from 'vue'
 import { renderToString } from 'vue/server-renderer'
 import {
-  loadSourcePlan, purchaseAction, receiptRows, receiptSummary, shipmentOptions, sourcePlanViews,
+  loadSourcePlan, purchaseAction, receiptLines, receiptRows, receiptSummary, shipmentOptions, sourcePlanViews,
 } from '../src/views/stockPlan.ts'
 
 test('本次验收合计只计可办理行，分次收货后仍显示待验余量，超额时不显示负数', () => {
@@ -152,4 +153,21 @@ test('选中已到齐的 A 仓，B 仓记录可查但不能由此登记采购发
   assert.match(await render('arrival', 'B'), />到货验收</)
   assert.match(await render('purchase', 'B'), /登记采购发货/)
   assert.match(await render('arrival', ''), />到货验收</)
+})
+
+test('跨页验收按发货行 ID 提交，跳过零件数的行，隐藏行错误回到原始行号', () => {
+  const rows = receiptRows(Array.from({ length: 21 }, (_, i) => ({
+    id: 'D' + i, pendingQty: 3, item: { actions: ['arrivals.receive'] },
+  })))
+  rows[0].qualifiedQty = 0
+  rows[20].rejectedQty = 1
+  const locations = []
+  const locator = { reveal: index => locations.push(index) }
+  const submit = () => checkRows(locator, () => receiptLines(rows, '破损'))
+  assert.throws(submit, /第 21 行.*不能超过/)
+  assert.deepEqual(locations, [20])
+  rows[20].qualifiedQty = 2
+  const lines = submit()
+  assert.equal(lines.length, 20)
+  assert.deepEqual(lines.at(-1), { deliveryItemId: 'D20', qualifiedQty: 2, rejectedQty: 1 })
 })

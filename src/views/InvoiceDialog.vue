@@ -67,15 +67,15 @@ const facts = computed(() => {
   if (!entry) return []
   const groups = labels.value
   const data = [
-    ['申请单号', entry.requestNo], ['申请类型', statusText(groups.business, entry.businessType)],
-    [entry.payableNo ? '关联供应商账款' : '关联商户订单', entry.payableNo || entry.orderNos?.join('、')],
+    [entry.payableNo ? '业务类型' : '申请类型', statusText(groups.business, entry.businessType)],
     [entry.payableNo ? '供应商' : '申请方', entry.applicant], ['发票抬头', entry.title],
     ['开票金额', formatOrderAmount(entry.totalAmount)], ['发票类型', statusText(groups.type, entry.invoiceType)],
     ['当前状态', statusText(groups.status, entry.status)],
   ]
+  if (!entry.payableNo) data.unshift(['申请单号', entry.requestNo])
   if (props.mode === 'view') data.push(
     ['纳税人识别号', entry.taxNo], ['税率', invoiceTaxLabel(groups.taxHistory, entry.taxRate)],
-    ['接收邮箱', entry.receiveEmail], ['申请时间', formatCatalogTime(entry.createdAt)],
+    ['接收邮箱', entry.receiveEmail], [entry.payableNo ? '登记时间' : '申请时间', formatCatalogTime(entry.createdAt)],
     ['发票号码', entry.invoiceNo], ['开票日期', formatCatalogTime(entry.issuedAt).slice(0, 10)],
   )
   return data
@@ -163,6 +163,13 @@ onMounted(readDetail)
     <form v-else id="invoice-form" :class="{ supplier: payable }" @submit.prevent="save">
       <dl class="invoice-meta">
         <div v-for="[label, value] in facts" :key="label ?? ''"><dt>{{ label }}</dt><dd>{{ value || '—' }}</dd></div>
+        <div v-if="row">
+          <dt>{{ row.payableNo ? '关联供应商账款' : '关联商户订单' }}</dt>
+          <dd>
+            <slot v-if="mode === 'view' && $slots.related" name="related" :row="row" />
+            <template v-else>{{ row.payableNo ? '应付单号 ' + row.payableNo : row.orderNos?.join('、') || '—' }}</template>
+          </dd>
+        </div>
       </dl>
       <p v-if="mode === 'delete'" class="caution">确认删除此申请？删除后将从待开票列表移除。</p>
       <fieldset v-if="mode === 'edit' && edit" class="form-grid" :disabled="action.busy.value || stale">

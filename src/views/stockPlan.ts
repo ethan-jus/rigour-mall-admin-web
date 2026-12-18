@@ -1,3 +1,4 @@
+import { RowError } from '../api/rowError.ts'
 import { ApiError } from '../api/http.ts'
 import {
   getPlan, listPlans, type Delivery, type Plan, type PlanDetail, type PlanItem, type PlanLine, type PlanView, type ReceiptLine,
@@ -183,9 +184,9 @@ export function receiptSummary(rows: ReturnType<typeof receiptRows>) {
 
 export function receiptLines(rows: PendingLine[], remark: string): ReceiptLine[] {
   const lines: ReceiptLine[] = []
-  for (const row of rows) {
+  for (const [index, row] of rows.entries()) {
     const error = receiptError(row)
-    if (error) throw new Error(error)
+    if (error) throw new RowError(index, error)
     const { deliveryItemId, qualifiedQty, rejectedQty } = row
     if (rejectedQty && !remark.trim()) throw new Error('有拒收商品时请填写拒收原因')
     if (qualifiedQty + rejectedQty > 0) lines.push({ deliveryItemId, qualifiedQty, rejectedQty })

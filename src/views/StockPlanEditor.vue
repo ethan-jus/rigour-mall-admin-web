@@ -1,9 +1,11 @@
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref } from 'vue'
+import { computed, nextTick, onMounted, reactive, ref } from 'vue'
+import { RowError, checkRows, type RowLocator } from '../api/rowError'
 import { savePlan, type PlanDetail, type PlanLine } from '../api/stockPlans'
 import { newRequestKey, activeSkus, listWarehouseOptions, type Sku, type WarehouseOption } from '../api/supply'
 import { staff } from '../router'
 import { useTask } from '../task'
+import SupplyPages from '../components/SupplyPages.vue'
 import EditorDialog from '../components/EditorDialog.vue'
 import SkuPicker from '../components/SkuPicker.vue'
 import ProductPhoto from '../components/ProductPhoto.vue'
@@ -27,11 +29,11 @@ interface EditorLine extends PlanLine {
   oldPackQty?: number
 }
 const rows = ref<EditorLine[]>([])
+const locator = ref<RowLocator>()
 const warehouses = ref<WarehouseOption[]>([])
 const warehouse = (id?: string) => warehouses.value.find(w => w.id === id)
 const selecting = ref(false)
 const total = computed(() => rows.value.reduce((sum, row) => sum + (pieces(row) ?? 0), 0))
-const unavailable = computed(() => rows.value.some(row => !row.sku || (row.receivingWarehouseId && !warehouse(row.receivingWarehouseId))))
 onMounted(() => run(async () => {
   const [options, skus] = await Promise.all([
     listWarehouseOptions('SUBMIT'),
@@ -51,18 +53,23 @@ function add(sku: Sku) {
   rows.value.push({
     sku, skuId: sku.id, packQty: sku.packQty, inputQty: 1, unitMode: 'PIECE', expectedOn: '', receivingWarehouseId: '',
   })
+  void nextTick(() => locator.value?.reveal(rows.value.length - 1))
 }
 function save(event: SubmitEvent) {
   const submit = (event.submitter as HTMLButtonElement)?.value === 'submit'
   void run(async () => {
     if (!rows.value.length) throw new Error('请添加备货商品')
-    if (unavailable.value || !warehouse(form.warehouseId)) throw new Error('请核对商品和收货仓库')
+    if (!warehouse(form.warehouseId)) throw new Error('请核对商品和收货仓库')
     if (!form.deliveryAddress.trim()) throw new Error('请填写收货地址')
-    const items = rows.value.map(row => {
-      if (!pieces(row)) throw new Error('请检查输入数量和箱规，折合件数须为 1 至 2147483647 的整数')
+    const items = checkRows(locator.value, () => rows.value.map((row, index) => {
+      if (!row.sku || (row.receivingWarehouseId && !warehouse(row.receivingWarehouseId))) {
+        throw new RowError(index, '请核对商品和收货仓库')
+      }
+      if (!/^[1-9]\d{3}-\d{2}-\d{2}$/.test(row.expectedOn)) throw new RowError(index, '请填写期望到货日')
+      if (!pieces(row)) throw new RowError(index, '请检查输入数量和箱规，折合件数须为 1 至 2147483647 的整数')
       const { skuId, unitMode, inputQty, packQty, expectedOn, receivingWarehouseId } = row
       return { skuId, unitMode, inputQty, packQty, expectedOn, receivingWarehouseId: receivingWarehouseId || form.warehouseId }
-    })
+    }))
     const change = savePlan({ ...form, items, submit }, requestKey, plan)
     if (!await saveIfCurrent(change, message => emit('invalidate', message))) return
     emit('saved', submit ? '备货计划已提交审批' : '已保存备货草稿')
@@ -106,54 +113,56 @@ function save(event: SubmitEvent) {
         <span class="sec-no">2</span><h4>备货商品明细</h4><small>可添加多行，每种商品规格仅限一行。整箱按当前箱规换算。</small>
       </div>
       <p v-if="!rows.length" class="inline-note">选择商品规格，逐行填写数量和期望到货日。每行默认送到本单收货地址。</p>
-      <div v-else class="table-wrap">
-        <table class="data-table">
-          <thead>
-            <tr>
-              <th>序号</th><th>商品 / 规格</th><th>商品编码</th><th>类型</th><th>单位方式</th><th>数量</th>
-              <th>箱规</th><th>折合件数</th><th>期望到货日</th><th>实际收货仓 / 地址</th><th class="op-cell">操作</th>
-            </tr>
-          </thead>
-          <tbody>
-            <tr v-for="(r, index) in rows" :key="r.skuId">
-              <td class="idx">{{ index + 1 }}</td>
-              <td class="wrap-cell">
-                <div v-if="r.sku" class="product">
-                  <ProductPhoto :src="r.sku.imageKey" :name="r.sku.productName" />
-                  <div>
-                    <b>{{ r.sku.productName }}</b>
-                    <span class="cell-sub">{{ r.sku.skuCode }} {{ r.sku.specSummary }}</span>
+      <SupplyPages v-else ref="locator" :busy="busy" :rows="rows" v-slot="{ part, offset }">
+        <div class="table-wrap">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>序号</th><th>商品 / 规格</th><th>商品编码</th><th>类型</th><th>单位方式</th><th>数量</th>
+                <th>箱规</th><th>折合件数</th><th>期望到货日</th><th>实际收货仓 / 地址</th><th class="op-cell">操作</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr v-for="(r, index) in part" :key="r.skuId">
+                <td class="idx">{{ offset + index + 1 }}</td>
+                <td class="wrap-cell">
+                  <div v-if="r.sku" class="product">
+                    <ProductPhoto :src="r.sku.imageKey" :name="r.sku.productName" />
+                    <div>
+                      <b>{{ r.sku.productName }}</b>
+                      <span class="cell-sub">{{ r.sku.skuCode }} {{ r.sku.specSummary }}</span>
+                    </div>
                   </div>
-                </div>
-                <span v-else class="error">{{ r.originalName }} 已不可用，请移除后重选</span>
-              </td>
-              <td>{{ r.sku?.productCode }}</td>
-              <td>{{ r.sku?.categoryName }}</td>
-              <td><label class="field"><select v-model="r.unitMode" aria-label="单位方式">
-                <option value="PIECE">按件</option><option value="BOX">整箱</option>
-              </select></label></td>
-              <td><label class="field"><input v-model.number="r.inputQty" type="number" min="1" step="1" :max="r.unitMode === 'BOX' ? Math.floor(2147483647 / r.packQty) : 2147483647" required aria-label="备货数量" /></label></td>
-              <td>
-                {{ r.packQty }} 件 / 箱
-                <span v-if="r.oldPackQty && r.oldPackQty !== r.packQty" class="chip chip-warn">原为 {{ r.oldPackQty }} 件 / 箱</span>
-              </td>
-              <td><b>{{ pieces(r) ?? '—' }}</b> 件</td>
-              <td><label class="field"><input v-model="r.expectedOn" type="date" min="1000-01-01" max="9999-12-31" required aria-label="期望到货日" /></label></td>
-              <td class="wrap-cell">
-                <label class="field">
-                  <select v-model="r.receivingWarehouseId" aria-label="实际收货仓">
-                    <option value="">跟随计划仓</option>
-                    <option v-for="w in warehouses" :key="w.id" :value="w.id">{{ w.name }}</option>
-                  </select>
-                  <small>{{ !r.receivingWarehouseId || r.receivingWarehouseId === form.warehouseId
-                    ? form.deliveryAddress : warehouse(r.receivingWarehouseId)?.address || '请重新选择收货仓' }}</small>
-                </label>
-              </td>
-              <td class="op-cell"><button type="button" class="op-btn danger" :disabled="busy" @click="rows.splice(index, 1)">移除</button></td>
-            </tr>
-          </tbody>
-        </table>
-      </div>
+                  <span v-else class="error">{{ r.originalName }} 已不可用，请移除后重选</span>
+                </td>
+                <td>{{ r.sku?.productCode }}</td>
+                <td>{{ r.sku?.categoryName }}</td>
+                <td><label class="field"><select v-model="r.unitMode" aria-label="单位方式">
+                  <option value="PIECE">按件</option><option value="BOX">整箱</option>
+                </select></label></td>
+                <td><label class="field"><input v-model.number="r.inputQty" type="number" min="1" step="1" :max="r.unitMode === 'BOX' ? Math.floor(2147483647 / r.packQty) : 2147483647" required aria-label="备货数量" /></label></td>
+                <td>
+                  {{ r.packQty }} 件 / 箱
+                  <span v-if="r.oldPackQty && r.oldPackQty !== r.packQty" class="chip chip-warn">原为 {{ r.oldPackQty }} 件 / 箱</span>
+                </td>
+                <td><b>{{ pieces(r) ?? '—' }}</b> 件</td>
+                <td><label class="field"><input v-model="r.expectedOn" type="date" min="1000-01-01" max="9999-12-31" required aria-label="期望到货日" /></label></td>
+                <td class="wrap-cell">
+                  <label class="field">
+                    <select v-model="r.receivingWarehouseId" aria-label="实际收货仓">
+                      <option value="">跟随计划仓</option>
+                      <option v-for="w in warehouses" :key="w.id" :value="w.id">{{ w.name }}</option>
+                    </select>
+                    <small>{{ !r.receivingWarehouseId || r.receivingWarehouseId === form.warehouseId
+                      ? form.deliveryAddress : warehouse(r.receivingWarehouseId)?.address || '请重新选择收货仓' }}</small>
+                  </label>
+                </td>
+                <td class="op-cell"><button type="button" class="op-btn danger" :disabled="busy" @click="rows.splice(offset + index, 1)">移除</button></td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </SupplyPages>
       <div class="button-row">
         <button type="button" class="btn btn-soft btn-sm" :disabled="busy || rows.length >= 100" @click="selecting = true">
           ＋ 添加备货商品
@@ -162,8 +171,8 @@ function save(event: SubmitEvent) {
       </div>
       <div class="form-actions">
         <button type="button" class="btn" :disabled="busy" @click="emit('close')">取消</button>
-        <button v-if="!rejected" value="draft" class="btn" :disabled="busy || !rows.length || unavailable">保存草稿</button>
-        <button value="submit" class="btn btn-primary" :disabled="busy || !rows.length || unavailable">{{ rejected ? '重新提交审批' : '提交审批' }}</button>
+        <button v-if="!rejected" value="draft" class="btn" :disabled="busy || !rows.length">保存草稿</button>
+        <button value="submit" class="btn btn-primary" :disabled="busy || !rows.length">{{ rejected ? '重新提交审批' : '提交审批' }}</button>
       </div>
     </form>
   </EditorDialog>

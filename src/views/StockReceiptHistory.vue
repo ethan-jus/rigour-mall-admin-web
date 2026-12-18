@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import SupplyPages from '../components/SupplyPages.vue'
 import { timestamp, type BatchDetails } from './stockPlan'
 
 defineProps<{ history: BatchDetails['history'] }>()
@@ -7,13 +8,17 @@ defineProps<{ history: BatchDetails['history'] }>()
 <template>
   <details v-if="history.length" class="history">
     <summary>验收历史（{{ history.length }} 次）</summary>
-    <article v-for="receipt in history" :key="receipt.id">
-      <b>{{ receipt.receiptNo }}</b> · 验收人 {{ receipt.inspectorName || receipt.inspectorId }} · {{ timestamp(receipt.inspectedAt) }}
-      <div v-if="receipt.remark">验收备注 · {{ receipt.remark }}</div>
-      <div v-for="line in receipt.items" :key="line.deliveryItemId">
-        {{ line.item?.productName }} {{ line.item?.skuCode }} · 本次合格 {{ line.qualifiedQty }} 件 · 本次拒收 {{ line.rejectedQty }} 件
-      </div>
-    </article>
+    <SupplyPages :rows="history" v-slot="{ part: records, offset: start }">
+      <article v-for="(receipt, index) in records" :key="receipt.id">
+        <b>{{ start + index + 1 }}. {{ receipt.receiptNo }}</b> · 验收人 {{ receipt.inspectorName || receipt.inspectorId }} · {{ timestamp(receipt.inspectedAt) }}
+        <div v-if="receipt.remark">验收备注 · {{ receipt.remark }}</div>
+        <SupplyPages :rows="receipt.items" v-slot="{ part, offset }">
+          <div v-for="(line, i) in part" :key="line.deliveryItemId">
+            {{ offset + i + 1 }}. {{ line.item?.productName }} {{ line.item?.skuCode }} · 本次合格 {{ line.qualifiedQty }} 件 · 本次拒收 {{ line.rejectedQty }} 件
+          </div>
+        </SupplyPages>
+      </article>
+    </SupplyPages>
   </details>
   <small v-else class="history muted">暂无本批验收记录</small>
 </template>

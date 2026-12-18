@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { createServer } from 'vite'
-import { createSSRApp } from 'vue'
+import { createSSRApp, h } from 'vue'
 import { renderToString } from 'vue/server-renderer'
 import { createMemoryHistory, createRouter, RouterView } from 'vue-router'
 import { exportWarehouses, listWarehouses } from '../src/api/warehouses.ts'
@@ -93,4 +93,48 @@ test('无分母或实签依据时不拼单位，零值保留单位，统计卡�
   assert.equal(html.match(/<button /g).length, 1)
   const shared = await renderToString(createSSRApp(StatStrip, { cards, onSelect: () => {} }))
   assert.equal(shared.match(/<button /g).length, 3)
+})
+
+test('供应弹窗按全量行定位目标页、连续编号，非供应入口不裁剪或新增控件', async t => {
+  const vite = await server(t)
+  const { default: SupplyPages } = await vite.ssrLoadModule('/src/components/SupplyPages.vue')
+  const rows = Array.from({ length: 101 }, (_, i) => 'SKU-' + i)
+  const render = props => renderToString(createSSRApp({
+    render: () => h(SupplyPages, { rows, ...props }, {
+      default: ({ part, offset }) => h('div', part.map((sku, i) => h('span', (offset + i + 1) + '.' + sku))),
+    }),
+  }))
+  const result = await render({ focusIndex: 51 })
+  assert.match(result, /51\.SKU-50/)
+  assert.match(result, /60\.SKU-59/)
+  assert.doesNotMatch(result, /SKU-49|SKU-60/)
+  assert.match(result, /aria-current="page"[^>]*>6</)
+  assert.deepEqual([...result.matchAll(/<option[^>]*>(\d+)<\/option>/g)].map(m => +m[1]), [10, 20, 50, 100])
+  assert.deepEqual([...result.matchAll(/<button[^>]*>(\d+)<\/button>/g)].map(m => +m[1]), [1, 4, 5, 6, 7, 8, 11])
+  assert.equal(result.match(/…/g).length, 2)
+  const positions = new Map([['batches', { page: 4, size: 20 }], ['lines:B1', { page: 20, size: 10 }]])
+  const restored = await render({ positions, listKey: 'batches' })
+  assert.match(restored, /61\.SKU-60/)
+  assert.match(restored, /80\.SKU-79/)
+  assert.match(await render({ positions, listKey: 'lines:B1' }), /101\.SKU-100/)
+  assert.match(await render({ positions, listKey: 'lines:B2' }), />1\.SKU-0</)
+  const all = await render({ disabled: true })
+  assert.match(all, /101\.SKU-100/)
+  assert.doesNotMatch(all, /跳转页码|每页条数/)
+  assert.doesNotMatch(await render({ rows: [] }), /SKU-|每页条数/)
+})
+
+test('整批默认验收明确列出其他页的预填数量，排除未授权行', async t => {
+  const vite = await server(t)
+  const { default: Form } = await vite.ssrLoadModule('/src/views/StockBatchForm.vue')
+  const lines = Array.from({ length: 13 }, (_, i) => ({
+    id: String(i), pendingQty: 3, shippedQty: 3, qualifiedQty: 0, rejectedQty: 0,
+    item: { productName: '模拟商品', skuCode: 'SKU-' + i, actions: i === 11 ? [] : ['arrivals.receive'] },
+  }))
+  const result = await renderToString(createSSRApp(Form, {
+    detail: { plan: {} }, operation: { receive: { batch: {}, lines, history: [] } },
+  }))
+  assert.match(result, /全部页办理 12 行 · 本次合格 36 件/)
+  assert.match(result, /type="checkbox"[^>]*>\s*我已核对并确认一并提交其他页的 2 行.*本次合格 6 件/)
+  assert.doesNotMatch(result, /SKU-12/)
 })

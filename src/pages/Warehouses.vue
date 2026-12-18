@@ -1,12 +1,12 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref, shallowRef } from 'vue'
-import { onBeforeRouteLeave } from 'vue-router'
 import {
   deleteWarehouse, exportWarehouses, listRegions, listWarehouses, locationText, saveWarehouse,
   unboundUnits, warehouseSummary, type Filters, type Region, type Summary, type Warehouse, type WarehouseDraft,
 } from '../api/warehouses'
 import type { Page } from '../api/system'
 import { can, hasGlobalPermission, reconcile, staff } from '../router'
+import { useSupplyMemory } from '../views/supplyMemory'
 import { useTask } from '../task'
 import PageTitle from '../components/PageTitle.vue'
 import StatStrip from '../components/StatStrip.vue'
@@ -19,7 +19,9 @@ const { run, error, busy } = useTask()
 const empty: Filters = { keyword: '', cityCode: '', warehouseType: '', status: '', full: '', hasStock: '' }
 const filters = reactive({ ...empty })
 const applied = ref({ ...empty })
-const data = ref<Page<Warehouse>>({ items: [], page: 1, size: 10, total: 0 })
+const filtersChanged = computed(() => (Object.keys(empty) as (keyof Filters)[])
+  .some(key => filters[key] !== applied.value[key]))
+const data = ref<Page<Warehouse>>({ items: [], page: 1, size: 20, total: 0 })
 const summary = ref<Summary>()
 const regions = shallowRef(new Map<string, Region>())
 const cityGroups = computed(() => {
@@ -115,25 +117,12 @@ function save(draft: WarehouseDraft, unitId: string) {
     }
   }, row ? '仓库资料已更新' : '已建仓并绑定授权单元')
 }
-// 只恢复本次浏览历史的查询条件，不在地址栏保留负责人或电话。
-onBeforeRouteLeave((_to, from) => {
-  if (!summary.value || !staff.value || history.state?.current !== from.fullPath) return
-  const warehouseList = {
-    username: staff.value.username,
-    filters: { ...applied.value },
-    page: data.value.page,
-    size: data.value.size,
-  }
-  history.replaceState({ ...history.state, warehouseList }, '')
-})
+const saved = useSupplyMemory('warehouses', () => summary.value && ({
+  filters: { ...applied.value }, page: data.value.page, size: data.value.size,
+}))
 onMounted(() => {
-  const saved = history.state?.warehouseList
-  if (saved && staff.value && saved.username === staff.value.username) {
-    Object.assign(filters, saved.filters)
-    void run(() => load(saved.page, { ...filters }, saved.size))
-  } else {
-    void run(() => load())
-  }
+  if (saved) Object.assign(filters, saved.filters)
+  void run(() => load(saved?.page, { ...filters }, saved?.size))
 })
 </script>
 
@@ -193,6 +182,7 @@ onMounted(() => {
         <button class="btn" type="button" :disabled="busy" @click="search()">重置</button>
       </div>
     </div>
+    <p v-if="summary && filtersChanged && !busy" role="status" class="muted">条件已变更，列表和导出仍沿用上次成功查询的条件。</p>
   </form>
   <section class="panel" :aria-busy="busy">
     <div class="panel-heading supply-heading">
@@ -204,7 +194,7 @@ onMounted(() => {
         <span class="count-badge">共 {{ data.total }} 条</span>
       </div>
     </div>
-    <div class="table-wrap">
+    <div class="table-wrap supply-table">
       <table class="data-table">
         <thead>
           <tr>
@@ -257,7 +247,7 @@ onMounted(() => {
       </table>
     </div>
     <p v-if="!busy && !error && !data.items.length" class="empty-state">当前范围内暂无符合条件的仓库</p>
-    <Pager v-bind="data" selectable :busy="busy" @change="(page) => run(() => load(page))"
+    <Pager supply v-bind="data" selectable :busy="busy" @change="(page) => run(() => load(page))"
       @resize="size => run(() => load(1, applied, size))" />
   </section>
   <EditorDialog v-if="mode === 'edit'" class="supply-dialog warehouse-dialog"

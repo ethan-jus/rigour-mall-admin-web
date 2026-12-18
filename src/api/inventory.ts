@@ -1,3 +1,4 @@
+import { RowError } from '../api/rowError.ts'
 import { downloadCsv, downloadFile, mutate, query, read, request } from './http.ts'
 import type { Sku } from './supply.ts'
 import type { Page } from './system.ts'
@@ -415,17 +416,18 @@ export async function printableChecklist(warehouseId: string, transfer?: Transfe
 }
 
 export function signTransfer(transfer: Transfer, requestKey: string, items: Inspection[], photoKeys: string[]) {
-  if (items.some((item) => [item.qualifiedQty, item.damagedQty, item.rejectedQty, item.shortQty]
-    .some((value) => !Number.isInteger(value) || value < 0))) throw new Error('验收件数必须为非负整数')
-  const lines = items.filter((line) => inspected(line) > 0)
-  if (!lines.length) throw new Error('至少填写一行数量')
-  for (const line of lines) {
-    const original = transfer.items.find((item) => item.id === line.itemId)
-    if (!original || inspected(line) > pending(original)) throw new Error('办理数量不能超过该行待收件数')
+  const lines = items.filter((line, index) => {
+    if ([line.qualifiedQty, line.damagedQty, line.rejectedQty, line.shortQty]
+      .some(value => !Number.isInteger(value) || value < 0)) throw new RowError(index, '验收件数必须为非负整数')
+    if (!inspected(line)) return false
+    const original = transfer.items.find(item => item.id === line.itemId)
+    if (!original || inspected(line) > pending(original)) throw new RowError(index, '办理数量不能超过该行待收件数')
     if (line.shortQty + line.rejectedQty + line.damagedQty > 0 && !line.reason.trim()) {
-      throw new Error('破损、拒收或确认短少时，请填写该行原因')
+      throw new RowError(index, '破损、拒收或确认短少时，请填写该行原因')
     }
-  }
+    return true
+  })
+  if (!lines.length) throw new Error('至少填写一行数量')
   return mutate(transferPath(transfer.id) + '/receipts', 'POST', {
     version: transfer.version, requestKey, items: lines, photoKeys,
   })
@@ -437,7 +439,7 @@ export function receiptLines(rows: ReceiptPreview[]): ReceiptLine[] {
   return rows.map(({ sku, inputUnit, inputQty }, i) => {
     const count = receiptQty(rows[i])
     if (!Number.isInteger(inputQty) || inputQty < 1 || count < 1 || count > 2147483647 || !Number.isInteger(count)) {
-      throw new Error('请检查第 ' + (i + 1) + ' 行的入库数量和箱规')
+      throw new RowError(i, '请检查入库数量和箱规')
     }
     return { skuId: sku.id, inputUnit, inputQty, packQty: sku.packQty }
   })

@@ -7,6 +7,7 @@ import {
 import { listWarehouseOptions, type WarehouseOption } from '../api/supply'
 import type { Page } from '../api/system'
 import { can, hasGlobalPermission } from '../router'
+import { useSupplyMemory, type PagePositions } from './supplyMemory'
 import { useTask } from '../task'
 import { toast } from '../toast'
 import EditorDialog from '../components/EditorDialog.vue'
@@ -37,6 +38,8 @@ const dateFilters = ref(false)
 const data = ref<Page<Plan>>({ items: [], page: 1, size: 20, total: 0 })
 const warehouses = ref<WarehouseOption[]>([])
 const detail = ref<PlanDetail>(), editor = ref<PlanDetail | 'new'>(), deleting = ref<Plan>()
+// 仅保存本次详情的分页。办理后自动重读沿用，手动打开任意详情均从首页开始。
+const detailPages: PagePositions = new Map()
 const mode = ref<PlanMode>('view')
 const canViewOrder = computed(() => hasGlobalPermission('orders'))
 const { current: order, open: readOrder, close: closeOrder } = useLinkedDetail<{ no: string; source: Plan; labels: OrderLabels }>()
@@ -96,6 +99,7 @@ async function load(page = data.value.page, params = applied.value, size = data.
   warehouses.value = options
 }
 function search(reset = false) {
+  if (busy.value) return
   if (reset) {
     Object.assign(filters, initial)
     dateFilters.value = false
@@ -117,6 +121,7 @@ function showOrder(source: Plan) {
 function open(row: Plan, next: PlanMode | 'edit') {
   void run(async () => {
     detail.value = undefined
+    detailPages.clear()
     const record = await getPlan(detailView(next, view), row.id)
     if (next === 'edit') {
       if (!record.plan.actions.includes('stockPlans.submit')) throw new Error('当前计划不可编辑，请刷新列表')
@@ -155,7 +160,16 @@ function remove(row: Plan) {
     if (!removed) throw new Error(error.value)
   }, '已删除草稿')
 }
-onMounted(() => search())
+const position = useSupplyMemory(view, () => summary.value && ({
+  filters: { ...applied.value }, page: data.value.page, size: data.value.size, dates: dateFilters.value,
+}))
+onMounted(() => {
+  if (position) {
+    Object.assign(filters, position.filters)
+    dateFilters.value = position.dates
+  }
+  void run(() => load(position?.page, { ...filters }, position?.size))
+})
 </script>
 
 <template>
@@ -243,7 +257,7 @@ onMounted(() => search())
         <button class="btn btn-sm" :disabled="busy" @click="run(() => load())">刷新</button>
       </div>
     </div>
-    <div class="table-wrap">
+    <div class="table-wrap supply-table">
       <table class="data-table">
         <thead>
           <tr>
@@ -339,13 +353,14 @@ onMounted(() => search())
     <p v-if="!data.items.length && !busy && !error" class="empty-state">
       {{ arrivals ? '暂无符合条件的已批准计划' : '暂无符合条件的备货计划' }}
     </p>
-    <Pager v-bind="data" selectable :busy="busy" @change="p => run(() => load(p))" @resize="resize" />
+    <Pager supply v-bind="data" selectable :busy="busy" @change="p => run(() => load(p))" @resize="resize" />
   </section>
   <StockPlanEditor v-if="editor" :original="editor === 'new' ? undefined : editor" @close="editor = undefined" @saved="saved" @invalidate="invalidate" />
-  <StockPlanDetail v-if="detail" :detail="detail" :mode="mode" :warehouse-id="applied.warehouseId" :arrivals="detailView(mode, view) === 'arrivals'"
+  <StockPlanDetail v-if="detail" :positions="detailPages" :detail="detail" :mode="mode"
+    :warehouse-id="applied.warehouseId" :arrivals="detailView(mode, view) === 'arrivals'"
     :can-view-order="canViewOrder" @order="showOrder" @cancel-order="closeOrder"
     @close="detail = undefined" @saved="saved" @invalidate="invalidate" @open="open" />
-  <OrderDetailDialog v-if="order && canViewOrder" :order-no="order.no" :source="order.source" :labels="order.labels"
+  <OrderDetailDialog v-if="order && canViewOrder" supply :order-no="order.no" :source="order.source" :labels="order.labels"
     @close="closeOrder" />
   <EditorDialog v-if="deleting" class="supply-dialog" eyebrow="STOCK PLAN · 草稿" title="删除备货草稿" @close="!busy && (deleting = undefined)">
     <p>确认删除草稿「{{ deleting.planNo }}」及其全部明细？</p>
