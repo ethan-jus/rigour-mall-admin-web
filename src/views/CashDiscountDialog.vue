@@ -29,7 +29,7 @@ const regions = ref<CashRegionProvince[]>([])
 let previousWrite: { operation: string; key: string } | undefined
 const regionModes = computed(() => (['NATIONWIDE', 'PROVINCE'] as const).filter(code => props.labels.cashRegionMode[code]))
 const regionNames = computed(() => new Map(regions.value.map(province => [province.code, province.name])))
-const cityOptions = computed(() => editor.value ? coveredCities(editor.value, regions.value) : [])
+const cityOptions = computed(() => editor.value?.area === 'PROVINCE' ? coveredCities(editor.value, regions.value) : [])
 const checkedCities = computed(() => new Set(editor.value?.selectedCities ?? cityOptions.value.map(city => city.code)))
 const updating = ref<string>()
 const canManage = computed(() => can('orders') && can('orders.cashRules'))
@@ -217,7 +217,7 @@ onBeforeUnmount(() => { closed = true })
             <div class="cash-city">
               <header>
                 <b>覆盖城市（选中省份默认全选，可调整）</b>
-                <span v-if="editor.area === 'PROVINCE'">
+                <span>
                   <button type="button" :disabled="!cityOptions.length" @click="editor.selectedCities = null">全选城市</button>
                   <button type="button" :disabled="!cityOptions.length" @click="editor.selectedCities = []">清空城市</button>
                 </span>
@@ -319,7 +319,8 @@ onBeforeUnmount(() => { closed = true })
 .cash-city { padding-top: 11px; border-top: 1px dashed var(--line); }
 .cash-city header { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 9px; font-size: 11px; color: var(--text-2); }
 .cash-city header button { border: 0; background: transparent; color: var(--brand); font-size: 10.8px; padding: 2px 6px; }
-.cash-city header button:hover { text-decoration: underline; }
+.cash-city header button:disabled { cursor: not-allowed; opacity: .65; }
+.cash-city header button:not(:disabled):hover { text-decoration: underline; }
 .cash-cities { display: flex; flex-wrap: wrap; gap: 6px; }
 .cash-cities button[aria-pressed="false"] { background: var(--surface-2); color: var(--text-3); }
 .cash-cities button[aria-pressed] { padding: 4px 10px; border-color: var(--line); border-radius: 6px; font-size: 10.5px; }

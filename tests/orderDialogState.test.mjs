@@ -39,6 +39,27 @@ async function dialog(t, name, props, permissions) {
   return { state: vm.$.subTree.component.setupState, inputs, session }
 }
 
+test('现金折扣切回全国时禁用城市操作，再按省选择时保留手选范围', async t => {
+  const cities = [{ code: '410100', name: '郑州市' }, { code: '410300', name: '洛阳市' }]
+  const province = { code: '410000', name: '河南省', children: cities }
+  t.mock.method(globalThis, 'fetch', async url => Response.json(url.endsWith('/regions')
+    ? [province] : { page: 1, total: 0, size: 10, items: [] }))
+  const { state } = await dialog(t, 'CashDiscountDialog', {
+    labels: { cashRegionMode: { NATIONWIDE: '全国', PROVINCE: '按省份多选' } },
+  })
+  await setImmediate()
+  state.openEditor()
+  assert.equal(state.cityOptions.length, 0)
+  state.toggleProvince(state.editor, province)
+  assert.equal(state.cityOptions.length, 2)
+  state.toggleCity('410100')
+  state.editor.area = 'NATIONWIDE'
+  assert.equal(state.cityOptions.length, 0)
+  state.editor.area = 'PROVINCE'
+  assert.equal(state.cityOptions.length, 2)
+  assert.deepEqual([...state.checkedCities], ['410300'])
+})
+
 test('现金折扣翻页或重新筛选失败，重试沿用请求页和筛选，旧统计不混入新查询', async t => {
   const pages = []
   let failed = false
