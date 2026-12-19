@@ -2,7 +2,8 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { setImmediate } from 'node:timers/promises'
 import { createServer } from 'vite'
-import { createRenderer, ssrContextKey } from 'vue'
+import { createRenderer, createSSRApp, nextTick, reactive, ssrContextKey } from 'vue'
+import { renderToString } from 'vue/server-renderer'
 
 async function mount(t, path, props = {}, grants) {
   const vite = await createServer({
@@ -34,7 +35,7 @@ async function mount(t, path, props = {}, grants) {
   t.after(() => { app.unmount(); toast.clearToast() })
   await setImmediate()
   toast.clearToast()
-  return { state: vm.$.setupState, toast }
+  return { state: vm.$.setupState, toast, render: () => renderToString(createSSRApp(view, props)) }
 }
 
 const gift = { skuCode: 'G1', quantity: 2, unitMode: 'CASE' }
@@ -295,4 +296,42 @@ test('在售导入复核菜单与全局编辑权限，过期弹窗不能继续�
   assert.match(state.error, /有效的导入方式/)
   const { state: hidden } = await mount(t, 'views/ListingImportDialog', props, { ...grants, onSale: 'SELF' })
   assert.equal(hidden.canImport, false)
+})
+
+test('在售主图、详情和编辑共用站内预览，换图关闭旧预览，失败图不能打开', async t => {
+  const image = reactive({ file_key: 'a', url: '/photo-a' })
+  const { state, render } = await mount(t, 'components/ListingImagePreview', { image, alt: '球杆', caption: '主图' })
+  const html = await render()
+  assert.match(html, /<button[^>]*aria-label="预览主图"/)
+  assert.doesNotMatch(html, /<a\b|target="_blank"/)
+  state.openPreview()
+  assert.equal(state.previewOpen, true)
+  state.previewFailed = true
+  image.url = '/photo-b'
+  await nextTick()
+  assert.equal(state.previewOpen, false)
+  state.openPreview()
+  assert.equal(state.previewFailed, false)
+  state.previewOpen = false
+  state.unavailable = true
+  state.openPreview()
+  assert.equal(state.previewOpen, false)
+  image.url = null
+  await nextTick()
+  assert.equal(state.unavailable, false)
+  assert.match(await render(), /暂无预览/)
+  state.openPreview()
+  assert.equal(state.previewOpen, false)
+})
+
+test('买赠同名商品按各自 SKU 区分，保留门槛和赠送数量', async t => {
+  t.mock.method(globalThis, 'fetch', async () => Response.json({ items: [], total: 0, size: 10, page: 1 }))
+  const { state } = await mount(t, 'views/PromotionManager', { labels })
+  const condition = { ...gift, productName: '赛事台球', skuCode: 'BILLIARD001', quantity: 4 }
+  const present = { ...gift, productName: '赛事台球', skuCode: 'BILLIARD002' }
+  assert.equal(state.skuLabel(condition), 'SKU BILLIARD001')
+  assert.equal(state.skuLabel(present), 'SKU BILLIARD002')
+  assert.equal(state.quantityLabel(condition), '4整箱')
+  assert.equal(state.quantityLabel(present), '2整箱')
+  assert.equal(state.skuLabel({ ...present, skuCode: '' }), '—')
 })

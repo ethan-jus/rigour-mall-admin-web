@@ -384,8 +384,14 @@ onMounted(() => {
           <button v-if="can('onSale.export')" class="btn btn-sm" type="button" title="导出全部在售商品，不受当前筛选条件限制" :disabled="exportBusy" @click="downloadExport">{{ exportBusy ? '正在导出…' : '导出全部' }}</button>
         </div>
       </div>
-      <div class="table-wrap">
+      <div class="table-wrap listing-table-wrap" role="region" aria-label="在售商品表格" tabindex="0">
         <table class="data-table listing-table">
+          <colgroup>
+            <col style="width: 4%" /><col style="width: 5%" /><col style="width: 15.5%" />
+            <col style="width: 6.5%" /><col style="width: 9%" /><col style="width: 7%" />
+            <col style="width: 5%" /><col style="width: 10.5%" /><col style="width: 5%" />
+            <col style="width: 6%" /><col span="2" style="width: 7%" /><col style="width: 12.5%" />
+          </colgroup>
           <thead>
             <tr>
               <th scope="col" class="listing-index">序号</th>
@@ -529,17 +535,22 @@ onMounted(() => {
 
 <style scoped>
 .listing-toolbar { border-bottom: 0; }
-.listing-table { min-width: 1220px; }
-.listing-table th { padding-block: 12px; }
-.listing-table td { padding-block: 12px; }
-.listing-table .listing-index { width: 56px; }
-.listing-table .listing-photo { width: 70px; }
-.listing-table .listing-name { min-width: 150px; max-width: 235px; white-space: normal; overflow-wrap: anywhere; }
+/* 让长名称、供应商和操作组在各自的列内换行，避免挤压相邻表头。 */
+.listing-table-wrap { container-type: inline-size; }
+.listing-table { min-width: 950px; table-layout: fixed; }
+.listing-table th, .listing-table td {
+  padding: 12px clamp(4px, 2cqi - 15px, 12px);
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.listing-table .listing-photo, .listing-table td:nth-child(2) { padding-inline: 4px; }
+.listing-table .chip { gap: 3px; padding-inline: 5px; max-width: 100%; white-space: normal; }
+.listing-table .op-group { flex-wrap: wrap; gap: 2px; }
+.listing-table .op-btn { padding-inline: 4px; }
+.listing-table .state-cell { --pin-right: 12.5%; }
 .listing-sku-context { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
-.listing-table .op-cell { width: 212px; min-width: 212px; }
-.listing-table .state-cell { --pin-right: 212px; }
-@media (max-width: 620px) {
-  .listing-table .state-cell { position: static; }
+@container (width < 950px) {
+  .listing-table .state-cell, .listing-table .op-cell { position: static; box-shadow: none; }
 }
 .listing-stock-low { color: var(--danger); }
 .listing-cover { width: 38px; height: 38px; }

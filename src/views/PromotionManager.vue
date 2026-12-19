@@ -208,6 +208,10 @@ function canOperate(rule: PromotionRule, action: PromotionAction, permission: st
   return rule.status !== 'ACTIVE' || permission !== 'onSale.edit' || can('onSale.status')
 }
 
+function skuLabel(item: PromotionItem) {
+  return item.skuCode ? 'SKU ' + item.skuCode : '—'
+}
+
 function quantityLabel(item: PromotionItem) {
   return `${item.quantity}${promotionUnitLabel(props.labels.promotionUnit, item.unitMode, item.baseUnit, props.labels.productUnit)}`
 }
@@ -253,7 +257,7 @@ onMounted(() => { void loadPage() })
             </div>
             <p v-else-if="defaultPromotion" class="promotion-hint" role="status">
               订单满 ¥{{ decimal.format(defaultPromotion.minOrderAmount) }}，
-              {{ defaultPromotion.gift ? '赠送' + defaultPromotion.gift.productName + ' × ' + quantityLabel(defaultPromotion.gift) : '赠品未配置' }}。
+              {{ defaultPromotion.gift ? '赠送' + defaultPromotion.gift.productName + '（' + skuLabel(defaultPromotion.gift) + '） × ' + quantityLabel(defaultPromotion.gift) : '赠品未配置' }}。
               <span v-if="defaultActive && can('onSale.edit')">修改生效中的配置还需生效权限。</span>
             </p>
             <div class="promotion-default-foot">
@@ -292,8 +296,12 @@ onMounted(() => { void loadPage() })
                 <td>
                   {{ rule.condition ? `${rule.condition.productName} · 满 ${quantityLabel(rule.condition)}` : '—' }}
                   <span v-if="rule.minOrderAmount > 0"> · ¥{{ decimal.format(rule.minOrderAmount) }}</span>
+                  <span v-if="rule.condition" class="cell-sub promotion-sku">{{ skuLabel(rule.condition) }}</span>
                 </td>
-                <td>{{ rule.gift ? `${rule.gift.productName} × ${quantityLabel(rule.gift)}` : '—' }}</td>
+                <td>
+                  {{ rule.gift ? `${rule.gift.productName} × ${quantityLabel(rule.gift)}` : '—' }}
+                  <span v-if="rule.gift" class="cell-sub promotion-sku">{{ skuLabel(rule.gift) }}</span>
+                </td>
                 <td><span :class="`promotion-chip ${rule.status === 'ACTIVE' ? 'on' : 'off'}`">{{ labels.promotionStatus[rule.status] ?? '—' }}</span></td>
                 <td class="op-cell">
                   <div class="op-group">
@@ -375,6 +383,8 @@ onMounted(() => { void loadPage() })
 .promotion-table-wrap { border: 1px solid var(--line); border-radius: 10px; }
 .promotion-table { min-width: 670px; }
 .promotion-table td { font-size: 11.5px; }
+.promotion-table td:nth-child(-n+4), .promotion-hint { white-space: normal; overflow-wrap: anywhere; }
+.promotion-table .promotion-sku { max-width: 22ch; }
 .promotion-table .muted { margin-top: 3px; }
 .promotion-activate { color: var(--success); font-weight: 700; }
 .promotion-activate:hover { background: var(--success-soft); color: var(--success); }

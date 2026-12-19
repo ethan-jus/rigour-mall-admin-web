@@ -584,3 +584,31 @@ test('订单账期异常不展示额外文案、错误逾期天数或催收动�
   assert.equal(state.creditWarning({ ...order, dueDate: null }), null)
   assert.equal(state.creditWarning({ ...order, paymentStage: 'PENDING_SIGN' }), null)
 })
+
+test('订单摘要按实购行数区分单行品类与跨行合计，不能把整单数量当成首行件数', async t => {
+  const { state } = await dialog(t, 'Orders', {}, {})
+  const goods = { productName: '球杆', categoryName: '球具', quantity: 2, unitName: '支', lineCount: 1 }
+  assert.equal(state.goodsNote(goods), '2 支 · 球具')
+  assert.equal(state.goodsNote({ ...goods, categoryName: null }), '2 支')
+  assert.equal(state.goodsNote({ ...goods, lineCount: 3, quantity: 33, unitName: '件' }), '实购 3 项 · 合计 33 件')
+})
+
+test('内部风控预览跟随口径和两级阈值，编辑草稿不写入，不显示倒置或空阈值', async t => {
+  const risk = { basis: 'OVERDUE', stageOneDays: 7, stageTwoDays: 31, basisConfirmed: true }
+  const calls = []
+  t.mock.method(globalThis, 'fetch', async (path, init) => {
+    calls.push([path, init.method ?? 'GET'])
+    return Response.json({ risk, modes: [], version: 1 })
+  })
+  const { state } = await dialog(t, 'OrderAccountSettingsDialog', { labels: {} }, { orders: 'ALL', 'orders.accountRules': 'ALL' })
+  await setImmediate()
+  assert.deepEqual(state.riskFlow, ['逾期天数', '7天 · 一级关注', '31天 · 二级升级'])
+  Object.assign(state.risk, { basis: 'AGING', stageOneDays: 12, stageTwoDays: 39 })
+  assert.deepEqual(state.riskFlow, ['应收账龄', '12天 · 一级关注', '39天 · 二级升级'])
+  for (const second of ['', 11, 12, 13.5, 90]) {
+    state.risk.stageTwoDays = second
+    assert.deepEqual(state.riskFlow, [])
+  }
+  assert.deepEqual(state.saved.risk, risk)
+  assert.deepEqual(calls, [['/api/admin/v1/credit/account-rules', 'GET']])
+})

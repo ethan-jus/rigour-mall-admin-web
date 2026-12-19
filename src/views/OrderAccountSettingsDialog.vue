@@ -30,6 +30,15 @@ const preview = computed(() => {
 const modes = ref<TermOption[]>([])
 const preferred = ref(-1)
 const risk = ref<RiskSettings>()
+// 预览跟随当前草稿，切换账龄时不改变法务评估按实际逾期天数计算的口径。
+const riskFlow = computed(() => {
+  const draft = risk.value
+  if (!draft) return []
+  const { basis, stageOneDays, stageTwoDays } = draft
+  if (!Number.isInteger(stageOneDays) || !Number.isInteger(stageTwoDays)
+    || stageOneDays < 1 || stageOneDays >= stageTwoDays || stageTwoDays >= 90) return []
+  return [basis === 'AGING' ? '应收账龄' : '逾期天数', `${stageOneDays}天 · 一级关注`, `${stageTwoDays}天 · 二级升级`]
+})
 const adding = ref<{ name: string; days?: number }>()
 const removing = ref<number>()
 const replacement = ref<number>()
@@ -262,6 +271,13 @@ onMounted(load)
           </article>
           <article class="legal"><h4>逾期90天 · 人工法务评估</h4><div class="days">90<small>天</small></div><p>仅提示人工评估。固定按实际逾期天数计算，不自动执行法律或资金操作。</p></article>
         </div>
+        <div class="risk-flow" aria-label="内部风控预览" aria-live="polite">
+          <template v-for="(label, index) in riskFlow" :key="index">
+            <b v-if="index" aria-hidden="true">→</b><span>{{ label }}</span>
+          </template>
+          <span v-if="!riskFlow.length" class="danger">一级和二级阈值须为 1 至 89 天的整数，二级须大于一级。</span>
+          <span class="legal-step">逾期90天 · 人工法务评估</span>
+        </div>
       </fieldset>
       <p v-if="saved" class="status">当前生效配置 · 版本 {{ saved.version }}{{ tab === 'risk' && !risk?.basisConfirmed ? ' · 计算口径待业务确认' : '' }}</p>
     </template>
@@ -328,6 +344,9 @@ input[type="checkbox"], input[type="radio"] { width: 15px; height: 15px; margin:
 .active i { border: 4px solid var(--brand); }
 .options small { display: block; }
 .legal { border-color: var(--danger); }
+.risk-flow { display: flex; flex-wrap: wrap; align-items: center; gap: 9px; padding: 15px 18px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); color: var(--text-2); font-size: 12px; }
+.risk-flow span { padding: 7px 10px; background: var(--surface-2); border-radius: 7px; }
+.risk-flow .legal-step { color: var(--danger); }
 .hint { margin-right: auto; }
 .changes { padding-left: 20px; font-size: 13px; line-height: 1.9; overflow-wrap: anywhere; }
 button:disabled { cursor: not-allowed; opacity: .6; }
