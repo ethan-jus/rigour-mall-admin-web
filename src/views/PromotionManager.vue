@@ -43,18 +43,19 @@ let attempt: { payload: string; key: string } | undefined
 
 const { busy: loading, error: listError, run: runList } = useTask()
 const { busy, run } = useTask()
+const canManage = computed(() => can('onSale') && can('onSale.promotions'))
 const pending = computed(() => loading.value || busy.value || !!listError.value)
 const decimal = new Intl.NumberFormat('zh-CN', { maximumFractionDigits: 4 })
 
 const defaultPromotion = computed(() => data.value?.defaultPromotion ?? null)
 const defaultVisible = computed(() => defaultFormOpen.value || defaultPromotion.value?.enabled === true)
 const canToggleDefault = computed(() => {
-  if (!data.value || !can('onSale.edit')) return false
+  if (!canManage.value || !data.value || !can('onSale.edit')) return false
   const rule = defaultPromotion.value
   return !rule || canOperate(rule, rule.enabled ? 'DISABLE_DEFAULT' : 'ENABLE_DEFAULT', 'onSale.edit')
 })
 const canSaveDefault = computed(() => {
-  if (!data.value || !can('onSale.edit')) return false
+  if (!canManage.value || !data.value || !can('onSale.edit')) return false
   const rule = defaultPromotion.value
   return !rule || canOperate(rule, rule.enabled ? 'EDIT' : 'ENABLE_DEFAULT', 'onSale.edit')
 })
@@ -98,7 +99,7 @@ const eyebrow = computed(() => {
   }
 })
 function loadPage(page = data.value?.page ?? 1) {
-  if (!can('onSale.promotions')) return
+  if (!canManage.value) return
   return runList(async () => {
     const filters = { keyword: '', status: '' } as const
     const result = await getPromotionPage(page, pageSize, filters)
@@ -108,7 +109,10 @@ function loadPage(page = data.value?.page ?? 1) {
 }
 
 function open(next: View) {
-  if (pending.value) return
+  if (pending.value || !canManage.value) return
+  if (next.kind === 'create' && !can('onSale.create')) return
+  if (next.kind === 'edit' && !canOperate(next.rule, 'EDIT', 'onSale.edit')) return
+  if (next.kind === 'delete' && !canOperate(next.rule, 'DELETE', 'onSale.delete')) return
   detailTask.value = undefined
   detail.value = null
   attempt = undefined
@@ -124,7 +128,7 @@ function close() {
 
 function loadDetail() {
   const current = view.value
-  if (!can('onSale.promotions') || current.kind !== 'edit') return
+  if (current.kind !== 'edit' || !canOperate(current.rule, 'EDIT', 'onSale.edit')) return
   const task = detailTask.value ??= useTask()
   void task.run(async () => {
     try {
@@ -145,7 +149,7 @@ function keyFor(payload: unknown) {
 }
 
 function finish(work: (key: string) => Promise<unknown>, payload: unknown, message: string, firstPage = false) {
-  if (!can('onSale.promotions')) return
+  if (!canManage.value) return
   void run(async () => {
     await work(keyFor(payload))
     attempt = undefined
@@ -156,6 +160,7 @@ function finish(work: (key: string) => Promise<unknown>, payload: unknown, messa
 }
 
 function saveRule(draft: PromotionDraft) {
+  if (!canManage.value) return
   if (view.value.kind === 'create' && can('onSale.create')) {
     finish((key) => createPromotionRule(draft, key), ['create', draft], '已新增规则。点击「生效」后才会应用。', true)
   } else if (view.value.kind === 'edit' && detail.value && canOperate(detail.value, 'EDIT', 'onSale.edit')) {
@@ -165,7 +170,7 @@ function saveRule(draft: PromotionDraft) {
 }
 
 function saveDefault(draft: DefaultPromotionDraft) {
-  if (canSaveDefault.value) finish((key) => updateDefaultPromotion(draft, key), ['default', draft], '默认促销配置已保存。点击「生效」后才会应用。')
+  if (!pending.value && canSaveDefault.value) finish((key) => updateDefaultPromotion(draft, key), ['default', draft], '默认促销配置已保存。点击「生效」后才会应用。')
 }
 
 function toggleDefault() {
@@ -197,7 +202,10 @@ function confirmDelete() {
 }
 
 function canOperate(rule: PromotionRule, action: PromotionAction, permission: string) {
-  return can('onSale.promotions') && can(permission) && rule.allowedActions.includes(action)
+  if (!canManage.value || !can(permission) || !rule.allowedActions.includes(action)) return false
+  // 兼容旧接口仍返回编辑/关闭动作的记录。改动线上赠品或将其撤回均需要状态权限。
+  if (action === 'DELETE') return rule.ruleType === 'PRODUCT_GIFT' && rule.status === 'DRAFT' && !rule.activatedAt
+  return rule.status !== 'ACTIVE' || permission !== 'onSale.edit' || can('onSale.status')
 }
 
 function quantityLabel(item: PromotionItem) {
@@ -228,8 +236,8 @@ onMounted(() => { void loadPage() })
           <div class="promotion-default-head">
             <div><b>{{ labels.promotionType.DEFAULT_GIFT ?? '—' }}</b><span v-if="data" :class="`promotion-chip ${defaultStatus.tone}`">{{ defaultStatus.text }}</span></div>
             <button
-              v-if="data" type="button" class="promotion-switch" :class="{ 'is-on': defaultVisible }" role="switch"
-              aria-label="默认促销设置" :aria-checked="defaultVisible" :disabled="pending || !canToggleDefault"
+              v-if="data && canToggleDefault" type="button" class="promotion-switch" :class="{ 'is-on': defaultVisible }" role="switch"
+              aria-label="默认促销设置" :aria-checked="defaultVisible" :disabled="pending"
               @click="toggleDefault"
             >
               <span class="promotion-switch-track" aria-hidden="true"></span>
@@ -237,15 +245,20 @@ onMounted(() => { void loadPage() })
             </button>
           </div>
           <template v-if="data && defaultVisible">
-            <div class="promotion-default-fields">
+            <div v-if="canSaveDefault" class="promotion-default-fields">
               <PromotionEditor ref="defaultEditor"
                 :key="defaultPromotion?.version ?? 0" :form-id="defaultFormId" :rule="defaultPromotion"
                 rule-type="DEFAULT_GIFT" :labels="labels" :busy="pending || !canSaveDefault" @save-default="saveDefault"
               />
             </div>
+            <p v-else-if="defaultPromotion" class="promotion-hint" role="status">
+              订单满 ¥{{ decimal.format(defaultPromotion.minOrderAmount) }}，
+              {{ defaultPromotion.gift ? '赠送' + defaultPromotion.gift.productName + ' × ' + quantityLabel(defaultPromotion.gift) : '赠品未配置' }}。
+              <span v-if="defaultActive && can('onSale.edit')">修改生效中的配置还需生效权限。</span>
+            </p>
             <div class="promotion-default-foot">
               <span v-if="defaultHint" class="promotion-hint" role="status">{{ defaultHint }}</span>
-              <button v-if="defaultChanged" type="button" class="btn" :disabled="pending" @click="defaultEditor?.resetDefault()">还原修改</button>
+              <button v-if="defaultChanged && canSaveDefault" type="button" class="btn" :disabled="pending" @click="defaultEditor?.resetDefault()">还原修改</button>
               <button v-if="canSaveDefault" type="submit" class="btn" :form="defaultFormId" :disabled="pending || !defaultEditor?.productsReady">保存配置</button>
               <button
                 v-if="defaultPromotion && defaultActionAllowed" type="button" class="btn"
@@ -304,10 +317,11 @@ onMounted(() => { void loadPage() })
     </template>
 
     <PromotionEditor ref="ruleEditor"
-      v-else-if="view.kind === 'create' || (view.kind === 'edit' && detail)"
+      v-else-if="view.kind === 'create' || (view.kind === 'edit' && detail && canOperate(detail, 'EDIT', 'onSale.edit'))"
       :form-id="ruleFormId" :rule="view.kind === 'edit' ? detail : null"
       rule-type="PRODUCT_GIFT" :labels="labels" :busy="busy" @save="saveRule"
     />
+    <p v-else-if="view.kind === 'edit' && detail" role="status">规则状态或权限已变化，请返回列表后刷新。</p>
     <template v-else-if="view.kind === 'delete'">
       <p><strong>{{ view.rule.name }}</strong> · {{ view.rule.ruleNo }}</p>
       <p>确认删除这条从未生效的促销规则？</p>
@@ -322,11 +336,11 @@ onMounted(() => { void loadPage() })
       </template>
       <template v-else-if="view.kind === 'delete'">
         <button type="button" class="btn" :disabled="busy" @click="close">取消</button>
-        <button type="button" class="btn btn-danger" :disabled="busy" @click="confirmDelete">{{ busy ? '正在删除…' : '确认删除' }}</button>
+        <button v-if="canOperate(view.rule, 'DELETE', 'onSale.delete')" type="button" class="btn btn-danger" :disabled="busy" @click="confirmDelete">{{ busy ? '正在删除…' : '确认删除' }}</button>
       </template>
       <template v-else>
         <button type="button" class="btn" :disabled="busy" @click="close">返回列表</button>
-        <button v-if="view.kind === 'create' || detail" type="submit" class="btn btn-primary" :form="ruleFormId" :disabled="busy || !ruleEditor?.productsReady">
+        <button v-if="view.kind === 'create' ? can('onSale.create') : detail && canOperate(detail, 'EDIT', 'onSale.edit')" type="submit" class="btn btn-primary" :form="ruleFormId" :disabled="busy || !ruleEditor?.productsReady">
           {{ busy ? '正在保存…' : view.kind === 'edit' ? '保存修改' : '新增规则' }}
         </button>
       </template>

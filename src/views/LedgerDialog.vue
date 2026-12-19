@@ -9,7 +9,7 @@ import EditorDialog from '../components/EditorDialog.vue'
 import { hasGlobalPermission as can } from '../router'
 import { validateRequired } from '../fieldValidation'
 import { useTask } from '../task'
-import { canCollect, collectionBlockReason, ledgerForm, validateConfirmation, type LedgerForm } from './ledgerForm'
+import { canCollect, ledgerForm, receivableOverdueDays, validateConfirmation, type LedgerForm } from './ledgerForm'
 import InvoiceDialog from './InvoiceDialog.vue'
 import { useFinanceOrder } from './useFinanceOrder'
 import OrderDetailDialog from './OrderDetailDialog.vue'
@@ -54,8 +54,10 @@ const rows = computed(() => {
   if (!row) return []
   const facts = 'receivableNo' in row
     ? [['订单编号', row.orderNo], ['俱乐部', row.clubName], ['下单用户', row.buyerName],
-      ['支付方式', dictLabel(labels.value, 'trade_order_pay_mode', row.payMode)], ['逾期天数', row.overdueDays ? row.overdueDays + ' 天' : '—'],
-      ['交易流水号', row.transactionNo], ['流水金额', money(row.transactionAmount)]]
+      ['支付方式', dictLabel(labels.value, 'trade_order_pay_mode', row.payMode)], ['逾期天数', receivableOverdueDays(row) ? row.overdueDays + ' 天' : '—'],
+      ['收款单号', row.receiptNo || '-'], ['商户支付流水号', row.paymentTxnNo || '-'],
+      [row.payMode === 'CASH' || row.paymentTxnNo ? '微信交易号' : '银行流水号', row.transactionNo || '-'],
+      ['流水金额', row.transactionAmount == null ? '-' : money(row.transactionAmount)]]
     : [['供应商', row.supplierName], ['采购商品', row.goods], ['结算方式', dictLabel(labels.value, 'settlement_mode', row.settlementMode)],
       ['采购验收单号', row.purchaseNo], ['发票类型', invoiceText(dictLabel(labels.value, 'invoice_type', row.invoiceType))],
       ['税率', invoiceTaxLabel(labels.value.tax_rate, row.taxRate)]]
@@ -128,8 +130,6 @@ onMounted(load)
     <p v-else-if="error" role="alert" class="error"><button type="button" class="link-btn" @click="load">重试</button></p>
     <div v-else-if="account && can(kind)" class="ledger-detail">
       <p v-if="supplement" class="inline-note">已结清账款仅补传付款凭证，原付款金额与时间保持不变。</p>
-      <p v-if="receive?.payMode === 'CASH' && receive.status === 'OPEN' && !receive.confirmBlockReason" class="inline-note">现金订单由系统按微信到账流水自动核销，无需手动确认。</p>
-      <p v-else-if="receive && !canCollect(receive)" class="inline-note">{{ collectionBlockReason(receive) }}</p>
       <p v-else-if="editing && !allowed" class="error" role="alert">当前账款状态或权限已变化，请关闭后刷新列表。</p>
       <dl class="facts">
         <div v-for="[label, value] in rows" :key="label || ''"><dt>{{ label }}</dt><dd>{{ value || '—' }}</dd></div>
@@ -141,8 +141,8 @@ onMounted(load)
               :value="form.amount" @input="form.amount = ($event.target as HTMLInputElement).value" />
             <small v-if="receive?.payMode === 'CREDIT'">账期订单须一次全额收款</small>
           </label>
-          <label class="field"><span>交易流水号 *</span>
-            <input required v-model="form.transactionNo" maxlength="128" :readonly="!!receive?.transactionNo" :disabled="action.busy.value" placeholder="请输入交易流水号" />
+          <label class="field"><span>{{ receive?.paymentTxnNo ? '微信交易号' : '银行流水号' }} *</span>
+            <input required v-model="form.transactionNo" maxlength="128" :readonly="!!receive?.transactionNo" :disabled="action.busy.value" placeholder="请输入实际到账流水号" />
           </label>
         </fieldset>
         <h3>上传{{ verb }}凭证 <small>{{ supplement ? '至少 1 张' : '选填' }} · 最多 10 张</small></h3>
@@ -160,8 +160,8 @@ onMounted(load)
             <span>{{ formatCatalogTime(record.confirmedAt) }}</span>
           </div>
           <dl class="facts">
-            <div><dt>凭证编号</dt><dd>{{ record.voucherNo || '—' }}</dd></div>
-            <div><dt>交易流水号</dt><dd>{{ record.transactionNo || '—' }}</dd></div>
+            <div><dt>{{ record.supplement ? '补传凭证编号' : verb + '单号' }}</dt><dd>{{ record.voucherNo || '-' }}</dd></div>
+            <div><dt>原登记流水号</dt><dd>{{ record.transactionNo || '-' }}</dd></div>
             <div><dt>{{ record.supplement ? '上传人' : '确认人' }}</dt><dd>{{ record.operatorName || '—' }}</dd></div>
             <div><dt>凭证图片</dt><dd>{{ record.attachments.length }} 张</dd></div>
           </dl>

@@ -11,7 +11,7 @@ import LedgerHeader from '../views/LedgerHeader.vue'
 import LedgerList from '../views/LedgerList.vue'
 import { useFinanceOrder } from '../views/useFinanceOrder'
 import OrderDetailDialog from '../views/OrderDetailDialog.vue'
-import { canCollect, collectionBlockReason, collectionTotal } from '../views/ledgerForm'
+import { canCollect, collectionTotal, postedReceiptNo, receivableOverdueDays } from '../views/ledgerForm'
 import { useLedger } from '../views/useLedger'
 
 const { table, labels, query, load, busy, error, downloadList, exporting } = useLedger('receivables')
@@ -94,44 +94,44 @@ function saved(message: string) {
         <tbody>
           <tr v-if="!table.items.length"><td :colspan="canBatch ? 15 : 14"><div class="empty-state" role="status">暂无符合条件的账款</div></td></tr>
           <tr v-for="(row, index) in table.items" :key="row.receivableNo">
-            <td v-if="canBatch" class="selection" :title="collectionBlockReason(row)">
+            <td v-if="canBatch" class="selection">
               <input v-model="chosen" type="checkbox" :disabled="!canCollect(row)" :value="row.receivableNo"
-                :aria-label="canCollect(row) ? '选择 ' + row.receivableNo : row.receivableNo + ' · ' + collectionBlockReason(row)" />
+                :aria-label="canCollect(row) ? '选择 ' + row.receivableNo : row.receivableNo" />
             </td>
             <td class="idx">{{ (table.page - 1) * table.size + index + 1 }}</td>
-            <td><strong>{{ row.receivableNo }}</strong></td>
+            <td>
+              <strong>{{ row.receivableNo }}</strong>
+              <small v-if="postedReceiptNo(row)">收款单号 {{ row.receiptNo }}</small>
+            </td>
             <td>
               <button v-if="can('orders')" class="link-btn" type="button" :disabled="openingOrder === row.orderNo"
                 :aria-busy="openingOrder === row.orderNo" @click="showOrder(row.orderNo)">
                 {{ row.orderNo }}<span v-if="openingOrder === row.orderNo" role="status"> · 正在打开…</span>
               </button>
               <span v-else>{{ row.orderNo }}</span>
-              <small v-if="row.transactionNo">流水号 {{ row.transactionNo }}</small>
             </td>
             <td class="wrap-cell">{{ row.clubName || '—' }}</td><td>{{ row.buyerName || '—' }}</td>
             <td><span v-if="row.payMode" class="chip" :class="row.payMode === 'CASH' ? 'chip-info' : 'chip-warn'">{{ dictLabel(labels, 'trade_order_pay_mode', row.payMode) }}</span><span v-else>—</span></td>
             <td class="money">{{ money(row.amount) }}</td><td class="money">{{ money(row.paidAmount) }}</td><td class="money">{{ money(row.unpaidAmount) }}</td>
-            <td>{{ row.dueDate || '—' }}</td><td><b v-if="row.overdueDays > 0" class="overdue">{{ row.overdueDays }} 天</b><span v-else>—</span></td>
+            <td>{{ row.dueDate || '—' }}</td><td><b v-if="receivableOverdueDays(row)" class="overdue">{{ row.overdueDays }} 天</b><span v-else>—</span></td>
             <td><span class="chip" :class="row.status === 'PAID' ? 'chip-success' : row.status === 'CLOSED' ? 'chip-muted' : 'chip-warn'">{{ dictLabel(labels, group, row.status) }}</span></td>
             <td class="confirmed-at">{{ formatCatalogTime(row.confirmedAt) }}</td>
             <td class="op-cell">
               <button type="button" class="link-btn" @click="dialog = { no: row.receivableNo, mode: 'view' }">查看</button>
               <button v-if="can('receivables.confirm') && canCollect(row)" type="button" class="link-btn" @click="dialog = { no: row.receivableNo, mode: 'confirm' }">确认收款</button>
-              <small v-else-if="!canCollect(row)">{{ collectionBlockReason(row) }}</small>
-              <small v-else>{{ canBatch ? '仅可批量确认' : '无收款确认权限' }}</small>
             </td>
           </tr>
         </tbody>
       </template>
     </LedgerList>
-    <LedgerDialog v-if="dialog" :receivable-no="dialog.no" :mode="dialog.mode" :labels="labels" @saved="saved" @close="dialog = undefined" />
+    <LedgerDialog v-if="dialog && (dialog.mode === 'view' || can('receivables.confirm'))" :receivable-no="dialog.no" :mode="dialog.mode" :labels="labels" @saved="saved" @close="dialog = undefined" />
     <BatchCollectionDialog v-if="batch && can('receivables.batchConfirm')" :items="selected" :labels="labels" @close="batch = false" @saved="saved" />
     <OrderDetailDialog v-if="order && can('orders')" :order-no="order.no" :labels="order.labels" @close="closeOrder" @saved="closeOrder(); load()" />
   </template>
 </template>
 
 <style scoped>
-.overdue { color: var(--danger); }
+.data-table td .overdue { color: var(--danger); }
 .batch-hint, .batch-total { font-size: 12px; color: var(--text-2); font-variant-numeric: tabular-nums; }
 .data-table .selection { width: 30px; text-align: center; }
 .selection input { width: 16px; height: 16px; margin: 0; vertical-align: middle; accent-color: var(--brand); cursor: pointer; }

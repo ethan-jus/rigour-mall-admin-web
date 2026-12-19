@@ -14,7 +14,8 @@ import { hasGlobalPermission as can } from '../router'
 import { useTask } from '../task'
 
 const props = defineProps<{ canEdit: boolean; labels: ListingLabels; templateBusy: boolean }>()
-const options = computed(() => listingImportOptions(props.labels, props.canEdit))
+const canImport = computed(() => can('onSale') && can('onSale.import') && can('onSale.create'))
+const options = computed(() => listingImportOptions(props.labels, props.canEdit && can('onSale.edit')))
 const emit = defineEmits<{ close: []; imported: []; download: [] }>()
 
 const maxFileBytes = 8 * 1024 * 1024
@@ -65,7 +66,7 @@ function selectImportFile(files: File[]) {
 
 function submit() {
   const workbook = file.value
-  if (!can('onSale.import') || !can('onSale.create') || result.value || busy.value) return
+  if (!canImport.value || result.value || busy.value) return
   if (!workbook) {
     error.value = '请先选择或拖拽要导入的文件。'
     return
@@ -110,7 +111,7 @@ function close() {
     <form :id="formId" class="import-form" @submit.prevent="submit">
       <p class="import-note">
         <span class="note-ico" aria-hidden="true">⇧</span>
-        <span>请先<button type="button" :disabled="busy || templateBusy" @click="emit('download')">{{ templateBusy ? '正在下载模板…' : '下载模板' }}</button>并按字段填写，支持 .xlsx / .xls / .csv，单次最多导入 500 行。</span>
+        <span>请先<button type="button" :disabled="!canImport || busy || templateBusy" @click="emit('download')">{{ templateBusy ? '正在下载模板…' : '下载模板' }}</button>并按字段填写，支持 .xlsx / .xls / .csv，单次最多导入 500 行。</span>
       </p>
       <input ref="picker" type="file" hidden accept=".xlsx,.xls,.csv" :disabled="busy" aria-label="选择在售商品导入文件" @change="selectFile" />
       <button
@@ -172,7 +173,7 @@ function close() {
     <template #footer>
       <div class="import-actions">
         <button type="button" class="btn" :disabled="busy" @click="close">{{ result ? '关闭' : '取消' }}</button>
-        <button type="submit" :form="formId" class="btn btn-primary" :disabled="busy || !!result">
+        <button type="submit" :form="formId" class="btn btn-primary" :disabled="!canImport || busy || !!result">
           {{ busy ? '正在导入…' : '开始导入' }}
         </button>
       </div>

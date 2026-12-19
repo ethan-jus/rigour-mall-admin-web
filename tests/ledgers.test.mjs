@@ -3,7 +3,7 @@ import test from 'node:test'
 import {
   exportLedger, getLedger, getLedgerDetail, ledgerDicts, ledgerWriter, uploadVoucher, voucherPreviewUrl,
 } from '../src/api/ledgers.ts'
-import { canCollect, collectionBlockReason, collectionTotal, ledgerForm, validateBatch, validateConfirmation } from '../src/views/ledgerForm.ts'
+import { canCollect, collectionBlockReason, collectionTotal, ledgerForm, postedReceiptNo, receivableOverdueDays, validateBatch, validateConfirmation } from '../src/views/ledgerForm.ts'
 
 const credit = { receivableNo: 'AR01', status: 'OPEN', canConfirm: true, payMode: 'CREDIT', paidAmount: 0, unpaidAmount: 4.07, version: 7 }
 const cash = { ...credit, receivableNo: 'AR02', payMode: 'CASH', transactionNo: 'WX02', transactionAmount: 4.07 }
@@ -40,7 +40,7 @@ test('供应商可多次付款，精确到分，不超过余额，拒绝负数�
   for (const amount of ['', '-1', '0', '0.00', '0.009', '1280.51', '1e2', 'NaN', 'Infinity', '90071992547409.93']) {
     assert.throws(() => validateConfirmation(supplier, { ...form, amount }), /金额/)
   }
-  for (const transactionNo of ['', ' ', 'a\tb', 'A B', 'A\u0000B', 'x'.repeat(129)]) {
+  for (const transactionNo of ['', ' ', ' A', 'A ', 'a\tb', 'A B', 'A\u0000B', 'x'.repeat(129)]) {
     assert.throws(() => validateConfirmation(supplier, { ...form, transactionNo }), /流水号/)
   }
   assert.equal(validateConfirmation(supplier, { ...form, transactionNo: 'z'.repeat(128) }).transactionNo.length, 128)
@@ -193,4 +193,50 @@ test('账款凭证走私桶专用接口，拒绝空文件、超限、错误类�
   await assert.rejects(send(file), /权限/)
   globalThis.fetch.mock.mockImplementation(async () => Response.json({}))
   await assert.rejects(send(file), /凭证文件标识/)
+})
+
+test('缺合同、金额冲突与退款阻断单笔及批量收款，提示本身不代替服务端操作授权', () => {
+  for (const reason of ['订单缺少已签合同', '已退款', '应收金额与支付流水不一致']) {
+    for (const canConfirm of [true, false]) {
+      const account = { ...credit, canConfirm, confirmBlockReason: reason, receiptWarning: reason }
+      assert.equal(canCollect(account), false)
+      assert.equal(collectionBlockReason(account), reason)
+      assert.throws(() => validateConfirmation(account, form), new RegExp(reason))
+      assert.throws(() => validateBatch([{ account, form }]), new RegExp(reason))
+    }
+  }
+  assert.equal(canCollect({ ...credit, receiptWarning: '请核对历史记录' }), true)
+})
+
+test('只有拦截原因时，单笔和批量仍被阻止，列表与详情不渲染内部诊断', async () => {
+  const { readFile } = await import('node:fs/promises')
+  for (const canConfirm of [false, true]) {
+    const account = { ...credit, canConfirm, confirmBlockReason: '请核对应收余额与订单金额', receiptWarning: null }
+    assert.equal(canCollect(account), false)
+    assert.throws(() => validateConfirmation(account, form), /应收余额/)
+    assert.throws(() => validateBatch([{ account, form }]), /应收余额/)
+  }
+  for (const file of ['pages/Receivables.vue', 'views/LedgerDialog.vue']) {
+    const text = await readFile(new URL('../src/' + file, import.meta.url), 'utf8')
+    assert.doesNotMatch(text.split('<template>')[1], /collectionNotice|receiptWarning|confirmBlockReason|collectionBlockReason/)
+  }
+})
+
+test('账款列表与详情只展示未结清、无核验异常的账期逾期天数', () => {
+  const row = { ...credit, overdueDays: 60 }
+  assert.equal(receivableOverdueDays(row), 60)
+  for (const changes of [{ receiptWarning: '合同不完整' }, { payMode: 'CASH' }, { status: 'CLOSED' }, { status: 'PAID' }, { overdueDays: -1 }]) {
+    assert.equal(receivableOverdueDays({ ...row, ...changes }), 0)
+  }
+})
+
+test('列表在应收单号下只展示已核销的收款原号，缺失或异常时不拿其他流水补位', () => {
+  const row = { ...cash, status: 'PAID', paidAmount: 4.07, unpaidAmount: 0, receiptNo: 'SK123', paymentTxnNo: 'ZF456' }
+  assert.equal(postedReceiptNo(row), 'SK123')
+  assert.equal(postedReceiptNo({ ...row, payMode: 'CREDIT', receiptNo: 'HISTORY-12' }), 'HISTORY-12')
+  assert.equal(postedReceiptNo({ ...row, transactionNo: null, receiptWarning: '缺少匹配的微信支付记录' }), 'SK123')
+  for (const change of [{ receiptNo: null }, { receiptNo: '  ' },
+    { status: 'CLOSED' }, { status: 'OPEN' }, { paidAmount: 0 }, { unpaidAmount: 2 }]) {
+    assert.equal(postedReceiptNo({ ...row, ...change }), '')
+  }
 })

@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { confirmContractTemplate } from '../src/api/orderSettings.ts'
+import { checkoutDraft, checkoutValues, saveAccountRules, confirmContractTemplate } from '../src/api/orderSettings.ts'
 import { accountChanges, contractOptions, sameContractText } from '../src/views/orderSettingsForm.ts'
 
 const modes = [
@@ -68,4 +68,35 @@ test('合同保留、移除和更换私章均不接受客户端文件键和签�
   assert.equal(replace.headers.has('Content-Type'), false)
   assert.deepEqual([...replace.body.keys()], ['version', 'content', 'file'])
   assert.equal(replace.body.get('file').name, 'seal.png')
+})
+
+test('基础折扣、额度、到期提醒与支付档位一次提交，明示开关且不提交合同号或反向调整已有授信', async t => {
+  const current = { ...saved, cashDiscountEnabled: false, cashDiscount: 8, accountLimit: 50000, remindDays: 3 }
+  const draft = checkoutDraft(current)
+  const changes = patch => accountChanges(current, modes, 3, risk, undefined, { ...draft, ...patch })
+  assert.deepEqual(changes({ cashDiscount: '8.00', accountLimit: '50000.0' }), [])
+  for (const patch of [{ cashDiscountEnabled: true }, { cashDiscount: '7.51' }, { accountLimit: '0' }, { remindDays: '0' }]) {
+    assert.deepEqual(changes(patch), ['支付与账期 · 商城规则'])
+  }
+  const requests = []
+  t.mock.method(globalThis, 'fetch', async (url, init) => {
+    requests.push(JSON.parse(init.body))
+    return Response.json(current)
+  })
+  await saveAccountRules(2, modes, 3, { cashDiscountEnabled: true, cashDiscount: '7.51', accountLimit: '60000.29', remindDays: '0' })
+  assert.deepEqual(requests, [{
+    version: 2, cashDiscountEnabled: true, cashDiscount: 7.51, accountLimit: 60000.29, remindDays: 0,
+    modes: modes.map(({ termCode, name, days, enabled }, i) => ({ termCode, name, days, enabled, preferred: i === 3 })),
+  }])
+})
+
+test('商城规则验证边界、空值和精度，不能将无效值写成 0', async () => {
+  const draft = { cashDiscountEnabled: false, cashDiscount: '0.01', accountLimit: '0.00', remindDays: '30' }
+  assert.deepEqual(checkoutValues(draft), { cashDiscountEnabled: false, cashDiscount: 0.01, accountLimit: 0, remindDays: 30 })
+  for (const [key, values] of Object.entries({
+    cashDiscountEnabled: [0, null, 'true'], cashDiscount: ['', '0', '1e0', '0.001', '10.01'],
+    accountLimit: ['', '-1', '1.005', '70368744177664.01'], remindDays: ['', ' ', '-1', '0.5', '31'],
+  })) {
+    for (const v of values) await assert.rejects(saveAccountRules(2, modes, 3, { ...draft, [key]: v }), /折扣|额度|提醒/)
+  }
 })

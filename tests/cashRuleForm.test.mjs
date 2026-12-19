@@ -13,16 +13,16 @@ function example() {
   return { ...openCashRule(), ruleName: '俱乐部冬季器材折扣', validFrom: '2026-12-16T07:10:00', validTo: '2026-12-31T23:59:59' }
 }
 
-test('新增默认为全国及 9.5 到 9.9 折，服务端生成编号并控制启用，时间由北京时间转 UTC', () => {
+test('新增默认不授权销售调价，服务端生成编号并控制启用，时间由北京时间转 UTC', () => {
   assert.deepEqual(cashRuleDraft(example(), []), {
-    ruleCode: '', ruleName: '俱乐部冬季器材折扣', minOrderAmount: 5000, discountRateBps: 10000,
+    ruleName: '俱乐部冬季器材折扣', minOrderAmount: 5000, discountRateBps: 10000,
     validFrom: '2026-12-15T23:10:00.000Z', validTo: '2026-12-31T15:59:59.000Z',
-    salesMinRateBps: 9500, salesMaxRateBps: 9900, provinceCodes: [], cityCodes: [],
+    salesMinRateBps: null, salesMaxRateBps: null, provinceCodes: [], cityCodes: [],
   })
 })
 
 test('允许手输 9.1 折及 1 到 10 的整十分位，拒绝越界、颠倒和过细精度', () => {
-  const draft = (salesMin, salesMax) => cashRuleDraft({ ...example(), salesMin, salesMax }, [])
+  const draft = (salesMin, salesMax) => cashRuleDraft({ ...example(), salesEnabled: true, salesMin, salesMax }, [])
   assert.equal(draft(9.1, 9.9).salesMinRateBps, 9100)
   assert.equal(draft(1, 10).salesMaxRateBps, 10000)
   assert.equal(draft(9.9, 9.9).salesMinRateBps, 9900)
@@ -31,9 +31,9 @@ test('允许手输 9.1 折及 1 到 10 的整十分位，拒绝越界、颠倒�
   }
 })
 
-test('新建必须填写名称、有效起止时间和正数门槛', () => {
+test('新建销售授权必须填写名称、有效起止时间和正数门槛', () => {
   for (const patch of [{ ruleName: '  ' }, { minOrderAmount: 0 }, { validTo: '' }, { validFrom: '' }, { validTo: '2026-12-16T07:10:00' }]) {
-    assert.throws(() => cashRuleDraft({ ...example(), ...patch }, []))
+    assert.throws(() => cashRuleDraft({ ...example(), salesEnabled: true, salesMin: 8.2, salesMax: 9.4, ...patch }, []))
   }
 })
 
@@ -67,7 +67,7 @@ test('按省多选默认覆盖各自城市，增删省份时保留其他省份�
 })
 
 test('只选部分城市可回显，地区缺失不能误扩到全省，历史空城市列表按省展开', () => {
-  const source = { ...cashRuleDraft(example(), []), provinceCodes: ['410000'], cityCodes: ['410300'] }
+  const source = { ...cashRuleDraft(example(), []), ruleCode: 'CD81', provinceCodes: ['410000'], cityCodes: ['410300'] }
   const editor = openCashRule(source)
   assert.deepEqual(cashRuleDraft(editor, regions), source)
   assert.throws(() => cashRuleDraft(editor, [beijing]), /省份/)
@@ -75,7 +75,7 @@ test('只选部分城市可回显，地区缺失不能误扩到全省，历史�
   assert.deepEqual(cashRuleDraft(openCashRule({ ...source, cityCodes: [] }), regions).cityCodes, ['410100', '410300'])
 })
 
-test('销售只看到有效规则与 9.5 到 9.9 的交集，重叠或不连续的报价不能误报可选区间', () => {
+test('销售只能选已授权报价，重叠或不连续的报价不能误报可选区间', () => {
   const order = {
     order: { settlementMode: 'CASH', paymentStatus: 'UNPAID' },
     amounts: { goodsAmount: 5000 },
@@ -83,9 +83,10 @@ test('销售只看到有效规则与 9.5 到 9.9 的交集，重叠或不连续�
       rateBps, ruleId: String(i), previewPayableAmount: rateBps / 2,
     })) },
   }
-  assert.equal(salesRateText(salesChoices(order).options), '9.5、9.7、9.9 折')
+  assert.equal(salesRateText(salesChoices(order).options), '9.1、9.5、9.7、9.9、10 折')
   order.salesDiscount.options.length = 1
-  assert.equal(salesRateText(salesChoices(order).options), '—')
+  assert.equal(salesRateText(salesChoices(order).options), '9.1 折')
+  assert.equal(salesRateText([2100,2200,2300,2500].map(rateBps => ({ rateBps }))), '2.1～2.3、2.5 折')
 })
 
 test('单独配置自动折扣时不授予销售调价权限，再启用时校验门槛和期限', () => {
@@ -96,4 +97,12 @@ test('单独配置自动折扣时不授予销售调价权限，再启用时校�
   assert.equal(draft.salesMaxRateBps, null)
   editor.salesEnabled = true
   assert.throws(() => cashRuleDraft(editor, []), /结束时间/)
+})
+
+test('按实际基点精度保存活动力度，不能静默四舍五入或把空输入写作零', () => {
+  const draft = automaticRate => cashRuleDraft({ ...example(), automaticRate }, [])
+  for (const rate of [0.001, 1.001, 8.125, 10]) assert.equal(draft(rate).discountRateBps, Math.round(rate * 1000))
+  for (const rate of [0, '', 9.0001, 10.001, NaN, Infinity]) assert.throws(() => draft(rate), /自动折扣/)
+  assert.throws(() => cashRuleDraft({ ...example(), minOrderAmount: 0.009 }, []), /最低消费/)
+  assert.throws(() => cashRuleDraft({ ...example(), salesEnabled: true }, []), /折扣/)
 })

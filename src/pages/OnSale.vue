@@ -71,7 +71,7 @@ const detail = ref<Listing | null>(null)
 const editorUploading = ref(false)
 const showImport = ref(false)
 const showPromotions = ref(false)
-const canImport = computed(() => can('onSale.import') && can('onSale.create'))
+const canImport = computed(() => can('onSale') && can('onSale.import') && can('onSale.create'))
 const cataloguePanel = ref<HTMLElement>()
 let appliedFilters = { ...emptyFilters }
 let attempt: { payload: string; key: string } | undefined
@@ -88,11 +88,10 @@ const currency = new Intl.NumberFormat('zh-CN', { style: 'currency', currency: '
 const cards = computed(() => {
   const stats = listError.value ? undefined : table.value?.stats
   return [
-    { label: '品类数量', value: stats?.publishedCategoryCount, unit: '个', tone: 'violet', icon: '▣', foot: '小程序在售品类', categories: true, url: can('categories') ? linkFor('categories') : undefined },
-    { label: '商品数量', value: stats?.totalCount, unit: '个', tone: 'cyan', icon: '◈',
-      foot: stats && labels.value.status.PENDING ? `其中${labels.value.status.PENDING} ${stats.pendingCount} 个` : '—' },
-    { label: '在售商品数量', value: stats?.onSaleCount, unit: '个', tone: 'green', icon: '↗', foot: '按货架状态统计' },
-    { label: '停售商品数量', value: stats?.offShelfCount, unit: '个', tone: 'orange', icon: '○', foot: '按货架状态统计' },
+    { label: '品类数量', value: stats?.publishedCategoryCount, unit: '个', tone: 'violet', icon: '▣', foot: '已发布品类', categories: true, url: can('categories') ? linkFor('categories') : undefined },
+    { label: '商品数量', value: stats?.totalCount, unit: '个', tone: 'cyan', icon: '◈', foot: '已引入在售池' },
+    { label: '在售商品数量', value: stats?.onSaleCount, unit: '个', tone: 'green', icon: '↗', foot: '小程序可见' },
+    { label: '停售商品数量', value: stats ? stats.offShelfCount + stats.pendingCount : undefined, unit: '个', tone: 'orange', icon: '○', foot: '停售 / 待发布' },
   ]
 })
 
@@ -172,7 +171,7 @@ function loadSuppliers() {
 }
 
 function downloadExport() {
-  if (!can('onSale.export')) return
+  if (!can('onSale') || !can('onSale.export')) return
   void runDownload(async () => {
     const count = await exportListings()
     toast(`已导出在售商品清单，共 ${count} 条。`)
@@ -207,8 +206,21 @@ function loadDetail() {
   })
 }
 
+// 权限或详情返回的可用操作变化时，已打开的编辑器与确认按钮也同时收回。
+function authorized(next: Dialog) {
+  if (!can('onSale')) return false
+  switch (next.kind) {
+    case 'create': return can('onSale.create')
+    case 'delete': return can('onSale.delete') && next.row.allowedActions.includes('DELETE')
+    case 'status': return actionsFor(next.row).some(item =>
+      item.action === next.operation.action && item.target === next.operation.target)
+    case 'detail': return next.row.allowedActions.includes('VIEW')
+    case 'edit': return can('onSale.edit') && next.row.allowedActions.includes('EDIT')
+  }
+}
+
 function openDialog(next: Dialog) {
-  if (dialogBusy.value || editorUploading.value) return
+  if (dialogBusy.value || editorUploading.value || !authorized(next)) return
   detailTask.value = undefined
   detail.value = null
   editorUploading.value = false
@@ -233,14 +245,17 @@ function keyFor(payload: unknown) {
 
 function save(draft: ListingDraft) {
   const current = dialog.value
-  if (current?.kind === 'create' && can('onSale.create')) {
+  if (!current || !authorized(current)) return
+  if (current.kind === 'create') {
+    if (draft.status && draft.status !== 'PENDING' && !(draft.status === 'ON_SALE' && can('onSale.status'))) return
     void runDialog(async () => {
       await createListing(draft, keyFor(draft))
       dialog.value = null
       void loadPage(1)
     }, draft.status === 'ON_SALE' ? '在售商品已保存并发布。' : '商品草稿已保存。')
-  } else if (current?.kind === 'edit' && can('onSale.edit') && detail.value) {
+  } else if (current.kind === 'edit' && detail.value?.allowedActions.includes('EDIT')) {
     const listing = detail.value
+    if (draft.status && draft.status !== listing.status && !actionsFor(listing).some(item => item.target === draft.status)) return
     void runDialog(async () => {
       await updateListing(listing, draft, keyFor(draft))
       dialog.value = null
@@ -251,9 +266,8 @@ function save(draft: ListingDraft) {
 
 function changeStatus() {
   const current = dialog.value
-  if (current?.kind !== 'status') return
+  if (current?.kind !== 'status' || !authorized(current)) return
   const { row, operation } = current
-  if (!actionsFor(row).some(item => item.action === operation.action)) return
   void runDialog(async () => {
     await changeListingStatus(row, operation.target, keyFor(operation.target))
     dialog.value = null
@@ -263,7 +277,7 @@ function changeStatus() {
 
 function removeDraft() {
   const current = dialog.value
-  if (current?.kind !== 'delete' || !can('onSale.delete') || !current.row.allowedActions.includes('DELETE')) return
+  if (current?.kind !== 'delete' || !authorized(current)) return
   void runDialog(async () => {
     await deleteListing(current.row, keyFor(current.row.version))
     dialog.value = null
@@ -280,6 +294,7 @@ function actionsFor(row: Listing) {
 }
 
 onMounted(() => {
+  if (!can('onSale')) return
   void loadLabels()
   void loadPage()
   void loadCategories()
@@ -288,7 +303,8 @@ onMounted(() => {
 </script>
 
 <template>
-  <PromotionManager v-if="showPromotions && can('onSale.promotions')" :labels="labels" @back="showPromotions = false" />
+  <template v-if="can('onSale')">
+    <PromotionManager v-if="showPromotions && can('onSale.promotions')" :labels="labels" @back="showPromotions = false" />
     <PageTitle />
     <div class="stat-grid">
       <component
@@ -302,7 +318,7 @@ onMounted(() => {
         <span class="stat-foot">{{ card.foot }}</span>
       </component>
     </div>
-    <section class="panel">
+    <section v-if="can('onSale.promotions') || canImport || can('onSale.create')" class="panel">
       <div class="toolbar listing-toolbar">
         <span class="toolbar-title">OPERATIONS · 操作区</span>
         <span class="spacer" aria-hidden="true"></span>
@@ -453,12 +469,12 @@ onMounted(() => {
       :template-busy="templateBusy" @download="downloadTemplate" @close="showImport = false" @imported="loadPage()"
     />
     <EditorDialog
-      v-if="dialog" :size="dialog.kind === 'delete' || dialog.kind === 'status' ? 'sm' : 'lg'"
+      v-if="dialog && authorized(dialog)" :size="dialog.kind === 'delete' || dialog.kind === 'status' ? 'sm' : 'lg'"
       :title="dialogTitle" :eyebrow="dialogEyebrow"
       @close="closeDialog"
     >
       <ListingEditor
-        v-if="dialog.kind === 'create' || (dialog.kind === 'edit' && detail)"
+        v-if="dialog.kind === 'create' || (dialog.kind === 'edit' && detail?.allowedActions.includes('EDIT'))"
         :listing="dialog.kind === 'create' ? null : detail"
         :labels="labels"
         :busy="dialogBusy"
@@ -474,6 +490,7 @@ onMounted(() => {
         <p><strong>{{ dialog.row.productName }}</strong> · {{ dialog.row.skuCode }}</p>
         <p>{{ dialog.operation.consequence }}</p>
       </template>
+      <p v-else-if="dialog.kind === 'edit' && detail" role="status">商品状态或权限已变化，请关闭后刷新列表。</p>
       <ListingDetail v-else-if="detail" :listing="detail" :labels="labels" />
       <p v-else-if="detailTask?.busy.value" role="status">正在加载商品详情…</p>
       <button v-else-if="detailTask?.error.value" type="button" class="btn" @click="loadDetail">重试</button>
@@ -501,12 +518,13 @@ onMounted(() => {
           <span v-if="detail" class="listing-editor-hint">记录编号：{{ detail.saleProductNo }}</span>
           <span v-else-if="dialog.kind === 'create'" class="listing-editor-hint">保存后加入在售商品列表，可再设置商品发布状态。</span>
           <button type="button" class="btn" :disabled="dialogBusy || editorUploading" @click="closeDialog">取消</button>
-          <button type="submit" form="listing-edit-form" class="btn btn-primary"
+          <button v-if="dialog.kind === 'create' || detail?.allowedActions.includes('EDIT')" type="submit" form="listing-edit-form" class="btn btn-primary"
             :disabled="dialogBusy || editorUploading || (dialog.kind === 'edit' && !detail)"
           >{{ dialogBusy ? '保存中…' : dialog.kind === 'edit' ? '保存修改' : '保存' }}</button>
         </template>
       </template>
     </EditorDialog>
+  </template>
 </template>
 
 <style scoped>

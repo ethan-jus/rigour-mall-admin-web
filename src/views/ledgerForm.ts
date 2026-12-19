@@ -12,7 +12,7 @@ export interface LedgerForm {
 /** 完整保留服务端校验，旧账部分到账只能查历史。 */
 export function collectionBlockReason(row: Receivable) {
   const reason = row.confirmBlockReason?.trim()
-  if (!row.canConfirm && reason) return reason
+  if (reason) return reason
   if (row.status === 'CLOSED') return '账款已关闭'
   if (row.payMode === 'CASH') return '现金订单由系统自动核销'
   if (row.status === 'PAID') return '账款已结清'
@@ -21,6 +21,18 @@ export function collectionBlockReason(row: Receivable) {
     return '当前账款不可确认，请核对放行状态与到账流水'
   }
   return ''
+}
+
+/** 只展示已核销的内部收款原号。历史编号原样保留，渠道流水不能补位。 */
+export function postedReceiptNo(row: Receivable) {
+  if (row.status !== 'PAID' || !(row.paidAmount > 0) || row.unpaidAmount !== 0) return ''
+  return row.receiptNo?.trim() ? row.receiptNo : ''
+}
+
+/** 仅展示有效的未结清账期逾期天数，列表和详情使用同一口径。 */
+export function receivableOverdueDays(row: Receivable) {
+  if (row.receiptWarning?.trim() || row.payMode !== 'CREDIT' || row.status === 'PAID' || row.status === 'CLOSED') return 0
+  return Number.isInteger(row.overdueDays) && row.overdueDays > 0 ? row.overdueDays : 0
 }
 
 export function canCollect(row: Receivable) {
@@ -59,11 +71,12 @@ function cents(value: string): number {
 }
 
 export function validateConfirmation(row: Receivable | Payable, form: LedgerForm): Confirmation {
+  if ('receivableNo' in row && row.confirmBlockReason?.trim()) throw new Error(row.confirmBlockReason.trim())
   if ('receivableNo' in row && row.payMode === 'CASH') throw new Error('现金订单由系统自动核销，无需手动确认')
   if ('receivableNo' in row ? !canCollect(row) : !row.canConfirm || !['OPEN', 'PARTIAL_PAID'].includes(row.status)) {
     throw new Error('该账款当前不可确认，请刷新列表')
   }
-  const transactionNo = form.transactionNo.trim()
+  const transactionNo = form.transactionNo
   if (!transactionNo || transactionNo.length > 128 || /[\s\p{Cc}]/u.test(transactionNo)) {
     throw new Error('请填写交易流水号，最多 128 个字符，不能含空格或控制字符')
   }

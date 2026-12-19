@@ -32,7 +32,7 @@ const regionNames = computed(() => new Map(regions.value.map(province => [provin
 const cityOptions = computed(() => editor.value ? coveredCities(editor.value, regions.value) : [])
 const checkedCities = computed(() => new Set(editor.value?.selectedCities ?? cityOptions.value.map(city => city.code)))
 const updating = ref<string>()
-const canManage = computed(() => can('orders.cashRules'))
+const canManage = computed(() => can('orders') && can('orders.cashRules'))
 
 function toggleCity(code: string) {
   if (!editor.value) return
@@ -168,11 +168,10 @@ onBeforeUnmount(() => { closed = true })
         <div class="cash-fields">
           <div>
             <label><span>规则名称</span><input v-model="editor.ruleName" placeholder="如 双十一现金折扣" maxlength="120" required /></label>
-            <details class="cash-auto" :open="!!editor.rule && (editor.rule.discountRateBps !== 10000 || !editor.salesEnabled)">
-              <summary>自动折扣（{{ formatOrderDiscount(editor.automaticRate * 1000, labels.discountSource) }}）</summary>
+            <div class="cash-auto">
               <label><span>自动折扣（折）</span><input v-model.number="editor.automaticRate" type="number" min="0.001" max="10" step="0.001" required /></label>
               <label class="cash-sales-switch"><input v-model="editor.salesEnabled" type="checkbox" />允许销售设置订单折扣</label>
-            </details>
+            </div>
           </div>
           <label>
             <span>折扣最低消费金额（元）</span>
@@ -185,18 +184,16 @@ onBeforeUnmount(() => { closed = true })
       </section>
       <section v-if="editor.salesEnabled" class="form-section">
         <div class="form-section-head">
-          <span class="sec-no" aria-hidden="true">§</span><h4>折扣范围</h4><small>规则可设置 1.0 至 10.0 折。单笔销售折扣仅可选该区间与 9.5 至 9.9 折的交集。</small>
+          <span class="sec-no" aria-hidden="true">§</span><h4>折扣范围</h4><small>在 1 至 10 折内授权，每档 0.1 折。销售只能选择订单实际命中的授权档位。</small>
         </div>
         <div class="cash-fields">
           <label>
             <span>最低折扣（折）</span>
             <input v-model.number="editor.salesMin" type="number" step="0.1" min="1" max="10" required />
-            <small>默认 9.5</small>
           </label>
           <label>
             <span>最高折扣（折）</span>
             <input v-model.number="editor.salesMax" type="number" step="0.1" min="1" max="10" required />
-            <small>默认 9.9</small>
           </label>
         </div>
       </section>
@@ -318,7 +315,6 @@ onBeforeUnmount(() => { closed = true })
 .cash-auto, .cash-auto label { margin-top: 6px; }
 .cash-auto .cash-sales-switch { flex-direction: row; align-items: center; color: var(--text-2); }
 .cash-sales-switch input { width: auto; margin: 0; }
-.cash-auto summary { cursor: pointer; width: fit-content; }
 .cash-area, .cash-provinces { margin-bottom: 12px; }
 .cash-form button[aria-pressed] {
   padding: 6px 15px; border: 1px solid var(--line-strong); border-radius: 8px;

@@ -100,6 +100,8 @@ export interface OrderSummary {
   settlementMode: SettlementMode
   /** 订单已支付、待支付或已取消的状态。 */
   paymentStatus: OrderPaymentStatus
+  /** 原单支付状态以外的回款、退款或合同核查提示。 */
+  paymentWarning?: string | null
   /** 成交倍率的基点。例如 8000 表示 8 折。 */
   discountRateBps: number | null
   /** 当前订单折扣来源。 */
@@ -405,6 +407,8 @@ export interface OrderDetail {
     creditDays?: number | null
     /** 实际支付状态，与履约阶段分开。 */
     paymentStatus: OrderPaymentStatus
+    /** 原单支付状态以外的回款、退款或合同核查提示。 */
+    paymentWarning?: string | null
     /** 实际取消或关闭时点，使用 UTC。 */
     closedAt?: string | null
   }

@@ -3,8 +3,8 @@ import { computed, onMounted, ref } from 'vue'
 import { toast } from '../toast'
 import { formatOrderAmount, statusText, type OrderLabels } from '../api/orderDisplay'
 import {
-  baseTerm, getAccountRules, saveAccountRules, saveRisk, validateTerms,
-  type AccountRules, type RiskSettings, type TermOption,
+  baseTerm, checkoutDraft, checkoutValues, getAccountRules, saveAccountRules, saveRisk, validateTerms,
+  type AccountRules, type CheckoutEditor, type RiskSettings, type TermOption,
 } from '../api/orderSettings'
 import { useOrderRead } from './useOrderRead'
 import EditorDialog from '../components/EditorDialog.vue'
@@ -21,6 +21,12 @@ const { run: read, busy: loading, error } = useTask()
 const { run, busy } = useTask()
 const confirmDiscard = ref(false)
 const saved = ref<AccountRules>()
+const pricing = ref<CheckoutEditor>()
+const preview = computed(() => {
+  if (!pricing.value) return {}
+  try { return { values: checkoutValues(pricing.value) } }
+  catch (cause) { return { error: (cause as Error).message } }
+})
 const modes = ref<TermOption[]>([])
 const preferred = ref(-1)
 const risk = ref<RiskSettings>()
@@ -32,11 +38,12 @@ const enabled = computed(() => modes.value.filter(m => m.enabled))
 const locked = computed(() => busy.value || !!contracts.value?.saving)
 const changes = computed(() => {
   const account = saved.value && can('orders.accountRules')
-    ? accountChanges(saved.value, modes.value, preferred.value, risk.value, adding.value) : []
+    ? accountChanges(saved.value, modes.value, preferred.value, risk.value, adding.value, pricing.value) : []
   return account.concat(contracts.value?.unsaved ?? [])
 })
 
 function resetModes(value: AccountRules) {
+  pricing.value = typeof value.cashDiscountEnabled === 'boolean' ? checkoutDraft(value) : undefined
   modes.value = value.modes.map(item => ({ ...item }))
   preferred.value = modes.value.findIndex(row => row.termCode === value.defaultTermCode)
 }
@@ -70,7 +77,7 @@ const rulesRead = useOrderRead()
 
 function load() {
   // 合同维护人员也可按订单查看权限读取已保存的档位，配置和风控仍需各自的管理权限。
-  if (!can('orders.accountRules') && !(can('orders') && can('orders.contractTemplates'))) return
+  if (!can('orders') || !(can('orders.accountRules') || can('orders.contractTemplates'))) return
   void read(async () => {
     const value = await rulesRead.load(getAccountRules)
     if (!value) return
@@ -122,10 +129,10 @@ function confirmDelete() {
 function save() {
   const current = saved.value
   const isRisk = tab.value === 'risk'
-  if (!current || !can('orders.accountRules') || (!isRisk && pending.value) || locked.value) return
+  if (!current || !can('orders') || !can('orders.accountRules') || (!isRisk && (pending.value || preview.value.error)) || locked.value) return
   void run(async () => {
     const next = isRisk ? await saveRisk(current.version, risk.value!)
-      : await saveAccountRules(current.version, modes.value, preferred.value)
+      : await saveAccountRules(current.version, modes.value, preferred.value, pricing.value)
     saved.value = next
     if (isRisk) risk.value = { ...next.risk }
     else {
@@ -205,18 +212,38 @@ onMounted(load)
           </article>
         </div>
         <section class="preview">
-          <h4>已勾选的支付方式</h4>
+          <h4>小程序支付选项预览</h4>
           <div class="options">
-            <div v-for="row in enabled" :key="row.termCode || 'draft-' + row.days" :class="{ active: modes[preferred] === row && !missingContract(row) }">
+            <div v-for="row in enabled" :key="row.termCode || 'draft-' + row.days" :class="{ active: modes[preferred] === row && (row.termCode === 'CASH' || !!templateFor(row)?.active) }">
               <i /><div><strong>{{ title(row) }}</strong><small>{{ row.days }}天{{ modes[preferred] === row ? ' · 默认' : '' }}{{ row.termCode === 'CASH' ? ' · 即时付款' : missingContract(row) ? ' · 暂不可选' : ' · ' + templateState(row) }}</small></div>
             </div>
           </div>
-          <p>实际可选项还需核对采购资格、授信及合同版本。个人用户仅支持微信即时支付。</p>
+          <p>实际可选项还需核对下单资格、授信及已签合同版本。个人用户仅支持微信即时支付。</p>
         </section>
         <section class="preview">
-          <h4>当前商城规则 · 只读参考</h4>
-          <div class="reference"><span>基础现金折扣　{{ saved.cashDiscount }} 折</span><span>单俱乐部账期额度　{{ formatOrderAmount(saved.accountLimit) }}</span>
-            <span>到期提醒　{{ saved.remindDays ? '到期前' + saved.remindDays + '天' : '不提前提醒' }}</span></div>
+          <h4>商城规则</h4>
+          <div v-if="pricing" class="reference">
+            <article>
+              <label><input v-model="pricing.cashDiscountEnabled" type="checkbox" />启用基础现金折扣</label>
+              <label>基础现金折扣<input v-model="pricing.cashDiscount" inputmode="decimal" aria-label="基础现金折扣" />折</label>
+              <small>10 折为原价。启用后与现金活动、俱乐部等级优惠择优，不叠加。</small>
+            </article>
+            <article>
+              <label>单俱乐部账期额度<input v-model="pricing.accountLimit" inputmode="decimal" aria-label="单俱乐部账期额度" />元</label>
+              <small>作为新增授信的默认额度，不自动授信，已有授信保持不变。</small>
+            </article>
+            <article>
+              <label>到期提醒<input v-model="pricing.remindDays" inputmode="numeric" aria-label="到期提醒" />天</label>
+              <small>可提前 0 至 30 天提醒，填 0 表示到期当天提醒。</small>
+            </article>
+          </div>
+          <p v-if="preview.error" role="alert">{{ preview.error }}</p>
+          <p v-else-if="preview.values" aria-live="polite">
+            当前设置 · 基础现金折扣{{ preview.values.cashDiscountEnabled ? preview.values.cashDiscount + '折' : '未启用' }}
+            · 新增授信默认额度 {{ formatOrderAmount(preview.values.accountLimit) }}
+            · {{ preview.values.remindDays ? '到期前' + preview.values.remindDays + '天' : '到期当天' }}提醒
+          </p>
+          <p v-else>当前服务暂不支持修改商城规则。</p>
         </section>
       </fieldset>
       <fieldset v-if="saved && risk && tab === 'risk'" class="policy" :disabled="locked">
@@ -239,13 +266,13 @@ onMounted(load)
       <p v-if="saved" class="status">当前生效配置 · 版本 {{ saved.version }}{{ tab === 'risk' && !risk?.basisConfirmed ? ' · 计算口径待业务确认' : '' }}</p>
     </template>
     <template #footer>
-      <span class="hint">{{ tab === 'risk' ? '风险配置不延长账期' : tab === 'rules' ? '仅对新订单生效' : contracts?.hint }}</span>
+      <span class="hint">{{ tab === 'risk' ? '风险配置不延长账期' : tab === 'rules' ? '保存不改历史成交价和已授信额度' : contracts?.hint }}</span>
       <button class="btn" :disabled="locked" @click="close">{{ tab === 'contracts' ? '关闭' : '取消' }}</button>
       <template v-if="tab === 'contracts' && can('orders.contractTemplates')">
         <button class="btn btn-soft" :disabled="!contracts?.canConfirm" @click="contracts?.confirmTemplate()">{{ contracts?.saving === 'confirm' ? '正在确认…' : '确认（保存待生效）' }}</button>
         <button class="btn btn-primary" :disabled="!contracts?.canPublish" @click="contracts?.publishTemplate()">{{ contracts?.saving === 'publish' ? '正在生效…' : '生效' }}</button>
       </template>
-      <button v-else-if="tab !== 'contracts' && can('orders.accountRules')" class="btn btn-primary" :disabled="!saved || locked || (tab === 'rules' && !!pending)" @click="save">{{ busy ? '正在保存…' : tab === 'rules' ? '保存支付与账期' : '保存内部风控' }}</button>
+      <button v-else-if="tab !== 'contracts' && can('orders.accountRules')" class="btn btn-primary" :disabled="!saved || locked || (tab === 'rules' && (!!pending || !!preview.error))" @click="save">{{ busy ? '正在保存…' : tab === 'rules' ? '保存支付与账期' : '保存内部风控' }}</button>
     </template>
   </EditorDialog>
   <EditorDialog v-if="confirmDiscard" title="放弃未保存的修改？" size="sm" @close="confirmDiscard = false">
@@ -291,6 +318,10 @@ article p { font-size: 11px; min-height: 42px; }
 .basis, .draft label { display: grid; max-width: 510px; }
 input[type="checkbox"], input[type="radio"] { width: 15px; height: 15px; margin: 0; accent-color: var(--brand); }
 .options, .reference { flex-wrap: wrap; gap: 10px 24px; margin-top: 10px; }
+.reference { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 270px), 1fr)); align-items: stretch; gap: 12px; }
+.reference article { display: flex; flex-direction: column; justify-content: center; gap: 10px; }
+.reference label { flex-wrap: wrap; }
+.reference input:not([type=checkbox]) { flex: 1; min-width: 75px; width: 110px; max-width: 178px; padding: 7px 8px; color: inherit; border: 1px solid var(--line-strong); border-radius: 8px; background: var(--surface); }
 .options > div { padding: 10px 12px; border-radius: 10px; min-width: 145px; border: 1px solid var(--line); background: var(--surface); overflow-wrap: anywhere; }
 .options i { width: 12px; height: 12px; flex: none; border: 1px solid var(--line-strong); border-radius: 50%; }
 .options .active { background: var(--brand-soft); border-color: var(--brand); }

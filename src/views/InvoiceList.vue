@@ -156,7 +156,7 @@ onMounted(() => load())
 </script>
 
 <template>
-  <div class="invoice-page">
+  <div v-if="can(menu)" class="invoice-page">
     <PageTitle :eyebrow="pending ? 'MODULE 16 · INVOICE' : 'MODULE 17 · INVOICE'" />
     <div class="stat-grid">
       <button v-for="card in cards" :key="card.tone" class="stat-card is-clickable" :class="'tone-' + card.tone"

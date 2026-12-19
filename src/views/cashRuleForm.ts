@@ -26,9 +26,9 @@ export function openCashRule(rule?: CashRule) {
     // 自动折扣，10 表示原价。
     automaticRate: (rule?.discountRateBps ?? 10000) / 1000,
     // 是否授权销售调价及允许的最低、最高折扣，单位为折。
-    salesEnabled: !rule || rule.salesMinRateBps !== null,
-    salesMin: fromBps(rule?.salesMinRateBps ?? 9500),
-    salesMax: fromBps(rule?.salesMaxRateBps ?? 9900),
+    salesEnabled: rule?.salesMinRateBps != null,
+    salesMin: fromBps(rule?.salesMinRateBps),
+    salesMax: fromBps(rule?.salesMaxRateBps),
     // 生效地区模式和已选择的省级区划编码。
     area,
     provinceCodes: [...(rule?.provinceCodes ?? [])],
@@ -38,8 +38,8 @@ export function openCashRule(rule?: CashRule) {
 }
 
 // 数字输入框清空时 v-model.number 保留空字符串。
-function fromBps(value: number): number | '' {
-  return value / 1000
+function fromBps(value?: number | null): number | '' {
+  return value == null ? '' : value / 1000
 }
 
 export type CashRuleEditor = ReturnType<typeof openCashRule>
@@ -108,9 +108,13 @@ export function cashRuleDraft(editor: CashRuleEditor, regions: CashRegionProvinc
   }
   if (to !== null && to <= from) throw new Error('结束时间须晚于开始时间。')
   if (!Number.isFinite(editor.minOrderAmount) || editor.minOrderAmount < minimumAmount(editor)) throw new Error('请检查最低消费金额。')
+  if (!/^\d+(?:\.\d{1,2})?$/.test(String(editor.minOrderAmount))) throw new Error('最低消费金额最多两位小数。')
+  const discountRateBps = Math.round(editor.automaticRate * 1000)
+  if (!Number.isInteger(discountRateBps) || discountRateBps < 1 || discountRateBps > 10000 ||
+    discountRateBps / 1000 !== editor.automaticRate) throw new Error('自动折扣须为 0.001 至 10 折，最多三位小数。')
   return {
-    ruleCode: editor.rule?.ruleCode ?? '', ruleName, minOrderAmount: editor.minOrderAmount,
-    discountRateBps: Math.round(editor.automaticRate * 1000),
+    ...(editor.rule && { ruleCode: editor.rule.ruleCode }), ruleName, minOrderAmount: editor.minOrderAmount,
+    discountRateBps,
     validFrom: new Date(from).toISOString(), validTo: to === null ? null : new Date(to).toISOString(),
     ...salesRange(editor), ...regionCodes(editor, regions),
   }
