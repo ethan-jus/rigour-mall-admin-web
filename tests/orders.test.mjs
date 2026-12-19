@@ -159,7 +159,7 @@ test('普通 HTTP 未提供 randomUUID 时，调价、删除订单和现金折�
   await saveOrderPrice('DD01', change, adjustmentKey)
   await saveOrderPrice('DD01', change, adjustmentKey)
   await deleteOrder('DD01', 8, newRequestKey())
-  await saveCashRule({ ruleName: '器材优惠' }, newRequestKey())
+  await saveCashRule({ ruleName: '器材优惠', salesMinRateBps: 9100, salesMaxRateBps: 9700 }, newRequestKey())
   await setCashRuleEnabled(rule, false, newRequestKey())
   await deleteCashRule(rule, newRequestKey())
   assert.equal(keys.length, 6)
@@ -174,7 +174,10 @@ test('cash rules, account rules and contract publication use their independent e
     seen.push([path, init.method, init.headers.get('Idempotency-Key'), init.body && JSON.parse(init.body)])
     return Response.json({})
   })
-  const cash = { provinceCodes: ['410000'], validTo: null, salesMinRateBps: 9500 }
+  const cash = {
+    ruleName: '器材优惠', provinceCodes: ['410000'], cityCodes: ['410300'], minOrderAmount: 190,
+    validFrom: '2026-12-18T16:00:00Z', validTo: '2026-12-31T15:59:59Z', salesMinRateBps: 7000, salesMaxRateBps: 8000,
+  }
   const rule = { ...cash, ruleCode: 'CD81', id: '81', version: 2 }
   const settings = { version: 3, modes: [{ termCode: 'CASH', name: '现金即时支付', days: 0, enabled: true, preferred: true }] }
   const template = { templateCode: 'CT-03', version: 4 }
