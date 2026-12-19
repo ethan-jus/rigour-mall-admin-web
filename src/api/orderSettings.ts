@@ -6,7 +6,7 @@ const cashRulesPath = `${adminPath}/trade/order-cash-discount-rules`
 const accountRulesPath = `${adminPath}/credit/account-rules`
 const templatesPath = `${adminPath}/contract/templates`
 
-/** 后台维护的定期现金折扣及销售折扣授权范围。 */
+/** 后台维护的定期现金销售折扣授权。 */
 export interface CashRuleDraft {
   /** 新增时省略，编辑时保持原编码。 */
   ruleCode?: string
@@ -18,12 +18,9 @@ export interface CashRuleDraft {
   cityCodes: string[]
   /** 按商品原价合计判断的最低消费门槛，单位为元。 */
   minOrderAmount: number
-  /** 自动折扣倍率的基点，10000 为不折扣。 */
-  discountRateBps: number
-  /** 销售可选择的最低折扣基点，未授权时为空。 */
-  salesMinRateBps: number | null
-  /** 销售可选择的最高折扣基点，未授权时为空。 */
-  salesMaxRateBps: number | null
+  /** 销售可选折扣范围，单位为基点，1 折为 1000。 */
+  salesMinRateBps: number
+  salesMaxRateBps: number
   /** 开始时间，RFC 3339 UTC。 */
   validFrom: string
   /** 结束时间，RFC 3339 UTC。 */
@@ -31,7 +28,10 @@ export interface CashRuleDraft {
 }
 
 /** 服务端存储的一条现金折扣规则。 */
-export interface CashRule extends CashRuleDraft {
+export interface CashRule extends Omit<CashRuleDraft, 'salesMinRateBps' | 'salesMaxRateBps'> {
+  /** 旧记录可能尚无销售授权，编辑时必须补齐。 */
+  salesMinRateBps: number | null
+  salesMaxRateBps: number | null
   /** 服务器分配的业务编号，历史规则沿用原号。 */
   ruleCode: string
   /** 规则主键，以字符串传递。 */

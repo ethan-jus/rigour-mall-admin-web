@@ -251,7 +251,7 @@ onMounted(load)
             <article>
               <label><input v-model="pricing.cashDiscountEnabled" type="checkbox" />启用基础现金折扣</label>
               <label>基础现金折扣<input v-model="pricing.cashDiscount" inputmode="decimal" aria-label="基础现金折扣" />折</label>
-              <small>10 折为原价。启用后与现金活动、俱乐部等级优惠择优，不叠加。</small>
+              <small>10 折为原价。启用后与俱乐部等级优惠择优，不叠加。</small>
             </article>
             <article>
               <label>单俱乐部账期额度<input v-model="pricing.accountLimit" inputmode="decimal" aria-label="单俱乐部账期额度" />元</label>

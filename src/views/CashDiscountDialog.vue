@@ -2,13 +2,13 @@
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { formatCatalogTime } from '../api/catalogTime'
 import { ApiError, newRequestKey } from '../api/http'
-import { formatOrderAmount, formatOrderDiscount, statusText, type OrderLabels } from '../api/orderDisplay'
+import { formatOrderAmount, statusText, type OrderLabels } from '../api/orderDisplay'
 import { deleteCashRule, getCashRuleRegions, getCashRules, saveCashRule, setCashRuleEnabled, type CashRegionProvince, type CashRule, type CashRulePage } from '../api/orderSettings'
 import EditorDialog from '../components/EditorDialog.vue'
 import Pager from '../components/Pager.vue'
 import { hasGlobalPermission as can } from '../router'
 import { useTask } from '../task'
-import { cashRuleDraft, coveredCities, endTimeRequired, minimumAmount, openCashRule, toggleProvince, type CashRuleEditor } from './cashRuleForm'
+import { cashRuleDraft, coveredCities, endTimeRequired, hasSalesRange, minimumAmount, openCashRule, toggleProvince, type CashRuleEditor } from './cashRuleForm'
 
 const props = defineProps<{ labels: OrderLabels }>()
 const emit = defineEmits<{ close: []; changed: [] }>()
@@ -29,7 +29,7 @@ const regions = ref<CashRegionProvince[]>([])
 let previousWrite: { operation: string; key: string } | undefined
 const regionModes = computed(() => (['NATIONWIDE', 'PROVINCE'] as const).filter(code => props.labels.cashRegionMode[code]))
 const regionNames = computed(() => new Map(regions.value.map(province => [province.code, province.name])))
-const cityOptions = computed(() => editor.value ? coveredCities(editor.value, regions.value) : [])
+const cityOptions = computed(() => editor.value?.area === 'PROVINCE' ? coveredCities(editor.value, regions.value) : [])
 const checkedCities = computed(() => new Set(editor.value?.selectedCities ?? cityOptions.value.map(city => city.code)))
 const updating = ref<string>()
 const canManage = computed(() => can('orders') && can('orders.cashRules'))
@@ -115,7 +115,7 @@ async function changeStatusOrDelete(write: () => Promise<unknown>) {
 }
 
 function toggle(rule: CashRule) {
-  if (!canManage.value) return
+  if (!canManage.value || (!rule.enabled && !hasSalesRange(rule))) return
   void action.run(async () => {
     updating.value = rule.id
     try {
@@ -126,7 +126,7 @@ function toggle(rule: CashRule) {
     }
     emit('changed')
     await load()
-  }, rule.enabled ? '规则已停用。' : '规则已启用，在有效期内参与折扣判断。')
+  }, rule.enabled ? '规则已停用。' : '规则已启用，在有效期内按条件授权销售设置折扣。')
 }
 
 function remove() {
@@ -158,21 +158,15 @@ onBeforeUnmount(() => { closed = true })
   <EditorDialog
     :title="editor ? (editor.rule ? '编辑现金折扣规则 · ' + editor.rule.ruleCode : '新增现金折扣规则') : '现金折扣定期配置'"
     :eyebrow="editor ? 'CASH DISCOUNT RULE · ' + (editor.rule ? 'EDIT' : 'CREATE') : 'CASH DISCOUNT SCHEDULE'" size="xl"
-    :description="editor ? '设置折扣有效期、最低消费、折扣范围与生效地区。' : '已启用且处于有效期内的规则参与订单折扣判断。'" @close="close"
+    :description="editor ? '设置折扣有效期、最低消费、折扣范围与生效地区。' : '按时间段配置现金支付特权折扣。仅已生效且在有效期内的规则参与销售折扣判断。'" @close="close"
   >
     <form v-if="editor" id="cash-rule-form" class="cash-form" :inert="action.busy.value" @submit.prevent="save">
       <section class="form-section">
         <div class="form-section-head">
-          <span class="sec-no" aria-hidden="true">§</span><h4>基础设置</h4><small>时间精确到年月日时分秒（北京时间）</small>
+          <span class="sec-no" aria-hidden="true">§</span><h4>基础设置</h4><small>时间精确到年月日时分秒</small>
         </div>
         <div class="cash-fields">
-          <div>
-            <label><span>规则名称</span><input v-model="editor.ruleName" placeholder="如 双十一现金折扣" maxlength="120" required /></label>
-            <div class="cash-auto">
-              <label><span>自动折扣（折）</span><input v-model.number="editor.automaticRate" type="number" min="0.001" max="10" step="0.001" required /></label>
-              <label class="cash-sales-switch"><input v-model="editor.salesEnabled" type="checkbox" />允许销售设置订单折扣</label>
-            </div>
-          </div>
+          <label><span>规则名称</span><input v-model="editor.ruleName" placeholder="如 双十一现金折扣" maxlength="120" required /></label>
           <label>
             <span>折扣最低消费金额（元）</span>
             <input v-model.number="editor.minOrderAmount" type="number" :min="minimumAmount(editor)" step="0.01" required />
@@ -182,18 +176,20 @@ onBeforeUnmount(() => { closed = true })
           <label><span>折扣结束时间</span><input v-model="editor.validTo" type="datetime-local" step="1" :required="endTimeRequired(editor)" /></label>
         </div>
       </section>
-      <section v-if="editor.salesEnabled" class="form-section">
+      <section class="form-section">
         <div class="form-section-head">
-          <span class="sec-no" aria-hidden="true">§</span><h4>折扣范围</h4><small>在 1 至 10 折内授权，每档 0.1 折。销售只能选择订单实际命中的授权档位。</small>
+          <span class="sec-no" aria-hidden="true">§</span><h4>折扣范围</h4><small>销售仅可在该区间内选择折扣</small>
         </div>
         <div class="cash-fields">
           <label>
             <span>最低折扣（折）</span>
-            <input v-model.number="editor.salesMin" type="number" step="0.1" min="1" max="10" required />
+            <input v-model.number="editor.salesMin" aria-label="最低折扣（折）" type="number" step="0.1" min="1" max="10" required />
+            <small>默认 9.5</small>
           </label>
           <label>
             <span>最高折扣（折）</span>
-            <input v-model.number="editor.salesMax" type="number" step="0.1" min="1" max="10" required />
+            <input v-model.number="editor.salesMax" aria-label="最高折扣（折）" type="number" step="0.1" min="1" max="10" required />
+            <small>默认 9.9</small>
           </label>
         </div>
       </section>
@@ -207,14 +203,14 @@ onBeforeUnmount(() => { closed = true })
           </button>
         </div>
         <p v-if="!regionModes.includes(editor.area)" class="cash-error" role="alert">生效地区字典不可用，请刷新页面。</p>
-        <template v-else-if="editor.area === 'PROVINCE'">
+        <template v-else-if="regionModes.includes('PROVINCE')">
           <p v-if="regionTask.busy.value" role="status">正在加载地区…</p>
           <p v-else-if="regionTask.error.value || !regions.length" class="cash-error" role="alert">
             {{ regionTask.error.value || '暂无可用地区。' }} <button class="btn btn-sm" type="button" @click="loadRegions">重试</button>
           </p>
           <template v-else>
             <div class="cash-provinces" role="group" aria-label="生效省份">
-              <button v-for="province in regions" :key="province.code" type="button" :aria-pressed="editor.provinceCodes.includes(province.code)" @click="toggleProvince(editor, province)">
+              <button v-for="province in regions" :key="province.code" type="button" :aria-pressed="editor.area === 'PROVINCE' && editor.provinceCodes.includes(province.code)" @click="toggleProvince(editor, province)">
                 {{ province.name }}
               </button>
             </div>
@@ -226,7 +222,7 @@ onBeforeUnmount(() => { closed = true })
                   <button type="button" :disabled="!cityOptions.length" @click="editor.selectedCities = []">清空城市</button>
                 </span>
               </header>
-              <div class="cash-cities" role="group" aria-label="覆盖城市">
+              <div v-if="editor.area === 'PROVINCE'" class="cash-cities" role="group" aria-label="覆盖城市">
                 <button v-for="city in cityOptions" :key="city.code" type="button" :aria-pressed="checkedCities.has(city.code)" @click="toggleCity(city.code)">
                   {{ city.name }}
                 </button>
@@ -265,13 +261,13 @@ onBeforeUnmount(() => { closed = true })
                 <td><strong>{{ rule.ruleName }}</strong><small>{{ rule.ruleCode }}</small></td>
                 <td>{{ formatCatalogTime(rule.validFrom) }}<small>{{ rule.validTo ? '至 ' + formatCatalogTime(rule.validTo) : '长期' }}</small></td>
                 <td>{{ formatOrderAmount(rule.minOrderAmount) }}</td>
-                <td><span v-if="rule.salesMinRateBps !== null && rule.salesMaxRateBps !== null">{{ rule.salesMinRateBps / 1000 }} ~ {{ rule.salesMaxRateBps / 1000 }} 折</span><span v-else>未开放销售设置</span><small>自动 {{ formatOrderDiscount(rule.discountRateBps, labels.discountSource) }}</small></td>
+                <td><span v-if="hasSalesRange(rule)">{{ rule.salesMinRateBps / 1000 }} ~ {{ rule.salesMaxRateBps / 1000 }} 折</span><span v-else>—</span></td>
                 <td class="cash-region">{{ rule.provinceCodes.length ? rule.provinceCodes.map(code => regionNames.get(code) ?? code).join('、') : statusText(labels.cashRegionMode, 'NATIONWIDE') }}<small v-if="rule.cityCodes?.length">{{ rule.cityCodes.length }} 市</small></td>
                 <td><span class="chip" :class="rule.enabled ? 'chip-success' : 'chip-muted'">{{ statusText(labels.cashRuleStatus, rule.enabled ? 'ENABLED' : 'DISABLED') }}</span></td>
                 <td v-if="canManage" class="op-cell"><div class="cash-ops">
                   <button class="btn btn-sm" type="button" :disabled="action.busy.value" @click="openEditor(rule)">编辑</button>
                   <button v-if="!rule.enabled" class="btn btn-sm cash-error" type="button" :disabled="action.busy.value" @click="removing = rule">删除</button>
-                  <button class="btn btn-sm btn-soft" type="button" :disabled="action.busy.value" @click="toggle(rule)">{{ updating === rule.id ? '更新中…' : rule.enabled ? '不生效' : '生效' }}</button>
+                  <button class="btn btn-sm btn-soft" type="button" :disabled="action.busy.value || (!rule.enabled && !hasSalesRange(rule))" @click="toggle(rule)">{{ updating === rule.id ? '更新中…' : rule.enabled ? '不生效' : '生效' }}</button>
                 </div></td>
               </tr>
             </tbody>
@@ -311,10 +307,7 @@ onBeforeUnmount(() => { closed = true })
   background: var(--surface); color: var(--text-1); font-size: 12px; outline: none;
 }
 .cash-fields input:focus { border-color: var(--brand); box-shadow: 0 0 0 2px var(--brand-soft); }
-.cash-fields small, .cash-auto { color: var(--text-3); font-size: 10.5px; }
-.cash-auto, .cash-auto label { margin-top: 6px; }
-.cash-auto .cash-sales-switch { flex-direction: row; align-items: center; color: var(--text-2); }
-.cash-sales-switch input { width: auto; margin: 0; }
+.cash-fields small { color: var(--text-3); font-size: 10.5px; }
 .cash-area, .cash-provinces { margin-bottom: 12px; }
 .cash-form button[aria-pressed] {
   padding: 6px 15px; border: 1px solid var(--line-strong); border-radius: 8px;
@@ -326,7 +319,8 @@ onBeforeUnmount(() => { closed = true })
 .cash-city { padding-top: 11px; border-top: 1px dashed var(--line); }
 .cash-city header { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 9px; font-size: 11px; color: var(--text-2); }
 .cash-city header button { border: 0; background: transparent; color: var(--brand); font-size: 10.8px; padding: 2px 6px; }
-.cash-city header button:hover { text-decoration: underline; }
+.cash-city header button:disabled { cursor: not-allowed; opacity: .65; }
+.cash-city header button:not(:disabled):hover { text-decoration: underline; }
 .cash-cities { display: flex; flex-wrap: wrap; gap: 6px; }
 .cash-cities button[aria-pressed="false"] { background: var(--surface-2); color: var(--text-3); }
 .cash-cities button[aria-pressed] { padding: 4px 10px; border-color: var(--line); border-radius: 6px; font-size: 10.5px; }

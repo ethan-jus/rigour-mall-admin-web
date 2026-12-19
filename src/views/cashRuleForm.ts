@@ -10,7 +10,7 @@ function beijingInput(value?: string | null) {
 /** 按全国或省级区划选择覆盖范围，使用 trade_cash_region_mode 字典编码。 */
 type CashRegionMode = 'NATIONWIDE' | 'PROVINCE'
 
-/** 新建时由后端分配编号，编辑时保留原规则、自动折扣与销售授权。 */
+/** 仅新建时填入原型默认范围。旧记录缺少授权时保持空值，不能擅自授予默认折扣。 */
 export function openCashRule(rule?: CashRule) {
   const start = beijingInput(rule?.validFrom ?? new Date().toISOString())
   const area: CashRegionMode = rule?.provinceCodes.length ? 'PROVINCE' : 'NATIONWIDE'
@@ -23,12 +23,8 @@ export function openCashRule(rule?: CashRule) {
     // 北京时间起止输入，提交时转换为 UTC。
     validFrom: start,
     validTo: rule ? beijingInput(rule.validTo) : start.slice(0, 4) + '-12-31T23:59:59',
-    // 自动折扣，10 表示原价。
-    automaticRate: (rule?.discountRateBps ?? 10000) / 1000,
-    // 是否授权销售调价及允许的最低、最高折扣，单位为折。
-    salesEnabled: rule?.salesMinRateBps != null,
-    salesMin: fromBps(rule?.salesMinRateBps),
-    salesMax: fromBps(rule?.salesMaxRateBps),
+    salesMin: rule ? fromBps(rule.salesMinRateBps) : 9.5,
+    salesMax: rule ? fromBps(rule.salesMaxRateBps) : 9.9,
     // 生效地区模式和已选择的省级区划编码。
     area,
     provinceCodes: [...(rule?.provinceCodes ?? [])],
@@ -52,6 +48,11 @@ export function coveredCities(editor: CashRuleEditor, regions: CashRegionProvinc
 
 /** 仅自动选中新省的城市，保留其余省份手动取消的城市。 */
 export function toggleProvince(editor: CashRuleEditor, province: CashRegionProvince) {
+  if (editor.area === 'NATIONWIDE') {
+    editor.area = 'PROVINCE'
+    editor.provinceCodes = []
+    editor.selectedCities = null
+  }
   const index = editor.provinceCodes.indexOf(province.code)
   if (index === -1) {
     editor.provinceCodes.push(province.code)
@@ -79,23 +80,24 @@ function regionCodes(editor: CashRuleEditor, regions: CashRegionProvince[]) {
 /** 销售授权精确到 0.1 折，转换为基点前校验，不能默默舍入到另一档。 */
 function salesRange(editor: CashRuleEditor) {
   const { salesMin, salesMax } = editor
-  if (!editor.salesEnabled) {
-    return { salesMinRateBps: null, salesMaxRateBps: null }
-  }
-  if (salesMin === '' || salesMax === '' || !Number.isInteger(salesMin * 10) || !Number.isInteger(salesMax * 10)
+  if (typeof salesMin !== 'number' || typeof salesMax !== 'number' || !Number.isInteger(salesMin * 10) || !Number.isInteger(salesMax * 10)
     || salesMin < 1 || salesMax > 10 || salesMin > salesMax) {
     throw new Error('请输入 1 至 10 折，最多一位小数，最低折扣不能高于最高折扣。')
   }
   return { salesMinRateBps: salesMin * 10 * 100, salesMaxRateBps: salesMax * 10 * 100 }
 }
 
-/** 自动折扣与原有零门槛、长期规则保留旧条件，新增销售授权按正常门槛和期限校验。 */
+export function hasSalesRange(rule?: CashRule): rule is CashRule & CashRuleDraft {
+  return rule?.salesMinRateBps != null && rule.salesMaxRateBps != null
+}
+
+/** 已有销售授权可保留原有零门槛或长期有效条件，新授权必须有正数门槛和结束时间。 */
 export function minimumAmount(editor: CashRuleEditor) {
-  return editor.salesEnabled && editor.rule?.minOrderAmount !== 0 ? 0.01 : 0
+  return hasSalesRange(editor.rule) && editor.rule.minOrderAmount === 0 ? 0 : 0.01
 }
 
 export function endTimeRequired(editor: CashRuleEditor) {
-  return editor.salesEnabled && editor.rule?.validTo !== null
+  return !hasSalesRange(editor.rule) || editor.rule.validTo !== null
 }
 
 export function cashRuleDraft(editor: CashRuleEditor, regions: CashRegionProvince[]): CashRuleDraft {
@@ -109,12 +111,8 @@ export function cashRuleDraft(editor: CashRuleEditor, regions: CashRegionProvinc
   if (to !== null && to <= from) throw new Error('结束时间须晚于开始时间。')
   if (!Number.isFinite(editor.minOrderAmount) || editor.minOrderAmount < minimumAmount(editor)) throw new Error('请检查最低消费金额。')
   if (!/^\d+(?:\.\d{1,2})?$/.test(String(editor.minOrderAmount))) throw new Error('最低消费金额最多两位小数。')
-  const discountRateBps = Math.round(editor.automaticRate * 1000)
-  if (!Number.isInteger(discountRateBps) || discountRateBps < 1 || discountRateBps > 10000 ||
-    discountRateBps / 1000 !== editor.automaticRate) throw new Error('自动折扣须为 0.001 至 10 折，最多三位小数。')
   return {
     ...(editor.rule && { ruleCode: editor.rule.ruleCode }), ruleName, minOrderAmount: editor.minOrderAmount,
-    discountRateBps,
     validFrom: new Date(from).toISOString(), validTo: to === null ? null : new Date(to).toISOString(),
     ...salesRange(editor), ...regionCodes(editor, regions),
   }
