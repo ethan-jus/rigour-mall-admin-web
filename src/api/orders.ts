@@ -587,16 +587,40 @@ export async function getOrderList(filters: OrderFilters, tab: PaymentTab, page:
   const size = 10
   const query = { ...filters, settlementMode: tab.mode ?? filters.settlementMode, paymentStatus: tab.paymentStatus ?? filters.paymentStatus }
   const narrowed = query.settlementMode !== filters.settlementMode || query.paymentStatus !== filters.paymentStatus
-  const [result, base] = await Promise.all([getOrders(query, page, size, signal), narrowed ? getOrders(filters, 1, 1, signal) : null])
+  const [result, initialBase] = await Promise.all([getOrders(query, page, size, signal), narrowed ? getOrders(filters, 1, 1, signal) : null])
   signal?.throwIfAborted()
-  const current = await resolveListPage(page, result, target => getOrders(query, target, size, signal), turn)
+  // 触发变化的那一页可能与补查首页条数再次不同。重查时舍弃先前并行读到的分组计数。
+  const restarted = !!turn && result.total !== turn.total
+  const [current, base] = await Promise.all([
+    resolveListPage(page, result, target => getOrders(query, target, size, signal), turn),
+    restarted && narrowed ? getOrders(filters, 1, 1, signal) : initialBase,
+  ])
   if (query.afterSalePendingReview && [current, base].some(page => page && (
     pendingReviews(page.stats)?.orders !== page.total ||
     page.items.some(row => !Number.isSafeInteger(row.pendingReviewCount) || (row.pendingReviewCount ?? 0) <= 0)
   ))) {
     throw new Error('暂时无法核对售后待审核范围，请重试或重置筛选。')
   }
-  return { result: current, query, tabStats: base?.stats ?? current.stats }
+  return { result: current, query, tabStats: base?.stats ?? current.stats, restarted }
+}
+
+/** 顶部为授权范围全量，页签按基础条件，列表再叠加支付分组。仅同一查询的稳定翻页复用顶部。 */
+export async function getOrderView(
+  filters: OrderFilters, tab: PaymentTab, page: number, signal: AbortSignal,
+  turn?: PageTurn, previous?: OrderStats | null,
+) {
+  const filtered = Object.values(filters).some(Boolean)
+  const cached = filtered && turn ? previous : null
+  const [view, full] = await Promise.all([
+    getOrderList(filters, tab, page, signal, turn),
+    filtered && !cached ? getOrders({}, 1, 1, signal) : null,
+  ])
+  signal.throwIfAborted()
+  // 翻页时发现增删，等原条件首页恢复后再查全量。失败时整次查询报错，重试不沿用旧统计。
+  const overview = cached && view.restarted
+    ? (await getOrders({}, 1, 1, signal)).stats
+    : full?.stats ?? cached ?? view.tabStats
+  return { ...view, overview }
 }
 
 export function getOrder(orderNo: string, signal?: AbortSignal, focusAfterSaleNo?: string) {
