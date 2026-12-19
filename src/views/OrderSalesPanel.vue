@@ -75,7 +75,6 @@ defineExpose({ canSubmit })
         <input v-model="reason" maxlength="255" :disabled="!enabled" placeholder="填写业务说明（选填）" />
       </label>
     </form>
-    <p v-if="editing && change.body && change.payable != null && detail.amounts.payableAmount != null && change.payable > detail.amounts.payableAmount" role="alert" class="sales-increase">本次调整将增加应付金额 {{ money(change.payable - detail.amounts.payableAmount) }}，请核对后保存。</p>
     <p class="sales-note">商品金额按原价 × 折扣 ÷ 10 计算。<template v-if="detail.amounts.freightAmount">原订单运费 {{ money(detail.amounts.freightAmount) }} 不参与折扣。</template>销售折扣替换原订单优惠，不叠加。规则按北京时间判断，保存时重新校验金额、收款、开票和售后状态。</p>
     <p v-if="choices.rules.length" class="sales-rule">
       当前授权规则
@@ -114,7 +113,6 @@ defineExpose({ canSubmit })
 .sales-reason { grid-column: 1 / -1; }
 .sales-preview { line-height: normal; font-size: 13px; color: var(--text-2); }
 .sales-preview b { display: block; margin-top: 7px; color: var(--danger); font-size: 22px; font-variant-numeric: tabular-nums; }
-.sales-increase { color: var(--danger); margin-top: 10px; }
 .sales-note { margin: 14px 0; font-size: 13px; line-height: 1.9; color: var(--text-2); }
 .sales-rule, .sales-block { margin: 0; font-size: 13px; color: var(--success); }
 .sales-block { border: 1px solid var(--warn); color: var(--warn); }

@@ -44,6 +44,23 @@ test('折前金额达到门槛时可按服务端报价覆盖 8 折，价格包�
   assert.equal(salesChange(data, key, '').body, undefined)
 })
 
+test('调整活动授权不改已有应付，手动预览仅生成待保存的改价请求', () => {
+  const data = order()
+  data.amounts = { goodsAmount: 190, payableAmount: 152, freightAmount: 0, discountAmount: 38 }
+  const revised = { ...option, ruleCode: 'CD427', minOrderAmount: 190, rateBps: 9100, previewPayableAmount: 172.9 }
+  data.salesDiscount.options = [revised]
+  const original = structuredClone(data)
+  assert.deepEqual(salesChange(data, 'keep', ''), { payable: 152, body: undefined })
+  assert.deepEqual(salesChange(data, rateKey(revised), ''), {
+    payable: 172.9,
+    body: { version: 3, action: 'APPLY', ruleId: '427', rateBps: 9100 },
+  })
+  assert.deepEqual(data, original)
+  data.salesDiscount.options = [{ ...revised, rateBps: 7000, previewPayableAmount: 133 }]
+  assert.deepEqual(salesChange(data, rateKey(revised), ''), { payable: 152, body: undefined })
+  assert.deepEqual(data.amounts, original.amounts)
+})
+
 test('同一授权只展示一次，按接口返回的授权校验 1 至 10 折、步长 0.1', () => {
   const data = order()
   data.salesDiscount.options = [900,1000,7300,9400,9500,9550,9800,9900,10000,10100,'7800'].map(rateBps => ({ ...option, rateBps }))
