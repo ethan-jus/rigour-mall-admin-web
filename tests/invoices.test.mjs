@@ -1,7 +1,18 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { canOperateInvoice, exportInvoices, getInvoices, invoiceLabels, invoiceOriginal, invoiceTaxLabel, invoiceTaxOptions, invoiceTaxSummary, invoiceText, invoiceWriter, loadInvoiceLabels } from '../src/api/invoices.ts'
+import { canOperateInvoice, exportInvoices, getInvoices, invoiceCardCounts, invoiceLabels, invoiceOriginal, invoiceTaxLabel, invoiceTaxOptions, invoiceTaxSummary, invoiceText, invoiceWriter, loadInvoiceLabels } from '../src/api/invoices.ts'
 import { checkInvoiceFile, invoiceAccept } from '../src/views/invoiceFile.ts'
+
+test('待开与已开票的卡片数量按已选业务过滤，保留其他页签计数，未加载不显示零张', () => {
+  const stats = Object.freeze({ orderCount: 31, supplierCount: 4 })
+  assert.equal(invoiceCardCounts(undefined, 'MERCHANT_ORDER'), undefined)
+  assert.deepEqual(invoiceCardCounts(stats), stats)
+  assert.deepEqual(invoiceCardCounts(stats, ''), stats)
+  assert.deepEqual(invoiceCardCounts(stats, 'MERCHANT_ORDER'), { orderCount: 31, supplierCount: 0 })
+  assert.deepEqual(invoiceCardCounts(stats, 'SUPPLIER_PAYABLE'), { orderCount: 0, supplierCount: 4 })
+  assert.deepEqual(invoiceCardCounts({ ...stats, orderCount: 0 }, 'MERCHANT_ORDER'), { orderCount: 0, supplierCount: 0 })
+  assert.deepEqual(invoiceCardCounts(stats), { orderCount: 31, supplierCount: 4 })
+})
 
 const pdf = (value = '%PDF-1.7\n%%EOF\n', name = '发票.PDF') => new File([value], name, { type: 'application/pdf' })
 

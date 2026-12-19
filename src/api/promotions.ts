@@ -1,6 +1,6 @@
 import { query, read, request } from './http.ts'
 import type { CatalogTimestamp } from './catalogTime.ts'
-import type { SaleUnitMode } from './listings.ts'
+import type { Listing, SaleUnitMode } from './listings.ts'
 import type { Page } from './system.ts'
 
 /** `DRAFT` 待生效，`ACTIVE` 已生效，`DISABLED` 已关闭。 */
@@ -96,6 +96,30 @@ export interface PromotionFilters {
   keyword: string
   /** 指定生效状态，空字符串表示所有状态。 */
   status: PromotionStatus | ''
+}
+
+/** 买赠候选使用完整发布链校验后的规格，整箱优先取在售货架箱规。 */
+export type PromotionOption = Pick<Listing, 'productCode' | 'productName' | 'skuCode' | 'spec' | 'baseUnit'> & {
+  /** 按箱赠送或设置购买门槛时一箱所含基础件数。 */
+  defaultPackQty: number
+}
+
+/** 仅展示完整可选清单，翻页时目录发生变化则提示重新加载。 */
+export async function getPromotionProducts(): Promise<PromotionOption[]> {
+  const skus = new Map<string, PromotionOption>()
+  let total: number | undefined
+  for (let page = 1; ; page++) {
+    const params = query({ scene: 'PROMOTION', page, size: 100 })
+    const result = await read<Page<PromotionOption>>(`/api/admin/v1/catalog/products/options?${params}`)
+    total ??= result.total
+    const start = skus.size
+    for (const row of result.items) skus.set(row.skuCode, row)
+    if (result.total !== total || result.page !== page || skus.size !== start + result.items.length ||
+      skus.size > total || (!result.items.length && skus.size !== total)) {
+      throw new Error('可选规格已变化，请重新加载。')
+    }
+    if (skus.size === total) return [...skus.values()]
+  }
 }
 
 const promotions = '/api/admin/v1/promotions'

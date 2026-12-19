@@ -97,6 +97,15 @@ export interface InvoicePage extends Page<Invoice> {
   }
 }
 
+/** 业务页签保留两类数量，卡片只统计已提交条件命中的类别，跨页计数不从当前页推算。 */
+export function invoiceCardCounts(stats: InvoicePage['stats'] | undefined, businessType?: string) {
+  if (!stats) return undefined
+  return {
+    orderCount: businessType === 'SUPPLIER_PAYABLE' ? 0 : stats.orderCount,
+    supplierCount: businessType === 'MERCHANT_ORDER' ? 0 : stats.supplierCount,
+  }
+}
+
 /** 只处理发票只读字段，空白和通用格式化器返回的长横线均显示半角短横线。 */
 export function invoiceText(value?: string | number | null) {
   const text = value == null ? '' : String(value).trim()

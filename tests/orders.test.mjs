@@ -10,11 +10,15 @@ import {
   saveCashRule, setCashRuleEnabled, validateTerms, saveRisk,
 } from '../src/api/orderSettings.ts'
 
-test('详情按成交单位配套展示数量和单价，赠品、历史明细和不完整快照只显示基础数量', () => {
+test('详情按成交单位配套展示数量和单价，历史明细和不完整快照只显示基础数量', () => {
   const item = { itemKind: 'SALE', quantity: 24, saleUnitName: '件', unitPrice: 10 }
   const sale = { unit: 'CASE', unitName: '箱', quantity: 2, unitPrice: 120 }
   const cases = { quantity: '2 箱', unitPrice: 120, baseUnitPrice: 10, note: '折合 24 件' }
   assert.deepEqual(itemPricing({ ...item, sale }), cases)
+  const gift = { itemKind: 'GIFT', quantity: 6, saleUnitName: '件', unitPrice: 0 }
+  assert.deepEqual(itemPricing({ ...gift, sale: { ...sale, packQty: 6, quantity: 1, unitPrice: 0 } }),
+    { quantity: '1 箱', unitPrice: 0, baseUnitPrice: 0, note: '折合 6 件' })
+  assert.equal(itemPricing({ ...gift, sale: { ...sale, packQty: 12, quantity: 1, unitPrice: 0 } }).note, '基础数量')
   assert.deepEqual(itemPricing({ ...item, sale: { ...sale, unitName: null } }), cases)
   assert.deepEqual(itemPricing({ ...item, sale: { unit: 'SINGLE', unitName: '支', quantity: 24, unitPrice: 10 } }),
     { quantity: '24 支', unitPrice: 10, note: '' })

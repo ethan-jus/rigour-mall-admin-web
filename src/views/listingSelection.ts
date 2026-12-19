@@ -1,4 +1,5 @@
 import type { SaleableProduct, SaleableSku } from '../api/products.ts'
+import type { PromotionOption } from '../api/promotions.ts'
 
 /** 一项只绑定一个可添加的规格，选择时使用业务编码，不依赖名称唯一。 */
 export type ListingChoice = Omit<SaleableProduct, 'skus'> & SaleableSku & {
@@ -21,8 +22,16 @@ export function listingChoiceCounts(products: SaleableProduct[]) {
   return counts
 }
 
-/** 新增货架排除已添加的规格。促销可选已上架的门槛商品，也可赠送未上架的规格。 */
-export function listingChoices(products: SaleableProduct[], keyword: string, scene: 'LISTING' | 'PROMOTION' = 'LISTING') {
+/** 促销允许已录入的规格。匹配同名和同规格时始终展示唯一 SKU 编码。 */
+export function promotionChoices(products: PromotionOption[], keyword: string) {
+  const search = keyword.trim().toLowerCase()
+  return products.filter(product => !search ||
+    [product.productCode, product.productName, product.skuCode, product.spec].some(text => text?.toLowerCase().includes(search)))
+    .map(product => ({ ...product, value: [product.productName, product.spec, product.skuCode].filter(Boolean).join(' · ') }))
+}
+
+/** 新增货架排除已添加的规格。 */
+export function listingChoices(products: SaleableProduct[], keyword: string) {
   const query = keyword.trim().toLowerCase()
   const choices: ListingChoice[] = []
   const unavailable = new Set<string>()
@@ -44,7 +53,7 @@ export function listingChoices(products: SaleableProduct[], keyword: string, sce
     const { skus: _, ...master } = product
     for (const sku of skus) {
       const exactSku = sku.skuCode.toLowerCase() === query
-      if (scene === 'LISTING' && sku.alreadyListed) {
+      if (sku.alreadyListed) {
         unavailable.add('匹配的规格已全部添加')
         if (exactSku || exactMaster) exactReason = '该商品的匹配规格已全部添加'
         continue

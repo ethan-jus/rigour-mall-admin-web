@@ -89,7 +89,11 @@ export function formatRefundAmount(amount: number, code: string) {
 
 /** 成交数量和单价必须取自同一快照，不能用当前商品箱规倒推旧单。 */
 export function itemSale(item: OrderDetail['items'][number]) {
-  const sale = item.itemKind === 'SALE' ? item.sale : null
+  const sale = item.sale
+  // 旧赠品行没有成交箱规，只显示基础件数，不能按当前主档反推。
+  if (item.itemKind === 'GIFT' && (!sale?.packQty || sale.unitPrice !== 0)) return null
+  if (sale?.packQty != null && (!Number.isInteger(sale.packQty) || sale.packQty < 1 ||
+      sale.packQty * sale.quantity !== item.quantity || (sale.unit === 'SINGLE' && sale.packQty !== 1))) return null
   if (!sale || !['SINGLE', 'CASE'].includes(sale.unit) || !Number.isInteger(sale.quantity) ||
       sale.quantity <= 0 || !Number.isFinite(sale.unitPrice)) return null
   return sale

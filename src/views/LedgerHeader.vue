@@ -23,19 +23,19 @@ const invoiceStates = computed(() => choices(props.labels, 'finance_invoice_stat
 
 function showPendingInvoices() {
   if (incoming || props.busy || !props.summary || !can('payables')) return
-  // 卡片涵盖全部付款状态，沿用已查询的关键词和结算方式，不能带上尚未提交的表单。
-  emit('search', { ...props.applied, status: undefined, invoiceStatus: 'PENDING' })
+  // 只切换进项票状态，保留已查询的付款状态、关键词和结算方式。
+  emit('search', { ...props.applied, invoiceStatus: 'PENDING' })
 }
 
 const cards = computed(() => {
   const s = props.summary
   return [
-    { name: incoming ? '应收总额' : '应付总额', value: money(s?.totalAmount), color: 'violet', icon: '¥', foot: incoming ? '全部应收' : '全部采购应付' },
+    { name: incoming ? '应收总额' : '应付总额', value: money(s?.totalAmount), color: 'violet', icon: '¥', foot: incoming ? '当前筛选的应收金额' : '当前筛选的采购应付' },
     { name: incoming ? '已收款' : '已付款', value: money(s?.paidAmount), color: 'green', icon: '✓', foot: incoming ? '已确认到账' : '已确认付款' },
     { name: incoming ? '未收款（账期）' : '待付款', value: money(s?.unpaidAmount), color: 'orange', icon: '○', foot: incoming ? '账期订单全额确认' : '按账期排期' },
     incoming ? { name: '逾期订单', value: s?.overdueCount, color: 'red', icon: '⚠', unit: '单', foot: '建议催缴' }
       : { name: '未收进项票', value: s?.pendingInvoiceCount, color: 'cyan', icon: '◈', unit: '单',
-        foot: '查看应付单（含已关闭） ›', pending: true },
+        foot: '查看未收进项票的应付单 ›', pending: true },
   ]
 })
 </script>

@@ -30,6 +30,15 @@ const preview = computed(() => {
 const modes = ref<TermOption[]>([])
 const preferred = ref(-1)
 const risk = ref<RiskSettings>()
+// 预览跟随当前草稿，切换账龄时不改变法务评估按实际逾期天数计算的口径。
+const riskFlow = computed(() => {
+  const draft = risk.value
+  if (!draft) return []
+  const { basis, stageOneDays, stageTwoDays } = draft
+  if (!Number.isInteger(stageOneDays) || !Number.isInteger(stageTwoDays)
+    || stageOneDays < 1 || stageOneDays >= stageTwoDays || stageTwoDays >= 90) return []
+  return [basis === 'AGING' ? '应收账龄' : '逾期天数', `${stageOneDays}天 · 一级关注`, `${stageTwoDays}天 · 二级升级`]
+})
 const adding = ref<{ name: string; days?: number }>()
 const removing = ref<number>()
 const replacement = ref<number>()
@@ -52,20 +61,33 @@ function title(mode: TermOption) {
   return baseTerm(mode.termCode) ? props.labels.creditRuleType[mode.termCode!] || mode.name : mode.name
 }
 
+const verifiedTemplates = computed(() => can('orders.contractTemplates') ? contracts.value?.templates : undefined)
 function templateFor(mode: TermOption) {
-  return contracts.value?.templates?.find(entry => entry.templateCode === mode.templateCode)
+  return mode.templateCode ? verifiedTemplates.value?.find(entry => entry.templateCode === mode.templateCode && !entry.readOnly) : undefined
 }
 
 function templateState(mode: TermOption) {
   if (mode.termCode === 'CASH') return '无需合同'
   if (!mode.templateCode) return mode.termCode ? '未关联合同模板' : '保存后生成合同模板'
   const item = templateFor(mode)
-  if (!item) return mode.templateCode + (contracts.value?.templates ? ' · 未找到模板' : ' · 生效状态未核实')
-  return item.active ? '合同已生效 · V' + item.active.versionNo : item.candidate ? '已确认 · 待生效' : '待配置合同'
+  if (!item) return mode.templateCode + (verifiedTemplates.value ? ' · 未找到模板' : ' · 生效状态未核实')
+  return item.active?.status === 'ACTIVE' ? '合同已生效 · V' + item.active.versionNo : item.candidate ? '已确认 · 待生效' : '待配置合同'
 }
 
 function missingContract(mode: TermOption) {
-  return mode.termCode !== 'CASH' && (!mode.templateCode || !!contracts.value?.templates && !templateFor(mode)?.active)
+  return mode.termCode !== 'CASH' && templateFor(mode)?.active?.status !== 'ACTIVE'
+}
+
+function canPrefer(mode: TermOption) {
+  return mode.enabled && !missingContract(mode)
+}
+
+// 与支付方式保存接口一致。只复核本次新增启用、修改天数和新设默认的档位，存量未配置合同不影响其他设置。
+function requiresContract(mode: TermOption, index: number) {
+  if (!mode.enabled || !missingContract(mode)) return false
+  const old = saved.value?.modes.find(row => row.termCode === mode.termCode)
+  return !old?.enabled || old.days !== mode.days ||
+    (preferred.value === index && saved.value?.defaultTermCode !== mode.termCode)
 }
 
 function openTemplate(code: string) {
@@ -100,11 +122,10 @@ function close() {
 
 function addMode() {
   if (!adding.value) return
-  const row = { name: adding.value.name.trim(), days: Number(adding.value.days), enabled: true }
+  const row = { name: adding.value.name.trim(), days: Number(adding.value.days), enabled: false }
   try {
     validateTerms([...modes.value, row], preferred.value < 0 ? modes.value.length : preferred.value)
     modes.value.push(row)
-    if (preferred.value < 0) preferred.value = modes.value.length - 1
     adding.value = undefined
   } catch (e) {
     toast((e as Error).message, 'error')
@@ -115,7 +136,7 @@ function confirmDelete() {
   const index = removing.value
   if (index === undefined || baseTerm(modes.value[index]?.termCode)) return
   if (preferred.value === index) {
-    if (replacement.value === undefined || replacement.value === index || !modes.value[replacement.value]?.enabled) {
+    if (replacement.value === undefined || replacement.value === index || !modes.value[replacement.value] || !canPrefer(modes.value[replacement.value])) {
       toast('删除默认账期前请明确选择替代的默认方式', 'error')
       return
     }
@@ -130,6 +151,10 @@ function save() {
   const current = saved.value
   const isRisk = tab.value === 'risk'
   if (!current || !can('orders') || !can('orders.accountRules') || (!isRisk && (pending.value || preview.value.error)) || locked.value) return
+  if (!isRisk && modes.value.some(requiresContract)) {
+    toast('请先核实对应的生效合同，再启用账期、修改天数或设置默认选项。', 'error')
+    return
+  }
   void run(async () => {
     const next = isRisk ? await saveRisk(current.version, risk.value!)
       : await saveAccountRules(current.version, modes.value, preferred.value, pricing.value)
@@ -184,7 +209,7 @@ onMounted(load)
             <select v-model="replacement">
               <option :value="undefined">请选择</option>
               <template v-for="(row, i) in modes" :key="i">
-                <option v-if="i !== removing && row.enabled" :value="i">{{ title(row) }}</option>
+                <option v-if="i !== removing && canPrefer(row)" :value="i">{{ title(row) }}</option>
               </template>
             </select>
           </label>
@@ -202,11 +227,11 @@ onMounted(load)
               <template v-else>{{ mode.days }}</template><small>天</small>
             </div>
             <p>{{ mode.termCode === 'CASH' ? '下单即时付款，不产生延期应付账期。' : mode.termCode === 'COD' ? '默认7天，可设置1至30天，从下单日起算。' : '信用账期档位，可删除，线上账期最长30天。' }}</p>
-            <label><input v-model="mode.enabled" type="checkbox" :disabled="!!pending" @change="!modes[preferred]?.enabled && (preferred = modes.findIndex(m => m.enabled))" />启用此支付方式</label>
-            <label><input v-model="preferred" type="radio" :value="i" name="ptDefault" :disabled="!!pending || !mode.enabled" />设为默认选项</label>
+            <label><input v-model="mode.enabled" type="checkbox" :disabled="!!pending || (!mode.enabled && missingContract(mode))" @change="!modes[preferred]?.enabled && (preferred = modes.findIndex(canPrefer))" />启用此支付方式</label>
+            <label><input v-model="preferred" type="radio" :value="i" name="ptDefault" :disabled="!!pending || !canPrefer(mode)" />设为默认选项</label>
             <div class="contract-state">
-              <small :class="{ pending: mode.termCode !== 'CASH' && !templateFor(mode)?.active }">{{ templateState(mode) }}</small>
-              <small v-if="mode.enabled && missingContract(mode)" class="pending">无生效合同，小程序暂不可选</small>
+              <small :class="{ pending: missingContract(mode) }">{{ templateState(mode) }}</small>
+              <small v-if="missingContract(mode) && (verifiedTemplates || !mode.templateCode)" class="pending">{{ mode.enabled ? '无生效合同，小程序暂不可选' : '合同生效后可启用' }}</small>
               <button v-if="mode.termCode !== 'CASH' && mode.templateCode && can('orders.contractTemplates')" class="btn btn-sm btn-soft" @click="openTemplate(mode.templateCode)">配置合同</button>
             </div>
           </article>
@@ -214,8 +239,8 @@ onMounted(load)
         <section class="preview">
           <h4>小程序支付选项预览</h4>
           <div class="options">
-            <div v-for="row in enabled" :key="row.termCode || 'draft-' + row.days" :class="{ active: modes[preferred] === row && (row.termCode === 'CASH' || !!templateFor(row)?.active) }">
-              <i /><div><strong>{{ title(row) }}</strong><small>{{ row.days }}天{{ modes[preferred] === row ? ' · 默认' : '' }}{{ row.termCode === 'CASH' ? ' · 即时付款' : missingContract(row) ? ' · 暂不可选' : ' · ' + templateState(row) }}</small></div>
+            <div v-for="row in enabled" :key="row.termCode || 'draft-' + row.days" :class="{ active: modes[preferred] === row && canPrefer(row) }">
+              <i /><div><strong>{{ title(row) }}</strong><small>{{ row.days }}天{{ modes[preferred] === row ? ' · 默认' : '' }}{{ row.termCode === 'CASH' ? ' · 即时付款' : missingContract(row) && (verifiedTemplates || !row.templateCode) ? ' · 暂不可选' : ' · ' + templateState(row) }}</small></div>
             </div>
           </div>
           <p>实际可选项还需核对下单资格、授信及已签合同版本。个人用户仅支持微信即时支付。</p>
@@ -261,6 +286,13 @@ onMounted(load)
             <p>{{ index ? '达到阈值后升级内部关注等级，保留人工跟进和审核。' : '达到阈值后进入内部风险关注，交由人员核查与跟进。' }}</p>
           </article>
           <article class="legal"><h4>逾期90天 · 人工法务评估</h4><div class="days">90<small>天</small></div><p>仅提示人工评估。固定按实际逾期天数计算，不自动执行法律或资金操作。</p></article>
+        </div>
+        <div class="risk-flow" aria-label="内部风控预览" aria-live="polite">
+          <template v-for="(label, index) in riskFlow" :key="index">
+            <b v-if="index" aria-hidden="true">→</b><span>{{ label }}</span>
+          </template>
+          <span v-if="!riskFlow.length" class="danger">一级和二级阈值须为 1 至 89 天的整数，二级须大于一级。</span>
+          <span class="legal-step">逾期90天 · 人工法务评估</span>
         </div>
       </fieldset>
       <p v-if="saved" class="status">当前生效配置 · 版本 {{ saved.version }}{{ tab === 'risk' && !risk?.basisConfirmed ? ' · 计算口径待业务确认' : '' }}</p>
@@ -328,6 +360,9 @@ input[type="checkbox"], input[type="radio"] { width: 15px; height: 15px; margin:
 .active i { border: 4px solid var(--brand); }
 .options small { display: block; }
 .legal { border-color: var(--danger); }
+.risk-flow { display: flex; flex-wrap: wrap; align-items: center; gap: 9px; padding: 15px 18px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); color: var(--text-2); font-size: 12px; }
+.risk-flow span { padding: 7px 10px; background: var(--surface-2); border-radius: 7px; }
+.risk-flow .legal-step { color: var(--danger); }
 .hint { margin-right: auto; }
 .changes { padding-left: 20px; font-size: 13px; line-height: 1.9; overflow-wrap: anywhere; }
 button:disabled { cursor: not-allowed; opacity: .6; }

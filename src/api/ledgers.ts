@@ -95,7 +95,7 @@ export interface LedgerSummary {
   unpaidAmount: number
   /** 逾期应收订单数。 */
   overdueCount: number
-  /** 未登记有效进项票的应付单数，含已关闭账款。 */
+  /** 当前筛选范围内未登记有效进项票的应付单数。 */
   pendingInvoiceCount: number
   /** 待收付笔数。 */
   openCount: number
@@ -116,7 +116,7 @@ export interface LedgerPage<T> {
   page: number
   /** 每页记录数。 */
   size: number
-  /** 按授权范围、关键词和方式统计，不受付款、收款或进项票状态限制。 */
+  /** 金额、逾期和缺票按已提交筛选跨页统计，收付页签数只排除收付状态条件。 */
   summary: LedgerSummary
 }
 

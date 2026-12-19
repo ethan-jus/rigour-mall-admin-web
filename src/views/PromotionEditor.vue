@@ -2,7 +2,7 @@
 import { computed, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
 import { toast } from '../toast'
 import type { ListingLabels } from '../api/listingDisplay'
-import { getSaleableProducts, type SaleableProduct } from '../api/products'
+import { getPromotionProducts, type PromotionOption } from '../api/promotions'
 import type { DefaultPromotionDraft, PromotionDraft, PromotionItem, PromotionItemDraft, PromotionRule, PromotionType } from '../api/promotions'
 import { useTask } from '../task'
 import PromotionItemEditor from './PromotionItemEditor.vue'
@@ -22,7 +22,7 @@ const name = ref(props.rule?.name ?? '')
 const amount = ref<number | string>(props.rule?.minOrderAmount ?? (isDefault ? '' : 0))
 const condition = ref(itemDraft(props.rule?.condition, 2))
 const gift = ref(itemDraft(props.rule?.gift, 1))
-const products = shallowRef<SaleableProduct[]>()
+const products = shallowRef<PromotionOption[]>()
 const { busy: loadingProducts, error: optionsError, run: loadOptions } = useTask()
 const productsReady = computed(() => !!products.value && !loadingProducts.value && !optionsError.value)
 const defaultChanged = computed(() => {
@@ -50,7 +50,7 @@ watch(() => props.busy, busy => {
 function loadProducts() {
   void loadOptions(async () => {
     try {
-      const result = await getSaleableProducts()
+      const result = await getPromotionProducts()
       if (!closed) products.value = result
     } catch (cause) {
       if (!closed) throw cause
@@ -59,7 +59,11 @@ function loadProducts() {
 }
 
 function validItem(item: PromotionItemDraft) {
-  return !!item.skuCode && !!props.labels.promotionUnit[item.unitMode] && Number.isInteger(item.quantity) && item.quantity > 0 && item.quantity <= 2147483647
+  const sku = products.value?.find(product => product.skuCode === item.skuCode)
+  if (!sku || !props.labels.promotionUnit[item.unitMode]) return false
+  const packQty = item.unitMode === 'CASE' ? sku.defaultPackQty : 1
+  return Number.isInteger(packQty) && packQty > 0 && Number.isInteger(item.quantity) &&
+    item.quantity > 0 && item.quantity * packQty <= 2147483647
 }
 
 function save() {

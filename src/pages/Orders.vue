@@ -230,6 +230,13 @@ function downloadList() {
   void runExport(() => exportOrders(exportFilters), '已按当前查询条件导出订单清单。')
 }
 
+// 多行时名称和品类只代表首行，数量则是整单实购合计，不能将总量归给首件商品。
+function goodsNote(goods: OrderSummary['goods']) {
+  const quantity = [goods.quantity, goods.unitName].filter(value => value != null && value !== '').join(' ')
+  if (goods.lineCount > 1) return `实购 ${goods.lineCount} 项 · 合计 ${quantity}`
+  return [quantity, goods.categoryName].filter(Boolean).join(' · ')
+}
+
 function creditWarning(order: OrderSummary) {
   if (order.settlementMode !== 'CREDIT' || order.paymentStage !== 'RELEASED' || order.creditDays === 0 || order.paymentStatus === 'CANCELED') return null
   if (order.paymentWarning?.trim()) return null
@@ -408,11 +415,9 @@ onMounted(() => {
                 </td>
                 <td>{{ order.clubName || '—' }}</td>
                 <td>{{ order.buyerName || '—' }}</td>
-                <td>
-                  <strong>{{ order.goods.productName || '—' }}</strong>
-                  <small class="order-cell-note">
-                    {{ order.goods.quantity }} {{ order.goods.unitName ?? '' }}<template v-if="order.goods.categoryName"> · {{ order.goods.categoryName }}</template>
-                  </small>
+                <td class="order-goods">
+                  <strong>{{ order.goods.productName || '—' }}<template v-if="order.goods.lineCount > 1 && order.goods.productName"> 等</template></strong>
+                  <small class="order-cell-note">{{ goodsNote(order.goods) }}</small>
                   <button v-if="canRun(order, 'VIEW_ORDER')" type="button" class="link-btn" @click="openDetail(order)">完整明细</button>
                 </td>
                 <td class="money">{{ formatOrderAmount(order.goodsAmount) }}</td>
