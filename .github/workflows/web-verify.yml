@@ -1,4 +1,4 @@
-name: web-verify
+name: 商城管理端检查与发布
 on:
   pull_request:
     branches: [develop, main]
@@ -10,19 +10,20 @@ permissions:
   contents: read
 
 jobs:
+  # 两项必需检查的标识已绑定分支保护，保留原名。
   repository-policy:
     name: repository-policy
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
-      - name: Check out repository
+      - name: 读取仓库和提交记录
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
           persist-credentials: false
-      - name: Check repository policy
+      - name: 检查仓库协作规范
         run: python3 scripts/repository_policy.py
-      - name: Check changed lines
+      - name: 检查改动行的格式
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
         run: |
@@ -37,23 +38,24 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
-      - name: Check out source
+      - name: 读取待验证代码
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Set up Node.js
+      - name: 准备前端运行环境
         uses: actions/setup-node@395ad3262231945c25e8478fd5baf05154b1d79f # v6.1.0
         with:
           node-version-file: .nvmrc
           cache: npm
-      - name: Install locked dependencies
+      - name: 安装锁定版本的依赖
         run: npm ci
-      - name: Verify API client contract
+      - name: 运行前端测试与接口契约检查
         run: npm test
-      - name: Type-check and build
+      - name: 检查类型并构建管理端
         run: npm run build
 
   image:
+    name: 构建并推送镜像
     needs: [repository-policy, web-verify]
     if: github.event_name == 'push' && github.ref == 'refs/heads/develop' && github.repository == 'ethan-jus/rigour-mall-admin-web'
     runs-on: ubuntu-24.04
@@ -64,10 +66,11 @@ jobs:
     outputs:
       digest: ${{ steps.build.outputs.digest }}
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: 读取已验证的代码
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Build and publish the checked revision
+      - name: 构建已通过检查的版本并推送镜像
         id: build
         env:
           GH_TOKEN: ${{ github.token }}
@@ -88,6 +91,7 @@ jobs:
           echo "digest=$digest" >> "$GITHUB_OUTPUT"
 
   deploy:
+    name: 部署开发环境并检查服务
     needs: image
     if: github.event_name == 'push' && github.ref == 'refs/heads/develop'
     runs-on: ubuntu-24.04
@@ -100,7 +104,7 @@ jobs:
       contents: read
       packages: read
     steps:
-      - name: Deploy by digest and verify the shared development environment
+      - name: 按镜像摘要部署并检查服务健康状态
         env:
           DEV_HOST: ${{ secrets.DEV_HOST }}
           DEV_KEY: ${{ secrets.DEV_SSH_KEY }}
@@ -120,3 +124,117 @@ jobs:
               -o UserKnownHostsFile="$PWD/known_hosts" -o StrictHostKeyChecking=yes \
               -o ConnectTimeout=15 -o ServerAliveInterval=20 -o ServerAliveCountMax=5 \
               "mall-cd-web@$DEV_HOST"
+
+  summary:
+    name: 中文结果摘要
+    if: always()
+    needs: [repository-policy, web-verify, image, deploy]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    permissions: {}
+    outputs:
+      message: ${{ steps.report.outputs.message }}
+    steps:
+      - name: 说明检查结果和下一步
+        id: report
+        env:
+          POLICY: ${{ needs.repository-policy.result }}
+          APP: ${{ needs.web-verify.result }}
+          IMAGE: ${{ needs.image.result }}
+          DEPLOY: ${{ needs.deploy.result }}
+          REVISION: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          status_zh() {
+            case "$1" in
+              success) echo 通过 ;;
+              failure) echo 失败 ;;
+              cancelled) echo 已取消 ;;
+              skipped) echo 已跳过 ;;
+              *) echo 未确认 ;;
+            esac
+          }
+          level=notice
+          if [[ "$POLICY" != success || "$APP" != success ]]; then
+            level=warning
+            title='代码检查未通过'
+            next='请查看下方未通过的项目和运行详情，修复后重新提交。'
+          elif [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
+            title='代码检查通过'
+            next='本次只检查代码。合入开发分支后会自动部署，请等部署成功再验收。'
+            if [[ "$GITHUB_BASE_REF" == main ]]; then
+              next='合入主分支还需另一位同事批准。生产发布需要单独授权。'
+            fi
+          elif [[ "$GITHUB_EVENT_NAME" != push || "$GITHUB_REF" != refs/heads/develop ]]; then
+            title='代码检查通过'
+            next='本次只执行检查，没有触发自动部署。'
+          elif [[ "$IMAGE" == success && "$DEPLOY" == success ]]; then
+            title='开发环境部署成功'
+            next='服务健康检查通过。请刷新开发环境，按本次变更核对业务功能。'
+          else
+            level=warning
+            title='代码检查通过，开发环境部署未完成'
+            next='请查看镜像构建和部署记录，确认运行版本后再验收。'
+          fi
+          url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT"
+          echo "::$level title=商城管理端检查结果::${title}。${next}"
+          {
+            echo "### 商城管理端 · $title"
+            echo
+            echo "- 仓库规范检查：$(status_zh "$POLICY")"
+            echo "- 前端测试、类型检查与构建：$(status_zh "$APP")"
+            if [[ "$GITHUB_EVENT_NAME" == push && "$GITHUB_REF" == refs/heads/develop ]]; then
+              echo "- 构建并推送镜像：$(status_zh "$IMAGE")"
+              echo "- 部署与健康检查：$(status_zh "$DEPLOY")"
+            fi
+            echo
+            echo "$next"
+            echo
+            echo "[查看本次运行详情]($url) · 提交版本 ${REVISION:0:8}"
+          } > report.md
+          cat report.md >> "$GITHUB_STEP_SUMMARY"
+          if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
+            echo 'message<<END_REPORT' >> "$GITHUB_OUTPUT"
+            cat report.md >> "$GITHUB_OUTPUT"
+            echo 'END_REPORT' >> "$GITHUB_OUTPUT"
+          fi
+
+  comment:
+    name: 在合并申请中更新中文批注
+    needs: summary
+    if: >-
+      always() && needs.summary.result == 'success' && github.event_name == 'pull_request' &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      github.event.pull_request.user.login != 'dependabot[bot]'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    permissions:
+      pull-requests: write
+    concurrency:
+      group: chinese-feedback-${{ github.event.pull_request.number }}
+      cancel-in-progress: false
+    steps:
+      # 仅使用平台提供的编号和摘要，不检出或运行申请分支的代码。
+      - name: 只更新当前版本的检查结论
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          MESSAGE: ${{ needs.summary.outputs.message }}
+        run: |
+          set -euo pipefail
+          repo="repos/$GITHUB_REPOSITORY"
+          marker='<!-- mall-check-result-zh -->'
+          comments="$repo/issues/$PR/comments"
+          id=$(gh api --paginate "$comments" --jq '.[] | select(.user.login == "github-actions[bot]" and (.body | startswith("<!-- mall-check-result-zh -->"))) | .id' | tail -1)
+          current=$(gh api "$repo/pulls/$PR" --jq 'select(.state == "open") | .head.sha')
+          if [[ "$current" != "$HEAD_SHA" || -z "$MESSAGE" ]]; then
+            echo '申请已关闭、版本已更新或摘要为空，跳过批注。'
+            exit 0
+          fi
+          body=$(printf '%s\n%s' "$marker" "$MESSAGE")
+          if [[ -n "$id" ]]; then
+            gh api --silent -X PATCH "$repo/issues/comments/$id" -f body="$body"
+          else
+            gh api --silent -X POST "$comments" -f body="$body"
+          fi

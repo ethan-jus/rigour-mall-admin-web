@@ -16,7 +16,7 @@ errors = []
 for name in required:
     path = root / name
     if not path.is_file() or not path.read_bytes().strip():
-        errors.append(f"missing or empty collaboration file: {name}")
+        errors.append(f"协作文件缺失或为空：{name}")
 
 tracked = subprocess.check_output(
     ["git", "ls-files", "-z"], cwd=root
@@ -28,7 +28,7 @@ for name in filter(None, tracked):
     rel = PurePosixPath(name)
     sensitive_env = (rel.name == ".env" or rel.name.startswith(".env.")) and rel.name != ".env.example"
     if sensitive_env or rel.suffix.lower() in blocked_suffixes or blocked_dirs.intersection(rel.parts):
-        errors.append(f"unexpected local, credential, or generated file: {name}")
+        errors.append(f"不应提交本地配置、凭据或生成文件：{name}")
     path = root / name
     if path.is_file():
         try:
@@ -36,10 +36,10 @@ for name in filter(None, tracked):
         except UnicodeDecodeError:
             continue
         if conflict.search(content):
-            errors.append(f"unresolved merge conflict marker: {name}")
+            errors.append(f"存在未处理的合并冲突标记：{name}")
 
 if errors:
-    print("Repository policy failed:", file=sys.stderr)
+    print("仓库规范检查失败。", file=sys.stderr)
     print("\n".join(f"- {error}" for error in errors), file=sys.stderr)
     sys.exit(1)
-print("Repository policy passed. Application build and tests are not part of this check.")
+print("仓库规范检查通过。应用构建与测试结果请查看另一项检查。")
