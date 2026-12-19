@@ -32,7 +32,9 @@ import ListingImagePreview from '../components/ListingImagePreview.vue'
 import PageTitle from '../components/PageTitle.vue'
 import Pager from '../components/Pager.vue'
 import { hasGlobalPermission as can, linkFor } from '../router'
+import { pageTurnFrom, useListTask } from '../views/useListTask'
 import { useTask } from '../task'
+import { resolveListPage, type PageTurn } from '../api/listPage'
 import { toast } from '../toast'
 import ListingDetail from '../views/ListingDetail.vue'
 import ListingEditor from '../views/ListingEditor.vue'
@@ -76,7 +78,7 @@ const cataloguePanel = ref<HTMLElement>()
 let appliedFilters = { ...emptyFilters }
 let attempt: { payload: string; key: string } | undefined
 
-const { busy: loading, error: listError, run: runList } = useTask()
+const { busy: loading, error: listError, run: runList } = useListTask()
 const { busy: dictLoading, error: dictError, run: runDicts } = useTask()
 const { busy: categoryLoading, error: categoryError, run: runCategories } = useTask()
 const { busy: supplierLoading, error: supplierError, run: runSuppliers } = useTask()
@@ -116,22 +118,31 @@ const dialogEyebrow = computed(() => {
   }
 })
 
-let pending: { page: number; filters: typeof appliedFilters; controller: AbortController } | undefined
+type ListRequest = { page: number; filters: typeof appliedFilters; turn?: PageTurn }
+let pending: (ListRequest & { controller: AbortController }) | undefined
+let requested: ListRequest = { page: 1, filters: appliedFilters }
 
-function loadPage(page = table.value?.page ?? 1, nextFilters = appliedFilters, searchOnly = false) {
+function turnPage(page: number) {
+  if (!table.value || loading.value) return
+  return loadPage(page, appliedFilters, false, pageTurnFrom(table.value.total, () => {
+    requested = { page: 1, filters: appliedFilters }
+  }))
+}
+
+function loadPage(page = table.value?.page ?? 1, nextFilters = appliedFilters, searchOnly = false, turn?: PageTurn) {
   // 查询可被新条件替换，重复点击相同查询复用在途读取，保存后则始终强制刷新。
   if (searchOnly && pending?.page === page && JSON.stringify(pending.filters) === JSON.stringify(nextFilters)) return
   pending?.controller.abort()
-  pending = { page, filters: nextFilters, controller: new AbortController() }
+  requested = { page, filters: nextFilters, turn }
+  pending = { ...requested, controller: new AbortController() }
   if (loading.value) return
   return runList(async () => {
     while (pending) {
-      const { page, filters, controller: { signal } } = pending
+      const { page, filters, turn, controller: { signal } } = pending
       try {
         const result = await getListings(filters, page, pageSize, signal)
         if (signal.aborted) continue
-        const lastPage = Math.max(1, Math.ceil(result.total / result.size))
-        const current = page > lastPage ? await getListings(filters, lastPage, pageSize, signal) : result
+        const current = await resolveListPage(page, result, target => getListings(filters, target, pageSize, signal), turn)
         if (signal.aborted) continue
         table.value = current
         appliedFilters = filters
@@ -145,7 +156,7 @@ function loadPage(page = table.value?.page ?? 1, nextFilters = appliedFilters, s
 }
 
 function jumpToCatalogue() {
-  if (!loading.value && table.value && table.value.page !== 1) void loadPage(1)
+  if (!loading.value && table.value && table.value.page !== 1) void turnPage(1)
   cataloguePanel.value?.scrollIntoView({ block: 'start' })
 }
 
@@ -464,12 +475,14 @@ onMounted(() => {
           </tbody>
         </table>
       </div>
-      <p v-if="listError" class="empty-state">清单加载失败，请重新查询。</p>
+      <p v-if="listError" class="empty-state">清单加载失败。
+        <button type="button" class="btn btn-sm" @click="loadPage(requested.page, requested.filters, false, requested.turn)">重试</button>
+      </p>
       <p v-else-if="loading" class="empty-state" role="status">正在加载在售商品…</p>
       <p v-else-if="!table?.items.length" class="empty-state">没有符合条件的在售商品。</p>
       <Pager
         v-if="table && !listError" numbered aria-label="在售商品分页"
-        :page="table.page" :size="table.size" :total="table.total" :busy="loading" @change="loadPage"
+        :page="table.page" :size="table.size" :total="table.total" :busy="loading" @change="turnPage"
       />
     </section>
 
