@@ -5,7 +5,7 @@ import { ApiError, newRequestKey } from '../api/http'
 import {
   chipTone, paymentModeLabel, formatOrderAmount, formatOrderDiscount, invoiceStatusCode, loadOrderLabels, orderLabels, shippingWarehouses, statusText,
 } from '../api/orderDisplay'
-import { deleteOrder, exportOrders, getOrderList, getOrders, orderTabMatches, pendingReviews, type OrderFilters, type OrderPage, type OrderSummary, type OrderPaymentStatus, type SettlementMode } from '../api/orders'
+import { deleteOrder, exportOrders, getOrderView, orderTabMatches, pendingReviews, type OrderFilters, type OrderPage, type OrderSummary, type OrderPaymentStatus, type SettlementMode } from '../api/orders'
 import { daysUntilDue, getAccountRules, riskStage, type AccountRules } from '../api/orderSettings'
 import { useOrderRead } from '../views/useOrderRead'
 import EditorDialog from '../components/EditorDialog.vue'
@@ -105,6 +105,7 @@ function turnPage(page: number) {
   if (!table.value || loading.value) return
   return loadPage(page, false, pageTurnFrom(table.value.total, () => {
     lastPage = 1
+    overview.value = null
     pageTurn = undefined
   }))
 }
@@ -124,15 +125,12 @@ function loadPage(page = lastPage, refresh = false, turn?: PageTurn) {
   return run(async () => {
     while (pending) {
       const { signal } = pending
-      const filtered = Object.values(applied.value).some(Boolean)
       try {
-        const [{ result, query, tabStats: stats }, total] = await Promise.all([
-          getOrderList(applied.value, activeTab.value, lastPage, signal, pageTurn),
-          filtered && !overview.value ? getOrders({}, 1, 1, signal) : null,
-        ])
+        const { result, query, tabStats: stats, overview: totals } = await getOrderView(
+          applied.value, activeTab.value, lastPage, signal, pageTurn, overview.value,
+        )
         if (signal.aborted) continue
-        if (!filtered) overview.value = stats
-        else if (total) overview.value = total.stats
+        overview.value = totals
         tabStats.value = stats
         pageTurn = undefined
         table.value = result

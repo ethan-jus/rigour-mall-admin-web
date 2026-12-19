@@ -467,9 +467,11 @@ test('待审核提醒沿用已查询条件，换筛选时取消旧请求，响�
   state.filters.afterSalePendingReview = true
   state.applyFilters()
   await setImmediate()
-  assert(requests[2].signal.aborted)
-  assert.equal(requests[3].params.get('keyword'), '案例')
-  assert.equal(requests[3].params.get('afterSalePendingReview'), 'true')
+  const queries = requests.filter(({ params }) => params.has('keyword'))
+  assert.equal(queries.length, 2)
+  assert(queries[0].signal.aborted)
+  assert.equal(queries[1].params.get('keyword'), '案例')
+  assert.equal(queries[1].params.get('afterSalePendingReview'), 'true')
   assert(state.canExportList)
   downgrade = true
   state.refreshOrders()
@@ -694,4 +696,45 @@ test('刷新合同期间和刷新失败后不拿上次生效版本判断启用�
   await refresh
   assert.equal(state.verifiedTemplates, undefined)
   assert.equal(state.templates[0].templateCode, 'T15')
+})
+
+test('翻页插入订单后先清理过期总额，全量读取失败时禁止导出，重试首页恢复全量和筛选统计', async t => {
+  let matched = 21
+  let fail = false
+  t.mock.method(globalThis, 'fetch', async path => {
+    const q = new URL(path, 'http://localhost').searchParams
+    if (path.includes('/dicts')) return Response.json(Object.fromEntries(q.get('codes').split(',')
+      .map(code => [code, [{ code: 'TEST', label: '测试' }]])))
+    if (path.includes('/account-rules')) return Response.json({})
+    const full = !q.has('keyword')
+    if (full && fail) return Response.json({ message: '总额暂不可用' }, { status: 503 })
+    const total = matched + Number(full)
+    return Response.json({ page: +q.get('page'), total, size: +q.get('size'), items: [],
+      stats: { orderCount: total, totalPayableAmount: matched * 10 + (full ? 99 : 0) } })
+  })
+  const { state } = await dialog(t, 'Orders', {}, { ...salePermissions, 'orders.export': 'ALL' })
+  await setImmediate()
+  state.filters = { keyword: '测试' }
+  state.applyFilters()
+  await setImmediate()
+  assert.equal(state.overview.totalPayableAmount, 309)
+  assert.equal(state.table.stats.totalPayableAmount, 210)
+  matched++
+  fail = true
+  await state.turnPage(2)
+  assert(state.error)
+  assert.equal(state.overview, null)
+  assert(!state.canExportList)
+  fail = false
+  await state.loadPage()
+  assert.equal(state.error, '')
+  assert.equal(state.table.page, 1)
+  assert.equal(state.table.stats.totalPayableAmount, 220)
+  assert.equal(state.overview.totalPayableAmount, 319)
+  assert(state.canExportList)
+  matched--
+  await state.turnPage(2)
+  assert.equal(state.table.page, 1)
+  assert.equal(state.table.stats.totalPayableAmount, 210)
+  assert.equal(state.overview.totalPayableAmount, 309)
 })

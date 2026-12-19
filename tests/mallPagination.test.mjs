@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { resolveListPage } from '../src/api/listPage.ts'
-import { getOrderList } from '../src/api/orders.ts'
+import { getOrderList, getOrderView } from '../src/api/orders.ts'
 import { clearToast, currentToast, toast } from '../src/toast.ts'
 import { pageTurnFrom, useListTask } from '../src/views/useListTask.ts'
 
@@ -56,7 +56,7 @@ test('订单变更后按原关键词与支付页签重查首页，分组统计�
   const view = await getOrderList({ keyword: '条件' }, { mode: 'CASH' }, 9, undefined, {
     total: 83, restart: () => resets++,
   })
-  assert.deepEqual(calls, [['条件', 'CASH', 9, 10], ['条件', null, 1, 1], ['条件', 'CASH', 1, 10]])
+  assert.deepEqual(calls, [['条件', 'CASH', 9, 10], ['条件', null, 1, 1], ['条件', 'CASH', 1, 10], ['条件', null, 1, 1]])
   assert.equal(resets, 1)
   assert.equal(view.tabStats.orderCount, 42)
   assert.equal(view.result.page, 1)
@@ -105,4 +105,69 @@ test('变化提示只在总数不同的翻页出现，失败后下一次重试�
   assert.equal(task.error.value, '首页暂不可用')
   await task.run(async () => {})
   assert.equal(currentToast.value, undefined)
+})
+
+test('筛选订单增删后全量金额同步更新，稳定翻页不重复获取全量，主动重查刷新', async t => {
+  const signal = new AbortController().signal
+  let matched = 21
+  let reads = 0
+  t.mock.method(globalThis, 'fetch', async url => {
+    const q = new URL(url, 'http://localhost').searchParams
+    const full = !q.has('keyword')
+    if (full) reads++
+    const row = data(+q.get('page'), matched + Number(full))
+    row.stats.totalPayableAmount = 10 * matched + (full ? 99 : 0)
+    return Response.json(row)
+  })
+  const filters = { keyword: '测试' }
+  let resets = 0
+  let previous = { orderCount: 22, totalPayableAmount: 309 }
+  for (const [before, after, expected, count] of [[21, 21, 309, 0], [21, 22, 319, 1], [22, 21, 309, 2]]) {
+    matched = after
+    const view = await getOrderView(filters, {}, 2, signal, { total: before, restart: () => resets++ }, previous)
+    assert.equal(view.result.page, before === after ? 2 : 1)
+    assert.equal(view.tabStats.totalPayableAmount, 10 * matched)
+    assert.equal(view.overview.totalPayableAmount, expected)
+    assert.equal(reads, count)
+    assert.equal(resets, count)
+    previous = view.overview
+  }
+  matched = 22
+  const fresh = await getOrderView(filters, {}, 1, signal, undefined, previous)
+  assert.equal(fresh.overview.totalPayableAmount, 319)
+  assert.equal(reads, 3)
+})
+
+test('支付页签跳回首页时总数再次回落，全量、页签和明细都须读取新值', async t => {
+  let groups = 0
+  t.mock.method(globalThis, 'fetch', async url => {
+    const q = new URL(url, 'http://localhost').searchParams
+    const total = !q.has('keyword') ? 40 : q.has('settlementMode') ? (+q.get('page') === 2 ? 22 : 21) : 30 + ++groups
+    return Response.json(data(+q.get('page'), total))
+  })
+  const view = await getOrderView({ keyword: '测试' }, { mode: 'CASH' }, 2, new AbortController().signal,
+    { total: 21, restart() {} }, { orderCount: 39 })
+  assert.deepEqual([view.result.total, view.tabStats.orderCount, view.overview.orderCount], [21, 32, 40])
+})
+
+test('增删后全量查询失败不发布混合结果，重试首页可恢复，过期响应不触发全量查询', async t => {
+  const signal = new AbortController().signal
+  let reads = 0
+  t.mock.method(globalThis, 'fetch', async url => {
+    const q = new URL(url, 'http://localhost').searchParams
+    if (q.has('keyword')) return Response.json(data(+q.get('page'), 22))
+    if (++reads === 1) return Response.json({ message: '全量暂不可用' }, { status: 503 })
+    return Response.json(data(1, 23))
+  })
+  const filters = { keyword: '测试' }
+  const turn = { total: 21, restart() {} }
+  const old = { orderCount: 22 }
+  await assert.rejects(getOrderView(filters, {}, 2, signal, turn, old))
+  const fresh = await getOrderView(filters, {}, 1, signal, undefined, old)
+  assert.equal(fresh.overview.orderCount, 23)
+  const controller = new AbortController()
+  await assert.rejects(getOrderView(filters, {}, 2, controller.signal, {
+    total: 21, restart() { controller.abort() },
+  }, old), { name: 'AbortError' })
+  assert.equal(reads, 2)
 })
