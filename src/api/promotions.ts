@@ -1,3 +1,4 @@
+import { getSaleableProducts } from './products.ts'
 import { query, read, request } from './http.ts'
 import type { CatalogTimestamp } from './catalogTime.ts'
 import type { Listing, SaleUnitMode } from './listings.ts'
@@ -104,22 +105,18 @@ export type PromotionOption = Pick<Listing, 'productCode' | 'productName' | 'sku
   defaultPackQty: number
 }
 
-/** 仅展示完整可选清单，翻页时目录发生变化则提示重新加载。 */
+/**
+ * 促销可选已录入及尚未录入的规格。使用服务返回的有效箱规，不复用新增页的可添加筛选。
+ */
 export async function getPromotionProducts(): Promise<PromotionOption[]> {
-  const skus = new Map<string, PromotionOption>()
-  let total: number | undefined
-  for (let page = 1; ; page++) {
-    const params = query({ scene: 'PROMOTION', page, size: 100 })
-    const result = await read<Page<PromotionOption>>(`/api/admin/v1/catalog/products/options?${params}`)
-    total ??= result.total
-    const start = skus.size
-    for (const row of result.items) skus.set(row.skuCode, row)
-    if (result.total !== total || result.page !== page || skus.size !== start + result.items.length ||
-      skus.size > total || (!result.items.length && skus.size !== total)) {
-      throw new Error('可选规格已变化，请重新加载。')
-    }
-    if (skus.size === total) return [...skus.values()]
-  }
+  const products = await getSaleableProducts('PROMOTION')
+  const codes = new Set<string>()
+  return products.flatMap(({ productCode, productName, baseUnit, skus }) =>
+    skus.map(({ skuCode, spec, defaultPackQty }) => {
+      if (!skuCode || codes.has(skuCode)) throw new Error('商品规格缺失或重复，请重新加载。')
+      codes.add(skuCode)
+      return { productCode, productName, baseUnit, skuCode, spec, defaultPackQty }
+    }))
 }
 
 const promotions = '/api/admin/v1/promotions'

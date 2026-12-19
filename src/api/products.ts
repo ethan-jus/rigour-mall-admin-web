@@ -203,8 +203,9 @@ export const listProducts = (filters: ProductFilters, page = 1, size = 20) => {
 
 export const productSummary = () => read<ProductSummary>(basePath + '/summary')
 
-/** 每次打开新增弹窗读取一次全量可售商品，不分页，搜索和切换无需重新请求。 */
-export const getSaleableProducts = () => read<SaleableProduct[]>(basePath + '/saleable-options')
+/** 同一入口一次返回全部可选主档及规格。促销额外复核品类发布链和实时箱规。 */
+export const getSaleableProducts = (scene: 'LISTING' | 'PROMOTION' = 'LISTING') =>
+  read<SaleableProduct[]>(basePath + '/saleable-options' + (scene === 'PROMOTION' ? '?scene=PROMOTION' : ''))
 
 export const simpleProductOptions = () => read<SimpleProductOption[]>(basePath + '/simple-options')
 
