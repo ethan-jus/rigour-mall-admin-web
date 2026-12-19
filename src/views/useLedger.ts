@@ -2,7 +2,9 @@ import { onMounted, shallowRef } from 'vue'
 import { type DictMap } from '../api/dicts'
 import { exportLedger, getLedger, ledgerDicts, type Ledger, type LedgerFilters } from '../api/ledgers'
 import { hasGlobalPermission as can } from '../router'
+import { pageTurnFrom, useListTask } from './useListTask'
 import { useTask } from '../task'
+import { resolveListPage, type PageTurn } from '../api/listPage'
 import { toast } from '../toast'
 
 /** 两类账款都保留已生效的查询，翻页、重试、保存后刷新和导出使用相同条件。 */
@@ -10,13 +12,22 @@ export function useLedger<K extends Ledger>(kind: K) {
   const table = shallowRef<Awaited<ReturnType<typeof getLedger<K>>>>()
   const labels = shallowRef<DictMap>({})
   const query = shallowRef<LedgerFilters>({})
-  const { busy, error, run } = useTask()
+  const { busy, error, run } = useListTask()
   const download = useTask()
   let currentPage = 1
+  let pendingTurn: PageTurn | undefined
 
   function load(page = currentPage, filters = query.value, message = '') {
     if (!can(kind)) return
     return run(async () => {
+      // 翻页原样沿用已提交条件。重新搜索会传入新的筛选对象。
+      if (filters !== query.value || message) pendingTurn = undefined
+      else if (table.value && page !== currentPage) {
+        pendingTurn = pageTurnFrom(table.value.total, () => {
+          currentPage = 1
+          pendingTurn = undefined
+        })
+      }
       currentPage = page
       query.value = { ...filters }
       table.value = undefined
@@ -26,9 +37,9 @@ export function useLedger<K extends Ledger>(kind: K) {
         Object.keys(labels.value).length ? labels.value : ledgerDicts(kind),
       ])
       labels.value = dicts
-      const last = Math.max(1, Math.ceil(data.total / data.size))
-      currentPage = Math.min(page, last)
-      table.value = last < page ? await getLedger(kind, query.value, last) : data
+      table.value = await resolveListPage(page, data, target => getLedger(kind, query.value, target), pendingTurn)
+      currentPage = table.value.page
+      pendingTurn = undefined
     })
   }
 

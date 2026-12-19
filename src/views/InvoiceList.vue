@@ -9,7 +9,9 @@ import { chipTone, formatOrderAmount, statusText } from '../api/orderDisplay'
 import PageTitle from '../components/PageTitle.vue'
 import Pager from '../components/Pager.vue'
 import { hasGlobalPermission as can } from '../router'
+import { pageTurnFrom, useListTask } from './useListTask'
 import { useTask } from '../task'
+import { resolveListPage, type PageTurn } from '../api/listPage'
 import { toast } from '../toast'
 import InvoiceDialog from './InvoiceDialog.vue'
 import InvoiceRelations from './InvoiceRelations.vue'
@@ -26,8 +28,8 @@ const ready = ref(false)
 const filters = ref<InvoiceFilters>({})
 const applied = shallowRef<InvoiceFilters>({})
 const table = shallowRef<InvoicePage>()
-let requested = { page: 1, filters: applied.value }
-const listing = useTask()
+let requested: { page: number; filters: InvoiceFilters; turn?: PageTurn } = { page: 1, filters: applied.value }
+const listing = useListTask()
 const action = useTask()
 const selected = ref<{ requestNo: string; mode: 'view' | 'edit' | 'upload' | 'delete' }>()
 const payableNo = ref('')
@@ -61,18 +63,24 @@ function download() {
   void action.run(() => exportInvoices(props.status, applied.value), '发票台账已导出')
 }
 
-function load(page = 1, draft = applied.value) {
+function turnPage(page: number) {
+  if (!table.value) return
+  return load(page, applied.value, pageTurnFrom(table.value.total, () => {
+    requested = { page: 1, filters: applied.value }
+  }))
+}
+
+function load(page = 1, draft = applied.value, turn?: PageTurn) {
   if (!can(menu) || listing.busy.value) return
   table.value = undefined
   const search = { ...draft, keyword: draft.keyword?.trim() }
-  requested = { page, filters: search }
+  requested = { page, filters: search, turn }
   return listing.run(async () => {
     const [result, dict] = await Promise.all([
       getInvoices(props.status, search, page),
       ready.value ? labels.value : loadInvoiceLabels(),
     ])
-    const lastPage = Math.max(1, Math.ceil(result.total / result.size))
-    table.value = page > lastPage ? await getInvoices(props.status, search, lastPage) : result
+    table.value = await resolveListPage(page, result, target => getInvoices(props.status, search, target), turn)
     labels.value = dict
     ready.value = true
     applied.value = search
@@ -220,7 +228,7 @@ onMounted(() => load())
       </div>
       <p v-if="listing.busy.value" class="empty-state" role="status">正在加载发票…</p>
       <div v-else-if="listing.error.value" class="empty-state" role="alert">
-        <button class="btn btn-sm" type="button" @click="load(requested.page, requested.filters)">重试</button>
+        <button class="btn btn-sm" type="button" @click="load(requested.page, requested.filters, requested.turn)">重试</button>
       </div>
       <template v-else-if="table">
         <p v-if="table.items.length" class="scroll-hint">左右滚动查看全部列</p>
@@ -281,7 +289,7 @@ onMounted(() => load())
             </tbody>
           </table>
         </div>
-        <Pager numbered :busy="listing.busy.value" :page="table.page" :size="table.size" :total="table.total" @change="load($event)" />
+        <Pager numbered :busy="listing.busy.value" :page="table.page" :size="table.size" :total="table.total" @change="turnPage" />
       </template>
     </section>
 

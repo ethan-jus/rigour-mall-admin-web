@@ -12,7 +12,9 @@ import EditorDialog from '../components/EditorDialog.vue'
 import PageTitle from '../components/PageTitle.vue'
 import Pager from '../components/Pager.vue'
 import { hasGlobalPermission as can, linkFor } from '../router'
+import { pageTurnFrom, useListTask } from '../views/useListTask'
 import { useTask } from '../task'
+import { type PageTurn } from '../api/listPage'
 import { toast } from '../toast'
 import OrderDetailDialog from '../views/OrderDetailDialog.vue'
 import { canOpenOrder, type OrderMode } from '../views/orderSales'
@@ -57,7 +59,7 @@ const settings = ref<'cash' | 'account'>()
 const accountRules = ref<AccountRules>()
 const table = ref<OrderPage | null>(null)
 const overview = ref<OrderPage['stats'] | null>(null)
-const { busy: loading, error, run } = useTask()
+const { busy: loading, error, run } = useListTask()
 const { busy: exporting, run: runExport } = useTask()
 const { busy: deleting, run: runDelete } = useTask()
 const accountTask = useTask()
@@ -98,11 +100,21 @@ onBeforeUnmount(() => {
   pending = undefined
 })
 
-function loadPage(page = lastPage, refresh = false) {
+let pageTurn: PageTurn | undefined
+function turnPage(page: number) {
+  if (!table.value || loading.value) return
+  return loadPage(page, false, pageTurnFrom(table.value.total, () => {
+    lastPage = 1
+    pageTurn = undefined
+  }))
+}
+
+function loadPage(page = lastPage, refresh = false, turn?: PageTurn) {
   const filters = applied.value
   const key = JSON.stringify([page, activeTab.value.total, filters.keyword || '', filters.settlementMode,
     filters.paymentStatus, filters.displayStatus, filters.orderDate || '', filters.afterSalePendingReview])
   if (pending && pendingKey === key && !refresh) return
+  pageTurn = turn
   pendingKey = key
   lastPage = page
   tabStats.value = undefined
@@ -115,13 +127,14 @@ function loadPage(page = lastPage, refresh = false) {
       const filtered = Object.values(applied.value).some(Boolean)
       try {
         const [{ result, query, tabStats: stats }, total] = await Promise.all([
-          getOrderList(applied.value, activeTab.value, lastPage, signal),
+          getOrderList(applied.value, activeTab.value, lastPage, signal, pageTurn),
           filtered && !overview.value ? getOrders({}, 1, 1, signal) : null,
         ])
         if (signal.aborted) continue
         if (!filtered) overview.value = stats
         else if (total) overview.value = total.stats
         tabStats.value = stats
+        pageTurn = undefined
         table.value = result
         lastPage = result.page
         exportFilters = query
@@ -135,7 +148,7 @@ function loadPage(page = lastPage, refresh = false) {
 }
 
 function jumpToOrders() {
-  if (lastPage !== 1) void loadPage(1)
+  if (lastPage !== 1) void turnPage(1)
   orderPanel.value?.scrollIntoView({ block: 'start' })
 }
 
@@ -376,7 +389,7 @@ onMounted(() => {
       </div>
       <p v-if="loading" class="empty-state" role="status">正在加载订单…</p>
       <div v-else-if="error" class="order-list-feedback" role="alert">
-        <button class="btn btn-sm" type="button" @click="loadPage()">重试</button>
+        <button class="btn btn-sm" type="button" @click="loadPage(lastPage, false, pageTurn)">重试</button>
       </div>
       <template v-else-if="table">
         <p v-if="table.items.length" class="order-scroll-hint">左右滚动查看全部列</p>
@@ -465,7 +478,7 @@ onMounted(() => {
             </tbody>
           </table>
         </div>
-        <Pager numbered :busy="loading" :page="table.page" :total="table.total" :size="table.size" @change="loadPage($event)" />
+        <Pager numbered :busy="loading" :page="table.page" :total="table.total" :size="table.size" @change="turnPage" />
       </template>
     </section>
 
