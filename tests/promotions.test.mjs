@@ -13,17 +13,16 @@ import {
   updatePromotionRule,
 } from '../src/api/promotions.ts'
 
-test('满额赠和买赠只读有效促销规格，跨页区分同名商品、同名不同规格和在售箱规', async t => {
-  const products = Array.from({ length: 101 }, (_, i) => ({
+test('满额赠和买赠只读有效促销规格，一次加载全部主档，区分已录入、未录入和同名多规格的在售箱规', async t => {
+  const products = Array.from({ length: 100 }, (_, i) => ({
     productCode: 'SP' + i, productName: '比赛级台球 ' + i, baseUnit: '颗',
-    skuCode: 'SKU' + i, spec: '标准球', defaultPackQty: 6,
+    skus: [{ skuCode: 'SKU' + i, spec: '标准球', defaultPackQty: 12, alreadyListed: false }],
   }))
-  products[100] = { ...products[24], skuCode: 'SKU24-B', spec: '红色球' }
+  products[24].skus.push({ skuCode: 'SKU24-B', spec: '红色球', defaultPackQty: 6, alreadyListed: true })
   const calls = []
   t.mock.method(globalThis, 'fetch', async (url, init) => {
     calls.push([url, init.method ?? 'GET'])
-    const page = calls.length
-    return Response.json({ total: products.length, size: 100, page, items: products.slice((page - 1) * 100, page * 100) })
+    return Response.json(products)
   })
   const data = await getPromotionProducts()
   const search = query => promotionChoices(data, query)
@@ -33,12 +32,12 @@ test('满额赠和买赠只读有效促销规格，跨页区分同名商品、�
   assert.equal(search('sku24-b')[0].value, '比赛级台球 24 · 红色球 · SKU24-B')
   assert.equal(search('红色球')[0].defaultPackQty, 6)
   assert.equal(search('不存在').length, 0)
-  assert.deepEqual(calls, [1, 2].map(page => [`/api/admin/v1/catalog/products/options?scene=PROMOTION&page=${page}&size=100`, 'GET']))
+  assert.equal(search('标准球').length, 100)
+  assert.deepEqual(calls, [['/api/admin/v1/catalog/products/saleable-options?scene=PROMOTION', 'GET']])
 })
 
-test('促销候选翻页时遇到重复 SKU 不提交残缺清单', async t => {
-  let page = 0
-  t.mock.method(globalThis, 'fetch', async () => Response.json({ page: ++page, total: 2, items: [{ skuCode: 'DUP' }] }))
+test('促销候选遇到重复 SKU 不提交残缺清单', async t => {
+  t.mock.method(globalThis, 'fetch', async () => Response.json([{ skus: [{ skuCode: 'DUP' }, { skuCode: 'DUP' }] }]))
   await assert.rejects(getPromotionProducts(), /重新加载/)
 })
 
