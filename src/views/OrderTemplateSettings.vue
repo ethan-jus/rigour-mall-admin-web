@@ -179,7 +179,9 @@ onBeforeUnmount(() => {
   reload = false
   drafts.value.forEach((_draft, code) => clearDraft(code))
 })
-defineExpose({ templates, confirmTemplate, publishTemplate, canConfirm, canPublish, saving, hint, unsaved, selectTemplate, refresh })
+// 刷新中或刷新失败时保留编辑草稿，但不能用旧版本判定档位可以启用。
+const verifiedTemplates = computed(() => loading.value || error.value ? undefined : templates.value)
+defineExpose({ templates: verifiedTemplates, confirmTemplate, publishTemplate, canConfirm, canPublish, saving, hint, unsaved, selectTemplate, refresh })
 </script>
 
 <template>
@@ -207,7 +209,7 @@ defineExpose({ templates, confirmTemplate, publishTemplate, canConfirm, canPubli
     <p v-if="templates?.length === 0 && !cash" role="status">暂无合同模板。</p>
     <div v-if="current" :key="selected" class="contract-settings">
       <div class="contract-editor">
-        <p v-if="!current.readOnly" class="notice">账期按北京时间下单日起算，按自然日计算。生效前请核对起算日和到期日条款。订单未留存的字段会保留变量原文。</p>
+        <p v-if="!current.readOnly" class="notice">账期按北京时间下单日起算，按自然日计算。生效前请核对起算日和到期日条款。新单签署前无法确定签署时间、签收时间和自动签收小时，正文不能使用这三项。</p>
         <p v-if="current.readOnly" class="notice">历史或已退役账期的模板仅供查阅，保留原条款、版本和电子章。</p>
         <p v-if="stale" class="alert">模板已更新，请核对当前草稿。<button type="button" class="btn btn-sm" :disabled="busy" @click="clearDraft(selected)">放弃草稿并读取新版</button></p>
         <div class="version-line"><span class="chip chip-brand">{{ status }}</span><small>配置修订 {{ current.version }}</small>
@@ -225,7 +227,7 @@ defineExpose({ templates, confirmTemplate, publishTemplate, canConfirm, canPubli
           </label>
           <details v-if="editable && current.variables.length">
             <summary>可用合同变量</summary>
-            <button v-for="variable in current.variables" :key="variable" class="btn btn-sm" type="button" :disabled="busy" @click="insertVariable(variable)">{{ variable }}</button>
+            <button v-for="variable in current.variables.filter(v => !['签署时间','签收时间','自动签收小时'].includes(v))" :key="variable" class="btn btn-sm" type="button" :disabled="busy" @click="insertVariable(variable)">{{ variable }}</button>
           </details>
         </div>
         <section class="seal">

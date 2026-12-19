@@ -1,11 +1,10 @@
 <script setup lang="ts">
 import { ElAutocomplete } from 'element-plus'
 import 'element-plus/es/components/autocomplete/style/css'
-import { ref, useId } from 'vue'
-import type { SaleableProduct } from '../api/products'
-import { promotionUnitLabel, type ListingLabels } from '../api/listingDisplay'
-import type { PromotionItem, PromotionItemDraft } from '../api/promotions'
-import { listingChoices } from './listingSelection'
+import { computed, ref, useId } from 'vue'
+import { productUnitLabel, promotionUnitLabel, type ListingLabels } from '../api/listingDisplay'
+import type { PromotionItem, PromotionItemDraft, PromotionOption } from '../api/promotions'
+import { promotionChoices } from './listingSelection'
 
 const props = defineProps<{
   productLabel: string
@@ -13,28 +12,27 @@ const props = defineProps<{
   placeholder: string
   quantityHint?: string
   initial: PromotionItem | null
-  products?: SaleableProduct[]
+  products?: PromotionOption[]
   labels: ListingLabels
   busy: boolean
 }>()
 const item = defineModel<PromotionItemDraft>({ required: true })
 const inputId = useId()
-const selected = ref<Pick<PromotionItem, 'skuCode' | 'baseUnit'> | null>(props.initial)
+const selected = computed(() => props.products?.find(product => product.skuCode === item.value.skuCode))
 const pickedLabel = ref(props.initial ? `${props.initial.productName} · ${props.initial.skuCode}` : '')
 const product = ref(pickedLabel.value)
 const matchMessage = ref('')
 
 function search(query: string) {
   if (props.busy || !props.products) return []
-  const { choices, message } = listingChoices(props.products, query === pickedLabel.value ? '' : query, 'PROMOTION')
-  matchMessage.value = message
+  const choices = promotionChoices(props.products, query === pickedLabel.value ? '' : query)
+  matchMessage.value = choices.length ? '' : '未找到匹配的有效规格，请检查商品及所属品类发布状态。'
   return choices
 }
 
 function clearUnselected(value: string | number) {
   matchMessage.value = ''
   if (String(value) !== pickedLabel.value) {
-    selected.value = null
     pickedLabel.value = ''
     item.value = { ...item.value, skuCode: '' }
   }
@@ -42,7 +40,6 @@ function clearUnselected(value: string | number) {
 
 function select(option: Record<string, unknown>) {
   if (typeof option.skuCode !== 'string' || typeof option.baseUnit !== 'string' || typeof option.value !== 'string') return
-  selected.value = { skuCode: option.skuCode, baseUnit: option.baseUnit }
   pickedLabel.value = option.value
   item.value = { ...item.value, skuCode: option.skuCode }
 }
@@ -67,7 +64,9 @@ function select(option: Record<string, unknown>) {
         <option v-for="code in Object.keys(labels.promotionUnit)" :key="code" :value="code">{{ promotionUnitLabel(labels.promotionUnit, code, selected?.baseUnit, labels.productUnit) }}</option>
       </select>
     </span>
-    <small v-if="quantityHint">{{ quantityHint }}</small>
+    <small v-if="products && item.skuCode && !selected" role="alert">规格已失效，请重新选择。</small>
+    <small v-else-if="selected && item.unitMode === 'CASE'">每箱 {{ selected.defaultPackQty }} {{ productUnitLabel(labels.productUnit, selected.baseUnit) }}</small>
+    <small v-else-if="quantityHint">{{ quantityHint }}</small>
   </label>
 </template>
 

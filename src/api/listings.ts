@@ -108,6 +108,8 @@ export interface Listing extends ListingProduct {
   stockWarning: boolean
   /** 已计入销量的基础单位数量。超过前端整数精度时以字符串返回。 */
   totalSalesQuantity: number | string
+  /** 累计销量扣除已冲减应收或退款到账的退货基础件数。 */
+  netSalesQuantity?: number | string
   /** 货架展示描述。历史记录未填写时可为 `null`。 */
   description: string | null
   /** 当前主图。无效果图时为 `null`。 */
@@ -128,12 +130,14 @@ export interface Listing extends ListingProduct {
 
 /** 小程序渠道未删除的货架概览。统计不随列表筛选或分页变化。 */
 interface ListingStats {
-  /** 至少有一个符合小程序展示条件的在售 SKU 的品类数。 */
+  /** 已启用且已发布的品类数。 */
   publishedCategoryCount: number
   /** 未删除的货架记录总数，按 SKU 计。 */
   totalCount: number
   /** 当前状态为 `ON_SALE` 的货架数，按管理端状态统计。 */
   onSaleCount: number
+  /** 品类、价格与启用状态全部满足小程序公开目录条件的在售规格数。 */
+  visibleCount?: number
   /** 当前状态为 `OFF_SHELF` 的货架数。 */
   offShelfCount: number
   /** 当前状态为 `PENDING` 的货架数，包括取消发布后回到待发布的记录。 */

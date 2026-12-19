@@ -612,3 +612,65 @@ test('内部风控预览跟随口径和两级阈值，编辑草稿不写入，�
   assert.deepEqual(state.saved.risk, risk)
   assert.deepEqual(calls, [['/api/admin/v1/credit/account-rules', 'GET']])
 })
+
+test('账期启用和默认选择须有生效合同，权限不足或模板状态未核实时不放行', async t => {
+  const modes = [
+    { termCode: 'CASH', name: '现金支付', days: 0, enabled: true },
+    { termCode: 'COD', name: '货到付款', days: 7, enabled: true, templateCode: 'COD_TEMPLATE' },
+    { termCode: 'T15', name: '十五天', days: 15, enabled: false, templateCode: 'TEMPLATE_15' },
+  ]
+  const input = { version: 1, defaultTermCode: 'CASH', modes }
+  const writes = []
+  t.mock.method(globalThis, 'fetch', async (_, init) => {
+    if (init.method === 'PUT') writes.push(JSON.parse(init.body))
+    return Response.json(input)
+  })
+  const { state, session } = await dialog(t, 'OrderAccountSettingsDialog', { labels: {} },
+    { orders: 'ALL', 'orders.accountRules': 'ALL' })
+  await setImmediate()
+  const [cash, cod, credit] = state.modes
+  assert.equal(state.canPrefer(cash), true)
+  assert.equal(state.canPrefer(cod), false)
+  assert.equal(state.missingContract(credit), true)
+  state.adding = { name: '十天', days: 10 }
+  state.addMode()
+  assert.equal(state.modes.at(-1).enabled, false)
+  assert.equal(state.missingContract(state.modes.at(-1)), true)
+  state.save()
+  await setImmediate()
+  assert.equal(writes.length, 1, '未变更的历史启用档位不阻塞新增停用账期')
+  assert.equal(writes[0].modes.at(-1).enabled, false)
+  state.modes[1].days = 8
+  state.save()
+  state.modes[1].days = 7
+  state.preferred = 1
+  state.save()
+  state.preferred = 0
+  state.modes[2].enabled = true
+  state.save()
+  await setImmediate()
+  assert.equal(writes.length, 1, '调整已启用档位天数、切换默认或新启用均被拦截')
+  session.staff.value.permissions['orders.contractTemplates'] = 'ALL'
+  assert.equal(state.missingContract(credit), true)
+  state.contracts = { templates: [{ templateCode: credit.templateCode, candidate: { status: 'DRAFT' } }] }
+  assert.equal(state.missingContract(credit), true)
+  state.contracts.templates[0].active = { status: 'ACTIVE', versionNo: 2 }
+  assert.equal(state.canPrefer(state.modes[2]), true)
+  session.staff.value.permissions['orders.contractTemplates'] = 'NONE'
+  assert.equal(state.canPrefer(state.modes[2]), false)
+})
+
+test('刷新合同期间和刷新失败后不拿上次生效版本判断启用资格', async t => {
+  const load = Promise.withResolvers()
+  const fetch = t.mock.method(globalThis, 'fetch', async () => fetch.mock.callCount() === 0
+    ? Response.json([{ templateCode: 'T15', active: { status: 'ACTIVE' } }]) : load.promise)
+  const { state } = await dialog(t, 'OrderTemplateSettings', { labels: {} })
+  await setImmediate()
+  assert.equal(state.verifiedTemplates[0].active.status, 'ACTIVE')
+  const refresh = state.refresh()
+  assert.equal(state.verifiedTemplates, undefined)
+  load.reject(new TypeError('fetch failed'))
+  await refresh
+  assert.equal(state.verifiedTemplates, undefined)
+  assert.equal(state.templates[0].templateCode, 'T15')
+})

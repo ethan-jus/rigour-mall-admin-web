@@ -51,7 +51,7 @@ for (const ruleType of ['DEFAULT_GIFT', 'PRODUCT_GIFT']) {
     const saved = []
     const save = draft => saved.push(draft)
     let calls = 0
-    t.mock.method(globalThis, 'fetch', async () => ++calls === 1 ? pending.promise : Response.json([{ skus: [gift] }]))
+    t.mock.method(globalThis, 'fetch', async () => ++calls === 1 ? pending.promise : Response.json({ items: [{ ...gift, defaultPackQty: 6 }], total: 1, page: 1, size: 100 }))
     const { state, toast } = await mount(t, 'views/PromotionEditor', {
       formId: 'TEST', ruleType, labels, busy: false, rule: { ...promotion, ruleType, condition: gift },
       onSave: save, onSaveDefault: save,
@@ -71,6 +71,14 @@ for (const ruleType of ['DEFAULT_GIFT', 'PRODUCT_GIFT']) {
     await setImmediate()
     assert.equal(calls, 2)
     assert.equal(state.productsReady, true)
+    state.gift.quantity = 400000000
+    state.save()
+    assert.equal(saved.length, 0)
+    state.gift.quantity = 2
+    state.gift.skuCode = 'HIDDEN'
+    state.save()
+    assert.equal(saved.length, 0)
+    state.gift.skuCode = gift.skuCode
     state.save()
     assert.equal(saved.length, 1)
     assert.equal(saved[0].minOrderAmount, 188)
@@ -81,7 +89,7 @@ test('默认满额赠有修改时不能使旧配置生效，还原后可生效�
   const writes = []
   let refreshFails = false
   t.mock.method(globalThis, 'fetch', async (url, init) => {
-    if (url.endsWith('/saleable-options')) return Response.json([])
+    if (url.includes('scene=PROMOTION')) return Response.json({ items: [{ ...gift, defaultPackQty: 6 }], total: 1, page: 1, size: 100 })
     if (init.method === 'PATCH') {
       writes.push(JSON.parse(init.body))
       return Response.json({})
@@ -222,11 +230,11 @@ test('在售仅菜单和促销查看时拒绝写入、导入模板与导出，�
 })
 
 test('在售概览按已发布品类和在售池统计，停售商品数量包含待发布', async t => {
-  const stats = { publishedCategoryCount: 2, totalCount: 12, onSaleCount: 8, offShelfCount: 1, pendingCount: 3 }
+  const stats = { publishedCategoryCount: 2, totalCount: 12, onSaleCount: 8, visibleCount: 6, offShelfCount: 1, pendingCount: 3 }
   t.mock.method(globalThis, 'fetch', async () => Response.json({ items: [], total: 0, size: 10, page: 1, stats }))
   const { state } = await mount(t, 'pages/OnSale')
   assert.deepEqual(state.cards.map(card => card.value), [2, 12, 8, 4])
-  assert.deepEqual(state.cards.map(card => card.foot), ['已发布品类', '已引入在售池', '小程序可见', '停售 / 待发布'])
+  assert.deepEqual(state.cards.map(card => card.foot), ['已发布品类', '已引入在售池', '小程序可见 6 个', '停售 / 待发布'])
 })
 
 test('已生效的买赠需要编辑和生效两项全局权限，旧接口多给的动作不能改变线上配置', async t => {

@@ -90,7 +90,7 @@ const cards = computed(() => {
   return [
     { label: '品类数量', value: stats?.publishedCategoryCount, unit: '个', tone: 'violet', icon: '▣', foot: '已发布品类', categories: true, url: can('categories') ? linkFor('categories') : undefined },
     { label: '商品数量', value: stats?.totalCount, unit: '个', tone: 'cyan', icon: '◈', foot: '已引入在售池' },
-    { label: '在售商品数量', value: stats?.onSaleCount, unit: '个', tone: 'green', icon: '↗', foot: '小程序可见' },
+    { label: '在售商品数量', value: stats?.onSaleCount, unit: '个', tone: 'green', icon: '↗', foot: stats?.visibleCount == null ? '按货架状态统计' : '小程序可见 ' + stats.visibleCount + ' 个' },
     { label: '停售商品数量', value: stats ? stats.offShelfCount + stats.pendingCount : undefined, unit: '个', tone: 'orange', icon: '○', foot: '停售 / 待发布' },
   ]
 })
@@ -431,7 +431,10 @@ onMounted(() => {
                   <b :class="{ 'listing-stock-low': row.stockWarning && row.stockQuantity != null }">{{ listingQuantity(row.stockQuantity) }}</b>
                   <span v-if="row.stockWarning && row.stockQuantity != null" class="listing-stock-low" title="达到或低于安全库存" aria-label="低库存"> ⚠</span>
               </td>
-              <td>{{ row.totalSalesQuantity == null ? '—' : `${listingQuantity(row.totalSalesQuantity)} ${productUnitLabel(labels.productUnit, row.baseUnit) || ''}` }}</td>
+              <td title="累计销量按进入履约的实购件数统计，净销量扣除已冲减应收或已退款的退货件数">
+                {{ row.totalSalesQuantity == null ? '—' : `${listingQuantity(row.totalSalesQuantity)} ${productUnitLabel(labels.productUnit, row.baseUnit) || ''}` }}
+                <div v-if="row.netSalesQuantity != null" class="muted">净销量 {{ listingQuantity(row.netSalesQuantity) }} {{ productUnitLabel(labels.productUnit, row.baseUnit) }}</div>
+              </td>
               <td>
                 <span :class="`chip chip-${listingPublishingStatus(row) === 'PUBLISHED' ? 'success' : 'warn'}`">
                   {{ labels.publishing[listingPublishingStatus(row)] ?? '—' }}

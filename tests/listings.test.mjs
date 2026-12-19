@@ -346,7 +346,7 @@ test('十列覆盖按新增并更新和覆盖提交，并保留部分成功结�
   assert.deepEqual(await importListings(draft, 'overwrite-ten-columns'), result)
 })
 
-test('新增展示商品和规格总数，已录入与品类不可用不重复计数，促销仍可选已录入规格', () => {
+test('新增展示商品和规格总数，已录入与品类不可用不重复计数', () => {
   const sku = { skuCode: 'S01', alreadyListed: true }
   const master = { productName: '球杆', productCode: 'P01', categoryEnabled: true,
     skus: [sku, { skuCode: 'S02', alreadyListed: false }] }
@@ -359,7 +359,7 @@ test('新增展示商品和规格总数，已录入与品类不可用不重复�
   const counts = listingChoiceCounts(products)
   assert.deepEqual(counts, { products: 3, skus: 4, listed: 2, unavailable: 1, available: 1, withoutSkus: 1 })
   assert.equal(listingChoices(products, '').choices.length, counts.available)
-  assert.deepEqual(listingChoices(products, '', 'PROMOTION').choices.map(row => row.skuCode), ['S01', 'S02'])
+  assert.deepEqual(listingChoices(products, '').choices.map(row => row.skuCode), ['S02'])
   assert.deepEqual(listingChoiceCounts([]), { products: 0, skus: 0, listed: 0, unavailable: 0, available: 0, withoutSkus: 0 })
 })
 
