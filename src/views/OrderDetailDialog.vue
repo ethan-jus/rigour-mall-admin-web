@@ -4,7 +4,7 @@ import { toast } from '../toast'
 import { formatCatalogTime } from '../api/catalogTime'
 import { ApiError, newRequestKey } from '../api/http'
 import { invoiceText } from '../api/invoices'
-import { actionLabels, type Action, type SaleTarget } from '../api/afterSale'
+import { actionLabels, options as saleOptions, type Action, type SaleTarget } from '../api/afterSale'
 import AfterSaleDialog from './AfterSaleDialog.vue'
 import { orderSaleActions } from './orderAfterSales'
 import {
@@ -176,7 +176,32 @@ const writable = computed(() => !readOnly.value && !stale.value && !!detail.valu
 // 售后处理仅在订单查看入口开放，避免刷新时覆盖销售折扣草稿或给其他反查入口增加操作。
 const saleTarget = shallowRef<SaleTarget>()
 const manageSales = computed(() => afterSaleAccess.value && !editing.value && !stale.value)
-const canApply = computed(() => manageSales.value && !detail.value?.order.closedAt && can('orders.afterSaleApply'))
+// 一单可以分批签收。仅用订单进度排除不可能签收的单据，可申请余量由公共售后按实签批次计算。
+const applySource = computed(() => {
+  const current = detail.value
+  if (!manageSales.value || !can('orders.afterSaleApply') || !current || current.order.closedAt ||
+      current.order.paymentStatus === 'CANCELED') return null
+  switch (current.order.displayStatus) {
+    case 'PARTIAL_OUTBOUND':
+    case 'PENDING_SIGN':
+    case 'COMPLETED': return current
+    default: return null
+  }
+})
+const checkedSource = shallowRef<OrderDetail | null>(null)
+watch(applySource, async (source, _, onCleanup) => {
+  checkedSource.value = null
+  if (!source) return
+  let expired = false
+  onCleanup(() => { expired = true })
+  try {
+    const { goods } = await saleOptions({ orderNo: source.order.orderNo, action: 'APPLY' })
+    if (!expired && goods.length) checkedSource.value = source
+  } catch {
+    // 无候选或查询失败时保留查看和刷新，打开申请时会再次校验最新可退量。
+  }
+})
+const canApply = computed(() => !!applySource.value && checkedSource.value === applySource.value)
 const saleActions = computed(() => manageSales.value
   ? orderSaleActions(visibleAfterSales.value, can, code => !!staff.value?.permissions[code])
   : new Map<string, Action[]>())

@@ -3,7 +3,7 @@ import test from 'node:test'
 import {
   exportLedger, getLedger, getLedgerDetail, ledgerDicts, ledgerWriter, uploadVoucher, voucherPreviewUrl,
 } from '../src/api/ledgers.ts'
-import { canCollect, collectionBlockReason, collectionTotal, ledgerForm, receivableOverdueDays, validateBatch, validateConfirmation } from '../src/views/ledgerForm.ts'
+import { canCollect, collectionBlockReason, collectionTotal, ledgerForm, postedReceiptNo, receivableOverdueDays, validateBatch, validateConfirmation } from '../src/views/ledgerForm.ts'
 
 const credit = { receivableNo: 'AR01', status: 'OPEN', canConfirm: true, payMode: 'CREDIT', paidAmount: 0, unpaidAmount: 4.07, version: 7 }
 const cash = { ...credit, receivableNo: 'AR02', payMode: 'CASH', transactionNo: 'WX02', transactionAmount: 4.07 }
@@ -227,5 +227,16 @@ test('账款列表与详情只展示未结清、无核验异常的账期逾期�
   assert.equal(receivableOverdueDays(row), 60)
   for (const changes of [{ receiptWarning: '合同不完整' }, { payMode: 'CASH' }, { status: 'CLOSED' }, { status: 'PAID' }, { overdueDays: -1 }]) {
     assert.equal(receivableOverdueDays({ ...row, ...changes }), 0)
+  }
+})
+
+test('列表在应收单号下只展示已核销的收款原号，缺失或异常时不拿其他流水补位', () => {
+  const row = { ...cash, status: 'PAID', paidAmount: 4.07, unpaidAmount: 0, receiptNo: 'SK123', paymentTxnNo: 'ZF456' }
+  assert.equal(postedReceiptNo(row), 'SK123')
+  assert.equal(postedReceiptNo({ ...row, payMode: 'CREDIT', receiptNo: 'HISTORY-12' }), 'HISTORY-12')
+  assert.equal(postedReceiptNo({ ...row, transactionNo: null, receiptWarning: '缺少匹配的微信支付记录' }), 'SK123')
+  for (const change of [{ receiptNo: null }, { receiptNo: '  ' },
+    { status: 'CLOSED' }, { status: 'OPEN' }, { paidAmount: 0 }, { unpaidAmount: 2 }]) {
+    assert.equal(postedReceiptNo({ ...row, ...change }), '')
   }
 })

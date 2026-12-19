@@ -264,6 +264,70 @@ test('仅订单查看入口接入售后。旧接口、非唯一单号和缺失�
   assert.equal(fetch.mock.callCount(), 1)
 })
 
+test('未放行、已取消、待出库、无权限和无实签余量均不显示代申请，部分签收按候选结果办理', async t => {
+  let available = 0
+  const queries = []
+  t.mock.method(globalThis, 'fetch', async path => {
+    if (!path.endsWith('/options')) return Response.json({ order: { orderNo: 'DD1', allowedActions: ['VIEW_ORDER'] } })
+    queries.push(path)
+    return Response.json({ orderNo: 'DD1', items: [{ receiptId: '1', available }] })
+  })
+  const { state, session } = await dialog(t, 'OrderDetailDialog', {
+    orderNo: 'DD1', manageAfterSales: true, labels: {},
+  }, { ...salePermissions })
+  await setImmediate()
+  const order = state.detail.order
+  const check = async (patch, allowed) => {
+    state.detail = { order: { ...order, ...patch } }
+    await setImmediate()
+    assert.equal(state.canApply, allowed)
+    state.openSale('APPLY')
+    assert.equal(!!state.saleTarget, allowed)
+    state.saleTarget = undefined
+  }
+  await check({ displayStatus: null, paymentStatus: 'UNPAID' }, false)
+  await check({ displayStatus: 'COMPLETED', paymentStatus: 'CANCELED' }, false)
+  await check({ displayStatus: 'COMPLETED', closedAt: '2026-01-01T00:00:00Z' }, false)
+  await check({ displayStatus: 'PENDING_OUTBOUND' }, false)
+  delete session.staff.value.permissions['orders.afterSaleApply']
+  await check({ displayStatus: 'COMPLETED' }, false)
+  assert.equal(queries.length, 0)
+  session.staff.value.permissions['orders.afterSaleApply'] = 'ALL'
+  await setImmediate()
+  assert(!state.canApply)
+  await check({ displayStatus: 'PENDING_SIGN' }, false)
+  available = 1
+  await check({ displayStatus: 'PENDING_SIGN' }, true)
+  await check({ displayStatus: 'COMPLETED' }, true)
+  assert.equal(queries.length, 4)
+})
+
+test('权限撤回后旧的实签余量不能重新开放代申请，刷新失败不能提交', async t => {
+  const pending = Promise.withResolvers()
+  let count = 0
+  t.mock.method(globalThis, 'fetch', async path => {
+    if (!path.endsWith('/options')) return Response.json({
+      order: { orderNo: 'DD1', displayStatus: 'COMPLETED', allowedActions: ['VIEW_ORDER'] },
+    })
+    if (++count === 1) return pending.promise
+    throw new TypeError('fetch failed')
+  })
+  const { state, session } = await dialog(t, 'OrderDetailDialog', {
+    orderNo: 'DD1', manageAfterSales: true, labels: {},
+  }, { ...salePermissions })
+  await setImmediate()
+  delete session.staff.value.permissions['orders.afterSaleApply']
+  await nextTick()
+  session.staff.value.permissions['orders.afterSaleApply'] = 'ALL'
+  await setImmediate()
+  pending.resolve(Response.json({ orderNo: 'DD1', items: [{ receiptId: '1', available: 1 }] }))
+  await setImmediate()
+  assert.equal(count, 2)
+  assert(!state.canApply)
+  state.openSale('APPLY')
+  assert.equal(state.saleTarget, undefined)
+})
+
 test('订单代申请仅用可申请实签批次，提交连点只申请一次，回执按售后单号重查并定位赠品', async t => {
   const calls = []
   let saved = 0
@@ -280,7 +344,7 @@ test('订单代申请仅用可申请实签批次，提交连点只申请一次�
       return response.promise
     }
     return Response.json({
-      order: { orderNo: 'DD1', allowedActions: ['VIEW_ORDER'] },
+      order: { orderNo: 'DD1', displayStatus: 'PARTIAL_OUTBOUND', allowedActions: ['VIEW_ORDER'] },
       afterSales: [{ afterSaleNo: 'A1' }, ...(saved ? [{ afterSaleNo: 'A2', allowedActions: ['DETAIL'] }] : [])],
       items: [{ itemKind: 'GIFT', afterSaleNo: 'A2' }],
     })
@@ -310,7 +374,8 @@ test('订单代申请仅用可申请实签批次，提交连点只申请一次�
   assert(state.visibleItems[0].focused)
   assert.deepEqual(calls, [
     '/api/admin/v1/trade/orders/DD1', '/api/admin/v1/orders/DD1/after-sales/options',
-    '/api/admin/v1/orders/DD1/after-sales', '/api/admin/v1/trade/orders/DD1?focusAfterSaleNo=A2',
+    '/api/admin/v1/orders/DD1/after-sales/options', '/api/admin/v1/orders/DD1/after-sales',
+    '/api/admin/v1/trade/orders/DD1?focusAfterSaleNo=A2', '/api/admin/v1/orders/DD1/after-sales/options',
   ])
 })
 

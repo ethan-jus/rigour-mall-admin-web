@@ -23,6 +23,12 @@ export function collectionBlockReason(row: Receivable) {
   return ''
 }
 
+/** 只展示已核销的内部收款原号。历史编号原样保留，渠道流水不能补位。 */
+export function postedReceiptNo(row: Receivable) {
+  if (row.status !== 'PAID' || !(row.paidAmount > 0) || row.unpaidAmount !== 0) return ''
+  return row.receiptNo?.trim() ? row.receiptNo : ''
+}
+
 /** 仅展示有效的未结清账期逾期天数，列表和详情使用同一口径。 */
 export function receivableOverdueDays(row: Receivable) {
   if (row.receiptWarning?.trim() || row.payMode !== 'CREDIT' || row.status === 'PAID' || row.status === 'CLOSED') return 0
