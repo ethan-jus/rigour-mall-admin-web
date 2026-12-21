@@ -2,7 +2,7 @@
 import { computed, ref, watch } from 'vue'
 import { choices, type DictMap } from '../api/dicts'
 import { statusGroup, type Ledger, type LedgerFilters, type LedgerSummary } from '../api/ledgers'
-import { formatOrderAmount as money } from '../api/orderDisplay'
+import { formatFinanceAmount as money } from '../api/financeMoney'
 import { hasGlobalPermission as can } from '../router'
 import PageTitle from '../components/PageTitle.vue'
 
@@ -34,8 +34,8 @@ const cards = computed(() => {
     { name: incoming ? '已收款' : '已付款', value: money(s?.paidAmount), color: 'green', icon: '✓', foot: incoming ? '已确认到账' : '已确认付款' },
     { name: incoming ? '未收款（账期）' : '待付款', value: money(s?.unpaidAmount), color: 'orange', icon: '○', foot: incoming ? '账期订单全额确认' : '按账期排期' },
     incoming ? { name: '逾期订单', value: s?.overdueCount, color: 'red', icon: '⚠', unit: '单', foot: '建议催缴' }
-      : { name: '未收进项票', value: s?.pendingInvoiceCount, color: 'cyan', icon: '◈', unit: '单',
-        foot: '查看未收进项票的应付单 ›', pending: true },
+      : { name: '待开票', value: s?.pendingInvoiceCount, color: 'cyan', icon: '◈', unit: '单',
+        foot: '进项发票', pending: true },
   ]
 })
 </script>
@@ -93,7 +93,7 @@ const cards = computed(() => {
         <select v-model="draft.invoiceStatus">
           <option :value="undefined">全部状态</option>
           <option v-for="item in invoiceStates" :key="item.code" :value="item.code">
-            {{ item.label }}（{{ item.code === 'PENDING' ? '未收进项票' : '已收进项票' }}）
+            {{ item.label }}
           </option>
         </select>
       </label>

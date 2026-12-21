@@ -61,7 +61,19 @@ const canSaveDefault = computed(() => {
 })
 const defaultActive = computed(() => defaultPromotion.value?.status === 'ACTIVE')
 const defaultChanged = computed(() => !!defaultEditor.value?.defaultChanged)
+function availabilityIssue(rule: PromotionRule) {
+  if (!rule.gift || rule.gift.available === false) return '赠品不可用，请检查规格、品类和箱规'
+  if (rule.ruleType === 'PRODUCT_GIFT' && (!rule.condition || rule.condition.available === false)) {
+    return '条件商品不可用，请检查规格、品类和箱规'
+  }
+  return ''
+}
+function conditionHint(rule: PromotionRule) {
+  return rule.ruleType === 'PRODUCT_GIFT' && rule.condition?.available !== false
+    && rule.condition?.conditionListed === false ? '条件商品未在售，暂时无法达标' : ''
+}
 const defaultHint = computed(() => {
+  if (defaultPromotion.value?.enabled && availabilityIssue(defaultPromotion.value)) return availabilityIssue(defaultPromotion.value)
   if (defaultChanged.value) return defaultActive.value
     ? '修改尚未保存，当前仍按原配置执行。保存后需重新生效。'
     : '修改尚未保存，请先保存配置，再点击「生效」。'
@@ -89,6 +101,11 @@ const title = computed(() => {
     case 'edit': return `编辑促销规则 · ${view.value.rule.ruleNo}`
     case 'delete': return '删除促销规则'
   }
+})
+const description = computed(() => {
+  if (view.value.kind === 'list') return '配置满足商品数量或订单金额条件后的买赠规则。每条规则需手动「生效」，支持与默认促销设置并存。'
+  if (view.value.kind === 'create' || view.value.kind === 'edit') return '设置满足商品数量 / 订单金额条件后可获得的赠品。'
+  return undefined
 })
 const eyebrow = computed(() => {
   switch (view.value.kind) {
@@ -189,6 +206,7 @@ function updateStatus(rule: PromotionRule) {
   // 状态接口仅接收原规则号和版本，不能把表单中的修改一起提交。
   if (rule.ruleType === 'DEFAULT_GIFT' && defaultChanged.value) return
   const active = rule.status !== 'ACTIVE'
+  if (active && availabilityIssue(rule)) return
   if (!canOperate(rule, active ? 'ACTIVATE' : 'DEACTIVATE', 'onSale.status')) return
   finish((key) => changePromotionStatus(rule, active, key), ['status', rule.ruleNo, rule.version, active],
     active ? '促销规则已生效。' : '促销规则已设为不生效。')
@@ -221,7 +239,7 @@ onMounted(() => { void loadPage() })
 
 <template>
   <EditorDialog
-    class="promotion-dialog" :title="title" :eyebrow="eyebrow"
+    class="promotion-dialog" :title="title" :eyebrow="eyebrow" :description="description"
     :size="view.kind === 'list' ? 'xl' : view.kind === 'delete' ? 'sm' : 'lg'" @close="close"
   >
     <template v-if="view.kind === 'list'">
@@ -266,7 +284,7 @@ onMounted(() => { void loadPage() })
               <button v-if="canSaveDefault" type="submit" class="btn" :form="defaultFormId" :disabled="pending || !defaultEditor?.productsReady">保存配置</button>
               <button
                 v-if="defaultPromotion && defaultActionAllowed" type="button" class="btn"
-                :class="defaultActive ? 'promotion-btn-warn' : 'btn-primary'" :disabled="pending || defaultChanged"
+                :class="defaultActive ? 'promotion-btn-warn' : 'btn-primary'" :disabled="pending || defaultChanged || (!defaultActive && !!availabilityIssue(defaultPromotion))"
                 @click="updateStatus(defaultPromotion)"
               >{{ defaultActive ? '不生效' : '生效' }}</button>
               <button v-else-if="can('onSale.status') && !defaultPromotion?.enabled" type="button" class="btn btn-primary" disabled>生效</button>
@@ -281,7 +299,7 @@ onMounted(() => { void loadPage() })
         <div class="form-section-head">
           <span class="sec-no" aria-hidden="true">§</span>
           <h4>促销规则列表<span v-if="data">（共 {{ data.total }} 条 · {{ labels.promotionStatus.ACTIVE ?? '—' }} {{ data.activeCount }} 条）</span></h4>
-          <small>{{ labels.promotionType.PRODUCT_GIFT ?? '—' }} · 每条新增规则默认不生效</small>
+          <small>每条新增规则默认不生效</small>
         </div>
         <div v-if="data?.items.length" class="table-wrap promotion-table-wrap">
           <table class="data-table promotion-table">
@@ -297,19 +315,24 @@ onMounted(() => { void loadPage() })
                   {{ rule.condition ? `${rule.condition.productName} · 满 ${quantityLabel(rule.condition)}` : '—' }}
                   <span v-if="rule.minOrderAmount > 0"> · ¥{{ decimal.format(rule.minOrderAmount) }}</span>
                   <span v-if="rule.condition" class="cell-sub promotion-sku">{{ skuLabel(rule.condition) }}</span>
+                  <small v-if="conditionHint(rule)" class="promotion-hint">{{ conditionHint(rule) }}</small>
                 </td>
                 <td>
                   {{ rule.gift ? `${rule.gift.productName} × ${quantityLabel(rule.gift)}` : '—' }}
                   <span v-if="rule.gift" class="cell-sub promotion-sku">{{ skuLabel(rule.gift) }}</span>
                 </td>
-                <td><span :class="`promotion-chip ${rule.status === 'ACTIVE' ? 'on' : 'off'}`">{{ labels.promotionStatus[rule.status] ?? '—' }}</span></td>
+                <td>
+                  <span :class="`promotion-chip ${rule.status === 'ACTIVE' && !availabilityIssue(rule) ? 'on' : 'off'}`">{{ labels.promotionStatus[rule.status] ?? '—' }}</span>
+                  <small v-if="availabilityIssue(rule)" class="promotion-hint">{{ availabilityIssue(rule) }}</small>
+                </td>
                 <td class="op-cell">
                   <div class="op-group">
                     <button v-if="canOperate(rule, 'EDIT', 'onSale.edit')" type="button" class="op-btn" :disabled="pending" @click="open({ kind: 'edit', rule })">编辑</button>
                     <button v-if="canOperate(rule, 'DELETE', 'onSale.delete')" type="button" class="op-btn" :disabled="pending" @click="open({ kind: 'delete', rule })">删除</button>
                     <button
                       v-if="canOperate(rule, rule.status === 'ACTIVE' ? 'DEACTIVATE' : 'ACTIVATE', 'onSale.status')"
-                      type="button" class="op-btn" :class="{ 'promotion-activate': rule.status !== 'ACTIVE' }" :disabled="pending"
+                      type="button" class="op-btn" :class="{ 'promotion-activate': rule.status !== 'ACTIVE' }"
+                      :disabled="pending || (rule.status !== 'ACTIVE' && !!availabilityIssue(rule))"
                       @click="updateStatus(rule)"
                     >{{ rule.status === 'ACTIVE' ? '不生效' : '生效' }}</button>
                   </div>
@@ -339,6 +362,7 @@ onMounted(() => { void loadPage() })
 
     <template #footer>
       <template v-if="view.kind === 'list'">
+        <span class="promotion-list-hint">商品买赠优先，默认满额赠和商品买赠仅可选一份。</span>
         <button type="button" class="btn" :disabled="busy" @click="close">关闭</button>
         <button v-if="can('onSale.create')" type="button" class="btn btn-primary" :disabled="pending" @click="open({ kind: 'create' })">＋ 新增规则</button>
       </template>
@@ -357,12 +381,17 @@ onMounted(() => { void loadPage() })
 </template>
 
 <style scoped>
+.promotion-dialog :deep(.reference-dialog-heading) { padding-top: 18px; font-size: 16px; }
+.promotion-list-hint { margin-right: auto; color: var(--text-3); font-size: 11px; }
+@media (max-width: 520px) {
+  .promotion-list-hint { flex-basis: 100%; }
+}
 .form-section-head { flex-wrap: wrap; }
 .promotion-default-card { padding: 16px 18px; border: 1px solid var(--line); border-radius: 14px; background: var(--surface-2); }
 .promotion-default-head, .promotion-default-head > div { display: flex; align-items: center; gap: 10px; }
 .promotion-default-head { justify-content: space-between; }
 .promotion-default-head b { color: var(--text-1); font-size: 13.5px; }
-.promotion-chip { display: inline-flex; border-radius: 12px; padding: 2px 8px; font-size: 10.5px; line-height: 1.6; white-space: nowrap; }
+.promotion-chip { display: inline-flex; border-radius: 20px; padding: 2px 9px; font-size: 10.5px; font-weight: 700; line-height: 1.6; white-space: nowrap; }
 .promotion-chip.on { background: var(--success-soft); color: var(--success); }
 .promotion-chip.off { background: var(--surface-3); color: var(--text-3); }
 .promotion-chip.pending { background: var(--warn-soft); color: var(--warn); }
@@ -377,10 +406,10 @@ onMounted(() => { void loadPage() })
 .promotion-default-fields { margin-top: 14px; padding-top: 14px; border-top: 1px dashed var(--line); }
 .promotion-default-foot { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-top: 14px; }
 .promotion-default-foot .promotion-hint { margin-right: auto; }
-.promotion-default-note { margin: 8px 0 0; }
+.promotion-default-note { margin: 0; }
 .promotion-hint { color: var(--text-3); font-size: 10.8px; line-height: 1.6; }
 .promotion-btn-warn { background: var(--warn-soft); border-color: var(--warn); color: var(--warn); }
-.promotion-table-wrap { border: 1px solid var(--line); border-radius: 10px; }
+.promotion-table-wrap { overflow-x: auto; }
 .promotion-table { min-width: 670px; }
 .promotion-table td { font-size: 11.5px; }
 .promotion-table td:nth-child(-n+4), .promotion-hint { white-space: normal; overflow-wrap: anywhere; }

@@ -192,15 +192,15 @@ function save() {
   <form id="listing-edit-form" class="sale-editor" @invalid.capture="attempted = true" @submit.prevent="save">
     <section class="sale-section">
       <h3>选择商品并完善信息</h3>
-      <p v-if="listing" class="sale-note">已绑定 {{ listing.productCode }} · {{ listing.skuCode }}</p>
-      <p v-else-if="counts" class="sale-note">
-        可售商品 {{ counts.products }} 款，共 {{ counts.skus }} 个启用规格，<strong>可新增 {{ counts.available }} 个</strong>。
-        <template v-if="counts.listed">
-          已录入 {{ counts.listed }} 个规格，不能重复新增。
-          <template v-if="labels.status.PENDING && labels.status.OFF_SHELF">{{ labels.status.PENDING }}和{{ labels.status.OFF_SHELF }}的规格也算已录入。</template>
+      <p v-if="listing" class="sale-note">商品编码 {{ listing.productCode }} · SKU 编码 {{ listing.skuCode }}，品类、售价和供应商由商品档案带出。</p>
+      <p v-else class="sale-note">
+        选中后自动带出商品资料。
+        <template v-if="counts">
+          可售商品 {{ counts.products }} 款、{{ counts.skus }} 个规格，<strong>可新增 {{ counts.available }} 个</strong>。
+          <template v-if="counts.listed">已录入 {{ counts.listed }} 个（含{{ labels.status.PENDING }}和{{ labels.status.OFF_SHELF }}）。</template>
+          <template v-if="counts.unavailable">品类不可用 {{ counts.unavailable }} 个。</template>
+          <template v-if="counts.withoutSkus">{{ counts.withoutSkus }} 款无有效规格。</template>
         </template>
-        <template v-if="counts.unavailable">另有 {{ counts.unavailable }} 个规格所属品类未启用。</template>
-        <template v-if="counts.withoutSkus">{{ counts.withoutSkus }} 款商品暂无启用规格。</template>
       </p>
       <div class="sale-grid">
         <label class="sale-field sale-wide" :for="productInputId">
@@ -274,14 +274,14 @@ function save() {
         </p>
         <label class="sale-field sale-wide">
           <span>商品描述<b class="sale-required">*</b></span>
-          <textarea v-model="description" rows="4" maxlength="6000" placeholder="填写商品描述" required :disabled="disableFields" />
+          <textarea v-model="description" rows="4" maxlength="6000" placeholder="选择商品后自动带出，可补充说明" required :disabled="disableFields" />
         </label>
       </div>
     </section>
 
     <section class="sale-section" :aria-busy="uploading">
       <h3>效果图 <b v-if="imageRequired" class="sale-required">*</b></h3>
-      <p class="sale-note">{{ imageRequired ? '至少 1 张，最多 ' + imageLimit + ' 张。第一张作为列表主图。' : '当前操作可保留空图集，发布前须添加至少 1 张效果图。' }}</p>
+      <p class="sale-note">{{ imageRequired ? '共 1–' + imageLimit + ' 张，可保留带出的图片或移除后重新上传。支持单张、批量及追加选择，第一张作为列表主图。' : '当前操作可保留空图集，发布前须添加至少 1 张效果图。' }}</p>
       <label class="sale-image-drop" :for="fileInputId" :class="{ 'is-disabled': disableFields || uploading || images.length >= imageLimit }">
         <input
           :id="fileInputId" type="file" :accept="imageTypes.join(',')" multiple :aria-describedby="imageCountId"
@@ -319,7 +319,7 @@ function save() {
 .sale-editor { font-size: 14px; color: var(--text-1); }
 .sale-section + .sale-section { margin-top: 24px; }
 .sale-section h3 { margin: 0 0 10px; font-size: 16px; }
-.sale-note { margin: 0 0 16px; color: var(--text-3); font-size: 13px; line-height: 1.8; }
+.sale-note { overflow-wrap: anywhere; margin: 0 0 16px; color: var(--text-3); font-size: 13px; line-height: 1.8; }
 .sale-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 15px 18px; }
 .sale-field { display: grid; gap: 8px; min-width: 0; }
 .sale-field > span { color: var(--text-2); font-size: 14px; font-weight: 600; }
@@ -344,7 +344,8 @@ function save() {
 .sale-field :deep(.el-autocomplete-suggestion li) {
   white-space: normal; overflow-wrap: anywhere; line-height: 1.6; padding: 7px 12px;
 }
-.sale-field :deep(.el-input__wrapper) { padding: 4px 12px; }
+.sale-field :deep(.el-input__wrapper) { padding: 5px 13px; background: var(--surface-2); border-radius: 8px; }
+.sale-field :deep(.el-input__wrapper:not(.is-focus):not(:hover)) { box-shadow: 0 0 0 1px var(--line) inset; }
 .sale-field :deep(.el-input__inner) { height: 32px; }
 .sale-match, .sale-unit-note { margin: 0; color: var(--text-3); font-size: 13px; line-height: 1.7; }
 .sale-match.is-matched { color: var(--success); }

@@ -19,7 +19,9 @@ function itemDraft(item: PromotionItem | null | undefined, initialQuantity: numb
 
 const isDefault = props.ruleType === 'DEFAULT_GIFT'
 const name = ref(props.rule?.name ?? '')
-const amount = ref<number | string>(props.rule?.minOrderAmount ?? (isDefault ? '' : 0))
+// 原型新建初值仅用于表单，保留已有规则的零门槛。
+const initialAmount = computed(() => props.rule?.minOrderAmount ?? (isDefault ? 2000 : 500))
+const amount = ref<number | string>(initialAmount.value)
 const condition = ref(itemDraft(props.rule?.condition, 2))
 const gift = ref(itemDraft(props.rule?.gift, 1))
 const products = shallowRef<PromotionOption[]>()
@@ -28,13 +30,13 @@ const productsReady = computed(() => !!products.value && !loadingProducts.value 
 const defaultChanged = computed(() => {
   if (!isDefault) return false
   const original = itemDraft(props.rule?.gift, 1)
-  return amount.value !== (props.rule?.minOrderAmount ?? '') || gift.value.skuCode !== original.skuCode
+  return amount.value !== initialAmount.value || gift.value.skuCode !== original.skuCode
     || gift.value.quantity !== original.quantity || gift.value.unitMode !== original.unitMode
 })
 const giftRevision = ref(0)
 function resetDefault() {
   if (!isDefault || props.busy) return
-  amount.value = props.rule?.minOrderAmount ?? ''
+  amount.value = initialAmount.value
   gift.value = itemDraft(props.rule?.gift, 1)
   giftRevision.value++
 }
@@ -154,8 +156,9 @@ function save() {
 <style scoped>
 .promotion-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 13px 16px; }
 .promotion-fields-default { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
-.promotion-fields .field { min-width: 0; align-content: start; }
-.promotion-fields .field input { background: var(--surface); border-color: var(--line-strong); border-radius: 8px; }
+.promotion-fields .field { min-width: 0; font-size: 11.5px; align-content: start; }
+.promotion-fields .field input { padding: 8px 10px; height: auto; font-size: 12px; background: var(--surface); border-color: var(--line-strong); border-radius: 8px; }
+.promotion-fields .field > span { font-size: 11.5px; }
 .promotion-fields small { color: var(--text-3); font-size: 10.5px; }
 .promotion-editor-tip { margin: 14px 0 0; padding: 9px 12px; color: var(--warn); background: var(--warn-soft); border-radius: 8px; font-size: 11px; }
 @media (max-width: 680px) {

@@ -9,8 +9,8 @@ export function invoiceAccept(imagesOnly: boolean) {
   return (imagesOnly ? imageTypes : attachmentTypes).join(',')
 }
 
-/** 先核对文件类型、后缀和大小，再校验内容。验证通过后才允许提交这一份原件。 */
-export async function checkInvoiceFile(file: File, imagesOnly = false) {
+/** 先核对文件类型、后缀和大小，再校验内容。账款凭证复用图片验证，发票台账额外允许 PDF。 */
+export async function checkInvoiceFile(file: File, imagesOnly = false, subject: '发票' | '凭证' = '发票') {
   const pdf = file.type === 'application/pdf'
   if ((imagesOnly && pdf) || !extensions.get(file.type)?.test(file.name)) {
     throw new Error(imagesOnly ? '请选择 JPG、PNG 或 WebP 图片。' : '请选择 PDF、JPG、PNG 或 WebP 格式的发票原件。')
@@ -30,7 +30,7 @@ export async function checkInvoiceFile(file: File, imagesOnly = false) {
     await image.decode()
     if (!image.naturalWidth || !image.naturalHeight) throw new Error()
   } catch {
-    throw new Error('发票图片无法读取，请确认文件未损坏。')
+    throw new Error(subject + '图片无法读取，请确认文件未损坏。')
   } finally {
     URL.revokeObjectURL(url)
   }

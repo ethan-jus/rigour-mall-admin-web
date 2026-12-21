@@ -187,79 +187,88 @@ defineExpose({ templates: verifiedTemplates, confirmTemplate, publishTemplate, c
 
 <template>
   <section aria-label="合同模块" :aria-busy="busy">
-    <div v-if="options.length" class="contract-navigation">
-      <label class="field">
-        <span>{{ terms?.length ? '支付方式' : '合同模板' }}</span>
-        <select :value="selected" :disabled="writing" @change="selectTemplate(($event.target as HTMLSelectElement).value)">
-          <option v-if="!selection" value="" disabled>请选择支付方式</option>
-          <option v-for="row in options" :key="row.key" :value="row.key">{{ optionLabel(row) }}</option>
-        </select>
-      </label>
-      <div class="binding" aria-live="polite">
-        <strong v-if="cash">现金即时支付无需合同</strong>
-        <template v-else-if="current">
-          <strong>合同模板　{{ current.title }} · {{ current.templateCode }}</strong>
-          <small v-if="term">按已保存的支付方式关联，切换不改变默认设置。</small>
-          <small v-else-if="terms">该模板未关联当前支付方式。</small>
-        </template>
-        <strong v-else-if="!loading && templates">{{ term?.templateCode ? '未找到模板 ' + term.templateCode : '未关联合同模板' }}</strong>
-      </div>
-    </div>
-    <p v-if="loading" role="status">正在加载合同模板…</p>
-    <button v-else-if="error || (!current && !cash)" type="button" class="btn btn-sm" @click="refresh">重新加载合同模板</button>
-    <p v-if="templates?.length === 0 && !cash" role="status">暂无合同模板。</p>
-    <div v-if="current" :key="selected" class="contract-settings">
+    <div class="contract-settings">
       <div class="contract-editor">
-        <p v-if="!current.readOnly" class="notice">账期按北京时间下单日起算，按自然日计算。生效前请核对起算日和到期日条款。新单签署前无法确定签署时间、签收时间和自动签收小时，正文不能使用这三项。</p>
-        <p v-if="current.readOnly" class="notice">历史或已退役账期的模板仅供查阅，保留原条款、版本和电子章。</p>
-        <p v-if="stale" class="alert">模板已更新，请核对当前草稿。<button type="button" class="btn btn-sm" :disabled="busy" @click="clearDraft(selected)">放弃草稿并读取新版</button></p>
-        <div class="version-line"><span class="chip chip-brand">{{ status }}</span><small>配置修订 {{ current.version }}</small>
-          <button class="btn btn-sm" type="button" :disabled="busy" @click="refresh">刷新模板和电子章</button>
-        </div>
-        <dl class="metadata">
-          <div><dt>模板编号</dt><dd>{{ selected }}</dd></div>
-          <div><dt>已确认版本</dt><dd>{{ edition ? 'V' + edition.versionNo : '尚未确认' }}</dd></div>
-          <div><dt>确认时间</dt><dd>{{ confirmedTime }}</dd></div>
-          <div><dt>当前生效版本</dt><dd>{{ current.active ? 'V' + current.active.versionNo : '—' }}</dd></div>
-          <div><dt>生效时间</dt><dd>{{ formatCatalogTime(current.active?.activatedAt) }}</dd></div>
-        </dl>
-        <div>
-          <label class="field"><span>合同正文 <span v-if="editable" class="required">*</span></span>
-            <textarea ref="textarea" v-model="content" rows="17" maxlength="50000" :readonly="!editable || busy" placeholder="按纯文本编辑合同条款" />
+        <div v-if="options.length" class="contract-navigation">
+          <label class="field">
+            <span>{{ terms?.length ? '合同模板 · 支付方式' : '合同模板' }}</span>
+            <select :value="selected" :disabled="writing" @change="selectTemplate(($event.target as HTMLSelectElement).value)">
+              <option v-if="!selection" value="" disabled>请选择支付方式</option>
+              <option v-for="row in options" :key="row.key" :value="row.key">{{ optionLabel(row) }}</option>
+            </select>
           </label>
-          <details v-if="editable && current.variables.length">
-            <summary>可用合同变量</summary>
-            <button v-for="variable in current.variables.filter(v => !['签署时间','签收时间','自动签收小时'].includes(v))" :key="variable" class="btn btn-sm" type="button" :disabled="busy" @click="insertVariable(variable)">{{ variable }}</button>
-          </details>
-        </div>
-        <section class="seal">
-          <h4>电子章 <small>选填 · 1 张 PNG</small></h4>
-          <label v-if="editable" class="upload"><strong>＋ 上传 PNG 电子章</strong>
-            <input type="file" accept="image/png" :disabled="busy" @change="chooseSeal" /><small>保留原图，单张不超过 8 MiB</small>
-          </label>
-          <div v-if="hasSeal" class="seal-actions">
-            <button v-if="sealUrl" class="thumbnail" type="button" aria-label="预览电子章原图" @click="preview = true">
-              <img :src="sealUrl" referrerpolicy="no-referrer" alt="电子章缩略图" @error="uploadError = '电子章无法预览，请核对图片或刷新链接。'" />
-            </button>
-            <span v-else>已保存电子章，预览地址暂不可用。</span>
-            <button v-if="editable" class="btn btn-sm" type="button" :disabled="busy" @click="updateDraft({ file: edition?.sealFileKey ? null : undefined, localUrl: undefined }); uploadError = ''">移除电子章</button>
+          <div class="binding" aria-live="polite">
+            <strong v-if="cash">现金即时支付无需合同</strong>
+            <template v-else-if="current">
+              <strong>合同模板　{{ current.title }} · {{ current.templateCode }}</strong>
+              <small v-if="term">按已保存的支付方式关联，切换不改变默认设置。</small>
+              <small v-else-if="terms">该模板未关联当前支付方式。</small>
+            </template>
+            <strong v-else-if="!loading && templates">{{ term?.templateCode ? '未找到模板 ' + term.templateCode : '未关联合同模板' }}</strong>
           </div>
-          <small v-else>{{ draft?.file === null ? '确认后从新版本中移除电子章' : '未配置电子章' }}</small>
-          <button v-if="editable && draft?.file !== undefined" class="btn btn-sm" type="button" :disabled="busy" @click="updateDraft({ file: undefined, localUrl: undefined }); uploadError = ''">撤销电子章修改</button>
-        </section>
+        </div>
+        <p v-if="loading" role="status">正在加载合同模板…</p>
+        <button v-else-if="error || (!current && !cash)" type="button" class="btn btn-sm" @click="refresh">重新加载合同模板</button>
+        <p v-if="templates?.length === 0 && !cash" role="status">暂无合同模板。</p>
+        <template v-if="current" :key="selected">
+          <p v-if="!current.readOnly" class="notice">账期按北京时间下单日起算，按自然日计算。生效前请核对起算日和到期日条款。新单签署前无法确定签署时间、签收时间和自动签收小时，正文不能使用这三项。</p>
+          <p v-if="current.readOnly" class="notice">历史或已退役账期的模板仅供查阅，保留原条款、版本和电子章。</p>
+          <p v-if="stale" class="alert">模板已更新，请核对当前草稿。<button type="button" class="btn btn-sm" :disabled="busy" @click="clearDraft(selected)">放弃草稿并读取新版</button></p>
+          <div class="version-line"><span class="chip chip-brand">{{ status }}</span><small>配置修订 {{ current.version }}</small>
+            <button class="btn btn-sm" type="button" :disabled="busy" @click="refresh">刷新模板和电子章</button>
+          </div>
+          <dl class="metadata">
+            <div><dt>模板编号</dt><dd>{{ selected }}</dd></div>
+            <div><dt>已确认版本</dt><dd>{{ edition ? 'V' + edition.versionNo : '尚未确认' }}</dd></div>
+            <div><dt>确认时间</dt><dd>{{ confirmedTime }}</dd></div>
+            <div><dt>当前生效版本</dt><dd>{{ current.active ? 'V' + current.active.versionNo : '—' }}</dd></div>
+            <div><dt>生效时间</dt><dd>{{ formatCatalogTime(current.active?.activatedAt) }}</dd></div>
+          </dl>
+          <div>
+            <label class="field"><span>合同正文 <span v-if="editable" class="required">*</span></span>
+              <textarea ref="textarea" v-model="content" rows="17" maxlength="50000" :readonly="!editable || busy" placeholder="按纯文本编辑合同条款" />
+            </label>
+            <small v-if="editable">正文按纯文本保存，右侧实时预览。HTML 标签按原文展示。</small>
+            <details v-if="editable && current.variables.length">
+              <summary>可用合同变量</summary>
+              <button v-for="variable in current.variables.filter(v => !['签署时间','签收时间','自动签收小时'].includes(v))" :key="variable" class="btn btn-sm" type="button" :disabled="busy" @click="insertVariable(variable)">{{ variable }}</button>
+            </details>
+          </div>
+          <section class="seal">
+            <h4>电子章 <small>选填 · 1 张 PNG</small></h4>
+            <label v-if="editable" class="upload"><strong>＋ 上传 PNG 电子章</strong>
+              <input type="file" accept="image/png" :disabled="busy" @change="chooseSeal" /><small>保留原图，单张不超过 8 MiB</small>
+            </label>
+            <div v-if="hasSeal" class="seal-actions">
+              <button v-if="sealUrl" class="thumbnail" type="button" aria-label="预览电子章原图" @click="preview = true">
+                <img :src="sealUrl" referrerpolicy="no-referrer" alt="电子章缩略图" @error="uploadError = '电子章无法预览，请核对图片或刷新链接。'" />
+              </button>
+              <span v-else>已保存电子章，预览地址暂不可用。</span>
+              <button v-if="editable" class="btn btn-sm" type="button" :disabled="busy" @click="updateDraft({ file: edition?.sealFileKey ? null : undefined, localUrl: undefined }); uploadError = ''">移除电子章</button>
+            </div>
+            <small v-else>{{ draft?.file === null ? '确认后从新版本中移除电子章' : '未配置电子章' }}</small>
+            <button v-if="editable && draft?.file !== undefined" class="btn btn-sm" type="button" :disabled="busy" @click="updateDraft({ file: undefined, localUrl: undefined }); uploadError = ''">撤销电子章修改</button>
+          </section>
+        </template>
       </div>
-      <aside class="preview">
+      <aside v-if="current" class="preview">
         <header><strong>合同预览</strong><span>{{ status }}</span></header>
         <div class="paper">
           <h3>{{ current.title }}</h3>
-          <small>合同编号　————　　 关联订单　————</small>
+          <small class="document-ids"><span>合同编号　————</span><span>关联订单　————</span></small>
           <small class="template-line">模板　{{ current.templateCode }} · {{ edition ? 'V' + edition.versionNo : '待确认' }}{{ term ? ' · 账期 ' + term.days + ' 天' : '' }}</small>
           <div class="parties">
             <div><small>甲方（采购方）</small><strong>待下单确认</strong></div>
-            <div><small>乙方（销售方）</small><strong>以生效合同为准</strong></div>
+            <div><small>乙方（供货方）</small><strong>以生效合同为准</strong></div>
           </div>
           <pre>{{ content || '暂无已配置的合同正文。' }}</pre>
-          <img v-if="sealUrl" :src="sealUrl" referrerpolicy="no-referrer" alt="乙方电子章" />
+          <div class="signature-preview">
+            <div><strong>甲方签署</strong><small>签署时间　待签署</small></div>
+            <div><strong>乙方电子章</strong>
+              <img v-if="sealUrl" :src="sealUrl" referrerpolicy="no-referrer" alt="乙方电子章" />
+              <small v-else>{{ hasSeal ? '已配置，预览暂不可用' : '未配置电子章' }}</small>
+            </div>
+          </div>
         </div>
         <small v-if="editable">确认仅保存待生效版本，点击「生效」后用于后续合同。</small>
       </aside>
@@ -271,29 +280,26 @@ defineExpose({ templates: verifiedTemplates, confirmTemplate, publishTemplate, c
 </template>
 
 <style scoped>
-.contract-navigation {
-  position: sticky; top: -20px; z-index: 2; background: var(--surface); padding: 8px 0 14px;
-  display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.05fr); align-items: end; gap: 8px 24px;
-  border-bottom: 1px solid var(--line); margin-bottom: 14px; box-shadow: 0 0 0 4px var(--surface);
-}
+.contract-navigation { display: grid; gap: 8px; grid-template-columns: minmax(0, 1fr); }
 .contract-navigation select { width: 100%; min-width: 0; text-overflow: ellipsis; }
 .binding { min-width: 0; overflow-wrap: anywhere; font-size: 13px; display: grid; }
 .binding strong { color: var(--brand-ink); }
 button:disabled, select:disabled { cursor: not-allowed; opacity: .6; }
 .contract-settings { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.05fr); align-items: start; gap: 24px; }
-.contract-editor { display: grid; gap: 18px; min-width: 0; grid-template-columns: minmax(0, 1fr); }
+.contract-editor { display: grid; gap: 12px; min-width: 0; grid-template-columns: minmax(0, 1fr); }
 .field { display: grid; align-content: start; gap: 7px; }
-.field textarea { min-height: 330px; width: 100%; font: inherit; line-height: 1.9; resize: vertical; }
+.field textarea { min-height: 330px; width: 100%; font: inherit; font-size: 14px; line-height: 1.9; resize: vertical; }
 details, small, dt { color: var(--text-3); line-height: 1.8; font-size: 12px; font-weight: 400; }
 summary { margin-top: 9px; color: var(--brand-ink); cursor: pointer; }
 details button { margin: 4px 4px 0 0; }
 .metadata { margin: 0; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); border: 1px solid var(--line); border-radius: 10px; }
-.metadata div { padding: 10px 12px; overflow-wrap: anywhere; }
+.metadata div { padding: 7px 12px; overflow-wrap: anywhere; }
 .metadata div:first-child { grid-column: 1 / -1; }
 .metadata div:nth-child(even) { border-right: 1px solid var(--line); }
 .metadata div:nth-child(n+2) { border-top: 1px solid var(--line); }
 dd { margin: 0; font-size: 12px; }
 .seal, .notice { padding: 16px; border-radius: 12px; border: 1px solid var(--line); background: var(--surface-2); }
+.notice { margin: 0; padding: 10px 12px; font-size: 11px; line-height: 1.7; }
 .seal h4 { margin: 0 0 12px; }
 .upload { display: grid; gap: 9px; padding: 15px; border: 1px dashed var(--line-strong); border-radius: 9px; background: var(--surface); color: var(--brand-ink); }
 .seal-actions, .preview header { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; margin: 12px 0; }
@@ -301,24 +307,29 @@ dd { margin: 0; font-size: 12px; }
 .thumbnail { background: white; border: 1px solid var(--line); border-radius: 8px; cursor: zoom-in; }
 .thumbnail img { display: block; width: 86px; height: 86px; object-fit: contain; }
 .alert, .required { color: var(--red, #ca3131); }
-.preview { position: sticky; top: 74px; min-width: 0; border: 1px solid var(--line); background: var(--surface-2); border-radius: 12px; padding: 17px; }
-.version-line { display: flex; align-items: center; justify-content: space-between; }
+.preview { position: sticky; top: 0; min-width: 0; border: 1px solid var(--line); background: var(--surface-2); border-radius: 12px; padding: 17px; }
+.version-line { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; justify-content: space-between; }
 .template-line { display: block; padding-bottom: 12px; border-bottom: 2px solid #e6e2f0; }
-.paper small { color: #777489; }
+.paper small { color: #777489; font-size: 10.5px; }
+.document-ids, .signature-preview { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 3px 16px; }
+.signature-preview { margin-top: 24px; border-top: 1px solid #e7e5ee; padding-top: 12px; }
+.signature-preview small { display: block; margin-top: 6px; }
+.parties strong, .signature-preview strong { font-size: 12.5px; }
 .parties { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 12px; margin: 13px 0; }
 .parties div { display: grid; gap: 4px; padding: 10px; background: #f8f7ff; border-radius: 8px; border: 1px solid #e6e2f0; }
 .upload { position: relative; cursor: pointer; }
 .upload:focus-within { outline: 2px solid var(--brand); }
 .upload input[type=file] { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }
 .preview header { justify-content: space-between; margin-top: 0; }
-.preview header span { padding: 5px 10px; background: var(--brand-soft); color: var(--brand-ink); font-size: 12px; border-radius: 99px; }
-.paper { padding: 24px; background: white; color: #232335; min-height: min(570px, 49vh); max-height: min(720px, 59vh); font-size: 13px; overflow-wrap: anywhere; overflow: auto; border: 1px solid var(--line); border-radius: 12px; }
-.paper h3 { text-align: center; margin: 0 0 10px; }
+.preview header span { color: var(--text-3); font-size: 11px; }
+.preview header strong { font-size: 14px; }
+.paper { padding: 25px; background: white; color: #232335; min-height: min(570px, 49vh); max-height: min(720px, 59vh); font-size: 13px; overflow-wrap: anywhere; overflow: auto; border: 1px solid #e7e5ee; border-radius: 7px; }
+.paper h3 { font-size: 16px; line-height: 1.85; text-align: center; margin: 0 0 10px; }
 .paper pre { font: inherit; line-height: 1.9; white-space: pre-wrap; overflow-wrap: anywhere; }
 .paper img { display: block; margin-left: auto; width: 140px; max-width: 100%; }
 .original { display: block; margin: auto; max-width: 100%; max-height: 65vh; object-fit: contain; background: white; }
 @media (min-width: 1001px) {
-  .paper { min-height: clamp(150px, 90dvh - 460px, 49dvh); max-height: clamp(220px, 90dvh - 400px, 59dvh); }
+  .paper { min-height: clamp(160px, 90dvh - 360px, 570px); max-height: clamp(220px, 90dvh - 350px, 720px); }
 }
 @media (max-width: 1000px) {
   .contract-settings, .contract-navigation { grid-template-columns: minmax(0, 1fr); }

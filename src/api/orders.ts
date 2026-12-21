@@ -505,6 +505,8 @@ export interface OrderDetail {
   } | null
   /** 支付、财务确认及退款展示事实。 */
   payment?: {
+    /** 核实的实际收款时间，未发生收款或历史记录缺失时为空。 */
+    paidAt?: string | null
     /** 实际支付状态，与履约阶段分开。 */
     paymentStatus: OrderPaymentStatus
     /** 读取到的财务确认状态。 */
@@ -552,6 +554,13 @@ export interface OrderDetail {
     /** 有明确依据时提供原因。 */
     blockedReason?: string | null
   } | null
+  /** 仅售后查看权限可见，每条对应一条原赠品明细。数量为基础件，缺凭据时为空。 */
+  giftReviews?: {
+    skuCode: string
+    productName: string
+    toRecover: number | null
+    recovered: number | null
+  }[]
   /** 订单已有的售后业务记录。 */
   afterSales: OrderAfterSale[]
   /** 真实订单状态或操作历史。 */

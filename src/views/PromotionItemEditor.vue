@@ -74,10 +74,10 @@ function select(option: Record<string, unknown>) {
 .field { min-width: 0; align-content: start; }
 /* 搜索框由组件外壳绘制边框，避免通用 .field 输入样式再包一层。 */
 .promotion-item-picker { display: grid; align-content: start; min-width: 0; gap: 6px; }
-.promotion-item-picker > label { color: var(--text-2); font-size: 12px; font-weight: 600; }
+.promotion-item-picker > label { color: var(--text-2); font-size: 11.5px; font-weight: 600; }
 .promotion-item-picker :deep(.el-autocomplete) { width: 100%; }
 .promotion-item-picker :deep(.el-input__wrapper) {
-  height: 34px; padding: 0 10px; border-radius: 8px; background: var(--surface);
+  height: 35px; padding: 0 10px; border-radius: 8px; background: var(--surface);
   box-shadow: 0 0 0 1px var(--line-strong) inset;
 }
 .promotion-item-picker :deep(.el-input__wrapper.is-focus) { box-shadow: 0 0 0 1px var(--brand) inset, 0 0 0 2px var(--brand-soft); }
@@ -92,6 +92,6 @@ function select(option: Record<string, unknown>) {
 }
 .promotion-search-hint { color: var(--warn); font-size: 11px; }
 .quantity-controls { display: grid; grid-template-columns: minmax(0, 1fr) 84px; gap: 6px; }
-.quantity-controls input, .quantity-controls select { min-width: 0; background: var(--surface); border-color: var(--line-strong); }
+.quantity-controls input, .quantity-controls select { min-width: 0; padding: 8px 10px; height: auto; font-weight: 400; font-size: 12px; background: var(--surface); border-color: var(--line-strong); }
 .promotion-item-quantity small { color: var(--text-3); font-size: 10.5px; }
 </style>

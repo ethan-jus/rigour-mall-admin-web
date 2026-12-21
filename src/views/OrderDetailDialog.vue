@@ -23,6 +23,7 @@ import { hasGlobalPermission as can, staff } from '../router'
 import { useTask } from '../task'
 import OrderSalesPanel from './OrderSalesPanel.vue'
 import { canOpenOrder, canOutputOrder, type OrderMode } from './orderSales'
+import { orderTimelineGroups } from './orderTimeline'
 import { printFields } from './orderPrint'
 import OrderPrintPreview from './OrderPrintPreview.vue'
 import StockPlanDetail from './StockPlanDetail.vue'
@@ -95,17 +96,7 @@ const buyerFacts = computed(() => {
     ['历史订单数', buyer?.buyerOrderCount == null ? null : `${buyer.buyerOrderCount} 单`], ['注册来源', buyer?.registrationSource],
   ] as const
 })
-const orderTimeline = computed(() => {
-  const current = detail.value
-  if (!current) return []
-  const hasAfterSale = !!current.afterSales?.length
-  const hasInvoice = !!(current.invoice?.appliedAt || current.invoice?.issuedAt)
-  const serviceLabel = hasAfterSale ? (hasInvoice ? '售后与发票' : '售后处理') : '发票服务'
-  return [
-    { label: '订单状态', steps: current.statusNodes.orderSteps, service: false },
-    { label: serviceLabel, steps: current.statusNodes.serviceSteps, service: true },
-  ].filter(({ steps }) => steps.length > 0)
-})
+const orderTimeline = computed(() => detail.value ? orderTimelineGroups(detail.value, props.labels, focusedSale.value) : [])
 // 接口的操作记录按发生时间正序，最近一次处理置顶，明细中的售后商品优先展示。
 const newestLogs = computed(() => detail.value?.logs?.slice().reverse() ?? [])
 const isCurrentAfterSale = (no?: string | null) => !!focusedSale.value && no === focusedSale.value
@@ -334,6 +325,7 @@ onMounted(loadDetail)
     eyebrow="ORDER DETAIL · 电商后台视图" size="xl" @close="close">
     <p v-if="busy" class="empty-state" role="status">正在加载订单详情…</p>
     <div v-else-if="error" class="order-detail-error" role="alert">
+      <span>{{ error }}</span>
       <button class="btn btn-sm" type="button" @click="loadDetail">重试</button>
     </div>
     <div v-else-if="detail" ref="detailBody" class="order-detail">
@@ -366,6 +358,7 @@ onMounted(loadDetail)
       <section class="detail-section timeline-section">
         <header class="timeline-heading">
           <h3>订单状态节点</h3>
+          <small>节点时间与状态取自订单、履约、账款、售后及发票记录</small>
           <div class="timeline-legend">
             <span v-for="code in ['DONE', 'CURRENT', 'WAITING', 'PROCESSING']" :key="code" :class="nodeTones[code]">{{ statusText(props.labels.nodeStatus, code) }}</span>
           </div>
@@ -378,10 +371,9 @@ onMounted(loadDetail)
               <span class="node-icon" aria-hidden="true">{{ nodeIcons[node.status] ?? index + 1 }}</span>
               <div>
                 <strong>{{ node.title }}</strong>
-                <small v-if="node.occurredAt">{{ formatCatalogTime(node.occurredAt) }}</small>
-                <small v-if="node.summary">{{ node.summary }}</small>
+                <small v-if="node.summary" :title="node.summary">{{ node.summary }}</small>
               </div>
-              <span v-if="group.service || node.status === 'CURRENT'" class="node-status">{{ statusText(props.labels.nodeStatus, node.status) }}</span>
+              <span v-if="node.badge" class="node-status">{{ node.badge }}</span>
             </li>
           </ol>
         </div>
@@ -562,6 +554,18 @@ onMounted(loadDetail)
                 @click="openSale('APPLY')">代申请售后</button>
             </span>
           </h3>
+          <section v-if="afterSaleAccess && (detail.giftReviews?.length || detail.items.some(item => item.itemKind === 'GIFT'))"
+            class="gift-note" aria-label="赠品回收核对">
+            <p>赠品单独核对，不计入退款金额。实购商品按原成交明细自动清算，无需等待赠品核对。</p>
+            <ul v-if="detail.giftReviews?.length">
+              <li v-for="(gift, index) in detail.giftReviews" :key="index">
+                <strong>{{ gift.productName || '未留存名称' }} · {{ gift.skuCode || '未留存 SKU' }}</strong>
+                <span>待回收 {{ gift.toRecover == null ? '待核实' : gift.toRecover + ' 件' }}</span>
+                <span>已回收 {{ gift.recovered == null ? '待核实' : gift.recovered + ' 件' }}</span>
+              </li>
+            </ul>
+            <small v-else>暂无赠品回收明细，数量待核实。</small>
+          </section>
           <SupplyPages v-if="visibleAfterSales.length" :disabled="!supply" :rows="visibleAfterSales" v-slot="{ part, offset }">
             <ul class="detail-list">
               <li v-for="(row, index) in part" :key="row.afterSaleNo + ':' + index"
@@ -603,14 +607,14 @@ onMounted(loadDetail)
       <template v-if="editing">
         <button class="btn" type="button" :disabled="action.busy.value" @click="close">取消</button>
         <button v-if="stale && !error" class="btn" type="button" :disabled="busy" @click="loadDetail">刷新订单</button>
-        <button v-if="showSales && writable" class="btn btn-primary" form="order-sales-form" type="submit" :disabled="!salesPanel?.canSubmit">
-          {{ action.busy.value && !downloading ? '正在保存…' : '保存销售设置' }}
-        </button>
       </template>
       <template v-else>
         <button class="btn" type="button" :disabled="action.busy.value" @click="close">{{ source ? '返回备货' : '关闭' }}</button>
       </template>
       <button v-if="deferred && !readonly" class="btn btn-soft" type="button" :disabled="action.busy.value" @click="contractCard?.open()">电子合同</button>
+      <button v-if="editing && showSales && writable" class="btn btn-primary" form="order-sales-form" type="submit" :disabled="!salesPanel?.canSubmit">
+        {{ action.busy.value && !downloading ? '正在保存…' : '保存销售设置' }}
+      </button>
     </template>
   </EditorDialog>
   <StockPlanDetail v-if="linkedPlan" mode="linked" :detail="linkedPlan.detail" :arrivals="linkedPlan.arrivals"
@@ -656,6 +660,7 @@ onMounted(loadDetail)
 }
 .section-index { display: inline-grid; width: 24px; height: 24px; place-items: center; border-radius: 7px; background: var(--brand-soft); color: var(--brand-ink); font-size: 10px; }
 .timeline-heading { flex-wrap: wrap; justify-content: space-between; }
+.timeline-heading small { font-size: 10.5px; color: var(--text-3); }
 .timeline-heading h3 { margin: 0; font-size: 13px; }
 .timeline-legend { display: flex; flex-wrap: wrap; gap: 4px 10px; font-size: 10px; color: var(--text-3); margin-left: auto; }
 .timeline-legend span::before { content: ''; display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 4px; background: var(--point, var(--text-3)); }
@@ -686,9 +691,17 @@ onMounted(loadDetail)
 .order-node.current, .history li:first-child { border-color: var(--brand); box-shadow: 0 0 0 3px var(--brand-soft); }
 .node-icon { display: inline-grid; width: 24px; height: 24px; flex: none; place-items: center; border-radius: 50%; background: var(--point, var(--surface-3)); color: var(--text-3); font-weight: 700; }
 :is(.done,.current,.processing,.rejected) .node-icon { color: #fff; }
-.order-node small { display: block; margin-top: 3px; color: var(--text-2); font-size: 10px; }
+.order-node > div { min-width: 0; }
+.gift-note { margin: 0; padding: 10px 13px; color: var(--text-2); background: var(--brand-soft); line-height: 1.7; font-size: 11px; }
+.gift-note p, .gift-note ul { margin: 0; padding: 0; }
+.gift-note li { display: flex; gap: 4px 12px; flex-wrap: wrap; margin-top: 8px; padding-top: 6px; border-top: 1px solid var(--line); }
+.gift-note strong { margin-right: auto; overflow-wrap: anywhere; }
+.order-node small { display: block; margin-top: 2px; color: var(--text-3); font-size: 9.5px; line-height: 1.45; }
+.order-node:is(.done, .processing, .rejected) { border-color: transparent; }
+.order-node.current { box-shadow: none; }
+.order-node.current .node-icon { box-shadow: 0 0 0 3px var(--brand-soft); }
 .node-status, .history .latest { background: var(--surface); font-size: 9.5px; border-radius: 9px; padding: 2px 6px; white-space: nowrap; }
-.order-node .node-status { margin-left: auto; color: var(--text-2); }
+.order-node .node-status { margin-left: auto; border: 1px solid var(--line); color: var(--point, var(--text-2)); }
 .detail-facts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1px; margin: 0; background: var(--line); }
 .detail-facts > div { min-width: 0; background: var(--surface); padding: 10px 13px; }
 .detail-facts > div:last-child:nth-child(odd) { grid-column: 1 / -1; }

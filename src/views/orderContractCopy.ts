@@ -46,13 +46,24 @@ export function contractFacts(contract: OrderContract, labels: OrderLabels) {
   ] as const
 }
 
+/** 顺序与合同纸面一致，独立卡片仍采用摘要字段。 */
+export function contractDocumentFacts(contract: OrderContract, labels: OrderLabels) {
+  const [contractNo, template, term, status, orderNo, amount, due, signed] = contractFacts(contract, labels)
+  return [contractNo, orderNo, template, term, status, amount, due, signed]
+}
+
+export function signatureEvidence(contract: OrderContract) {
+  if (contract.hasSignature) return '手签已留档'
+  return contract.hasSignature === false ? '未提供独立手签' : '手签留档情况未核实'
+}
+
 /** 离线文档只输出文本白名单，订单私桶地址、原始电子章、签名凭据均不进入文件。 */
 export function contractCopyHtml(orderNo: string, contract: OrderContract, labels: OrderLabels) {
   if (contract.orderNo !== orderNo || !contract.contractNo || !contract.content?.trim()) {
     throw new Error('未取得当前订单的合同正文，无法生成副本。')
   }
   const escape = (value: string) => value.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;')
-  const fields = contractFacts(contract, labels).map(([name, value]) =>
+  const fields = contractDocumentFacts(contract, labels).map(([name, value]) =>
     '<div><dt>' + name + '</dt><dd>' + escape(value) + '</dd></div>').join('')
   const title = escape(contract.title || '账期采购合同')
   const missing = contract.unresolvedVariables?.length ? '<p>未留存字段　' + escape(contract.unresolvedVariables.join('、')) + '</p>' : ''
@@ -64,10 +75,12 @@ export function contractCopyHtml(orderNo: string, contract: OrderContract, label
 @page{size:A4;margin:15mm}
 body{max-width:880px;margin:auto;padding:2em;color:#25223d;font:14px/1.9 sans-serif;overflow-wrap:anywhere}
 h1{font-size:22px;text-align:center}dl{display:grid;grid-template-columns:1fr 1fr;gap:8px;border-block:1px solid #ddd;padding:16px 0}
-dt,p{font-size:12px;color:#635a79}dd{margin:0}article{white-space:pre-wrap}
+dt,p{font-size:12px;color:#635a79}dd{margin:0}article{white-space:pre-wrap;orphans:3;widows:3}dl,footer{break-inside:avoid}
+h1{break-after:avoid}footer{margin-top:2em;border-top:1px solid #ddd;padding-top:1em;font-size:12px}
 @media print{body{padding:0}}
 </style></head><body>
 <h1>${title}</h1><p>订单合同留存副本，仅供查阅。签名及电子章请以签署原件为准。</p>
 <dl>${fields}</dl>${missing}<article>${escape(contract.content)}</article>
+<footer>甲方手写签名　${signatureEvidence(contract)}。签名及电子章请核对签署原件。</footer>
 </body></html>`
 }

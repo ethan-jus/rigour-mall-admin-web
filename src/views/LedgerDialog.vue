@@ -4,7 +4,7 @@ import { formatCatalogTime } from '../api/catalogTime'
 import { dictLabel, type DictMap } from '../api/dicts'
 import { invoiceTaxLabel, invoiceText } from '../api/invoices'
 import { getLedgerDetail, ledgerDicts, ledgerWriter, statusGroup, type LedgerDetail } from '../api/ledgers'
-import { formatOrderAmount as money } from '../api/orderDisplay'
+import { formatFinanceAmount as money } from '../api/financeMoney'
 import EditorDialog from '../components/EditorDialog.vue'
 import { hasGlobalPermission as can } from '../router'
 import { validateRequired } from '../fieldValidation'
@@ -29,9 +29,13 @@ const incoming = kind === 'receivables'
 const verb = incoming ? '收款' : '付款'
 const supplement = !props.readonly && props.mode === 'supplement'
 const editing = !props.readonly && (props.mode === 'confirm' || supplement)
-const title = supplement ? '补传付款凭证' : editing ? (incoming ? '确认订单已收到款' : '确认供应商付款')
-  : (incoming ? '订单账款详情' : '供应商账款详情') + (props.readonly ? '（只读）' : '')
-const eyebrow = supplement ? 'PAYMENT VOUCHER' : editing ? 'FINANCE VOUCHER' : incoming ? 'RECEIVABLE' : 'SUPPLIER PAYABLE'
+// 从发票反查账款使用原型的独立付款与发票标题。
+const linkedPayable = !incoming && props.mode === undefined
+const eyebrow = supplement ? 'PAYMENT VOUCHER · 非新增付款'
+  : editing ? 'FINANCE VOUCHER · ' + (incoming ? 'RECEIVE' : 'PAYMENT')
+    : linkedPayable ? 'SUPPLIER PAYABLE · 付款与发票' : 'RECORD DETAIL · ' + (incoming ? '订单账款' : '供应商账款')
+const description = supplement ? '补传只保存附件与上传记录，不新增付款，不修改原付款金额或时间。'
+  : editing ? '核对本次金额并登记凭证，确认后保留每笔' + verb + '记录。' : undefined
 const detail = shallowRef<LedgerDetail>()
 const labels = shallowRef<DictMap>({})
 const invoice = ref<'view' | 'upload'>()
@@ -46,19 +50,28 @@ const writer = ledgerWriter()
 const account = computed(() => detail.value?.account)
 const pay = computed(() => account.value && 'payableNo' in account.value ? account.value : undefined)
 const receive = computed(() => account.value && 'receivableNo' in account.value ? account.value : undefined)
+const title = computed(() => {
+  if (supplement) return '补传付款凭证 · ' + no
+  if (editing) return (incoming ? '确认订单已收到款 · ' : '确认供应商付款 · ') + no
+  if (linkedPayable) return '供应商账款详情 · ' + no + (props.readonly ? '（只读）' : '')
+  const name = incoming ? receive.value?.clubName || receive.value?.buyerName : pay.value?.goods
+  return '查看 · ' + (can(kind) && name ? name : no)
+})
 const allowed = computed(() => !props.readonly && can(kind) && (supplement
   ? can('payables.supplement') && pay.value?.canSupplement
   : can(kind + '.confirm') && (receive.value ? canCollect(receive.value) : pay.value?.canConfirm)))
 const rows = computed(() => {
   const row = account.value
   if (!row) return []
+  // 仅在确认记录和时间唯一匹配时展示操作人，补传人不代替付款人。
+  const matched = detail.value?.history.filter(item => !item.supplement && row.confirmedAt && item.confirmedAt === row.confirmedAt)
   const facts = 'receivableNo' in row
     ? [['订单编号', row.orderNo], ['俱乐部', row.clubName], ['下单用户', row.buyerName],
       ['支付方式', dictLabel(labels.value, 'trade_order_pay_mode', row.payMode)], ['逾期天数', receivableOverdueDays(row) ? row.overdueDays + ' 天' : '—'],
       ['收款单号', row.receiptNo || '-'], ['商户支付流水号', row.paymentTxnNo || '-'],
       [receiptTransactionLabel(row), row.transactionNo || '-'],
       ['流水金额', row.transactionAmount == null ? '-' : money(row.transactionAmount)]]
-    : [['供应商', row.supplierName], ['采购商品', row.goods], ['结算方式', dictLabel(labels.value, 'settlement_mode', row.settlementMode)],
+    : [['供应商', row.supplierName || row.supplierShortName || row.supplierCode], ['采购商品', row.goods], ['结算方式', dictLabel(labels.value, 'settlement_mode', row.settlementMode)],
       ['采购验收单号', row.purchaseNo], ['发票类型', invoiceText(dictLabel(labels.value, 'invoice_type', row.invoiceType))],
       ['税率', invoiceTaxLabel(labels.value.tax_rate, row.taxRate)]]
   return [
@@ -68,6 +81,7 @@ const rows = computed(() => {
     [incoming ? '未收金额' : '未付金额', money(row.unpaidAmount)],
     [verb + '状态', dictLabel(labels.value, statusGroup[kind], row.status)],
     ['到期日', row.dueDate], ['最近确认时间', formatCatalogTime(row.confirmedAt)],
+    ['操作人', matched?.length === 1 ? matched[0]?.operatorName : null],
   ]
 })
 const history = computed(() => {
@@ -125,31 +139,32 @@ onMounted(load)
 </script>
 
 <template>
-  <EditorDialog :title="title + ' · ' + no" :eyebrow="eyebrow" size="xl" @close="close">
+  <EditorDialog class="ledger-dialog" :title="title" :eyebrow="eyebrow" :description="description" size="xl" @close="close">
     <p v-if="busy" role="status">正在加载账款…</p>
     <p v-else-if="error" role="alert" class="error"><button type="button" class="link-btn" @click="load">重试</button></p>
     <div v-else-if="account && can(kind)" class="ledger-detail">
-      <p v-if="supplement" class="inline-note">已结清账款仅补传付款凭证，原付款金额与时间保持不变。</p>
-      <p v-else-if="editing && !allowed" class="error" role="alert">当前账款状态或权限已变化，请关闭后刷新列表。</p>
-      <dl class="facts">
+      <p v-if="editing && !allowed" class="error" role="alert">当前账款状态或权限已变化，请关闭后刷新列表。</p>
+      <section v-if="pay && form && allowed" class="upload-section">
+        <h3>上传付款凭证 <small>{{ supplement ? '至少 1 张' : '选填' }} · 最多 10 张</small></h3>
+        <VoucherImages v-model="form.fileKeys" :kind="kind" :no="no" :disabled="action.busy.value" @uploading="uploading = $event" @blocked="blocked = $event" />
+        <small v-if="voucherMissing && !form.fileKeys.length" class="field-feedback" role="alert">请至少上传一张付款凭证</small>
+      </section>
+      <dl class="facts" :class="{ compact: !editing }">
         <div v-for="[label, value] in rows" :key="label || ''"><dt>{{ label }}</dt><dd>{{ value || '—' }}</dd></div>
       </dl>
-      <section v-if="form && allowed" class="entry">
-        <fieldset v-if="!supplement" ref="fields" class="form-grid">
-          <label class="field"><span>本次{{ verb }}金额（元） *</span>
-            <input required type="number" min="0.01" :max="account.unpaidAmount" step="0.01" :readonly="incoming" :disabled="action.busy.value"
-              :value="form.amount" @input="form.amount = ($event.target as HTMLInputElement).value" />
-            <small v-if="receive?.payMode === 'CREDIT'">账期订单须一次全额收款</small>
-          </label>
-          <label class="field"><span>{{ receive?.paymentTxnNo ? '微信交易号' : '银行流水号' }} *</span>
-            <input required v-model="form.transactionNo" maxlength="128" :readonly="!!receive?.transactionNo" :disabled="action.busy.value" placeholder="请输入实际到账流水号" />
-          </label>
-        </fieldset>
-        <h3>上传{{ verb }}凭证 <small>{{ supplement ? '至少 1 张' : '选填' }} · 最多 10 张</small></h3>
-        <div>
-          <VoucherImages v-model="form.fileKeys" :kind="kind" :no="no" :disabled="action.busy.value" @uploading="uploading = $event" @blocked="blocked = $event" />
-          <small v-if="voucherMissing && !form.fileKeys.length" class="field-feedback" role="alert">请至少上传一张付款凭证</small>
-        </div>
+      <fieldset v-if="form && allowed && !supplement" ref="fields" class="form-grid">
+        <label class="field"><span>本次{{ verb }}金额（元） *</span>
+          <input required type="text" inputmode="decimal" maxlength="19" pattern="[0-9]{1,16}([.][0-9]{1,2})?" :readonly="incoming" :disabled="action.busy.value"
+            :value="form.amount" @input="form.amount = ($event.target as HTMLInputElement).value" />
+          <small v-if="receive?.payMode === 'CREDIT'">账期订单须一次全额收款</small>
+        </label>
+        <label class="field"><span>{{ receive?.paymentTxnNo ? '微信交易号' : '银行流水号' }} *</span>
+          <input required v-model="form.transactionNo" maxlength="128" :readonly="!!receive?.transactionNo" :disabled="action.busy.value" placeholder="请输入实际到账流水号" />
+        </label>
+      </fieldset>
+      <section v-if="receive && form && allowed" class="upload-section">
+        <h3>上传收款凭证 <small>选填 · 最多 10 张</small></h3>
+        <VoucherImages v-model="form.fileKeys" :kind="kind" :no="no" :disabled="action.busy.value" @uploading="uploading = $event" @blocked="blocked = $event" />
       </section>
       <section v-for="group in history" :key="group.name">
         <h3>{{ group.name }} <small>共 {{ group.entries.length }} 笔</small></h3>
@@ -166,30 +181,43 @@ onMounted(load)
             <div><dt>凭证图片</dt><dd>{{ record.attachments.length }} 张</dd></div>
           </dl>
           <VoucherImages v-if="record.attachments.length" :kind="kind" :no="no" :images="record.attachments" />
+          <p v-else class="no-photos">本笔未上传凭证照片。</p>
         </article>
       </section>
       <section v-if="pay && !editing" class="entry">
         <div class="head">
-          <h3>供应商发票</h3>
+          <h3>供应商发票 <small>每条账款 1 份当前发票</small></h3>
           <button v-if="!readonly && pay.status !== 'CLOSED' && can('payables.invoice')" class="btn btn-soft" type="button" @click="invoice = 'upload'">
             {{ pay.invoiceStatus === 'ISSUED' ? '重新上传发票' : '上传发票' }}
           </button>
         </div>
         <dl class="facts">
+          <div><dt>关联账款</dt><dd>{{ pay.payableNo }}</dd></div>
+          <div><dt>供应商</dt><dd>{{ pay.supplierName || pay.supplierShortName || pay.supplierCode }}</dd></div>
           <div><dt>发票状态</dt><dd>{{ invoiceText(dictLabel(labels, 'finance_invoice_status', pay.invoiceStatus)) }}</dd></div>
           <div><dt>发票号码</dt><dd>{{ invoiceText(pay.invoiceNo) }}</dd></div>
-          <div v-if="pay.invoiceStatus === 'ISSUED'"><dt>开票日期</dt>
+          <div><dt>开票日期</dt>
             <dd>{{ invoiceText(formatCatalogTime(pay.invoiceIssuedAt).slice(0, 10)) }}</dd>
           </div>
           <div v-if="!readonly && pay.invoiceRequestNo && pay.invoiceStatus === 'ISSUED' && can('invoiceDone')">
-            <button type="button" class="link-btn" @click="invoice = 'view'">查看发票</button>
+            <dt>附件与登记历史</dt>
+            <dd><button type="button" class="link-btn" @click="invoice = 'view'">查看发票</button></dd>
           </div>
         </dl>
       </section>
+      <div v-if="!editing && !readonly && receive?.orderNo && can('orders')" class="related">
+        <button type="button" class="btn btn-primary" :disabled="!!openingOrder" :aria-busy="!!openingOrder"
+          @click="showOrder(receive.orderNo)">
+          {{ openingOrder ? '正在打开订单…' : '查看关联订单完整详情 →' }}
+        </button>
+      </div>
     </div>
     <template #footer>
+      <span v-if="can(kind) && !linkedPayable" class="record-id">
+        {{ supplement ? '保存附件与上传时间，不重复记账' : '记录 ID：' + no }}
+      </span>
       <button type="button" class="btn" :disabled="uploading || action.busy.value" @click="close">{{ editing ? '取消' : '关闭' }}</button>
-      <button v-if="!readonly && receive && can(kind) && can('orders')" type="button" class="btn" :disabled="blocked || action.busy.value || !!openingOrder"
+      <button v-if="editing && receive?.orderNo && can(kind) && can('orders')" type="button" class="btn" :disabled="blocked || action.busy.value || !!openingOrder"
         :aria-busy="!!openingOrder" @click="showOrder(receive.orderNo)">
         {{ openingOrder ? '正在打开订单…' : '订单详情' }}
       </button>
@@ -206,18 +234,30 @@ onMounted(load)
 
 <style scoped>
 fieldset { border: 0; margin: 0; padding: 0; min-width: 0; }
-.ledger-detail { display: grid; gap: 18px; font-size: 13px; }
-.facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr)); gap: 16px; margin: 0; }
-.facts dt, .head span, small { color: var(--text-3); font-weight: 400; }
-.facts dd { margin: 6px 0 0; font-weight: 600; overflow-wrap: anywhere; }
+.ledger-dialog :deep(.reference-dialog-heading h2) { max-height: 3em; line-height: 1.5; overflow: auto; }
+.ledger-detail { display: grid; grid-template-columns: minmax(0, 1fr); gap: 18px; color: var(--text-1); font-size: 14px; }
+.facts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1px; margin: 0; border: 1px solid var(--line); border-radius: 12px; background: var(--line); overflow: hidden; }
+.facts > div { min-width: 0; background: var(--surface); padding: 12px 15px; }
+.facts dt, .head span, small, .no-photos { color: var(--text-3); font-size: 12px; font-weight: 400; }
+.facts dd { margin: 7px 0 0; line-height: 1.8; overflow-wrap: anywhere; }
+.facts.compact { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.compact > div { padding: 12px 14px; }
+.compact dt { font-size: 10.5px; }
+.compact dd { font-size: 13px; font-weight: 700; margin-top: 5px; line-height: 1.5; }
+.related { display: flex; justify-content: flex-end; }
+.record-id { margin-right: auto; min-width: 0; overflow-wrap: anywhere; color: var(--text-3); font-size: 11px; }
+.no-photos { margin: 12px 0 0; }
 .entry, .empty { background: var(--surface-2); border: 1px solid var(--line); padding: 16px; border-radius: 12px; }
-.empty { text-align: center; color: var(--text-3); }
-.entry + .entry, .form-grid + h3 { margin-top: 14px; }
-h3, .head { font-size: 14px; margin: 0 0 12px; }
+.empty { border-style: dashed; border-color: var(--line-strong); color: var(--text-3); font-size: 13px; }
+.entry + .entry { margin-top: 14px; }
+h3, .head { font-size: 15px; margin: 0 0 12px; }
 .head { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; }
 .head h3 { margin: 0; }
-.head strong { font-size: 17px; color: var(--brand-ink); }
+.head strong { font-size: 20px; color: var(--brand-ink); overflow-wrap: anywhere; }
 .form-grid input { background: var(--surface); }
 .form-grid input[readonly] { background: var(--brand-soft); }
-@media (max-width: 620px) { .form-grid { grid-template-columns: 1fr; } }
+@media (max-width: 760px) {
+  .facts, .facts.compact, .form-grid { grid-template-columns: minmax(0, 1fr); }
+}
+@media (max-width: 520px) { .record-id { flex-basis: 100%; } }
 </style>

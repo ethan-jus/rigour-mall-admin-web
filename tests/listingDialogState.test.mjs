@@ -46,6 +46,16 @@ const promotion = {
 const labels = { promotionUnit: { CASE: '整箱', SINGLE: '单个' } }
 
 for (const ruleType of ['DEFAULT_GIFT', 'PRODUCT_GIFT']) {
+  test(ruleType + ' 新建按原型预填金额，已有规则继续使用保存值', async t => {
+    const props = { formId: 'TEST', ruleType, labels, busy: true }
+    const { state } = await mount(t, 'views/PromotionEditor', { ...props, rule: null })
+    assert.equal(state.amount, ruleType === 'DEFAULT_GIFT' ? 2000 : 500)
+    assert.equal(state.defaultChanged, false)
+    const existing = { ...promotion, ruleType, minOrderAmount: ruleType === 'DEFAULT_GIFT' ? 1 : 0 }
+    const { state: edited } = await mount(t, 'views/PromotionEditor', { ...props, rule: existing })
+    assert.equal(edited.amount, existing.minOrderAmount)
+  })
+
   test(ruleType + ' 选品加载或失败时阻止提交，重试后保留修改并可保存', async t => {
     const pending = Promise.withResolvers()
     const saved = []
@@ -103,6 +113,17 @@ test('默认满额赠有修改时不能使旧配置生效，还原后可生效�
   })
   state.defaultEditor = editor
   assert.match(state.defaultHint, /已保存/)
+  const withdrawn = { ...promotion, ruleType: 'PRODUCT_GIFT', condition: { ...gift, available: true, conditionListed: false } }
+  assert.match(state.conditionHint(withdrawn), /条件商品未在售/)
+  assert.equal(state.availabilityIssue(withdrawn), '')
+  assert.equal(state.conditionHint({ ...withdrawn, condition: { ...gift, conditionListed: true } }), '')
+  assert.equal(state.conditionHint({ ...withdrawn, condition: { ...gift, available: false, conditionListed: false } }), '')
+  assert.equal(state.conditionHint({ ...withdrawn, condition: gift }), '')
+  assert.equal(state.conditionHint({ ...promotion, gift: { ...gift, conditionListed: null } }), '')
+  const unavailable = { ...promotion, gift: { ...gift, available: false } }
+  assert.match(state.availabilityIssue(unavailable), /赠品不可用/)
+  state.updateStatus(unavailable)
+  assert.deepEqual(writes, [])
   for (const field of [{ skuCode: '' }, { skuCode: 'G2' }, { quantity: 3 }, { unitMode: 'SINGLE' }]) {
     Object.assign(editor.gift, field)
     assert.equal(state.defaultChanged, true)
@@ -342,4 +363,123 @@ test('买赠同名商品按各自 SKU 区分，保留门槛和赠送数量', asy
   assert.equal(state.quantityLabel(condition), '4整箱')
   assert.equal(state.quantityLabel(present), '2整箱')
   assert.equal(state.skuLabel({ ...present, skuCode: '' }), '—')
+})
+
+const saleLabels = {
+  status: { PENDING: '待发布', ON_SALE: '在售', OFF_SHELF: '停售' },
+  unit: { SINGLE: '单个', CASE: '整箱' }, productUnit: { 件: '件' }, productAuxUnit: { 箱: '箱' },
+}
+const item = {
+  saleProductNo: 'ZS106', productCode: 'A01', productName: '球杆', categoryName: '训练配件',
+  skuCode: 'A-06', spec: '标准', baseUnit: '件', baseSalePrice: 19.5, supplierName: '示例供应商',
+  saleUnitMode: 'CASE', casePackQty: 6, boxQty: 6, status: 'ON_SALE', description: '球杆说明',
+  version: 2, allowedActions: ['VIEW', 'EDIT', 'OFF_SHELF'],
+  images: [{ file_key: 'main', url: '/main' }, { file_key: 'next', url: '/next' }],
+}
+
+test('在售新增、详情、详情转编辑和二次确认分别使用当前标题与最新授权，取消不发写请求', async t => {
+  const writes = []
+  let allowedActions = item.allowedActions
+  t.mock.method(globalThis, 'fetch', async (url, init) => {
+    if (init?.method && init.method !== 'GET') writes.push(init.method)
+    return Response.json(url.endsWith('/ZS106') ? { ...item, allowedActions } : { items: [], total: 0, size: 10, page: 1 })
+  })
+  const { state } = await mount(t, 'pages/OnSale')
+  state.openDialog({ kind: 'create' })
+  assert.equal(state.dialogTitle, '新增 · 在售商品')
+  assert.match(state.dialogDescription, /1–10 张/)
+  state.closeDialog()
+  state.openDialog({ kind: 'detail', row: item })
+  await setImmediate()
+  assert.equal(state.dialogTitle, '查看 · 球杆')
+  assert.equal(state.dialogDescription, undefined)
+  const original = state.detail
+  allowedActions = ['VIEW']
+  state.openDialog({ kind: 'edit', row: original })
+  await setImmediate()
+  assert.equal(state.dialogTitle, '编辑 · 在售商品')
+  assert.deepEqual(state.detail.allowedActions, ['VIEW'])
+  state.save({ description: '过期窗口不能保存' })
+  await setImmediate()
+  state.closeDialog()
+  state.labels = saleLabels
+  const [operation] = state.actionsFor(item)
+  state.openDialog({ kind: 'status', row: item, operation })
+  assert.equal(state.dialogTitle, '确认停售')
+  state.closeDialog()
+  state.openDialog({ kind: 'status', row: { ...item, allowedActions }, operation })
+  assert.equal(state.dialog, null)
+  assert.deepEqual(writes, [])
+})
+
+test('在售详情首屏按原型十项顺序展示，保留在售编号、规格和每张图片的预览入口', async t => {
+  const { render } = await mount(t, 'views/ListingDetail', { listing: item, labels: saleLabels })
+  const html = await render()
+  const labels = [...html.matchAll(/<dt[^>]*>([^<]+)<\/dt>/g)].map(match => match[1])
+  assert.deepEqual(labels, ['商品名称', '商品编码', '品类', '售价', '供应商', '基础单位', '整箱数量',
+    '状态', '效果图', '商品描述', '在售编号', 'SKU 编码', '规格', '单位方式'])
+  assert.match(html, /<summary[^>]*>在售编号与规格<\/summary>/)
+  assert.match(html, /ZS106/)
+  assert.match(html, /A-06/)
+  assert.match(html, /aria-label="预览主图"/)
+  assert.match(html, /aria-label="预览效果图2"/)
+  assert.doesNotMatch(html, /<input|<select|<textarea/)
+})
+
+test('在售编辑保留绑定和只读带出字段，换主图、移除和非法箱规只影响当前表单', async t => {
+  const saved = []
+  const { state, render } = await mount(t, 'views/ListingEditor', {
+    listing: item, labels: saleLabels, busy: false, onSave: draft => saved.push(draft),
+  })
+  const html = await render()
+  assert.equal([...html.matchAll(/<input\b[^>]*\breadonly\b/g)].length, 4)
+  assert.match(html, /maxlength="6000"/)
+  assert.match(html, /type="file"[^>]*multiple/)
+  state.setMainImage(1)
+  state.removeImage(1)
+  assert.deepEqual(item.images.map(image => image.file_key), ['main', 'next'])
+  for (const quantity of [0, 0.5, 2147483648]) {
+    state.casePackQty = quantity
+    state.save()
+  }
+  assert.deepEqual(saved, [])
+  state.casePackQty = 8
+  state.save()
+  assert.deepEqual(saved[0], {
+    productCode: 'A01', skuCode: 'A-06', saleUnitMode: 'CASE', casePackQty: 8,
+    status: 'ON_SALE', description: '球杆说明', imageFileKeys: ['next'],
+  })
+  state.removeImage(0)
+  state.save()
+  assert.equal(saved.length, 1)
+})
+
+test('在售新增默认待发布，选品前和未授权直接发布均禁止提交，只提交已选 SKU', async t => {
+  t.mock.method(globalThis, 'fetch', async () => Response.json([{
+    productCode: item.productCode, productName: item.productName, categoryName: item.categoryName,
+    categoryEnabled: true, baseUnit: item.baseUnit, supplierName: item.supplierName, description: item.description,
+    image: item.images[0], skus: [{ skuCode: item.skuCode, alreadyListed: false,
+      defaultPackQty: 6, saleUnitMode: 'CASE', baseSalePrice: item.baseSalePrice }],
+  }]))
+  const saved = []
+  const { state } = await mount(t, 'views/ListingEditor', {
+    listing: null, labels: saleLabels, busy: false, onSave: draft => saved.push(draft),
+  }, { onSale: 'ALL', 'onSale.create': 'ALL' })
+  assert.equal(state.status, 'PENDING')
+  assert.equal(state.disableFields, true)
+  state.save()
+  state.selectProduct(item.skuCode)
+  assert.equal(state.product.categoryName, item.categoryName)
+  assert.equal(state.product.supplierName, item.supplierName)
+  assert.equal(state.product.baseSalePrice, 19.5)
+  assert.equal(state.casePackQty, 6)
+  assert.equal(state.description, item.description)
+  state.status = 'ON_SALE'
+  state.save()
+  assert.deepEqual(saved, [])
+  state.status = 'PENDING'
+  state.save()
+  assert.deepEqual(saved[0].imageFileKeys, ['main'])
+  assert.equal(saved[0].skuCode, item.skuCode)
+  assert.equal(saved[0].status, 'PENDING')
 })
