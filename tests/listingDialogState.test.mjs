@@ -46,6 +46,16 @@ const promotion = {
 const labels = { promotionUnit: { CASE: '整箱', SINGLE: '单个' } }
 
 for (const ruleType of ['DEFAULT_GIFT', 'PRODUCT_GIFT']) {
+  test(ruleType + ' 新建按原型预填金额，已有规则继续使用保存值', async t => {
+    const props = { formId: 'TEST', ruleType, labels, busy: true }
+    const { state } = await mount(t, 'views/PromotionEditor', { ...props, rule: null })
+    assert.equal(state.amount, ruleType === 'DEFAULT_GIFT' ? 2000 : 500)
+    assert.equal(state.defaultChanged, false)
+    const existing = { ...promotion, ruleType, minOrderAmount: ruleType === 'DEFAULT_GIFT' ? 1 : 0 }
+    const { state: edited } = await mount(t, 'views/PromotionEditor', { ...props, rule: existing })
+    assert.equal(edited.amount, existing.minOrderAmount)
+  })
+
   test(ruleType + ' 选品加载或失败时阻止提交，重试后保留修改并可保存', async t => {
     const pending = Promise.withResolvers()
     const saved = []
@@ -103,6 +113,10 @@ test('默认满额赠有修改时不能使旧配置生效，还原后可生效�
   })
   state.defaultEditor = editor
   assert.match(state.defaultHint, /已保存/)
+  const unavailable = { ...promotion, gift: { ...gift, available: false } }
+  assert.match(state.availabilityIssue(unavailable), /赠品不可用/)
+  state.updateStatus(unavailable)
+  assert.deepEqual(writes, [])
   for (const field of [{ skuCode: '' }, { skuCode: 'G2' }, { quantity: 3 }, { unitMode: 'SINGLE' }]) {
     Object.assign(editor.gift, field)
     assert.equal(state.defaultChanged, true)

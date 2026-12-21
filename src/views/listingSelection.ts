@@ -1,5 +1,19 @@
+import type { SupplierOption } from '../api/listings.ts'
 import type { SaleableProduct, SaleableSku } from '../api/products.ts'
 import type { PromotionOption } from '../api/promotions.ts'
+
+/** 重名时显示全称，筛选和关联始终使用编码。 */
+export function supplierLabels(suppliers: SupplierOption[]) {
+  const counts = new Map<string, number>()
+  for (const supplier of suppliers) {
+    const label = supplier.supplierShortName?.trim() || supplier.supplierName
+    counts.set(label, (counts.get(label) ?? 0) + 1)
+  }
+  return new Map(suppliers.map(supplier => {
+    const label = supplier.supplierShortName?.trim() || supplier.supplierName
+    return [supplier.supplierCode, counts.get(label) === 1 ? label : supplier.supplierName]
+  }))
+}
 
 /** 一项只绑定一个可添加的规格，选择时使用业务编码，不依赖名称唯一。 */
 export type ListingChoice = Omit<SaleableProduct, 'skus'> & SaleableSku & {
@@ -36,6 +50,8 @@ export function listingChoices(products: SaleableProduct[], keyword: string) {
   const choices: ListingChoice[] = []
   const unavailable = new Set<string>()
   const exact: ListingChoice[] = []
+  const matchingProducts = new Set<string>()
+  let exactCodeTaken = false
   let exactReason = ''
   for (const product of products) {
     const name = product.productName.toLowerCase()
@@ -44,6 +60,7 @@ export function listingChoices(products: SaleableProduct[], keyword: string) {
     const matches = !query || name.includes(query) || code.includes(query)
     const skus = matches ? product.skus : product.skus.filter(sku => sku.skuCode.toLowerCase().includes(query))
     if (!matches && !skus.length) continue
+    if (exactMaster || skus.some(sku => sku.skuCode.toLowerCase() === query)) matchingProducts.add(product.productCode)
     if (!product.categoryEnabled || !skus.length) {
       const reason = !product.categoryEnabled ? '所属品类未启用' : '暂无有效规格'
       unavailable.add(reason)
@@ -54,6 +71,7 @@ export function listingChoices(products: SaleableProduct[], keyword: string) {
     for (const sku of skus) {
       const exactSku = sku.skuCode.toLowerCase() === query
       if (sku.alreadyListed) {
+        if (exactSku) exactCodeTaken = true
         unavailable.add('匹配的规格已全部添加')
         if (exactSku || exactMaster) exactReason = '该商品的匹配规格已全部添加'
         continue
@@ -66,6 +84,13 @@ export function listingChoices(products: SaleableProduct[], keyword: string) {
   }
   // 完整编码也可能是其他编码的前缀，保留其他候选但准确提示本次输入不可选的原因。
   const reason = [...unavailable].join('，') || (query ? '未找到匹配的可售商品或规格' : '暂无可售商品')
+  if ((matchingProducts.size > 1 || exactCodeTaken) && exact.length) {
+    return {
+      choices,
+      match: null,
+      message: (exactReason ? exactReason + '。' : '') + '有多个匹配规格，请选择具体规格。',
+    }
+  }
   const message = exact.length ? '' : exactReason || (choices.length ? '' : reason)
   return {
     choices,

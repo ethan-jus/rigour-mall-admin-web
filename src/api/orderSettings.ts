@@ -168,6 +168,7 @@ export function checkoutValues(input: CheckoutEditor): CheckoutSettings {
 }
 
 export interface AccountRules extends CheckoutSettings {
+  contractReadyTerms?: string[]
   version: number
   defaultTermCode: string
   modes: TermOption[]

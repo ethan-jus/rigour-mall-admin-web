@@ -32,6 +32,8 @@ export interface SupplierOption {
   supplierCode: string
   /** 列表和筛选器显示的供应商名称。 */
   supplierName: string
+  /** 供应商档案中的简称，未配置时使用全称。 */
+  supplierShortName?: string | null
 }
 
 /** 货架与选品结果共用的商品及 SKU 主档信息。 */

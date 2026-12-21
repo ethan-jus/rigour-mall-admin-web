@@ -66,16 +66,24 @@ function templateFor(mode: TermOption) {
   return mode.templateCode ? verifiedTemplates.value?.find(entry => entry.templateCode === mode.templateCode && !entry.readOnly) : undefined
 }
 
+// 只管账期时依赖服务端就绪标识。具备合同权限时以刚刷新的模板为准，刷新失败不能复用旧值。
+function readyFromRules(mode: TermOption) {
+  return can('orders.accountRules') && !can('orders.contractTemplates') && !!mode.termCode && !!mode.templateCode
+    && saved.value?.contractReadyTerms?.includes(mode.termCode) === true
+}
+
 function templateState(mode: TermOption) {
   if (mode.termCode === 'CASH') return '无需合同'
   if (!mode.templateCode) return mode.termCode ? '未关联合同模板' : '保存后生成合同模板'
+  if (readyFromRules(mode)) return '合同已生效'
+  if (!can('orders.contractTemplates') && saved.value?.contractReadyTerms) return '待配置合同'
   const item = templateFor(mode)
   if (!item) return mode.templateCode + (verifiedTemplates.value ? ' · 未找到模板' : ' · 生效状态未核实')
   return item.active?.status === 'ACTIVE' ? '合同已生效 · V' + item.active.versionNo : item.candidate ? '已确认 · 待生效' : '待配置合同'
 }
 
 function missingContract(mode: TermOption) {
-  return mode.termCode !== 'CASH' && templateFor(mode)?.active?.status !== 'ACTIVE'
+  return mode.termCode !== 'CASH' && !readyFromRules(mode) && templateFor(mode)?.active?.status !== 'ACTIVE'
 }
 
 function canPrefer(mode: TermOption) {
@@ -231,7 +239,7 @@ onMounted(load)
             <label><input v-model="preferred" type="radio" :value="i" name="ptDefault" :disabled="!!pending || !canPrefer(mode)" />设为默认选项</label>
             <div class="contract-state">
               <small :class="{ pending: missingContract(mode) }">{{ templateState(mode) }}</small>
-              <small v-if="missingContract(mode) && (verifiedTemplates || !mode.templateCode)" class="pending">{{ mode.enabled ? '无生效合同，小程序暂不可选' : '合同生效后可启用' }}</small>
+              <small v-if="missingContract(mode) && (verifiedTemplates || !mode.templateCode || (!can('orders.contractTemplates') && saved?.contractReadyTerms))" class="pending">{{ mode.enabled ? '无生效合同，小程序暂不可选' : '合同生效后可启用' }}</small>
               <button v-if="mode.termCode !== 'CASH' && mode.templateCode && can('orders.contractTemplates')" class="btn btn-sm btn-soft" @click="openTemplate(mode.templateCode)">配置合同</button>
             </div>
           </article>
@@ -251,7 +259,7 @@ onMounted(load)
             <article>
               <label><input v-model="pricing.cashDiscountEnabled" type="checkbox" />启用基础现金折扣</label>
               <label>基础现金折扣<input v-model="pricing.cashDiscount" inputmode="decimal" aria-label="基础现金折扣" />折</label>
-              <small>10 折为原价。启用后与俱乐部等级优惠择优，不叠加。</small>
+              <small>10 折为原价。启用后与俱乐部等级优惠择优，不叠加。保存不改变已下单金额。</small>
             </article>
             <article>
               <label>单俱乐部账期额度<input v-model="pricing.accountLimit" inputmode="decimal" aria-label="单俱乐部账期额度" />元</label>

@@ -8,7 +8,8 @@ import {
   type InvoiceDetail, type InvoiceEdit, type InvoiceLabels, type InvoiceStage,
 } from '../api/invoices'
 import { statusGroup, type Payable } from '../api/ledgers'
-import { formatOrderAmount, statusText } from '../api/orderDisplay'
+import { statusText } from '../api/orderDisplay'
+import { formatFinanceAmount } from '../api/financeMoney'
 import EditorDialog from '../components/EditorDialog.vue'
 import { hasGlobalPermission as can } from '../router'
 import { useTask } from '../task'
@@ -61,7 +62,7 @@ const facts = computed(() => {
   const p = props.payable
   if (p) return [
     ['账款编号', p.payableNo], ['供应商', p.supplierName],
-    ['关联账款金额', formatOrderAmount(p.amount)], ['付款状态', paymentStatus.value],
+    ['关联账款金额', formatFinanceAmount(p.amount)], ['付款状态', paymentStatus.value],
   ]
   const entry = row.value
   if (!entry) return []
@@ -69,7 +70,7 @@ const facts = computed(() => {
   const data = [
     [entry.payableNo ? '业务类型' : '申请类型', statusText(groups.business, entry.businessType)],
     [entry.payableNo ? '供应商' : '申请方', entry.applicant], ['发票抬头', entry.title],
-    ['开票金额', formatOrderAmount(entry.totalAmount)], ['发票类型', statusText(groups.type, entry.invoiceType)],
+    ['开票金额', formatFinanceAmount(entry.totalAmount)], ['发票类型', statusText(groups.type, entry.invoiceType)],
     ['当前状态', statusText(groups.status, entry.status)],
   ]
   if (!entry.payableNo) data.unshift(['申请单号', entry.requestNo])
@@ -173,9 +174,9 @@ onMounted(readDetail)
       </dl>
       <p v-if="mode === 'delete'" class="caution">确认删除此申请？删除后将从待开票列表移除。</p>
       <fieldset v-if="mode === 'edit' && edit" class="form-grid" :disabled="action.busy.value || stale">
-        <label class="field"><span>发票抬头</span><input v-model="edit.title" maxlength="128" required /></label>
+        <label class="field"><span>发票抬头</span><input v-model="edit.title" maxlength="100" required /></label>
         <label class="field"><span>纳税人识别号</span><input v-model="edit.taxNo" maxlength="32" pattern="[a-zA-Z0-9]{8,32}" title="8 到 32 位数字或字母" :required="edit.invoiceType === 'VAT_SPECIAL'" /></label>
-        <label class="field"><span>接收邮箱</span><input v-model="edit.receiveEmail" type="email" maxlength="128" pattern="[^@ ]+@[^@ ]+[.][^@ ]+" /></label>
+        <label class="field"><span>接收邮箱</span><input v-model="edit.receiveEmail" type="email" maxlength="120" pattern="[^@ ]+@[^@ ]+[.][^@ ]+" /></label>
         <label class="field"><span>发票类型</span><select v-model="edit.invoiceType" required>
           <option v-for="(label, code) in labels.type" :key="code" :value="code">{{ label }}</option>
         </select></label>

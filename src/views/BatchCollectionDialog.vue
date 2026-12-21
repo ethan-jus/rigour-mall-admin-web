@@ -2,7 +2,7 @@
 import { reactive, ref } from 'vue'
 import { dictLabel, type DictMap } from '../api/dicts'
 import { ledgerWriter, type Receivable } from '../api/ledgers'
-import { formatOrderAmount as money } from '../api/orderDisplay'
+import { formatFinanceAmount as money } from '../api/financeMoney'
 import EditorDialog from '../components/EditorDialog.vue'
 import { hasGlobalPermission as can } from '../router'
 import { useTask } from '../task'

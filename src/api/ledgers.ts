@@ -1,7 +1,8 @@
+import { readFinance, type FinanceMoney } from './financeMoney.ts'
 import { loadDicts } from './dicts.ts'
 import { uploadFiles } from './media.ts'
 import { safeFileUrl } from './orderDisplay.ts'
-import { downloadFile, newRequestKey, query, read, request } from './http.ts'
+import { downloadFile, newRequestKey, query, request } from './http.ts'
 
 /** 应收与应付按单据类型分开授权，显示名称由各自的公共字典提供。 */
 export type Ledger = 'receivables' | 'payables'
@@ -11,11 +12,11 @@ export type LedgerStatus = 'OPEN' | 'PARTIAL_PAID' | 'PAID' | 'CLOSED'
 
 interface Account {
   /** 调整后应收或应付金额，单位元。 */
-  amount: number
+  amount: FinanceMoney
   /** 已确认金额。 */
-  paidAmount: number
+  paidAmount: FinanceMoney
   /** 剩余可确认金额。 */
-  unpaidAmount: number
+  unpaidAmount: FinanceMoney
   /** 账期到期日或付款到期日。 */
   dueDate: string | null
   /** 收款或付款状态。 */
@@ -52,7 +53,7 @@ export interface Receivable extends Account {
   /** 经核验且唯一有效的微信交易号或银行流水号。 */
   transactionNo: string | null
   /** 对应核销或渠道到账金额。 */
-  transactionAmount: number | null
+  transactionAmount: FinanceMoney | null
 }
 
 export interface Payable extends Account {
@@ -88,11 +89,11 @@ export interface Payable extends Account {
 
 export interface LedgerSummary {
   /** 应收或应付金额总计。 */
-  totalAmount: number
+  totalAmount: FinanceMoney
   /** 已收或已付金额总计。 */
-  paidAmount: number
+  paidAmount: FinanceMoney
   /** 未收账期金额或供应商未付金额总计。 */
-  unpaidAmount: number
+  unpaidAmount: FinanceMoney
   /** 逾期应收订单数。 */
   overdueCount: number
   /** 当前筛选范围内未登记有效进项票的应付单数。 */
@@ -133,7 +134,7 @@ export interface LedgerEntry {
   /** 关联交易流水号。 */
   transactionNo: string | null
   /** 本笔金额，单独补传时为空。 */
-  amount: number | null
+  amount: FinanceMoney | null
   /** 本笔确认时间。 */
   confirmedAt: string
   /** 本次操作人。 */
@@ -170,7 +171,7 @@ export interface Confirmation {
   /** 实际交易流水号。 */
   transactionNo: string
   /** 本次入账金额，单位元。 */
-  amount: number
+  amount: FinanceMoney
   /** 仅提交私桶键，不保存签名地址。 */
   fileKeys: string[]
 }
@@ -186,11 +187,11 @@ function params(kind: Ledger, filters: LedgerFilters, page?: number) {
 }
 
 export function getLedger<K extends Ledger>(kind: K, filters: LedgerFilters, page = 1) {
-  return read<LedgerPage<K extends 'receivables' ? Receivable : Payable>>(base + kind + '?' + params(kind, filters, page))
+  return readFinance<LedgerPage<K extends 'receivables' ? Receivable : Payable>>(base + kind + '?' + params(kind, filters, page))
 }
 
 export function getLedgerDetail(kind: Ledger, no: string) {
-  return read<LedgerDetail>(accountPath(kind, no))
+  return readFinance<LedgerDetail>(accountPath(kind, no))
 }
 
 /** 预览已登记凭证时重查本单，避免使用过期私链或按列表位置取错附件。 */

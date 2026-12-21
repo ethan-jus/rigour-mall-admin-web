@@ -5,7 +5,8 @@ import {
   canOperateInvoice, exportInvoices, getInvoices, invoiceCardCounts, invoiceLabels, invoiceTaxLabel, invoiceTaxSummary, invoiceText, loadInvoiceLabels,
   type InvoiceFilters, type InvoicePage, type InvoiceStage,
 } from '../api/invoices'
-import { chipTone, formatOrderAmount, statusText } from '../api/orderDisplay'
+import { chipTone, statusText } from '../api/orderDisplay'
+import { formatFinanceAmount } from '../api/financeMoney'
 import PageTitle from '../components/PageTitle.vue'
 import Pager from '../components/Pager.vue'
 import { hasGlobalPermission as can } from '../router'
@@ -44,7 +45,7 @@ const cards = computed(() => {
   return [
     { tone: 'violet', label: statusText(groups.business, 'MERCHANT_ORDER'), icon: '▧', value: counts?.orderCount, unit: '张', foot: '销项发票' },
     { tone: 'cyan', label: statusText(groups.business, 'SUPPLIER_PAYABLE'), icon: '◈', value: counts?.supplierCount, unit: '张', foot: '进项发票' },
-    { tone: 'green', label: '发票金额合计', icon: '¥', value: formatOrderAmount(data?.totalAmount), foot: '当前筛选的含税金额' },
+    { tone: 'green', label: '发票金额合计', icon: '¥', value: formatFinanceAmount(data?.totalAmount), foot: '当前筛选的含税金额' },
     { tone: 'orange', label: '税率分布', icon: '%', ...invoiceTaxSummary(groups.taxHistory, data?.taxRates) },
   ]
 })
@@ -265,7 +266,7 @@ onMounted(() => load())
                 </td>
                 <td class="wrap-cell">{{ invoiceText(row.title) }}</td>
                 <td>{{ invoiceText(row.taxNo) }}</td>
-                <td class="money">{{ invoiceText(formatOrderAmount(row.totalAmount)) }}</td>
+                <td class="money">{{ invoiceText(formatFinanceAmount(row.totalAmount)) }}</td>
                 <td>{{ invoiceText(statusText(labels.type, row.invoiceType)) }}</td>
                 <td>{{ invoiceTaxLabel(labels.taxHistory, row.taxRate) }}</td>
                 <td>

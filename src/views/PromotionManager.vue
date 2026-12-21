@@ -61,7 +61,15 @@ const canSaveDefault = computed(() => {
 })
 const defaultActive = computed(() => defaultPromotion.value?.status === 'ACTIVE')
 const defaultChanged = computed(() => !!defaultEditor.value?.defaultChanged)
+function availabilityIssue(rule: PromotionRule) {
+  if (!rule.gift || rule.gift.available === false) return '赠品不可用，请检查规格、品类和箱规'
+  if (rule.ruleType === 'PRODUCT_GIFT' && (!rule.condition || rule.condition.available === false)) {
+    return '条件商品不可用，请检查规格、品类和箱规'
+  }
+  return ''
+}
 const defaultHint = computed(() => {
+  if (defaultPromotion.value?.enabled && availabilityIssue(defaultPromotion.value)) return availabilityIssue(defaultPromotion.value)
   if (defaultChanged.value) return defaultActive.value
     ? '修改尚未保存，当前仍按原配置执行。保存后需重新生效。'
     : '修改尚未保存，请先保存配置，再点击「生效」。'
@@ -189,6 +197,7 @@ function updateStatus(rule: PromotionRule) {
   // 状态接口仅接收原规则号和版本，不能把表单中的修改一起提交。
   if (rule.ruleType === 'DEFAULT_GIFT' && defaultChanged.value) return
   const active = rule.status !== 'ACTIVE'
+  if (active && availabilityIssue(rule)) return
   if (!canOperate(rule, active ? 'ACTIVATE' : 'DEACTIVATE', 'onSale.status')) return
   finish((key) => changePromotionStatus(rule, active, key), ['status', rule.ruleNo, rule.version, active],
     active ? '促销规则已生效。' : '促销规则已设为不生效。')
@@ -266,7 +275,7 @@ onMounted(() => { void loadPage() })
               <button v-if="canSaveDefault" type="submit" class="btn" :form="defaultFormId" :disabled="pending || !defaultEditor?.productsReady">保存配置</button>
               <button
                 v-if="defaultPromotion && defaultActionAllowed" type="button" class="btn"
-                :class="defaultActive ? 'promotion-btn-warn' : 'btn-primary'" :disabled="pending || defaultChanged"
+                :class="defaultActive ? 'promotion-btn-warn' : 'btn-primary'" :disabled="pending || defaultChanged || (!defaultActive && !!availabilityIssue(defaultPromotion))"
                 @click="updateStatus(defaultPromotion)"
               >{{ defaultActive ? '不生效' : '生效' }}</button>
               <button v-else-if="can('onSale.status') && !defaultPromotion?.enabled" type="button" class="btn btn-primary" disabled>生效</button>
@@ -302,14 +311,18 @@ onMounted(() => { void loadPage() })
                   {{ rule.gift ? `${rule.gift.productName} × ${quantityLabel(rule.gift)}` : '—' }}
                   <span v-if="rule.gift" class="cell-sub promotion-sku">{{ skuLabel(rule.gift) }}</span>
                 </td>
-                <td><span :class="`promotion-chip ${rule.status === 'ACTIVE' ? 'on' : 'off'}`">{{ labels.promotionStatus[rule.status] ?? '—' }}</span></td>
+                <td>
+                  <span :class="`promotion-chip ${rule.status === 'ACTIVE' && !availabilityIssue(rule) ? 'on' : 'off'}`">{{ labels.promotionStatus[rule.status] ?? '—' }}</span>
+                  <small v-if="availabilityIssue(rule)" class="promotion-hint">{{ availabilityIssue(rule) }}</small>
+                </td>
                 <td class="op-cell">
                   <div class="op-group">
                     <button v-if="canOperate(rule, 'EDIT', 'onSale.edit')" type="button" class="op-btn" :disabled="pending" @click="open({ kind: 'edit', rule })">编辑</button>
                     <button v-if="canOperate(rule, 'DELETE', 'onSale.delete')" type="button" class="op-btn" :disabled="pending" @click="open({ kind: 'delete', rule })">删除</button>
                     <button
                       v-if="canOperate(rule, rule.status === 'ACTIVE' ? 'DEACTIVATE' : 'ACTIVATE', 'onSale.status')"
-                      type="button" class="op-btn" :class="{ 'promotion-activate': rule.status !== 'ACTIVE' }" :disabled="pending"
+                      type="button" class="op-btn" :class="{ 'promotion-activate': rule.status !== 'ACTIVE' }"
+                      :disabled="pending || (rule.status !== 'ACTIVE' && !!availabilityIssue(rule))"
                       @click="updateStatus(rule)"
                     >{{ rule.status === 'ACTIVE' ? '不生效' : '生效' }}</button>
                   </div>

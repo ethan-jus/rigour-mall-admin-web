@@ -25,6 +25,8 @@ export interface PromotionItemDraft {
 
 /** 服务端补充名称与箱规的门槛商品或赠品资料。 */
 export interface PromotionItem extends PromotionItemDraft {
+  /** 当前规格、品类发布状态和箱规换算是否允许履行此规则。 */
+  available?: boolean
   /** SKU 所属的商品主档显示名称。 */
   productName: string
   /** SKU 的基础计量单位，例如「个」。 */

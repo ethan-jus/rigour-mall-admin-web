@@ -111,7 +111,7 @@ function close() {
     <form :id="formId" class="import-form" @submit.prevent="submit">
       <p class="import-note">
         <span class="note-ico" aria-hidden="true">⇧</span>
-        <span>请先<button type="button" :disabled="!canImport || busy || templateBusy" @click="emit('download')">{{ templateBusy ? '正在下载模板…' : '下载模板' }}</button>并按字段填写，支持 .xlsx / .xls / .csv，单次最多导入 500 行。遇到同名或多规格商品，请将导出表商品名称批注里的 SKU 编码填入商品名称列。</span>
+        <span>请先<button type="button" :disabled="!canImport || busy || templateBusy" @click="emit('download')">{{ templateBusy ? '正在下载模板…' : '下载模板' }}</button>并按字段填写，支持 .xlsx / .xls / .csv，单次最多导入 500 行。同名或多规格商品请填写 SKU 编码。编码与其他商品重名时，在编码前加 SKU:。</span>
       </p>
       <input ref="picker" type="file" hidden accept=".xlsx,.xls,.csv" :disabled="busy" aria-label="选择在售商品导入文件" @change="selectFile" />
       <button

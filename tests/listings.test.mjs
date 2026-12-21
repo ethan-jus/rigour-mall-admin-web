@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { listingChoiceCounts, listingChoices } from '../src/views/listingSelection.ts'
+import { listingChoiceCounts, listingChoices, supplierLabels } from '../src/views/listingSelection.ts'
 import { newRequestKey } from '../src/api/http.ts'
 import { exportListings, listingUnit } from '../src/api/listingExport.ts'
 import { listingImportOptions, listingLabels, listingStatusActions, listingStatusOptions, loadListingLabels, promotionUnitLabel } from '../src/api/listingDisplay.ts'
@@ -376,4 +376,29 @@ test('在售模板及清单不将非工作簿响应或空附件保存为成功�
   await assert.rejects(downloadListingTemplate(), /模板/)
   await assert.rejects(downloadListingTemplate(), /模板/)
   await assert.rejects(exportListings(), /Excel/)
+})
+
+test('输入其他商品的已占用或不可用编码时不能直接绑定同名商品，选择顺序和大小写不影响判断', () => {
+  const named = { productCode: 'B', productName: 'QA002', categoryEnabled: true, skus: [{ skuCode: 'QF001' }] }
+  for (const categoryEnabled of [true, false]) {
+    const coded = { productCode: 'A', productName: '台呢', categoryEnabled, skus: [{ skuCode: 'QA002', alreadyListed: true }] }
+    for (const products of [[named, coded], [coded, named]]) {
+      const result = listingChoices(products, ' qa002 ')
+      assert.equal(result.match, null)
+      assert.match(result.message, /请选择具体规格/)
+      assert.match(result.message, categoryEnabled ? /全部添加/ : /品类未启用/)
+      assert.equal(result.choices[0].skuCode, 'QF001')
+      assert.equal(listingChoices(products, 'QF001').match.skuCode, 'QF001')
+    }
+  }
+})
+
+test('供应商显示唯一简称，重名和空白回退全名，保持编码关联', () => {
+  const labels = supplierLabels([
+    { supplierCode: '1', supplierName: '甲公司', supplierShortName: '甲' },
+    { supplierCode: '2', supplierName: '乙公司', supplierShortName: '同名' },
+    { supplierCode: '3', supplierName: '丙公司', supplierShortName: ' 同名 ' },
+    { supplierCode: '4', supplierName: '丁公司', supplierShortName: ' ' },
+  ])
+  assert.deepEqual([...labels.values()], ['甲', '乙公司', '丙公司', '丁公司'])
 })

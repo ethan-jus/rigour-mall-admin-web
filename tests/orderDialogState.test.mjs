@@ -894,6 +894,33 @@ test('账期启用和默认选择须有生效合同，权限不足或模板状�
   assert.equal(state.canPrefer(state.modes[2]), false)
 })
 
+test('仅有账期权限也能读取已生效的档位，不加载合同正文，保存不携带就绪声明', async t => {
+  const modes = [
+    { termCode: 'CASH', name: '现金', days: 0, enabled: true },
+    { termCode: 'COD', name: '货到付款', days: 7, enabled: false, templateCode: 'T_COD' },
+    { termCode: 'T15', name: '十五天', days: 15, enabled: false, templateCode: 'TEMPLATE_15' },
+  ]
+  const input = { version: 1, defaultTermCode: 'CASH', modes, contractReadyTerms: ['COD'] }
+  const writes = []
+  t.mock.method(globalThis, 'fetch', async (url, init) => {
+    assert.match(url, /credit\/account-rules$/)
+    if (init.method === 'PUT') writes.push(JSON.parse(init.body))
+    return Response.json(input)
+  })
+  const { state } = await dialog(t, 'OrderAccountSettingsDialog', { labels: {} },
+    { orders: 'ALL', 'orders.accountRules': 'ALL' })
+  await setImmediate()
+  assert.equal(state.missingContract(state.modes[1]), false)
+  assert.equal(state.missingContract(state.modes[2]), true)
+  state.modes[1].enabled = true
+  state.preferred = 1
+  state.save()
+  await setImmediate()
+  assert.equal(writes.length, 1)
+  assert.equal(writes[0].modes[1].preferred, true)
+  assert.equal(writes[0].contractReadyTerms, undefined)
+})
+
 test('刷新合同期间和刷新失败后不拿上次生效版本判断启用资格', async t => {
   const load = Promise.withResolvers()
   const fetch = t.mock.method(globalThis, 'fetch', async () => fetch.mock.callCount() === 0
@@ -948,4 +975,28 @@ test('翻页插入订单后先清理过期总额，全量读取失败时禁止�
   assert.equal(state.table.page, 1)
   assert.equal(state.table.stats.totalPayableAmount, 210)
   assert.equal(state.overview.totalPayableAmount, 309)
+})
+
+test('供应商账款待开票按原型显示，点击只切换已提交筛选的进项票状态', async t => {
+  const applied = { keyword: '验收', status: 'OPEN', settlementMode: 'MONTHLY', invoiceStatus: 'ISSUED' }
+  const queries = []
+  const { state, inputs, session } = await dialog(t, 'LedgerHeader', {
+    kind: 'payables', applied, summary: { pendingInvoiceCount: 2 }, busy: false, exporting: false,
+    labels: { finance_invoice_status: [{ code: 'PENDING', label: '待开票' }, { code: 'ISSUED', label: '已开票' }] },
+    onSearch: filters => queries.push(filters),
+  }, { payables: 'ALL' })
+  const card = state.cards.at(-1)
+  assert.deepEqual([card.name, card.foot, card.value, card.unit], ['待开票', '进项发票', 2, '单'])
+  assert.deepEqual(state.invoiceStates.map(i => i.label), ['待开票', '已开票'])
+  state.draft.keyword = '未提交'
+  state.showPendingInvoices()
+  assert.deepEqual(queries, [{ ...applied, invoiceStatus: 'PENDING' }])
+  inputs.busy = true
+  await nextTick()
+  state.showPendingInvoices()
+  inputs.busy = false
+  session.staff.value.permissions = {}
+  await nextTick()
+  state.showPendingInvoices()
+  assert.equal(queries.length, 1)
 })

@@ -1,5 +1,6 @@
+import { readFinance, type FinanceMoney } from './financeMoney.ts'
 import { dictLabels, loadDicts, type DictMap } from './dicts.ts'
-import { downloadFile, newRequestKey, query, read, request } from './http.ts'
+import { downloadFile, newRequestKey, query, request } from './http.ts'
 import type { Page } from './system.ts'
 import type { InvoiceStatus } from './orders.ts'
 
@@ -70,7 +71,7 @@ export interface Invoice extends InvoiceEdit {
   /** 进项发票关联的供应商账款编号。 */
   payableNo: string | null
   /** 含税开票金额，单位元。 */
-  totalAmount: number
+  totalAmount: FinanceMoney
   /** 申请所在的开票阶段。 */
   status: InvoiceStage
   /** 发票原件上的号码，未登记时为空。 */
@@ -91,7 +92,7 @@ export interface InvoicePage extends Page<Invoice> {
     /** 供应商进项发票数。 */
     supplierCount: number
     /** 累计含税金额，单位元。 */
-    totalAmount: number
+    totalAmount: FinanceMoney
     /** 税率编码及对应发票张数。 */
     taxRates: { taxRate: string | null; count: number }[]
   }
@@ -186,7 +187,7 @@ function params(status: InvoiceStage, filters: InvoiceFilters, page?: number) {
 }
 
 export function getInvoices(status: InvoiceStage, filters: InvoiceFilters, page: number) {
-  return read<InvoicePage>(base + '?' + params(status, filters, page))
+  return readFinance<InvoicePage>(base + '?' + params(status, filters, page))
 }
 
 export function exportInvoices(status: InvoiceStage, filters: InvoiceFilters) {
@@ -194,7 +195,7 @@ export function exportInvoices(status: InvoiceStage, filters: InvoiceFilters) {
 }
 
 export async function getInvoice(no: string) {
-  const result = await read<InvoiceDetail>(invoicePath(no))
+  const result = await readFinance<InvoiceDetail>(invoicePath(no))
   if (result.requestNo !== no) throw new Error('发票申请编号不匹配，请刷新列表。')
   return result
 }

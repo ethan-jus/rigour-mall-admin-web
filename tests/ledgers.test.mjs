@@ -1,3 +1,4 @@
+import { formatFinanceAmount } from '../src/api/financeMoney.ts'
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import {
@@ -248,4 +249,29 @@ test('账期流水来源异常时不误标为银行收款，已核实的渠道�
   const unmatched = { ...credit, paidAmount: 4.07, status: 'PAID', receiptWarning: '缺少原流水' }
   assert.equal(receiptTransactionLabel(unmatched), '交易流水号')
   assert.equal(receiptTransactionLabel({ ...unmatched, paymentTxnNo: ' ' }), '交易流水号')
+})
+
+test('原始 JSON 大额保留到分，列表、勾选合计、回填和提交金额一致', async t => {
+  const values = ['70368744177664.01', '9999999999999999.99']
+  let value
+  t.mock.method(globalThis, 'fetch', async (path, init) => {
+    if (init.method === 'POST') {
+      assert.equal(JSON.parse(init.body).amount, value)
+      return Response.json({ confirmedCount: 1 })
+    }
+    return new Response('{"items":[{"unpaidAmount":' + value + '}],"summary":{"totalAmount":' + value + '}}')
+  })
+  for (value of values) {
+    const page = await getLedger('receivables', {})
+    const row = { ...credit, ...page.items[0] }
+    assert.equal(page.summary.totalAmount, value)
+    assert.equal(ledgerForm(row).amount, value)
+    assert.equal(collectionTotal([row]), value)
+    assert.equal(formatFinanceAmount(row.unpaidAmount), value === values[0] ? '¥70,368,744,177,664.01' : '¥9,999,999,999,999,999.99')
+    const command = validateConfirmation(row, { ...form, amount: value })
+    await ledgerWriter().confirm('receivables', row.receivableNo, command)
+    assert.throws(() => validateConfirmation(row, { ...form, amount: '70368744177664.02' }), /剩余金额|一次全额/)
+  }
+  assert.equal(collectionTotal(values.map(unpaidAmount => ({ unpaidAmount }))), '10070368744177664.00')
+  assert.equal(collectionTotal([{ unpaidAmount: Number(values[0]) }]), null)
 })

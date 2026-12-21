@@ -37,6 +37,7 @@ import { useTask } from '../task'
 import { resolveListPage, type PageTurn } from '../api/listPage'
 import { toast } from '../toast'
 import ListingDetail from '../views/ListingDetail.vue'
+import { supplierLabels } from '../views/listingSelection'
 import ListingEditor from '../views/ListingEditor.vue'
 
 const ListingImportDialog = defineAsyncComponent(() => import('../views/ListingImportDialog.vue'))
@@ -61,6 +62,7 @@ const table = ref<ListingPage | null>(null)
 const labels = ref(listingLabels({}))
 const categories = ref<CategoryOption[]>([])
 const suppliers = ref<SupplierOption[]>([])
+const supplierNames = computed(() => supplierLabels(suppliers.value))
 const dialog = ref<Dialog | null>(null)
 // 每次打开单独跟踪读取，关闭后允许立即重开，旧请求不再回填或报错。
 const detailTask = shallowRef<ReturnType<typeof useTask>>()
@@ -376,7 +378,7 @@ onMounted(() => {
           <select v-else v-model="filters.supplierCode" :disabled="supplierLoading">
             <option value="">全部供应商</option>
             <option v-for="supplier in suppliers" :key="supplier.supplierCode" :value="supplier.supplierCode">
-              {{ supplier.supplierName }}
+              {{ supplierNames.get(supplier.supplierCode) }}
             </option>
           </select>
         </label>
@@ -437,7 +439,7 @@ onMounted(() => {
               <td class="money">{{ currency.format(row.baseSalePrice) }} / {{ productUnitLabel(labels.productUnit, row.baseUnit) || '—' }}</td>
               <td class="money">{{ row.costPrice == null ? '—' : currency.format(row.costPrice) }}</td>
               <td>{{ listingUnit(row, labels.unit.CASE, labels.productUnit) }}</td>
-              <td>{{ row.supplierName || '—' }}</td>
+              <td :title="row.supplierName || undefined">{{ (row.supplierCode && supplierNames.get(row.supplierCode)) || row.supplierName || '—' }}</td>
               <td>
                   <b :class="{ 'listing-stock-low': row.stockWarning && row.stockQuantity != null }">{{ listingQuantity(row.stockQuantity) }}</b>
                   <span v-if="row.stockWarning && row.stockQuantity != null" class="listing-stock-low" title="达到或低于安全库存" aria-label="低库存"> ⚠</span>

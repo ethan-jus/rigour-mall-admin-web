@@ -4,7 +4,7 @@ import { formatCatalogTime } from '../api/catalogTime'
 import { dictLabel, type DictMap } from '../api/dicts'
 import { invoiceTaxLabel, invoiceText } from '../api/invoices'
 import { getLedgerDetail, ledgerDicts, ledgerWriter, statusGroup, type LedgerDetail } from '../api/ledgers'
-import { formatOrderAmount as money } from '../api/orderDisplay'
+import { formatFinanceAmount as money } from '../api/financeMoney'
 import EditorDialog from '../components/EditorDialog.vue'
 import { hasGlobalPermission as can } from '../router'
 import { validateRequired } from '../fieldValidation'
@@ -137,7 +137,7 @@ onMounted(load)
       <section v-if="form && allowed" class="entry">
         <fieldset v-if="!supplement" ref="fields" class="form-grid">
           <label class="field"><span>本次{{ verb }}金额（元） *</span>
-            <input required type="number" min="0.01" :max="account.unpaidAmount" step="0.01" :readonly="incoming" :disabled="action.busy.value"
+            <input required type="text" inputmode="decimal" maxlength="19" pattern="[0-9]{1,16}([.][0-9]{1,2})?" :readonly="incoming" :disabled="action.busy.value"
               :value="form.amount" @input="form.amount = ($event.target as HTMLInputElement).value" />
             <small v-if="receive?.payMode === 'CREDIT'">账期订单须一次全额收款</small>
           </label>
