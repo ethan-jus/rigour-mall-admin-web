@@ -19,8 +19,8 @@ function shanghaiTime(value: string) {
 export function hotManualDraft(detail?: HotManualRow) {
   return {
     saleProductNo: detail?.saleProductNo ?? '',
-    rowNo: detail?.rowNo ?? 1,
-    position: detail?.position ?? 1,
+    rowNo: detail?.rowNo || 1,
+    position: detail?.position || 1,
     startAt: inputTime(detail?.startAt),
     endAt: inputTime(detail?.endAt),
   }

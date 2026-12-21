@@ -31,7 +31,9 @@ const notices = ref<HomeNotices>()
 const homeHot = ref<HomeHotProducts>()
 const manualPage = ref(1)
 const thresholdInputs = ref<Record<string, string>>({})
-const editedThresholds = ref<Set<string>>(new Set())
+// 保留未保存修改时记录其基准版本，服务端并发变更后保存仍会触发 409。
+const editedThresholds = ref<Record<string, number | null>>({})
+const modeBaseVersion = ref<number>()
 const editor = ref<{ detail?: HotManualRow }>()
 const confirm = ref<Confirmation>()
 const labels = ref<HotLabels>(hotLabels({}))
@@ -77,13 +79,20 @@ async function refresh(page = manualPage.value) {
   if (mode.status === 'fulfilled') {
     const keepSelection = modeDirty.value
     modeView.value = mode.value
-    if (!keepSelection) selectedMode.value = mode.value.mode
+    if (!keepSelection) {
+      selectedMode.value = mode.value.mode
+      modeBaseVersion.value = undefined
+    }
   } else modeView.value = undefined
   thresholds.value = thresholdList.status === 'fulfilled' ? thresholdList.value : undefined
   if (thresholds.value) {
-    thresholdInputs.value = mergeThresholdInputs(thresholds.value.items, editedThresholds.value, thresholdInputs.value)
+    thresholdInputs.value = mergeThresholdInputs(
+      thresholds.value.items, new Set(Object.keys(editedThresholds.value)), thresholdInputs.value,
+    )
     const present = new Set(thresholds.value.items.map(row => row.saleProductNo))
-    editedThresholds.value = new Set([...editedThresholds.value].filter(no => present.has(no)))
+    editedThresholds.value = Object.fromEntries(
+      Object.entries(editedThresholds.value).filter(([no]) => present.has(no)),
+    )
   }
   notices.value = noticeList.status === 'fulfilled' ? noticeList.value : undefined
   homeHot.value = hotHome.status === 'fulfilled' ? hotHome.value : undefined
@@ -139,26 +148,44 @@ onBeforeUnmount(() => {
   window.clearTimeout(timer)
 })
 
+function markMode() {
+  if (modeBaseVersion.value === undefined && modeView.value) modeBaseVersion.value = modeView.value.version
+}
+
 function saveMode() {
   const view = modeView.value
   if (!view || !modeDirty.value || !can('banners.hot.mode')) return
   const target = selectedMode.value
+  const version = modeBaseVersion.value ?? view.version
   runMode(async () => {
     try {
-      await saveHotMode(view.version, target)
+      await saveHotMode(version, target)
     } catch (cause) {
       if (cause instanceof ApiError && cause.status === 409) {
         throw new Error(`${cause.message}。已请求最新配置，请核对后重试。`)
       }
       throw cause
     } finally {
+      modeBaseVersion.value = undefined
       await refresh()
     }
   }, `已切换为${labels.value.modes[target] || target}`)
 }
 
-function markThreshold(saleProductNo: string) {
-  editedThresholds.value = new Set(editedThresholds.value).add(saleProductNo)
+function markThreshold(saleProductNo: string, version: number | null) {
+  if (saleProductNo in editedThresholds.value) return
+  editedThresholds.value = { ...editedThresholds.value, [saleProductNo]: version }
+}
+
+function clearThresholdEdit(saleProductNo: string) {
+  const next = { ...editedThresholds.value }
+  delete next[saleProductNo]
+  editedThresholds.value = next
+}
+
+function slotText(row: Pick<HotManualRow, 'rowNo' | 'position'>) {
+  return row.rowNo && row.position
+    ? `第 ${row.rowNo} 排 · ${row.position === 1 ? '左' : '右'}` : '待补齐排位'
 }
 
 function saveThreshold(row: HotThresholdRow) {
@@ -170,16 +197,18 @@ function saveThreshold(row: HotThresholdRow) {
     toast(cause instanceof Error ? cause.message : '阈值无效', 'error')
     return
   }
+  const base = row.saleProductNo in editedThresholds.value
+    ? editedThresholds.value[row.saleProductNo] : row.version
   run(async () => {
     try {
-      await saveHotThreshold(row.saleProductNo, threshold, row.version)
+      await saveHotThreshold(row.saleProductNo, threshold, base)
     } catch (cause) {
       if (cause instanceof ApiError && cause.status === 409) {
         throw new Error(`${cause.message}。已请求最新数据，请核对后重试。`)
       }
       throw cause
     } finally {
-      editedThresholds.value = new Set([...editedThresholds.value].filter(no => no !== row.saleProductNo))
+      clearThresholdEdit(row.saleProductNo)
       await refresh()
     }
   }, '阈值已保存')
@@ -285,6 +314,7 @@ function applyConfirmation() {
             <input
               v-model="selectedMode" type="radio" name="hot-mode" :value="mode"
               :disabled="!can('banners.hot.mode') || modeBusy"
+              @change="markMode"
             />
             <div>
               <strong>{{ labels.modes[mode] || mode }}</strong>
@@ -348,7 +378,7 @@ function applyConfirmation() {
               <input
                 v-model="thresholdInputs[row.saleProductNo]" type="number" min="0" step="1"
                 :disabled="!can('banners.hot.threshold') || busy"
-                @input="markThreshold(row.saleProductNo)"
+                @input="markThreshold(row.saleProductNo, row.version)"
               />
             </label>
             <button
@@ -391,7 +421,7 @@ function applyConfirmation() {
               alt="" loading="lazy" referrerpolicy="no-referrer"
             />
             <span v-else>暂无图片</span>
-            <b>第 {{ row.rowNo }} 排 · {{ row.position === 1 ? '左' : '右' }}</b>
+            <b>{{ slotText(row) }}</b>
           </div>
           <div class="info">
             <div class="title-row">
@@ -445,7 +475,7 @@ function applyConfirmation() {
     <div class="confirmation">
       <strong>
         {{ confirm.row.productName || confirm.row.saleProductNo }}
-        · 第 {{ confirm.row.rowNo }} 排{{ confirm.row.position === 1 ? '左' : '右' }}列
+        · {{ slotText(confirm.row) }}
       </strong>
       <p v-if="confirm.kind === 'delete'">删除后将从手动热销配置移除，页面无法恢复。</p>
       <p v-else-if="confirm.kind === 'enable'">生效后仅在排期内且商品公开可买时展示；与已生效排期冲突时将被拒绝。</p>

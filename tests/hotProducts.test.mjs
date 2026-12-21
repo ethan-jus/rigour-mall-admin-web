@@ -95,6 +95,10 @@ test('manual hot config validates product, row, position and Shanghai schedule',
   })
   assert.equal(hotManualDraft().rowNo, 1)
   assert.equal(hotManualDraft().position, 1)
+  const legacy = hotManualDraft({ ...row, saleProductNo: 'ZS88101', rowNo: 0, position: 0, startAt: '', endAt: '' })
+  assert.equal(legacy.rowNo, 1)
+  assert.equal(legacy.position, 1)
+  assert.equal(legacy.startAt, '')
 })
 
 test('threshold input accepts only integers from 0 to one billion', () => {
