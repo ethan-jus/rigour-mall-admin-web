@@ -66,7 +66,7 @@ export interface Invoice extends InvoiceEdit {
   businessType: 'MERCHANT_ORDER' | 'SUPPLIER_PAYABLE'
   /** 申请企业、个人或供应商名称。 */
   applicant: string | null
-  /** 一张销项发票可关联多张销售订单。 */
+  /** 商户发票只关联一笔订单。数组保留历史异常记录的原始关联。 */
   orderNos: string[]
   /** 进项发票关联的供应商账款编号。 */
   payableNo: string | null
@@ -208,16 +208,36 @@ export async function getInvoiceFile(no: string, versionNo: number) {
   return body
 }
 
-export function canOperateInvoice(row: Invoice, code: string, can: (permission: string) => boolean) {
-  const page = row.status === 'ISSUED' ? 'invoiceDone' : row.status === 'PENDING' ? 'invoicePending' : null
-  return !!page && code.startsWith(page + '.') && can(page) && can(code) && Array.isArray(row.actions) && row.actions.includes(code)
+/** 先校验原始关联数，不通过去重、过滤或截取首项把异常申请当作单笔申请。 */
+export function validInvoiceOrders(numbers: unknown): numbers is [string] {
+  return Array.isArray(numbers) && numbers.length === 1 &&
+    typeof numbers[0] === 'string' && /^[A-Za-z0-9_-]{1,32}$/.test(numbers[0])
 }
 
-/** 与登记时 InvoiceEligibility.lock 校验一致。只核对申请关联，不据此推算可开金额。 */
-export function validInvoiceOrders(numbers: string[]) {
-  return Array.isArray(numbers) && numbers.length > 0 && numbers.length <= 50 &&
-    numbers.every(no => typeof no === 'string' && /^[A-Za-z0-9_-]{1,32}$/.test(no)) &&
-    new Set(numbers).size === numbers.length
+/** 管理端只检查关联结构，订单归属、可开金额与最终资格由服务端复核。 */
+export function invoiceOrderNo(row: Invoice) {
+  return row.businessType === 'MERCHANT_ORDER' && !row.payableNo && validInvoiceOrders(row.orderNos)
+    ? row.orderNos[0] : undefined
+}
+
+/** 审计展示保留原顺序和重复项，异常值仅作为文本，不能触发跳转。 */
+export function invoiceOrderText(numbers: unknown) {
+  const text = (no: unknown) => typeof no === 'string' ? invoiceText(no) : '-'
+  return Array.isArray(numbers) ? numbers.map(text).join('、') || '-' : text(numbers)
+}
+
+export function canOperateInvoice(row: Invoice, code: string, can: (permission: string) => boolean) {
+  const page = row.status === 'ISSUED' ? 'invoiceDone' : row.status === 'PENDING' ? 'invoicePending' : null
+  if (!page || !code.startsWith(page + '.') || !can(page) || !can(code) ||
+      !Array.isArray(row.actions) || !row.actions.includes(code)) return false
+  switch (code) {
+    case 'invoicePending.edit':
+    case 'invoicePending.issue': return !!invoiceOrderNo(row)
+    case 'invoiceDone.replace': return row.businessType === 'SUPPLIER_PAYABLE' ? !!row.payableNo?.trim() : !!invoiceOrderNo(row)
+    case 'invoicePending.delete': return row.businessType === 'MERCHANT_ORDER'
+    case 'invoiceDone.preview': return true
+    default: return false
+  }
 }
 
 /** 同一表单完全相同的失败请求沿用原防重键，变更登记信息或重选文件时另取新键。 */

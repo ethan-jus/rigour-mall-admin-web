@@ -46,22 +46,28 @@ test('财务对话框按各自权限渲染，供应商换件回填实际票面�
   assert.doesNotMatch(denied, /发票查看|下载原件/)
   const granted = await render('InvoiceFileActions', file, ['invoiceDone.preview', 'invoiceDone'])
   assert.match(granted, /下载原件/)
-  const merchant = { row: { status: 'PENDING', orderNos: ['DD-A', 'DD-B'] }, openingOrder: 'DD-A' }
+  const merchant = { row: { status: 'PENDING', businessType: 'MERCHANT_ORDER', orderNos: ['DD-A'] }, openingOrder: 'DD-A' }
   const links = await render('InvoiceRelations', merchant, ['invoicePending', 'orders'])
-  assert.equal(links.match(/<button /g)?.length, 2)
+  assert.equal(links.match(/<button /g)?.length, 1)
   assert.equal(links.match(/正在打开/g)?.length, 1)
   assert.match(links, /aria-busy="true"[^>]*>DD-A/)
-  assert.match(links, /aria-busy="false"[^>]*>DD-B/)
-  const repeated = { ...merchant, detail: true, row: { ...merchant.row, orderNos: ['DD-A', 'DD-A', '', 'DD-B'] } }
-  const selected = await render('InvoiceRelations', repeated, ['invoicePending', 'orders'])
-  assert.equal(selected.match(/<button /g)?.length, 2)
-  assert.match(selected, /正在打开… · DD-A.*查看关联订单完整详情 · DD-B/s)
+  const single = await render('InvoiceRelations', { ...merchant, detail: true, openingOrder: '' }, ['invoicePending', 'orders'])
+  assert.equal(single.match(/<button /g)?.length, 1)
+  assert.match(single, /查看关联订单完整详情 →/)
+  for (const orderNos of [[], null, ['DD-A', 'DD-A'], ['DD-A', 'DD-B'], ['DD-A', '', 'DD-B']]) {
+    const abnormal = { ...merchant, row: { ...merchant.row, orderNos } }
+    const history = await render('InvoiceRelations', abnormal, ['invoicePending', 'orders'])
+    assert.match(history, /历史关联异常/)
+    if (orderNos?.length) assert.ok(history.includes(orderNos.map(no => no || '-').join('、')))
+    assert.doesNotMatch(history, /<button|正在打开/)
+    assert.doesNotMatch(await render('InvoiceRelations', { ...abnormal, detail: true }, ['invoicePending', 'orders']), /<button/)
+  }
   for (const denied of [['invoicePending'], ['invoiceDone', 'orders']]) {
     const text = await render('InvoiceRelations', merchant, denied)
-    assert.doesNotMatch(text, /<button|正在打开/)
-    assert.match(text, /DD-A.*DD-B/)
+    assert.doesNotMatch(text, /<button|正在打开|历史关联异常/)
+    assert.match(text, /DD-A/)
   }
-  const supplier = { row: { status: 'ISSUED', payableNo: 'AP-1', orderNos: [] }, openingOrder: '' }
+  const supplier = { row: { status: 'ISSUED', businessType: 'SUPPLIER_PAYABLE', payableNo: 'AP-1', orderNos: [] }, openingOrder: '' }
   const linked = await render('InvoiceRelations', supplier, ['invoiceDone', 'payables'])
   assert.match(linked, /应付单号.*<button [^>]*>AP-1/)
   const plain = await render('InvoiceRelations', supplier, ['invoiceDone', 'payables.invoice'])
@@ -136,8 +142,17 @@ test('发票台账按入口渲染详情、编辑、上传和删除，详情只�
   assert.match(limited, /RECORD DETAIL · 已开票列表.*查看 · 示例抬头.*申请单号.*业务类型.*申请方.*关联商户订单.*DD1、DD2.*发票抬头.*纳税人识别号.*开票金额.*108.05.*发票类型.*税率.*0%.*当前状态.*申请时间.*发票号码.*开票日期.*发票原件.*接收邮箱.*记录 ID：KP001.*关闭/s)
   assert.doesNotMatch(limited, /查看关联订单完整详情|测试原件.pdf|编辑该记录/)
   for (const code of ['invoiceDone.preview', 'invoiceDone.replace', 'orders']) permissions.add(code)
+  const historical = await render()
+  assert.match(historical, /历史关联异常.*关联商户订单.*DD1、DD2.*测试原件.pdf/s)
+  assert.doesNotMatch(historical, /查看关联订单完整详情|编辑该记录/)
+  const refused = await render('upload')
+  assert.match(refused, /历史关联异常/)
+  assert.doesNotMatch(refused, /type="file"|保存上传发票/)
+  row.orderNos = ['DD1']
   const issued = await render()
-  assert.match(issued, /测试原件.pdf.*查看关联订单完整详情 · DD1.*查看关联订单完整详情 · DD2.*编辑该记录/s)
+  assert.match(issued, /测试原件.pdf.*查看关联订单完整详情 →.*编辑该记录/s)
+  assert.equal(issued.match(/查看关联订单完整详情/g)?.length, 1)
+  assert.doesNotMatch(issued, /历史关联异常/)
   assert.match(await render('upload'), /替换发票原件.*保存上传发票/s)
   assert.doesNotMatch(issued, /确认删除|确认撤销|撤销申请|保存修改/)
   assert.doesNotMatch(await render('delete'), /确认删除|将从列表移除/)
@@ -151,13 +166,26 @@ test('发票台账按入口渲染详情、编辑、上传和删除，详情只�
   assert.match(await render('edit'), /EDIT RECORD.*编辑 · 待开票列表.*记录 ID：KP001.*保存修改/s)
   assert.match(await render('delete'), /DELETE CONFIRMATION.*删除确认.*示例抬头.*取消.*确认删除/s)
   assert.match(await render('upload'), /INVOICE ORIGINAL.*申请单号.*申请类型.*关联商户订单.*申请方.*保存上传发票/s)
-  for (const numbers of [[], ['DD1', 'DD1'], [null], ['DD/1'], ['D'.repeat(33)],
-    Array.from({ length: 51 }, (_, i) => 'DD' + i)]) {
+  for (const numbers of [null, [], 'DD1', ['DD1', 'DD2'], ['DD1', 'DD1'], ['DD1', null], [null], ['DD/1'], ['D'.repeat(33)],
+    Array.from({ length: 50 }, (_, i) => 'DD' + i)]) {
     row.orderNos = numbers
-    const blocked = await render('upload')
-    assert.match(blocked, /请核对原申请，本次不能登记开票/)
-    assert.doesNotMatch(blocked, /type="file"/)
+    const detail = await render()
+    assert.match(detail, /历史关联异常/)
+    assert.doesNotMatch(detail, /查看关联订单完整详情|编辑该记录/)
+    for (const mode of ['edit', 'upload']) {
+      const blocked = await render(mode)
+      assert.match(blocked, /每张商户发票只能关联一笔有效订单/)
+      assert.doesNotMatch(blocked, /type="file"|保存修改|保存上传发票/)
+    }
+    assert.match(await render('delete'), /历史关联异常.*确认删除/s)
   }
-  row.orderNos = Array.from({ length: 50 }, (_, i) => 'DD' + i)
-  assert.match(await render('upload'), /type="file"/)
+  permissions.delete('invoicePending.delete')
+  assert.doesNotMatch(await render('delete'), /确认删除/)
+  Object.assign(row, { status: 'ISSUED', businessType: 'SUPPLIER_PAYABLE', payableNo: 'AP1', orderNos: [],
+    actions: ['invoiceDone.replace'] })
+  permissions.add('payables')
+  const supplier = await render()
+  assert.match(supplier, /关联供应商账款.*AP1.*查看关联账款完整详情.*编辑该记录/s)
+  assert.doesNotMatch(supplier, /历史关联异常|查看关联订单完整详情/)
+  assert.match(await render('upload'), /type="file".*保存上传发票/s)
 })

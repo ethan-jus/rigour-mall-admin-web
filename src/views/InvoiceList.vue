@@ -253,7 +253,7 @@ onMounted(() => load())
               <tr v-if="!table.items.length"><td colspan="13"><div class="empty-state" role="status">暂无符合条件的发票。</div></td></tr>
               <tr v-for="(row, index) in table.items" :key="row.requestNo">
                 <td class="idx">{{ (table.page - 1) * table.size + index + 1 }}</td>
-                <td v-if="row.payableNo">
+                <td v-if="row.businessType === 'SUPPLIER_PAYABLE'">
                   -<small class="cell-sub">登记时间 {{ invoiceText(formatCatalogTime(row.createdAt)) }}</small>
                 </td>
                 <td v-else><b>{{ invoiceText(row.requestNo) }}</b><small class="cell-sub">{{ invoiceText(formatCatalogTime(row.createdAt)) }}</small></td>

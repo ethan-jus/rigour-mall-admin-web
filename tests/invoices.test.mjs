@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { canOperateInvoice, exportInvoices, getInvoices, invoiceCardCounts, invoiceLabels, invoiceOriginal, invoiceTaxLabel, invoiceTaxOptions, invoiceTaxSummary, invoiceText, invoiceWriter, loadInvoiceLabels } from '../src/api/invoices.ts'
+import { canOperateInvoice, invoiceOrderNo, invoiceOrderText, validInvoiceOrders, exportInvoices, getInvoices, invoiceCardCounts, invoiceLabels, invoiceOriginal, invoiceTaxLabel, invoiceTaxOptions, invoiceTaxSummary, invoiceText, invoiceWriter, loadInvoiceLabels } from '../src/api/invoices.ts'
 import { checkInvoiceFile, invoiceAccept } from '../src/views/invoiceFile.ts'
 
 test('待开与已开票的卡片数量按已选业务过滤，保留其他页签计数，未加载不显示零张', () => {
@@ -33,7 +33,7 @@ test('发票原件按入口校验后缀、空文件、大小、PDF 开头和结�
 test('发票权限取页面、动作与单据允许操作的交集，已开票禁止编辑删除', () => {
   const permissions = new Set(['invoiceDone', 'invoiceDone.preview', 'invoicePending', 'invoicePending.edit'])
   const can = p => permissions.has(p)
-  const pending = { status: 'PENDING', actions: ['invoicePending.edit', 'invoicePending.issue'] }
+  const pending = { status: 'PENDING', businessType: 'MERCHANT_ORDER', orderNos: ['DD1'], actions: ['invoicePending.edit', 'invoicePending.issue'] }
   assert.equal(canOperateInvoice(pending, 'invoicePending.edit', can), true)
   assert.equal(canOperateInvoice(pending, 'invoicePending.issue', can), false)
   assert.equal(canOperateInvoice(pending, 'invoicePending.delete', () => true), false)
@@ -44,6 +44,40 @@ test('发票权限取页面、动作与单据允许操作的交集，已开票�
   assert.equal(canOperateInvoice({ ...pending, status: 'UNKNOWN' }, 'invoicePending.edit', can), false)
   permissions.delete('invoiceDone')
   assert.equal(canOperateInvoice(issued, 'invoiceDone.preview', can), false)
+})
+
+test('商户发票严格校验原关联数组，异常单仅可按权限撤销申请或查看原件，供应商按账款处理', () => {
+  const actions = ['invoicePending.edit', 'invoicePending.issue', 'invoicePending.delete', 'invoiceDone.preview', 'invoiceDone.replace']
+  const pending = { status: 'PENDING', businessType: 'MERCHANT_ORDER', orderNos: ['DD1'], actions }
+  const issued = { ...pending, status: 'ISSUED' }
+  const can = () => true
+  for (const no of ['A', 'DD-01_2', 'D'.repeat(32)]) {
+    assert.equal(validInvoiceOrders([no]), true)
+    assert.equal(invoiceOrderNo({ ...pending, orderNos: [no] }), no)
+  }
+  assert.equal(canOperateInvoice(pending, 'invoicePending.issue', can), true)
+  assert.equal(canOperateInvoice(issued, 'invoiceDone.replace', can), true)
+  for (const orderNos of [null, undefined, 'DD1', [], [''], ['  '], [null], [1], ['D'.repeat(33)], ['DD/1'],
+    ['DD1', 'DD2'], ['DD1', 'DD1'], ['DD1', ''], [null, 'DD1'], Array.from({ length: 50 }, (_, i) => 'DD' + i)]) {
+    const application = { ...pending, orderNos }
+    const invoice = { ...issued, orderNos }
+    assert.equal(validInvoiceOrders(orderNos), false)
+    assert.equal(invoiceOrderNo(application), undefined)
+    assert.equal(canOperateInvoice(application, 'invoicePending.issue', can), false)
+    assert.equal(canOperateInvoice(application, 'invoicePending.edit', can), false)
+    assert.equal(canOperateInvoice(application, 'invoicePending.delete', can), true)
+    assert.equal(canOperateInvoice(application, 'invoicePending.delete', code => code !== 'invoicePending.delete'), false)
+    assert.equal(canOperateInvoice(invoice, 'invoicePending.delete', can), false)
+    assert.equal(canOperateInvoice(invoice, 'invoiceDone.replace', can), false)
+    assert.equal(canOperateInvoice(invoice, 'invoiceDone.preview', can), true)
+  }
+  assert.equal(invoiceOrderText(['DD2', 'DD1', '', null, 'DD2']), 'DD2、DD1、-、-、DD2')
+  assert.equal(invoiceOrderText(null), '-')
+  assert.equal(canOperateInvoice({ ...pending, payableNo: 'AP1' }, 'invoicePending.issue', can), false)
+  const supplier = { ...issued, businessType: 'SUPPLIER_PAYABLE', payableNo: 'AP1', orderNos: [] }
+  assert.equal(canOperateInvoice(supplier, 'invoiceDone.replace', can), true)
+  assert.equal(canOperateInvoice({ ...supplier, payableNo: null }, 'invoiceDone.replace', can), false)
+  assert.equal(canOperateInvoice({ ...supplier, status: 'PENDING' }, 'invoicePending.delete', can), false)
 })
 
 test('单据类型、税率和票种使用不同字典，停用税率可回显不可选，缺失分组提示重试', async t => {
