@@ -17,7 +17,7 @@ import { hasGlobalPermission as can } from '../router'
 import { useTask } from '../task'
 import { toast, useToastError } from '../toast'
 import { imageAddress, refreshDelay } from './bannerContent'
-import { hotPrice, manualEditable, parseThreshold } from './hotContent'
+import { hotPrice, manualEditable, mergeThresholdInputs, parseThreshold } from './hotContent'
 import HotManualEditor from './HotManualEditor.vue'
 
 type Confirmation = { kind: 'enable' | 'disable' | 'delete'; row: HotManualRow }
@@ -31,6 +31,7 @@ const notices = ref<HomeNotices>()
 const homeHot = ref<HomeHotProducts>()
 const manualPage = ref(1)
 const thresholdInputs = ref<Record<string, string>>({})
+const editedThresholds = ref<Set<string>>(new Set())
 const editor = ref<{ detail?: HotManualRow }>()
 const confirm = ref<Confirmation>()
 const labels = ref<HotLabels>(hotLabels({}))
@@ -74,14 +75,15 @@ async function refresh(page = manualPage.value) {
     manuals.value = manualList.value
   } else manuals.value = undefined
   if (mode.status === 'fulfilled') {
+    const keepSelection = modeDirty.value
     modeView.value = mode.value
-    selectedMode.value = mode.value.mode
+    if (!keepSelection) selectedMode.value = mode.value.mode
   } else modeView.value = undefined
   thresholds.value = thresholdList.status === 'fulfilled' ? thresholdList.value : undefined
   if (thresholds.value) {
-    thresholdInputs.value = Object.fromEntries(
-      thresholds.value.items.map(row => [row.saleProductNo, String(row.threshold)]),
-    )
+    thresholdInputs.value = mergeThresholdInputs(thresholds.value.items, editedThresholds.value, thresholdInputs.value)
+    const present = new Set(thresholds.value.items.map(row => row.saleProductNo))
+    editedThresholds.value = new Set([...editedThresholds.value].filter(no => present.has(no)))
   }
   notices.value = noticeList.status === 'fulfilled' ? noticeList.value : undefined
   homeHot.value = hotHome.status === 'fulfilled' ? hotHome.value : undefined
@@ -155,6 +157,10 @@ function saveMode() {
   }, `已切换为${labels.value.modes[target] || target}`)
 }
 
+function markThreshold(saleProductNo: string) {
+  editedThresholds.value = new Set(editedThresholds.value).add(saleProductNo)
+}
+
 function saveThreshold(row: HotThresholdRow) {
   if (!can('banners.hot.threshold')) return
   let threshold: number
@@ -173,6 +179,7 @@ function saveThreshold(row: HotThresholdRow) {
       }
       throw cause
     } finally {
+      editedThresholds.value = new Set([...editedThresholds.value].filter(no => no !== row.saleProductNo))
       await refresh()
     }
   }, '阈值已保存')
@@ -341,6 +348,7 @@ function applyConfirmation() {
               <input
                 v-model="thresholdInputs[row.saleProductNo]" type="number" min="0" step="1"
                 :disabled="!can('banners.hot.threshold') || busy"
+                @input="markThreshold(row.saleProductNo)"
               />
             </label>
             <button

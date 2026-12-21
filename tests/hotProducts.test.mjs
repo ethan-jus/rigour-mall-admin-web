@@ -8,7 +8,7 @@ import {
   updateHotManual,
 } from '../src/api/hotProducts.ts'
 import {
-  hotManualDraft, hotPrice, hotRows, manualEditable, parseThreshold, toHotManualConfig,
+  hotManualDraft, hotPrice, hotRows, manualEditable, mergeThresholdInputs, parseThreshold, toHotManualConfig,
 } from '../src/views/hotContent.ts'
 import { createUuidKey } from '../src/views/requestKey.ts'
 
@@ -105,6 +105,18 @@ test('threshold input accepts only integers from 0 to one billion', () => {
   for (const value of ['', ' ', '-1', '1.5', '1000000001', '1e3', 'abc', -1, 1.5, 1000000001]) {
     assert.throws(() => parseThreshold(value), /阈值/)
   }
+})
+
+test('background refresh keeps unsaved threshold edits and drops removed products', () => {
+  const items = [
+    { saleProductNo: 'SP1', threshold: 0 },
+    { saleProductNo: 'SP2', threshold: 5 },
+    { saleProductNo: 'SP3', threshold: 9 },
+  ]
+  const merged = mergeThresholdInputs(items, new Set(['SP1', 'SP3']), { SP1: '7', SP3: '1', SP9: '3' })
+  assert.deepEqual(merged, { SP1: '7', SP2: '5', SP3: '1' })
+  assert.deepEqual(mergeThresholdInputs(items, new Set(['SP9']), { SP9: '3' }), { SP1: '0', SP2: '5', SP3: '9' })
+  assert.deepEqual(mergeThresholdInputs([], new Set(['SP1']), { SP1: '7' }), {})
 })
 
 test('two-column preview groups items by row number and sorts left before right', () => {

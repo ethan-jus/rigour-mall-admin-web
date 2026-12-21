@@ -48,6 +48,19 @@ export function parseThreshold(value: string | number) {
   return number
 }
 
+/** 后台刷新阈值输入框时保留尚未保存的本地修改；已不在列表中的商品不再保留。 */
+export function mergeThresholdInputs(
+  items: readonly { saleProductNo: string; threshold: number }[],
+  edited: ReadonlySet<string>,
+  previous: Readonly<Record<string, string>>,
+) {
+  return Object.fromEntries(items.map(row => [
+    row.saleProductNo,
+    edited.has(row.saleProductNo) && previous[row.saleProductNo] !== undefined
+      ? previous[row.saleProductNo] : String(row.threshold),
+  ]))
+}
+
 /** 同一排号分左右两列，后端已按排号、位置返回；预览仍按排号归并防御异常数据。 */
 export function hotRows<T extends { rowNo: number; position: number }>(items: readonly T[]) {
   const rows = new Map<number, { rowNo: number; left?: T; right?: T }>()
