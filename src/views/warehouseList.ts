@@ -5,7 +5,7 @@ import {
 import { saleStage } from '../api/afterSale.ts'
 
 export const views = ['库存明细', '库存汇总', '入库批次', '调拨记录', '库存流水'] as const
-export const tabs = ['全部', '待入库', '待出库', '待核实', '申请发票', '待售后', '已售后', '在库'] as const
+export const tabs = ['全部', '待入库', '待出库', '已实签', '待核实', '申请发票', '待售后', '已售后', '在库'] as const
 type View = typeof views[number]
 type Tab = typeof tabs[number]
 

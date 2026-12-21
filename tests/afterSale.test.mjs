@@ -1,11 +1,24 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { ref, shallowRef } from 'vue'
-import { actionableLines, options, saleDetail, submitSale, uploadPhoto } from '../src/api/afterSale.ts'
+import { actionableLines, handledStages, lineProgress, options, pendingStages, saleDetail, submitSale, uploadPhoto } from '../src/api/afterSale.ts'
+import { orderSaleActions, permittedOperations } from '../src/views/orderAfterSales.ts'
 import { useWarehouseList } from '../src/views/warehouseList.ts'
 
 const target = { orderNo: 'O1', warehouseId: '13', afterSaleNo: 'A1', itemId: '9007199254740993', action: 'WAREHOUSE_CHECK' }
 const goods = { productName: '同名商品', spec: '标准', type: 'EXCHANGE', status: 'INSPECTING' }
+
+test('核收不能替代入库凭据，签收和补发记录仅匹配相应明细，旧单不推断结果', () => {
+  const line = { itemId: '1', progress: 'DONE' }
+  const detail = { type: 'EXCHANGE', history: [{ stage: 'EXCHANGE_RECEIPT', itemId: '2' }] }
+  assert.deepEqual(lineProgress(line, detail), [])
+  assert.deepEqual(lineProgress({ ...line, stockReceived: false }, detail), ['入库凭据待核实'])
+  const received = { ...line, stockReceived: true }
+  detail.history.push({ stage: 'EXCHANGE_SHIP', itemId: '1' })
+  assert.deepEqual(lineProgress(received, detail), ['已入库', '已补发'])
+  detail.history.push({ stage: 'EXCHANGE_RECEIPT', itemId: '1' })
+  assert.deepEqual(lineProgress(received, detail), ['已入库', '已补发', '已签收'])
+})
 
 test('只在当前明细和服务端允许的阶段展示办理入口', () => {
   const items = ['9007199254740992', target.itemId].map(itemId => ({ itemId, allowedActions: ['WAREHOUSE_CHECK'] }))
@@ -93,4 +106,46 @@ test('缺少关联或授权的售后摘要仍可筛选，发票不会误计入',
   tab.value = '待售后'
   filters.saleStatus = 'UNKNOWN'
   assert.deepEqual(stock.value.map(r => r.activity.no), ['old'])
+})
+
+test('按本仓明细区分缺货、待换货签收、已办理及整单结案，已结案不能被 DONE 遮盖', () => {
+  const activities = ['WAIT_STOCK', 'RESEND', 'SENT', 'DONE', 'COMPLETED'].map((stage, index) => ({
+    status: index < 2 ? 'AFTERSALE' : 'RETURNED', no: stage, lineId: String(index),
+    afterSale: { ...goods, status: stage === 'COMPLETED' ? 'COMPLETED' : 'INSPECTING',
+      progress: stage === 'COMPLETED' ? 'DONE' : stage },
+  }))
+  const data = shallowRef({ lots: [], skus: [], transfers: [], activities })
+  const { tab, filters, stock, count } = useWarehouseList(data, ref('W'))
+  assert.equal(count('待售后'), 2)
+  assert.equal(count('已售后'), 3)
+  for (const { no, status } of activities) {
+    tab.value = status === 'AFTERSALE' ? '待售后' : '已售后'
+    assert((status === 'AFTERSALE' ? pendingStages : handledStages).includes(no))
+    filters.saleStatus = no
+    assert.equal(count(tab.value), 1)
+    assert.deepEqual(stock.value.map(r => r.activity.no), [no])
+  }
+  assert(!pendingStages.includes('SENT'))
+  assert(!handledStages.includes('REJECTED'))
+})
+
+test('仓库可重新预占，销售登记签收、清算和结案要求全局授权与服务端逐单许可', () => {
+  const all = ['orders', 'orders.afterSale', 'orders.afterSaleClose']
+  const scope = ['warehouseDetail', 'warehouseDetail.afterSale', 'warehouseDetail.afterSaleShip']
+  const can = key => all.includes(key)
+  const inScope = key => scope.includes(key)
+  assert.deepEqual(permittedOperations(() => false, inScope, true), ['DETAIL', 'RESERVE', 'EXCHANGE_SHIP'])
+  assert.deepEqual(permittedOperations(can, () => false, true), [])
+  const rows = [
+    { afterSaleNo: 'A1', allowedActions: ['DETAIL', 'RESERVE', 'EXCHANGE_RECEIPT'] },
+    { afterSaleNo: 'A2', allowedActions: ['SETTLE'] },
+    { afterSaleNo: 'A3', allowedActions: ['CLOSE'] },
+  ]
+  assert.deepEqual(Object.fromEntries(orderSaleActions(rows, can, () => false)), {
+    A1: ['DETAIL', 'EXCHANGE_RECEIPT'], A2: ['SETTLE'], A3: ['CLOSE'],
+  })
+  all.pop()
+  assert.deepEqual(Object.fromEntries(orderSaleActions(rows, can, inScope)), {
+    A1: ['DETAIL', 'RESERVE'], A2: [], A3: [],
+  })
 })

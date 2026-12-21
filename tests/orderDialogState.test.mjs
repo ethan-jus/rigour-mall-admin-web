@@ -400,6 +400,113 @@ test('订单代申请仅用可申请实签批次，提交连点只申请一次�
   ])
 })
 
+const itemId = '9007199254740993'
+const afterSale = { orderNo: 'DD1', afterSaleNo: 'A1', warehouseId: '11', itemId }
+const saleLine = { itemId, goods: { skuCode: 'SP1' }, approved: 5, received: 0 }
+
+async function saleDialog(t, action, overrides = {}, permitted) {
+  const calls = []
+  const target = { ...afterSale, action }
+  const detail = { ...target, version: 7, allowedActions: [action], history: [],
+    items: [{ ...saleLine, allowedActions: [action] }], ...overrides }
+  t.mock.method(globalThis, 'fetch', async (url, init) => {
+    if (init.method !== 'POST') return Response.json(detail)
+    calls.push({ url, body: JSON.parse(init.body), key: init.headers.get('Idempotency-Key') })
+    return Response.json({ afterSaleNo: 'A1' })
+  })
+  const { state } = await dialog(t, 'AfterSaleDialog', { target, permitted })
+  await setImmediate()
+  return { state, calls }
+}
+
+test('仓库详情按指定明细授权，不能给其他行登记换货签收或推断结案', async t => {
+  const { state } = await saleDialog(t, 'DETAIL', {
+    allowedActions: ['DETAIL', 'EXCHANGE_RECEIPT', 'SETTLE'],
+    items: [saleLine, { ...saleLine, itemId: '9007199254740992', allowedActions: ['EXCHANGE_RECEIPT'] }],
+  }, ['DETAIL', 'EXCHANGE_RECEIPT', 'CLOSE'])
+  assert.deepEqual(state.nextActions, [])
+  state.detail = { ...state.detail, items: [{ ...saleLine, allowedActions: ['EXCHANGE_RECEIPT'] }] }
+  assert.deepEqual(state.nextActions, ['EXCHANGE_RECEIPT'])
+  assert(!state.editable)
+})
+
+test('签收必须有整单及逐行授权，依据不可为空，按选定明细提交并防止重复登记', async t => {
+  const { state, calls } = await saleDialog(t, 'EXCHANGE_RECEIPT')
+  const detail = state.detail
+  state.detail = { ...detail, allowedActions: [] }
+  await state.submit()
+  state.detail = { ...detail, items: [saleLine] }
+  await state.submit()
+  state.detail = detail
+  state.remark = '  '
+  await state.submit()
+  assert.match(state.error, /签收依据/)
+  assert.equal(calls.length, 0)
+  state.remark = ' 客户签收回单已核对 '
+  await state.submit()
+  await state.submit()
+  assert.equal(calls.length, 1)
+  assert(calls[0].key)
+  assert.equal(calls[0].url, '/api/admin/v1/orders/DD1/after-sales/A1/receipts?warehouseId=11')
+  assert.deepEqual(calls[0].body, { version: 7, itemId, remark: '客户签收回单已核对' })
+})
+
+for (const [action, path, expected] of [
+  ['RESERVE', 'reservations', { version: 7, itemId }],
+  ['CLOSE', 'closures', { version: 7, remark: '已核对' }],
+  ['SETTLE', 'settlements', { version: 7 }],
+]) {
+  test(action + ' 按服务端动作提交，保留版本和仓库范围，不接收手填金额或到账状态', async t => {
+    const { state, calls } = await saleDialog(t, action)
+    state.remark = '已核对'
+    await state.submit()
+    assert.equal(calls.length, 1)
+    assert.equal(calls[0].url, '/api/admin/v1/orders/DD1/after-sales/A1/' + path + '?warehouseId=11')
+    assert.deepEqual(calls[0].body, expected)
+    assert(calls[0].key)
+  })
+}
+
+test('核收要求手填实收，短少、破损、拒收必须有说明，拒收只可填零', async t => {
+  const { state, calls } = await saleDialog(t, 'WAREHOUSE_CHECK')
+  for (const quantity of ['', 0, -1, 6, 2.5]) {
+    state.quantity = quantity
+    await state.submit()
+    assert.match(state.error, /整数件数/)
+  }
+  for (const [quality, quantity] of [['QUALIFIED', 4], ['DAMAGED', 5], ['REJECTED', 0]]) {
+    state.quality = quality
+    state.quantity = quantity
+    await state.submit()
+    assert.match(state.error, /差异说明/)
+  }
+  state.remark = '拒收整批'
+  state.quantity = 1
+  await state.submit()
+  assert.match(state.error, /拒收/)
+  assert.equal(calls.length, 0)
+  state.quantity = 0
+  await state.submit()
+  assert.equal(calls.length, 1)
+  assert.deepEqual(calls[0].body, { version: 7, itemId, quantity: 0, quality: 'REJECTED', remark: '拒收整批', fileIds: [] })
+})
+
+test('换货快递和自送均须新商品照片，快递还须运单号', async t => {
+  const { state, calls } = await saleDialog(t, 'EXCHANGE_SHIP')
+  for (const mode of ['SELF', 'EXPRESS']) {
+    state.mode = mode
+    await state.submit()
+    assert.match(state.error, /新商品照片/)
+  }
+  state.photos = [{ id: '77', url: 'blob:test' }]
+  await state.submit()
+  assert.match(state.error, /运单号/)
+  assert.equal(calls.length, 0)
+  state.mode = 'SELF'
+  await state.submit()
+  assert.deepEqual(calls[0].body, { version: 7, itemId, remark: '', mode: 'SELF', fileIds: ['77'] })
+})
+
 test('审核冲突锁定旧表单，不自动重试或触发成功；关闭后可刷新进度并重新核对授权', async t => {
   const calls = []
   let refreshed = 0

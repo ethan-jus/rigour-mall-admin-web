@@ -130,6 +130,7 @@ export const activityStatus = {
 export interface StockActivity {
   afterSale?: import('./afterSale.ts').StockSale | null
   applicableQty?: number | null
+  signedQty?: number | null
   orderNo?: string | null
   lineId?: string | null
   itemKind?: 'SALE' | 'GIFT' | null
@@ -152,9 +153,25 @@ export interface StockActivity {
   occurredAt: string | null
 }
 
-// 旧接口的 SIGNED 也由物流状态推断，没有逐行实签依据。
+// 旧接口的 SIGNED 也可能由物流状态推断，只有对应行的有效签收数量才是依据。
+export function hasReceipt(activity: StockActivity) {
+  return ['SIGNED', 'UNVERIFIED', 'SHIPPED'].includes(activity.status) &&
+    activity.signedQty != null && Number.isInteger(activity.signedQty) && activity.signedQty > 0 &&
+    (activity.qty == null || activity.signedQty <= activity.qty)
+}
+
 export function needsVerification(activity: StockActivity) {
-  return activity.status === 'UNVERIFIED' || activity.status === 'SIGNED'
+  return !hasReceipt(activity) && (activity.status === 'UNVERIFIED' || activity.status === 'SIGNED')
+}
+
+export function activityLabel(activity: StockActivity) {
+  return hasReceipt(activity) ? '已实签' : activityStatus[activity.status]
+}
+
+export function applicable(activity: StockActivity) {
+  return hasReceipt(activity) && !!activity.orderNo && !!activity.no && !!activity.lineId &&
+    Number.isInteger(activity.applicableQty) && (activity.applicableQty ?? 0) > 0 &&
+    (activity.applicableQty ?? 0) <= (activity.signedQty ?? 0)
 }
 
 export function quantityLabel(activity: StockActivity) {
@@ -183,15 +200,25 @@ export type StockRow = {
   qty: number | null
   lot?: Lot
   activity?: StockActivity
+  exchangeReserved?: number
 }
 
 export function inventoryRows(data: Inventory): StockRow[] {
   const lots = data.lots.map((lot) => ({
     status: lot.remainingQty ? '在库' : '已出清', skuId: lot.skuId, qty: lot.remainingQty, lot,
   }))
+  // 同一售后单可能分行、分批次预占。只展示当前仓实际的换货流水净额，不能从待补发状态推断。
+  const exchanges = new Map<string, number>()
+  for (const entry of data.ledger ?? []) {
+    if (entry.bizType !== 'EXCHANGE_RESERVE' && entry.bizType !== 'EXCHANGE_DEDUCT') continue
+    const key = entry.skuId + ':' + entry.bizNo
+    exchanges.set(key, (exchanges.get(key) ?? 0) + entry.deltaReserved)
+  }
   const activities = data.activities.map((activity) => ({
-    status: activity.status === 'SHIPPED' ? '待出库' : activityStatus[activity.status],
+    status: activity.status === 'SHIPPED' && !hasReceipt(activity) ? '待出库' : activityLabel(activity),
     skuId: activity.skuId, qty: activity.taskLine?.quantity ?? activity.qty, activity,
+    exchangeReserved: activity.status === 'AFTERSALE' && activity.skuId && activity.lineId
+      ? exchanges.get(activity.skuId + ':' + activity.no + '-' + activity.lineId) : undefined,
   }))
   return [...lots, ...activities]
 }
@@ -199,9 +226,11 @@ export function inventoryRows(data: Inventory): StockRow[] {
 export function visibleStock(rows: StockRow[], phase: string) {
   if (phase === 'shortage' || phase === 'reserved') {
     const key = phase === 'shortage' ? 'shortageQty' : 'reservedQty'
-    return rows.filter(row => row.activity?.status === 'PENDING' && (row.activity.taskLine?.[key] ?? 0) > 0)
+    return rows.filter(row => row.activity?.status === 'PENDING' && (row.activity.taskLine?.[key] ?? 0) > 0 ||
+      phase === 'reserved' && (row.exchangeReserved ?? 0) > 0)
   }
-  return rows.filter(row => row.status !== '已出清' && (!phase || row.activity?.status === phase))
+  return rows.filter(row => row.status !== '已出清' &&
+    (!phase || row.activity?.status === phase && !(phase === 'SHIPPED' && hasReceipt(row.activity))))
 }
 
 export function pendingTaskCount(rows: StockRow[]) {
@@ -221,7 +250,8 @@ export function inventoryTotals(data: Inventory) {
     }
     return count
   }
-  const sold = data.activities.some(needsVerification) ? undefined : 0
+  const sold = data.activities.some(needsVerification) ? undefined :
+    data.activities.reduce((total, row) => total + (hasReceipt(row) ? row.signedQty ?? 0 : 0), 0)
   const shipped = sum('SHIPPED', 'UNVERIFIED', 'SIGNED')
   return { stored, sold, returned: sum('RETURNED'), total: shipped == null ? undefined : stored + shipped }
 }
@@ -267,7 +297,7 @@ export type TaskTarget = { taskNo?: string; shipmentNo?: string }
 export function taskTarget(row: StockActivity): TaskTarget | undefined {
   if (!row.no) return
   if (row.status === 'PENDING' && (row.taskLine?.taskAvailable || !row.orderNo)) return { taskNo: row.no }
-  if (row.status === 'SHIPPED' || needsVerification(row)) return { shipmentNo: row.no }
+  if (row.status === 'SHIPPED' || hasReceipt(row) || needsVerification(row)) return { shipmentNo: row.no }
 }
 
 export async function listFulfillmentTasks(
@@ -465,6 +495,8 @@ export const sourceNames: Record<string, string> = {
   ORDER_DEDUCT: '订单出库',
   ORDER_RELEASE: '释放占用',
   AFTERSALE_IN: '售后入库',
+  EXCHANGE_RESERVE: '换货预占',
+  EXCHANGE_DEDUCT: '换货出库',
 }
 export function ledgerLabel(entry: Entry) {
   if (entry.bizType === 'TRANSFER_IN' && -entry.deltaInTransit > entry.deltaAvailable) {
