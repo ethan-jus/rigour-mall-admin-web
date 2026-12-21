@@ -30,6 +30,7 @@ const printing = ref(false)
 const printLabel = computed(() => printing.value ? '等待打印窗口结束…' : printDocument.value ? '准备打印…' : '打印 / 另存 PDF（副本）')
 let frameTimer: ReturnType<typeof setTimeout> | undefined
 const facts = computed(() => contract.value ? contractFacts(contract.value, props.labels) : [])
+const summary = computed(() => facts.value.slice(1, 4).map(([label, value]) => label + '　' + value).join(' · '))
 const original = computed(() => contract.value && signedOriginal(contract.value))
 let finishPrint: (() => void) | undefined
 const sealUrl = computed(() => !sealFailed.value && safeFileUrl(contract.value?.sealUrl))
@@ -177,9 +178,10 @@ onMounted(load)
     <p v-else-if="error" class="contract-error" role="alert">{{ error }} <button type="button" class="btn btn-sm" @click="load">重试</button></p>
     <template v-else-if="contract">
       <div class="contract-notice">
-        <b>订单合同留存副本</b>
+        <b>订单合同留存副本 · {{ contract.contractNo }}</b>
+        <p>{{ summary }}</p>
         <p>正文按下单时保存的模板版本展示，签名及电子章请以签署原件为准。</p>
-        <p v-if="contract.unresolvedVariables?.length">未留存字段　{{ contract.unresolvedVariables.join('、') }}</p>
+        <p>乙方电子章图片　{{ sealFailed ? '加载失败，请刷新合同' : sealUrl ? '使用合同生成时留存的图片' : '未提供可查看的电子章' }}</p>
         <div class="contract-files">
           <a v-if="original?.url" :href="original.url" class="btn btn-primary btn-sm" target="_blank" rel="noopener noreferrer">查看签署原件 PDF</a>
           <span v-if="original?.url">原件链接限时有效，失效后请刷新合同。</span>

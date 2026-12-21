@@ -6,6 +6,7 @@ import {
   changePromotionStatus,
   createPromotionRule,
   deletePromotionRule,
+  formatPromotionAmount,
   getPromotionPage,
   getPromotionRule,
   updateDefaultPromotion,
@@ -45,7 +46,6 @@ const { busy: loading, error: listError, run: runList } = useTask()
 const { busy, run } = useTask()
 const canManage = computed(() => can('onSale') && can('onSale.promotions'))
 const pending = computed(() => loading.value || busy.value || !!listError.value)
-const decimal = new Intl.NumberFormat('zh-CN', { maximumFractionDigits: 4 })
 
 const defaultPromotion = computed(() => data.value?.defaultPromotion ?? null)
 const defaultVisible = computed(() => defaultFormOpen.value || defaultPromotion.value?.enabled === true)
@@ -274,7 +274,7 @@ onMounted(() => { void loadPage() })
               />
             </div>
             <p v-else-if="defaultPromotion" class="promotion-hint" role="status">
-              订单满 ¥{{ decimal.format(defaultPromotion.minOrderAmount) }}，
+              订单满 ¥{{ formatPromotionAmount(defaultPromotion.minOrderAmount) }}，
               {{ defaultPromotion.gift ? '赠送' + defaultPromotion.gift.productName + '（' + skuLabel(defaultPromotion.gift) + '） × ' + quantityLabel(defaultPromotion.gift) : '赠品未配置' }}。
               <span v-if="defaultActive && can('onSale.edit')">修改生效中的配置还需生效权限。</span>
             </p>
@@ -313,7 +313,7 @@ onMounted(() => { void loadPage() })
                 <td><b>{{ rule.name || rule.ruleNo }}</b><div class="muted">{{ rule.ruleNo }}</div></td>
                 <td>
                   {{ rule.condition ? `${rule.condition.productName} · 满 ${quantityLabel(rule.condition)}` : '—' }}
-                  <span v-if="rule.minOrderAmount > 0"> · ¥{{ decimal.format(rule.minOrderAmount) }}</span>
+                  <span v-if="rule.minOrderAmount !== 0"> · ¥{{ formatPromotionAmount(rule.minOrderAmount) }}</span>
                   <span v-if="rule.condition" class="cell-sub promotion-sku">{{ skuLabel(rule.condition) }}</span>
                   <small v-if="conditionHint(rule)" class="promotion-hint">{{ conditionHint(rule) }}</small>
                 </td>
@@ -404,7 +404,7 @@ onMounted(() => { void loadPage() })
 .promotion-switch.is-on .promotion-switch-track { background: var(--success); }
 .promotion-switch.is-on .promotion-switch-track::after { transform: translateX(14px); }
 .promotion-default-fields { margin-top: 14px; padding-top: 14px; border-top: 1px dashed var(--line); }
-.promotion-default-foot { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-top: 14px; }
+.promotion-default-foot { display: flex; justify-content: flex-end; align-items: center; flex-wrap: wrap; gap: 8px; margin-top: 14px; }
 .promotion-default-foot .promotion-hint { margin-right: auto; }
 .promotion-default-note { margin: 0; }
 .promotion-hint { color: var(--text-3); font-size: 10.8px; line-height: 1.6; }

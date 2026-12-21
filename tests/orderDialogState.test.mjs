@@ -141,6 +141,59 @@ test('订单切换后较晚返回的旧请求不覆盖当前合同，未关联�
   assert.equal(state.error, '')
 })
 
+test('发票反查只允许核对原订单的账期合同，撤权、现金单和其他只读入口不开放，不能借反查导出', async t => {
+  const order = { orderNo: 'DD1', settlementMode: 'CREDIT', allowedActions: ['VIEW_ORDER', 'EXPORT_ORDER'] }
+  t.mock.method(globalThis, 'fetch', async () => Response.json({ order }))
+  const { state, inputs, session } = await dialog(t, 'OrderDetailDialog', {
+    orderNo: 'DD1', readonly: true, invoiceStage: 'ISSUED', labels: {},
+  }, { orders: 'ALL', 'orders.export': 'ALL', invoiceDone: 'ALL' })
+  await setImmediate()
+  assert(state.canViewContract && !state.canExport)
+  session.staff.value.permissions.orders = 'UNIT'
+  assert(!state.canViewContract)
+  session.staff.value.permissions.orders = 'ALL'
+  inputs.invoiceStage = 'PENDING'
+  await nextTick()
+  assert(!state.canViewContract)
+  session.staff.value.permissions.invoicePending = 'ALL'
+  assert(state.canViewContract)
+  state.detail.order.allowedActions = []
+  assert(!state.canViewContract)
+  state.detail.order.allowedActions = ['VIEW_ORDER']
+  state.detail.order.settlementMode = 'CASH'
+  assert(!state.canViewContract)
+  state.detail.order.settlementMode = 'CREDIT'
+  inputs.invoiceStage = undefined
+  await nextTick()
+  assert(!state.canViewContract)
+  inputs.readonly = false
+  await nextTick()
+  assert(state.canViewContract && !state.canExport)
+})
+
+test('发票预览撤权后重授不显示之前的文件，切换原件版本忽略旧响应', async t => {
+  const slow = Promise.withResolvers()
+  const files = [{ versionNo: 1, current: false }, { versionNo: 2, current: true }]
+  t.mock.method(globalThis, 'fetch', async path => path.endsWith('/files/1') ? slow.promise :
+    path.endsWith('/files/2') ? new Response('第二版') :
+    Response.json({ requestNo: 'FP1', status: 'ISSUED', actions: ['invoiceDone.preview'], files }))
+  const { state, inputs, session } = await dialog(t, 'InvoiceFileActions', { requestNo: 'FP1', versionNo: 1 },
+    { invoiceDone: 'ALL', 'invoiceDone.preview': 'ALL' })
+  state.open()
+  await setImmediate()
+  inputs.versionNo = 2
+  await nextTick()
+  slow.resolve(new Response('第一版'))
+  await setImmediate()
+  assert(!state.preview)
+  state.open()
+  await setImmediate()
+  assert.equal(await state.preview.body.text(), '第二版')
+  delete session.staff.value.permissions['invoiceDone.preview']
+  session.staff.value.permissions['invoiceDone.preview'] = 'ALL'
+  assert(!state.preview)
+})
+
 test('订单预览就绪前及就绪时都不打印，确认时只打印本单的独立文档并防连点', async t => {
   const { state } = await dialog(t, 'OrderPrintPreview', { fields: { title: '订单 A' } })
   const calls = []
@@ -374,7 +427,7 @@ test('未放行、已取消、待出库、无权限和无实签余量均不显�
   t.mock.method(globalThis, 'fetch', async path => {
     if (!path.endsWith('/options')) return Response.json({ order: { orderNo: 'DD1', allowedActions: ['VIEW_ORDER'] } })
     queries.push(path)
-    return Response.json({ orderNo: 'DD1', items: [{ receiptId: '1', available }] })
+    return Response.json({ orderNo: 'DD1', items: [{ receiptId: '1', itemKind: 'SALE', signedQty: 1, available }] })
   })
   const { state, session } = await dialog(t, 'OrderDetailDialog', {
     orderNo: 'DD1', manageAfterSales: true, labels: {},
@@ -432,7 +485,101 @@ test('权限撤回后旧的实签余量不能重新开放代申请，刷新失�
   assert.equal(state.saleTarget, undefined)
 })
 
-test('订单代申请仅用可申请实签批次，提交连点只申请一次，回执按售后单号重查并定位赠品', async t => {
+test('订单售后预查区分空余量、临时错误和可办理，重复刷新只请求一次，失败不回退旧候选', async t => {
+  const current = { order: { orderNo: 'DD1', displayStatus: 'COMPLETED', allowedActions: ['VIEW_ORDER'] } }
+  const goods = { receiptId: '9007199254740993', itemKind: 'SALE', available: 2, signedQty: 3 }
+  const pending = Promise.withResolvers()
+  const replies = [
+    () => Response.json({ orderNo: 'DD1', items: [] }),
+    () => Response.json({ detail: '内部数据库错误' }, { status: 500 }),
+    () => pending.promise,
+    () => Response.json({ detail: '签收状态已变化，请刷新' }, { status: 409 }),
+    () => Response.json({ orderNo: 'DD2', items: [goods] }),
+    () => Response.json({ orderNo: 'DD1', items: [goods] }),
+  ]
+  let options = 0, refreshed = 0
+  t.mock.method(globalThis, 'fetch', async path => path.endsWith('/options')
+    ? replies[options++]() : Response.json(current))
+  const { state } = await dialog(t, 'OrderDetailDialog', {
+    orderNo: 'DD1', manageAfterSales: true, labels: {}, onRefresh: () => refreshed++,
+  }, { ...salePermissions })
+  await setImmediate()
+  assert.match(state.applyNotice, /未找到本单可申请/)
+  assert(!state.canApply && !state.applyError)
+  state.refreshAfterSales()
+  state.refreshAfterSales()
+  await setImmediate()
+  assert.equal(refreshed, 1)
+  assert.equal(options, 2)
+  assert(state.applyError && !state.canApply)
+  assert.equal(state.applyNotice, '系统繁忙，请稍后重试')
+  state.refreshAfterSales()
+  await setImmediate()
+  assert(state.checkingSale && !state.canApply)
+  state.refreshAfterSales()
+  state.openSale('APPLY')
+  assert.equal(state.saleTarget, undefined)
+  assert.equal(refreshed, 2)
+  pending.resolve(Response.json({ orderNo: 'DD1', items: [goods, { ...goods, itemKind: 'GIFT', receiptId: '2' }] }))
+  await setImmediate()
+  assert(state.canApply && !state.applyError && !state.checkingSale)
+  assert.match(state.applyNotice, /实购商品.*赠品不能单独退款/)
+  state.refreshAfterSales()
+  await setImmediate()
+  assert(!state.canApply && state.applyError)
+  assert.equal(state.applyNotice, '签收状态已变化，请刷新')
+  state.refreshAfterSales()
+  await setImmediate()
+  assert(!state.canApply)
+  state.refreshAfterSales()
+  await setImmediate()
+  assert(state.canApply)
+  assert.equal(state.applyNotice, '')
+  assert.equal(options, 6)
+})
+
+test('订单代申请防止缺失、超量和重复的签收行，已打开的申请不跨员工会话延用', async t => {
+  const valid = { receiptId: '1', itemKind: 'GIFT', signedQty: 2, available: 1 }
+  let items = [{ ...valid, signedQty: 0 }]
+  let closed = 0, saved = 0
+  t.mock.method(globalThis, 'fetch', async path => Response.json(path.endsWith('/options')
+    ? { orderNo: 'DD1', items } : { order: { orderNo: 'DD1', displayStatus: 'COMPLETED', allowedActions: ['VIEW_ORDER'] } }))
+  const { state, session } = await dialog(t, 'OrderDetailDialog', {
+    orderNo: 'DD1', manageAfterSales: true, labels: {}, onClose: () => closed++, onSaved: () => saved++,
+  }, { ...salePermissions })
+  await setImmediate()
+  assert(!state.canApply && state.applyError)
+  for (const invalid of [[valid, valid], [{ ...valid, receiptId: ' ' }], [{ ...valid, itemKind: 'UNKNOWN' }]]) {
+    items = invalid
+    state.refreshAfterSales()
+    await setImmediate()
+    assert(!state.canApply && state.applyError)
+    assert.match(state.applyNotice, /不完整或重复/)
+  }
+  items = [valid]
+  state.refreshAfterSales()
+  await setImmediate()
+  assert.match(state.applyNotice, /仅有赠品.*换货.*不能单独退货退款/)
+  state.openSale('APPLY')
+  assert.equal(state.saleTarget.action, 'APPLY')
+  session.staff.value.permissions['orders.afterSaleApply'] = 'UNIT'
+  state.saleSaved('AS1')
+  await nextTick()
+  assert.equal(saved, 0)
+  assert.equal(state.saleTarget, undefined)
+  assert.equal(state.applyNotice, '')
+  session.staff.value.permissions['orders.afterSaleApply'] = 'ALL'
+  await setImmediate()
+  state.openSale('APPLY')
+  assert.equal(state.saleTarget.action, 'APPLY')
+  session.staff.value = { username: 'next-test-user', permissions: { ...salePermissions } }
+  await nextTick()
+  assert.equal(state.saleTarget, undefined)
+  assert.equal(state.detail, null)
+  assert.equal(closed, 1)
+})
+
+test('订单代申请仅用可申请实签批次，赠品换货连点只申请一次，回执按售后单号重查并定位赠品', async t => {
   const calls = []
   let saved = 0
   const receiptId = '9007199254740993'
@@ -443,6 +590,7 @@ test('订单代申请仅用可申请实签批次，提交连点只申请一次�
       { receiptId: '1', available: 0 }, { receiptId, itemKind: 'GIFT', signedQty: 3, available: 2 },
     ] })
     if (init.method === 'POST') {
+      assert.equal(JSON.parse(init.body).type, 'EXCHANGE')
       assert.deepEqual(JSON.parse(init.body).items, [{ receiptId, quantity: 2 }])
       assert(init.headers.get('Idempotency-Key'))
       return response.promise
@@ -463,6 +611,7 @@ test('订单代申请仅用可申请实签批次，提交连点只申请一次�
   assert.equal(sale.candidates.length, 1)
   assert.equal(sale.selectedId, receiptId)
   assert.equal(sale.maximum, 2)
+  sale.type = 'EXCHANGE'
   sale.quantity = 2
   sale.reason = '商品破损'
   const submit = sale.submit()

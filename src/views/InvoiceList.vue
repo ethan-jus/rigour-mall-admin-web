@@ -301,7 +301,7 @@ onMounted(() => load())
       </template>
     </InvoiceDialog>
     <OrderDetailDialog v-if="order && can(menu) && can('orders')" :order-no="order.no" :labels="order.labels"
-      :readonly="!!selected" @close="closeRelated" />
+      :readonly="!!selected" :invoice-stage="selected ? status : undefined" @close="closeRelated" />
     <LedgerDialog v-if="payableNo && can(menu) && can('payables')" :payable-no="payableNo" :readonly="!!selected"
       @close="closeRelated" @saved="payableSaved" />
   </div>

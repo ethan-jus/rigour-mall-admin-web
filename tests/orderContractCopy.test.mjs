@@ -25,16 +25,20 @@ test('留存副本只展示原订单版本、当前记录状态和未替换变�
   const copy = contractCopyHtml(contract.orderNo, contract, labels)
   assert.match(copy, /订单合同留存副本/)
   assert.match(copy, /采购 10 个\n收货人 {{订单用户}}/)
-  assert.match(copy, /未留存字段　订单用户/)
+  assert.doesNotMatch(copy, /未留存字段/)
+  assert.match(copy, /甲方（采购方）　未留存名称.*乙方（供货方）　未留存名称/s)
+  assert.match(copy, /甲方签署人　未留存姓名/)
   assert.doesNotMatch(copy, /secret-seal|private-key|private-link/)
 })
 
 test('合同编号、标题、正文和占位符均按纯文本转义，未签、未留存字段及无权限场景不伪造数据', () => {
   const payload = '<img src=x onerror=alert(1)>'
   const current = { ...contract, title: '</title><script>alert(1)</script>', content: payload, templateCode: payload,
+    partyAName: '采购方 A&B', partyBName: '供货方 ' + payload, signerName: '原签署人 ' + payload,
     unresolvedVariables: [payload], status: 'PENDING_SIGN', signedAt: null, amount: null, creditDays: null, dueDate: null }
   const copy = contractCopyHtml(current.orderNo, current, labels)
   assert.match(copy, /&lt;img src=x/)
+  assert.match(copy, /采购方 A&amp;B.*供货方 &lt;img.*原签署人 &lt;img/s)
   assert.doesNotMatch(copy, /<script|<img|签署完成/)
   const facts = Object.fromEntries(contractFacts(current, labels))
   assert.equal(facts['合同记录状态'], '待签约')

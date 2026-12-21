@@ -483,3 +483,61 @@ test('在售新增默认待发布，选品前和未授权直接发布均禁止�
   assert.equal(saved[0].skuCode, item.skuCode)
   assert.equal(saved[0].status, 'PENDING')
 })
+
+test('买赠空金额按不限保存，新增和编辑清空名称都用所选商品及当前数量生成名称', async t => {
+  const records = []
+  const goods = { productName: '球杆', skus: [{ ...gift, defaultPackQty: 6 }] }
+  t.mock.method(globalThis, 'fetch', async () => Response.json([goods]))
+  for (const rule of [null, { ...promotion, name: '旧名称', ruleType: 'PRODUCT_GIFT', condition: gift }]) {
+    const { state } = await mount(t, 'views/PromotionEditor', {
+      formId: 'TEST', ruleType: 'PRODUCT_GIFT', labels, busy: false, rule, onSave: draft => records.push(draft),
+    })
+    state.condition = { ...gift, quantity: 3 }
+    state.gift = { ...gift, quantity: 1 }
+    state.name = ' '
+    state.inputAmount({ target: { value: '' } })
+    state.save()
+    assert.equal(records.at(-1).name, '球杆满3送1')
+    assert.equal(records.at(-1).minOrderAmount, 0)
+    state.name = '  活动一  '
+    state.inputAmount({ target: { value: '12345678901234567.1234' } })
+    state.save()
+    assert.equal(records.at(-1).name, '活动一')
+    assert.equal(records.at(-1).minOrderAmount, '12345678901234567.1234')
+    const count = records.length
+    for (const invalid of ['-1', '0.00001', '100000000000000000']) {
+      state.amount = invalid
+      state.save()
+    }
+    state.amount = 0
+    state.name = '字'.repeat(121)
+    state.save()
+    assert.equal(records.length, count)
+  }
+  assert.equal(records.length, 4)
+})
+
+test('默认满额赠仍要求正金额，等值金额不算修改，超长商品名称需另填规则名', async t => {
+  const saved = []
+  t.mock.method(globalThis, 'fetch', async () => Response.json([{ productName: '字'.repeat(120), skus: [{ ...gift, defaultPackQty: 6 }] }]))
+  const { state } = await mount(t, 'views/PromotionEditor', {
+    formId: 'TEST', ruleType: 'DEFAULT_GIFT', labels, busy: false, rule: promotion, onSaveDefault: draft => saved.push(draft),
+  })
+  state.amount = '120.0000'
+  assert.equal(state.defaultChanged, false)
+  for (const value of ['', '0', '0.0000']) {
+    state.amount = value
+    state.save()
+  }
+  assert.equal(saved.length, 0)
+  state.amount = '0.0001'
+  state.save()
+  assert.equal(saved[0].minOrderAmount, 0.0001)
+  const { state: edit, toast } = await mount(t, 'views/PromotionEditor', {
+    formId: 'TEST', ruleType: 'PRODUCT_GIFT', labels, busy: false, rule: null, onSave: draft => saved.push(draft),
+  })
+  edit.condition = edit.gift = { ...gift }
+  edit.save()
+  assert.equal(saved.length, 1)
+  assert.match(toast.currentToast.value.message, /名称不能超过/)
+})

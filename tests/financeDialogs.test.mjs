@@ -52,6 +52,10 @@ test('财务对话框按各自权限渲染，供应商换件回填实际票面�
   assert.equal(links.match(/正在打开/g)?.length, 1)
   assert.match(links, /aria-busy="true"[^>]*>DD-A/)
   assert.match(links, /aria-busy="false"[^>]*>DD-B/)
+  const repeated = { ...merchant, detail: true, row: { ...merchant.row, orderNos: ['DD-A', 'DD-A', '', 'DD-B'] } }
+  const selected = await render('InvoiceRelations', repeated, ['invoicePending', 'orders'])
+  assert.equal(selected.match(/<button /g)?.length, 2)
+  assert.match(selected, /正在打开… · DD-A.*查看关联订单完整详情 · DD-B/s)
   for (const denied of [['invoicePending'], ['invoiceDone', 'orders']]) {
     const text = await render('InvoiceRelations', merchant, denied)
     assert.doesNotMatch(text, /<button|正在打开/)
@@ -135,6 +139,10 @@ test('发票台账按入口渲染详情、编辑、上传和删除，详情只�
   const issued = await render()
   assert.match(issued, /测试原件.pdf.*查看关联订单完整详情 · DD1.*查看关联订单完整详情 · DD2.*编辑该记录/s)
   assert.match(await render('upload'), /替换发票原件.*保存上传发票/s)
+  assert.doesNotMatch(issued, /确认删除|确认撤销|撤销申请|保存修改/)
+  assert.doesNotMatch(await render('delete'), /确认删除|将从列表移除/)
+  row.files = []
+  assert.match(await render(), /已上传，原件版本待核对/)
   row.actions = []
   assert.doesNotMatch(await render(), /测试原件.pdf|编辑该记录/)
   Object.assign(row, { status: 'PENDING', hasFile: false, files: [], actions: ['invoicePending.edit', 'invoicePending.issue', 'invoicePending.delete'] })
@@ -143,4 +151,13 @@ test('发票台账按入口渲染详情、编辑、上传和删除，详情只�
   assert.match(await render('edit'), /EDIT RECORD.*编辑 · 待开票列表.*记录 ID：KP001.*保存修改/s)
   assert.match(await render('delete'), /DELETE CONFIRMATION.*删除确认.*示例抬头.*取消.*确认删除/s)
   assert.match(await render('upload'), /INVOICE ORIGINAL.*申请单号.*申请类型.*关联商户订单.*申请方.*保存上传发票/s)
+  for (const numbers of [[], ['DD1', 'DD1'], [null], ['DD/1'], ['D'.repeat(33)],
+    Array.from({ length: 51 }, (_, i) => 'DD' + i)]) {
+    row.orderNos = numbers
+    const blocked = await render('upload')
+    assert.match(blocked, /请核对原申请，本次不能登记开票/)
+    assert.doesNotMatch(blocked, /type="file"/)
+  }
+  row.orderNos = Array.from({ length: 50 }, (_, i) => 'DD' + i)
+  assert.match(await render('upload'), /type="file"/)
 })

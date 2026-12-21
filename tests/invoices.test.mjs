@@ -40,6 +40,8 @@ test('发票权限取页面、动作与单据允许操作的交集，已开票�
   const issued = { status: 'ISSUED', actions: [...pending.actions, 'invoiceDone.preview'] }
   assert.equal(canOperateInvoice(issued, 'invoicePending.edit', can), false)
   assert.equal(canOperateInvoice(issued, 'invoiceDone.preview', can), true)
+  assert.equal(canOperateInvoice({ ...issued, actions: null }, 'invoiceDone.preview', can), false)
+  assert.equal(canOperateInvoice({ ...pending, status: 'UNKNOWN' }, 'invoicePending.edit', can), false)
   permissions.delete('invoiceDone')
   assert.equal(canOperateInvoice(issued, 'invoiceDone.preview', can), false)
 })
@@ -165,6 +167,15 @@ test('私桶原件按次核验申请及权限，指定历史版本不串件，�
   await assert.rejects(invoiceOriginal('FP01', 3), /未找到/)
   row.files.push({ versionNo: 3, current: false })
   await assert.rejects(invoiceOriginal('FP01', 3), /未取到/)
+  const files = row.files
+  for (const broken of [[...files, { versionNo: 3, current: true }], [...files, { versionNo: 2, current: false }],
+    [{ versionNo: 0, current: true }]]) {
+    row.files = broken
+    const before = calls.length
+    await assert.rejects(invoiceOriginal('FP01'), /版本不明确/)
+    assert.deepEqual(calls.slice(before), [''])
+  }
+  row.files = files
   row.actions = []
   await assert.rejects(invoiceOriginal('FP01'), /不可查看/)
   row.requestNo = 'FP02'

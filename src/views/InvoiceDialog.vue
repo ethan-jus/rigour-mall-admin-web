@@ -5,7 +5,7 @@ import { dictLabel, loadDicts } from '../api/dicts'
 import { ApiError } from '../api/http'
 import {
   canOperateInvoice, invoiceTaxLabel, invoiceTaxOptions, invoiceText, getInvoice, invoiceLabels, invoiceWriter, loadInvoiceLabels,
-  type InvoiceDetail, type InvoiceEdit, type InvoiceLabels, type InvoiceStage,
+  validInvoiceOrders, type InvoiceDetail, type InvoiceEdit, type InvoiceLabels, type InvoiceStage,
 } from '../api/invoices'
 import { statusGroup, type Payable } from '../api/ledgers'
 import { statusText } from '../api/orderDisplay'
@@ -54,16 +54,22 @@ const allowed = computed(() => {
   if (!row.value) return false
   const entry = row.value
   switch (props.mode) {
-    case 'view': return can(entry.status === 'ISSUED' ? 'invoiceDone' : 'invoicePending')
+    case 'view': return entry.status === 'ISSUED' ? can('invoiceDone') : entry.status === 'PENDING' && can('invoicePending')
     case 'edit': return canOperateInvoice(entry, 'invoicePending.edit', can)
     case 'delete': return canOperateInvoice(entry, 'invoicePending.delete', can)
     case 'upload': return canOperateInvoice(entry, replacing.value ? 'invoiceDone.replace' : 'invoicePending.issue', can)
   }
 })
 const viewing = computed(() => props.mode === 'view' && !props.payable)
+const invalidIssue = computed(() => props.mode === 'upload' && !props.payable && row.value?.status === 'PENDING' &&
+  (row.value.businessType !== 'MERCHANT_ORDER' || !!row.value.payableNo || !validInvoiceOrders(row.value.orderNos)))
 const showFiles = ref(false)
-const canPreview = computed(() => !!row.value?.files?.length && canOperateInvoice(row.value, 'invoiceDone.preview', can))
-const currentFile = computed(() => canPreview.value ? row.value?.files.find(item => item.current) : undefined)
+const canReadFiles = computed(() => !!row.value && canOperateInvoice(row.value, 'invoiceDone.preview', can))
+const canPreview = computed(() => canReadFiles.value && !!row.value?.files?.length)
+const currentFile = computed(() => {
+  const current = canPreview.value ? row.value?.files.filter(item => item.current) : undefined
+  return current?.length === 1 ? current[0] : undefined
+})
 const changeMode = computed(() => {
   const entry = row.value
   if (!viewing.value || !props.allowChange || !entry) return
@@ -158,7 +164,7 @@ async function write() {
 }
 
 function save() {
-  if (!allowed.value || props.mode === 'view' || stale.value) return
+  if (!allowed.value || props.mode === 'view' || stale.value || invalidIssue.value) return
   void action.run(async () => {
     try {
       const saved = await write()
@@ -211,7 +217,8 @@ onMounted(readDetail)
                 aria-controls="invoice-versions" @click="showFiles = !showFiles">
                 {{ currentFile?.fileName || '查看原件及历史版本' }} {{ showFiles ? '▴' : '▾' }}
               </button>
-              <template v-else>{{ row.hasFile ? '已上传（无查看权限）' : '-' }}</template>
+              <template v-else-if="row.hasFile">{{ canReadFiles ? '已上传，原件版本待核对' : '已上传（无查看权限）' }}</template>
+              <template v-else>-</template>
             </dd>
           </div>
           <div v-if="!row.payableNo"><dt>接收邮箱</dt><dd>{{ invoiceText(row.receiveEmail) }}</dd></div>
@@ -230,9 +237,9 @@ onMounted(readDetail)
             :value="option.code" :disabled="option.disabled">{{ option.label }}</option>
         </select></label>
       </fieldset>
-      <template v-if="mode === 'upload'">
+      <p v-if="invalidIssue" role="alert">关联订单缺失、重复或编号不符合要求。请核对原申请，本次不能登记开票。</p>
+      <template v-else-if="mode === 'upload'">
         <p v-if="payable" class="note">发票与付款凭证分别保存。上传发票不改变已付金额、付款状态或付款历史。重新上传将替换当前附件并保留旧版本。登记金额沿用关联账款金额，开票信息以附件原件为准。</p>
-        <p v-else-if="row && !row.payableNo && !row.orderNos?.length" class="note">未找到对应的关联记录，保留原申请编号。本次只更新此张发票申请，不修改其他订单。</p>
         <fieldset class="form-grid" :disabled="action.busy.value || stale">
           <label class="field"><span>发票号码（选填）</span>
             <input v-model="invoiceNo" maxlength="100" :placeholder="payable ? '按发票原件填写，未登记可留空' : '以发票原件为准，可留空'" />
@@ -265,7 +272,7 @@ onMounted(readDetail)
         :title="changeMode === 'upload' ? '替换发票原件，保留旧版本' : '编辑发票申请'" @click="emit('change', changeMode)">编辑该记录</button>
       <button v-if="mode !== 'view' && allowed && !load.error.value" class="btn" type="submit" form="invoice-form"
         :class="mode === 'delete' ? 'btn-danger' : 'btn-primary'"
-        :disabled="action.busy.value || stale || (mode === 'upload' && !file)">
+        :disabled="action.busy.value || stale || invalidIssue || (mode === 'upload' && !file)">
         {{ action.busy.value ? '正在提交…' : mode === 'delete' ? '确认删除' : mode === 'edit' ? '保存修改' : '保存上传发票' }}
       </button>
     </template>

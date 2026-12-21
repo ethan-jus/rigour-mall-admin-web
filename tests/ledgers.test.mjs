@@ -275,3 +275,36 @@ test('原始 JSON 大额保留到分，列表、勾选合计、回填和提交�
   assert.equal(collectionTotal(values.map(unpaidAmount => ({ unpaidAmount }))), '10070368744177664.00')
   assert.equal(collectionTotal([{ unpaidAmount: Number(values[0]) }]), null)
 })
+
+test('同一付款单多次补传均标明关联付款单号，不冒充独立补传编号', async t => {
+  const { createServer } = await import('vite')
+  const { createSSRApp } = await import('vue')
+  const { renderToString } = await import('vue/server-renderer')
+  const vite = await createServer({
+    server: { middlewareMode: true, hmr: false, ws: false, watch: null },
+    optimizeDeps: { noDiscovery: true },
+    plugins: [{
+      name: 'ledger-history-permissions', enforce: 'pre',
+      resolveId(id) { if (id === '../router') return 'virtual:ledger-history-permissions' },
+      load(id) {
+        if (id === 'virtual:ledger-history-permissions') return "export const hasGlobalPermission = code => code === 'payables'"
+      },
+    }],
+  })
+  t.after(() => vite.close())
+  const { default: Dialog } = await vite.ssrLoadModule('/src/views/LedgerDialog.vue')
+  const account = { ...supplier, status: 'PAID', amount: 180, paidAmount: 180, unpaidAmount: 0, canConfirm: false }
+  const history = [0, 1, 2].map(index => ({
+    voucherNo: 'FK006', transactionNo: 'BANK003', amount: index ? null : 180,
+    confirmedAt: '2026-12-21T08:00:0' + index + 'Z', operatorName: '财务', supplement: index > 0, attachments: [],
+  }))
+  t.mock.method(globalThis, 'fetch', async () => Response.json({ account, history }))
+  const app = createSSRApp(Dialog, { payableNo: account.payableNo, mode: 'view', labels: {} })
+  app.mixin({ async serverPrefetch() {
+    if (this.$options.__name === 'LedgerDialog') await this.$.setupState.load()
+  } })
+  const text = (await renderToString(app)).replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ')
+  assert.match(text, /付款凭证记录 共 1 笔 .* 付款单号 FK006 .*付款凭证补传记录 共 2 笔/)
+  assert.equal(text.match(/关联付款单号 FK006/g)?.length, 2)
+  assert.doesNotMatch(text, /补传凭证编号/)
+})

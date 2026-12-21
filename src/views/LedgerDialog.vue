@@ -92,7 +92,7 @@ const history = computed(() => {
 })
 
 function load() {
-  void run(async () => {
+  return run(async () => {
     if (!can(kind)) throw new Error('没有查看该账款的权限')
     const [data, dicts] = await Promise.all([getLedgerDetail(kind, no), props.labels ?? ledgerDicts(kind)])
     const row = data.account
@@ -175,7 +175,7 @@ onMounted(load)
             <span>{{ formatCatalogTime(record.confirmedAt) }}</span>
           </div>
           <dl class="facts">
-            <div><dt>{{ record.supplement ? '补传凭证编号' : verb + '单号' }}</dt><dd>{{ record.voucherNo || '-' }}</dd></div>
+            <div><dt>{{ record.supplement ? '关联付款单号' : verb + '单号' }}</dt><dd>{{ record.voucherNo || '-' }}</dd></div>
             <div><dt>原登记流水号</dt><dd>{{ record.transactionNo || '-' }}</dd></div>
             <div><dt>{{ record.supplement ? '上传人' : '确认人' }}</dt><dd>{{ record.operatorName || '—' }}</dd></div>
             <div><dt>凭证图片</dt><dd>{{ record.attachments.length }} 张</dd></div>

@@ -1,10 +1,14 @@
 <script setup lang="ts">
+import { computed } from 'vue'
 import type { Invoice } from '../api/invoices'
 import { hasGlobalPermission as can } from '../router'
 
 const props = defineProps<{ row: Invoice; openingOrder: string; detail?: boolean }>()
+// 旧记录可能缺项或重复，保留票据原值，每个有编号的目标只提供一次跳转。
+const numbers = computed(() => [...new Set((props.row.orderNos ?? []).filter(no => typeof no === 'string' && no.trim()))])
 function canRead(target: 'payables' | 'orders') {
-  return can(props.row.status === 'ISSUED' ? 'invoiceDone' : 'invoicePending') && can(target)
+  return can(target) && (props.row.status === 'ISSUED' && can('invoiceDone') ||
+    props.row.status === 'PENDING' && can('invoicePending'))
 }
 const emit = defineEmits<{
   order: [no: string, trigger: HTMLElement]
@@ -18,11 +22,11 @@ const emit = defineEmits<{
       <button :data-payable="row.payableNo" type="button" class="btn btn-primary"
         @click="emit('payable', row.payableNo, $event.currentTarget as HTMLElement)">查看关联账款完整详情 →</button>
     </div>
-    <div v-else-if="!row.payableNo && row.orderNos?.length && canRead('orders')" class="detail-actions">
-      <button v-for="no in row.orderNos" :key="no" class="btn btn-primary" type="button"
+    <div v-else-if="!row.payableNo && numbers.length && canRead('orders')" class="detail-actions">
+      <button v-for="no in numbers" :key="no" class="btn btn-primary" type="button"
         :aria-busy="openingOrder === no" :aria-disabled="!!openingOrder"
         @click="!openingOrder && emit('order', no, $event.currentTarget as HTMLElement)">
-        {{ openingOrder === no ? '正在打开…' : '查看关联订单完整详情' }}{{ row.orderNos.length > 1 ? ' · ' + no : '' }} →
+        {{ openingOrder === no ? '正在打开…' : '查看关联订单完整详情' }}{{ numbers.length > 1 ? ' · ' + no : '' }} →
       </button>
     </div>
   </template>
@@ -32,8 +36,8 @@ const emit = defineEmits<{
       @click="emit('payable', row.payableNo, $event.currentTarget as HTMLElement)">{{ row.payableNo }}</button>
     <span v-else>{{ row.payableNo }}</span>
   </div>
-  <div v-else-if="row.orderNos?.length" class="related">
-    <template v-for="no in row.orderNos" :key="no">
+  <div v-else-if="numbers.length" class="related">
+    <template v-for="no in numbers" :key="no">
       <button v-if="canRead('orders')" class="link-btn" type="button" :aria-disabled="openingOrder === no"
         :aria-busy="openingOrder === no" @click="emit('order', no, $event.currentTarget as HTMLElement)">
         {{ no }}<span v-if="openingOrder === no" role="status"> · 正在打开…</span>

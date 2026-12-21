@@ -3,7 +3,7 @@ import { computed, onMounted, ref, shallowRef, watch } from 'vue'
 import { toast } from '../toast'
 import { formatCatalogTime } from '../api/catalogTime'
 import { ApiError, newRequestKey } from '../api/http'
-import { invoiceText } from '../api/invoices'
+import { invoiceText, type InvoiceStage } from '../api/invoices'
 import { actionLabels, options as saleOptions, type Action, type SaleTarget } from '../api/afterSale'
 import AfterSaleDialog from './AfterSaleDialog.vue'
 import { orderSaleActions } from './orderAfterSales'
@@ -40,6 +40,7 @@ const props = defineProps<{
   mode?: OrderMode
   source?: OrderSource
   readonly?: boolean
+  invoiceStage?: InvoiceStage
   supply?: boolean
 }>()
 const emit = defineEmits<{ close: []; saved: []; refresh: [] }>()
@@ -156,6 +157,13 @@ const title = computed(() => {
   return editing.value ? '编辑订单' : '订单详情'
 })
 const actions = computed(() => detail.value?.order.allowedActions ?? [])
+// 从发票详情反查仍可核对原订单合同，保留只读限制。其他只读入口不随之扩大范围。
+const canViewContract = computed(() => {
+  if (!deferred.value || detail.value?.order.orderNo !== props.orderNo || !canOpenOrder('view', actions.value, can)) return false
+  if (!props.readonly) return true
+  return !props.source && !props.supply && (props.invoiceStage === 'ISSUED' && can('invoiceDone') ||
+    props.invoiceStage === 'PENDING' && can('invoicePending'))
+})
 const canExport = computed(() => !readOnly.value && canOutputOrder(actions.value, can))
 const previewOpen = ref(false)
 const printable = computed(() => previewOpen.value && canExport.value && !stale.value && detail.value
@@ -182,17 +190,46 @@ const applySource = computed(() => {
     default: return null
   }
 })
+// 公共售后会在弹窗打开时重查，入口只核对本次订单和实签候选，不用订单总量推算可退件数。
 const checkedSource = shallowRef<OrderDetail | null>(null)
+const checkingSale = ref(false)
+const applyNotice = ref('')
+const applyError = ref(false)
 watch(applySource, async (source, _, onCleanup) => {
   checkedSource.value = null
+  checkingSale.value = !!source
+  applyNotice.value = ''
+  applyError.value = false
   if (!source) return
   let expired = false
   onCleanup(() => { expired = true })
   try {
     const { goods } = await saleOptions({ orderNo: source.order.orderNo, action: 'APPLY' })
-    if (!expired && goods.length) checkedSource.value = source
-  } catch {
-    // 无候选或查询失败时保留查看和刷新，打开申请时会再次校验最新可退量。
+    if (expired) return
+    if (goods.some(item => !item.receiptId?.trim() || !['SALE', 'GIFT'].includes(item.itemKind) ||
+      !Number.isSafeInteger(item.available) || !Number.isSafeInteger(item.signedQty) || item.available > item.signedQty) ||
+      new Set(goods.map(item => item.receiptId)).size !== goods.length) {
+      applyError.value = true
+      applyNotice.value = '可申请的签收明细不完整或重复，请刷新进度后核对。'
+      return
+    }
+    if (goods.some(item => item.itemKind === 'GIFT')) {
+      applyNotice.value = goods.some(item => item.itemKind === 'SALE')
+        ? '退货退款请选择已实签的实购商品。赠品不能单独退款，换货按实签余量办理。'
+        : '当前仅有赠品可申请售后。请在申请时选择换货，赠品不能单独退货退款。'
+    }
+    checkedSource.value = source
+  } catch (cause) {
+    if (expired) return
+    // 公共 options 对空余量和订单关联变化均不返回候选，不能据此认定整单已退完。
+    if (cause instanceof Error && cause.constructor === Error) {
+      applyNotice.value = '未找到本单可申请的实签商品，请刷新进度后核对。'
+    } else {
+      applyError.value = true
+      applyNotice.value = cause instanceof ApiError ? cause.message : '无法加载可申请的实签商品，请重试。'
+    }
+  } finally {
+    if (!expired) checkingSale.value = false
   }
 })
 const canApply = computed(() => !!applySource.value && checkedSource.value === applySource.value)
@@ -223,7 +260,8 @@ watch(() => saleTarget.value && !saleAllowed(saleTarget.value.action, saleTarget
 
 function saleSaved(no: string) {
   const target = saleTarget.value
-  if (!target || target.action === 'DETAIL' || !no || (target.afterSaleNo && target.afterSaleNo !== no)) return
+  if (!target || target.action === 'DETAIL' || !no || !saleAllowed(target.action, target.afterSaleNo) ||
+    (target.afterSaleNo && target.afterSaleNo !== no)) return
   saleTarget.value = undefined
   savedAfterSaleNo.value = no
   toast(`售后单 ${no} 已保存。`)
@@ -232,7 +270,7 @@ function saleSaved(no: string) {
 }
 
 function refreshAfterSales() {
-  if (!manageSales.value || saleTarget.value || busy.value || action.busy.value) return
+  if (!manageSales.value || saleTarget.value || busy.value || action.busy.value || checkingSale.value) return
   revealAfterSales.value = true
   emit('refresh')
   void loadDetail()
@@ -254,6 +292,15 @@ function openPlan(line: FulfillmentLine) {
 
 // 弹窗关闭后废弃详情读取，避免慢请求的失败提示出现在下一单上。
 const detailRead = useOrderRead()
+
+// 相同授权的另一名员工不能沿用上个会话已打开的办理窗口或签收选项。
+watch(() => staff.value?.username, () => {
+  if (!props.manageAfterSales || readOnly.value || props.supply) return
+  saleTarget.value = undefined
+  detailRead.cancel()
+  detail.value = null
+  emit('close')
+})
 
 function loadDetail() {
   return run(async () => {
@@ -380,7 +427,7 @@ onMounted(loadDetail)
         <p v-if="!orderTimeline.length" class="detail-placeholder">暂无状态节点。</p>
       </section>
 
-      <OrderContractDialog v-if="deferred && !readonly" ref="contractCard" embedded :order-no="orderNo"
+      <OrderContractDialog v-if="canViewContract" ref="contractCard" embedded :order-no="orderNo"
         :buyer-name="detail.buyerAndShipping?.buyerName" :labels="props.labels" :allow-export="canExport && !stale" />
 
       <section class="detail-section">
@@ -549,11 +596,16 @@ onMounted(loadDetail)
           <h3>
             <span class="section-index" aria-hidden="true">05</span>售后信息
             <span v-if="manageSales" class="sale-actions">
-              <button class="btn btn-sm" type="button" :disabled="action.busy.value" @click="refreshAfterSales">刷新进度</button>
+              <button class="btn btn-sm" type="button" :disabled="action.busy.value || checkingSale" @click="refreshAfterSales">
+                {{ applyError ? '重试刷新进度' : '刷新进度' }}
+              </button>
               <button v-if="canApply" class="btn btn-sm btn-soft" type="button" :disabled="action.busy.value"
                 @click="openSale('APPLY')">代申请售后</button>
             </span>
           </h3>
+          <p v-if="applySource && (checkingSale || applyNotice)" class="sale-notice" :role="applyError ? 'alert' : 'status'">
+            {{ checkingSale ? '正在核对可申请的实签商品…' : applyNotice }}
+          </p>
           <section v-if="afterSaleAccess && (detail.giftReviews?.length || detail.items.some(item => item.itemKind === 'GIFT'))"
             class="gift-note" aria-label="赠品回收核对">
             <p>赠品单独核对，不计入退款金额。实购商品按原成交明细自动清算，无需等待赠品核对。</p>
@@ -611,7 +663,7 @@ onMounted(loadDetail)
       <template v-else>
         <button class="btn" type="button" :disabled="action.busy.value" @click="close">{{ source ? '返回备货' : '关闭' }}</button>
       </template>
-      <button v-if="deferred && !readonly" class="btn btn-soft" type="button" :disabled="action.busy.value" @click="contractCard?.open()">电子合同</button>
+      <button v-if="canViewContract" class="btn btn-soft" type="button" :disabled="action.busy.value" @click="contractCard?.open()">电子合同</button>
       <button v-if="editing && showSales && writable" class="btn btn-primary" form="order-sales-form" type="submit" :disabled="!salesPanel?.canSubmit">
         {{ action.busy.value && !downloading ? '正在保存…' : '保存销售设置' }}
       </button>
@@ -740,6 +792,8 @@ onMounted(loadDetail)
 .detail-list:not(.history) > li.current-after-sale { border-color: var(--brand); }
 .detail-list:not(.history) .current-after-sale header { color: var(--brand); background: var(--brand-soft); }
 .after-sales h3 { flex-wrap: wrap; }
+.sale-notice { margin: 0; padding: 9px 13px; color: var(--text-2); font-size: 12px; line-height: 1.6; overflow-wrap: anywhere; }
+.sale-notice[role="alert"] { color: var(--danger); background: var(--danger-soft); }
 .sale-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; margin-left: auto; }
 .detail-list .sale-actions { padding: 8px 10px; border-top: 1px solid var(--line); }
 .detail-list header > span, .detail-list small { color: var(--text-3); font-size: 10px; }

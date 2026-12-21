@@ -34,6 +34,7 @@ async function select(event: Event) {
   error.value = ''
   file.value = undefined
   try {
+    if (input.files?.length !== 1) throw new Error('每次只能选择一个发票原件，请重新选择。')
     await checkInvoiceFile(chosen, props.imagesOnly)
     file.value = chosen
   } catch (cause) {

@@ -209,8 +209,15 @@ export async function getInvoiceFile(no: string, versionNo: number) {
 }
 
 export function canOperateInvoice(row: Invoice, code: string, can: (permission: string) => boolean) {
-  const page = row.status === 'ISSUED' ? 'invoiceDone' : 'invoicePending'
-  return code.startsWith(page + '.') && can(page) && can(code) && row.actions.includes(code)
+  const page = row.status === 'ISSUED' ? 'invoiceDone' : row.status === 'PENDING' ? 'invoicePending' : null
+  return !!page && code.startsWith(page + '.') && can(page) && can(code) && Array.isArray(row.actions) && row.actions.includes(code)
+}
+
+/** 与登记时 InvoiceEligibility.lock 校验一致。只核对申请关联，不据此推算可开金额。 */
+export function validInvoiceOrders(numbers: string[]) {
+  return Array.isArray(numbers) && numbers.length > 0 && numbers.length <= 50 &&
+    numbers.every(no => typeof no === 'string' && /^[A-Za-z0-9_-]{1,32}$/.test(no)) &&
+    new Set(numbers).size === numbers.length
 }
 
 /** 同一表单完全相同的失败请求沿用原防重键，变更登记信息或重选文件时另取新键。 */
@@ -253,9 +260,17 @@ export function invoiceWriter() {
 /** 预览时核对最新版本与权限，已打开的预览下载同一版本，避免换件后下载另一份文件。 */
 export async function invoiceOriginal(no: string, versionNo?: number) {
   const detail = await getInvoice(no)
-  if (detail.status !== 'ISSUED' || !detail.actions.includes('invoiceDone.preview')) throw new Error('该申请当前不可查看发票原件。')
-  const file = detail.files.find(f => versionNo == null ? f.current : f.versionNo === versionNo)
+  if (detail.status !== 'ISSUED' || !Array.isArray(detail.actions) || !detail.actions.includes('invoiceDone.preview')) {
+    throw new Error('该申请当前不可查看发票原件。')
+  }
+  const files = Array.isArray(detail.files) ? detail.files : []
+  const matches = files.filter(f => versionNo == null ? f.current : f.versionNo === versionNo)
+  const file = matches[0]
   if (!file) throw new Error('未找到对应版本的发票原件，请刷新后重试。')
+  if (matches.length !== 1 || !Number.isSafeInteger(file.versionNo) || file.versionNo < 1 ||
+    files.filter(f => f.versionNo === file.versionNo).length !== 1) {
+    throw new Error('发票原件版本不明确，请刷新后核对。')
+  }
   const body = await getInvoiceFile(no, file.versionNo)
   return { body, file }
 }
