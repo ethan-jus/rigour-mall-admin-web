@@ -1,5 +1,5 @@
 import { formatCatalogTime } from '../api/catalogTime.ts'
-import type { HotManualConfig, HotManualRow } from '../api/hotProducts.ts'
+import type { HotManualConfig, HotManualRow, HotMode } from '../api/hotProducts.ts'
 
 export const thresholdMax = 1_000_000_000
 export const rowNoMax = 9999
@@ -80,4 +80,10 @@ export function manualEditable(row: Pick<HotManualRow, 'status'>) {
 
 export function hotPrice(value: number | null | undefined) {
   return value == null ? '—' : '¥' + Number(value).toFixed(2)
+}
+
+/** 后台刷新模式配置时保留未保存选择；服务端已追上本地选择后清除旧基准版本。 */
+export function reconcileModeRefresh(dirty: boolean, selectedMode: HotMode, incomingMode: HotMode) {
+  if (!dirty) return { selectedMode: incomingMode, clearBaseVersion: true }
+  return { selectedMode, clearBaseVersion: incomingMode === selectedMode }
 }

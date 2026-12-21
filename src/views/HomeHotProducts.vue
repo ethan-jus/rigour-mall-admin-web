@@ -17,7 +17,7 @@ import { hasGlobalPermission as can } from '../router'
 import { useTask } from '../task'
 import { toast, useToastError } from '../toast'
 import { imageAddress, refreshDelay } from './bannerContent'
-import { hotPrice, manualEditable, mergeThresholdInputs, parseThreshold } from './hotContent'
+import { hotPrice, manualEditable, mergeThresholdInputs, parseThreshold, reconcileModeRefresh } from './hotContent'
 import HotManualEditor from './HotManualEditor.vue'
 
 type Confirmation = { kind: 'enable' | 'disable' | 'delete'; row: HotManualRow }
@@ -77,12 +77,10 @@ async function refresh(page = manualPage.value) {
     manuals.value = manualList.value
   } else manuals.value = undefined
   if (mode.status === 'fulfilled') {
-    const keepSelection = modeDirty.value
+    const next = reconcileModeRefresh(modeDirty.value, selectedMode.value, mode.value.mode)
     modeView.value = mode.value
-    if (!keepSelection) {
-      selectedMode.value = mode.value.mode
-      modeBaseVersion.value = undefined
-    }
+    selectedMode.value = next.selectedMode
+    if (next.clearBaseVersion) modeBaseVersion.value = undefined
   } else modeView.value = undefined
   thresholds.value = thresholdList.status === 'fulfilled' ? thresholdList.value : undefined
   if (thresholds.value) {
@@ -332,9 +330,10 @@ function applyConfirmation() {
             · 未单独设置的商品默认阈值 {{ thresholds.defaultThreshold }}（成交订单数严格超过 N 才入榜）
           </template>
         </p>
+        <p v-if="modeDirty" class="mode-dirty-tip" role="status">下方为所选模式配置，保存后生效</p>
       </section>
 
-      <section v-if="currentMode === 'AUTO'" class="panel records" aria-label="成交订单数阈值">
+      <section v-if="selectedMode === 'AUTO'" class="panel records" aria-label="成交订单数阈值">
         <header class="panel-heading">
           <div>
             <h2>按成交订单数推荐</h2>
@@ -506,6 +505,7 @@ aside { position: sticky; top: 82px; }
 .mode-option strong { display: block; font-size: 13px; }
 .mode-option small { display: block; margin-top: 4px; color: var(--text-3); font-size: 11px; line-height: 1.5; }
 .mode-note { margin: 0; padding: 10px 18px 16px; font-size: 11.5px; }
+.mode-dirty-tip { margin: 0; padding: 0 18px 16px; color: var(--brand-ink); font-size: 11.5px; }
 .record { display: grid; grid-template-columns: 134px minmax(0, 1fr); gap: 10px 16px; padding: 18px; border-bottom: 1px solid var(--line); }
 .record:last-of-type { border: none; }
 .record:hover { background: var(--surface-hover); }

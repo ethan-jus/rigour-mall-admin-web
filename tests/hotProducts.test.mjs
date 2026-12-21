@@ -8,7 +8,8 @@ import {
   updateHotManual,
 } from '../src/api/hotProducts.ts'
 import {
-  hotManualDraft, hotPrice, hotRows, manualEditable, mergeThresholdInputs, parseThreshold, toHotManualConfig,
+  hotManualDraft, hotPrice, hotRows, manualEditable, mergeThresholdInputs, parseThreshold,
+  reconcileModeRefresh, toHotManualConfig,
 } from '../src/views/hotContent.ts'
 import { createUuidKey } from '../src/views/requestKey.ts'
 
@@ -140,6 +141,13 @@ test('two-column preview groups items by row number and sorts left before right'
   assert.equal(manualEditable({ status: 'ENABLED' }), false)
   assert.equal(manualEditable({ status: 'PENDING' }), true)
   assert.equal(manualEditable({ status: 'DISABLED' }), true)
+})
+
+test('mode refresh keeps an unsaved choice and clears the stale base version once the server matches it', () => {
+  assert.deepEqual(reconcileModeRefresh(true, 'MANUAL', 'AUTO'), { selectedMode: 'MANUAL', clearBaseVersion: false })
+  assert.deepEqual(reconcileModeRefresh(true, 'MANUAL', 'MANUAL'), { selectedMode: 'MANUAL', clearBaseVersion: true })
+  assert.deepEqual(reconcileModeRefresh(false, 'AUTO', 'MANUAL'), { selectedMode: 'MANUAL', clearBaseVersion: true })
+  assert.deepEqual(reconcileModeRefresh(false, 'AUTO', 'AUTO'), { selectedMode: 'AUTO', clearBaseVersion: true })
 })
 
 test('hot endpoints submit only editable fields with encoded product codes and string ids', async t => {
