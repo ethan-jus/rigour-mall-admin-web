@@ -48,6 +48,18 @@ export function parseThreshold(value: string | number) {
   return number
 }
 
+/** 阈值输入框是否与当前生效阈值一致，用于禁用无变更的保存按钮。 */
+export function thresholdUnchanged(input: string | undefined, threshold: number) {
+  return (input ?? String(threshold)) === String(threshold)
+}
+
+/** 阈值编辑列提示：始终展示当前生效阈值及来源，修改未保存时明确标注。 */
+export function thresholdNote(version: number | null, input: string | undefined, threshold: number) {
+  const source = version == null ? '默认阈值' : '单独设置'
+  const active = `当前生效 ${threshold}（${source}）`
+  return thresholdUnchanged(input, threshold) ? active : `${active}，已修改未保存`
+}
+
 /** 后台刷新阈值输入框时保留尚未保存的本地修改；已不在列表中的商品不再保留。 */
 export function mergeThresholdInputs(
   items: readonly { saleProductNo: string; threshold: number }[],
