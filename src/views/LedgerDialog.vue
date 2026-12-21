@@ -9,7 +9,7 @@ import EditorDialog from '../components/EditorDialog.vue'
 import { hasGlobalPermission as can } from '../router'
 import { validateRequired } from '../fieldValidation'
 import { useTask } from '../task'
-import { canCollect, ledgerForm, receivableOverdueDays, validateConfirmation, type LedgerForm } from './ledgerForm'
+import { canCollect, ledgerForm, receivableOverdueDays, receiptTransactionLabel, validateConfirmation, type LedgerForm } from './ledgerForm'
 import InvoiceDialog from './InvoiceDialog.vue'
 import { useFinanceOrder } from './useFinanceOrder'
 import OrderDetailDialog from './OrderDetailDialog.vue'
@@ -56,7 +56,7 @@ const rows = computed(() => {
     ? [['订单编号', row.orderNo], ['俱乐部', row.clubName], ['下单用户', row.buyerName],
       ['支付方式', dictLabel(labels.value, 'trade_order_pay_mode', row.payMode)], ['逾期天数', receivableOverdueDays(row) ? row.overdueDays + ' 天' : '—'],
       ['收款单号', row.receiptNo || '-'], ['商户支付流水号', row.paymentTxnNo || '-'],
-      [row.payMode === 'CASH' || row.paymentTxnNo ? '微信交易号' : '银行流水号', row.transactionNo || '-'],
+      [receiptTransactionLabel(row), row.transactionNo || '-'],
       ['流水金额', row.transactionAmount == null ? '-' : money(row.transactionAmount)]]
     : [['供应商', row.supplierName], ['采购商品', row.goods], ['结算方式', dictLabel(labels.value, 'settlement_mode', row.settlementMode)],
       ['采购验收单号', row.purchaseNo], ['发票类型', invoiceText(dictLabel(labels.value, 'invoice_type', row.invoiceType))],
