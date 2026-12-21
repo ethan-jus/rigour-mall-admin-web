@@ -8,7 +8,7 @@ import {
   updateHotManual,
 } from '../src/api/hotProducts.ts'
 import {
-  hotManualDraft, hotPrice, hotRows, manualEditable, mergeThresholdInputs, parseThreshold,
+  hotManualDraft, hotManualPreview, hotPrice, hotRows, manualEditable, mergeThresholdInputs, parseThreshold,
   reconcileModeRefresh, toHotManualConfig,
 } from '../src/views/hotContent.ts'
 import { createUuidKey } from '../src/views/requestKey.ts'
@@ -148,6 +148,27 @@ test('mode refresh keeps an unsaved choice and clears the stale base version onc
   assert.deepEqual(reconcileModeRefresh(true, 'MANUAL', 'MANUAL'), { selectedMode: 'MANUAL', clearBaseVersion: true })
   assert.deepEqual(reconcileModeRefresh(false, 'AUTO', 'MANUAL'), { selectedMode: 'MANUAL', clearBaseVersion: true })
   assert.deepEqual(reconcileModeRefresh(false, 'AUTO', 'AUTO'), { selectedMode: 'AUTO', clearBaseVersion: true })
+})
+
+test('manual editor hides stale image and price after changing product and keeps the chosen listing name', () => {
+  const detail = {
+    saleProductNo: 'OLD-1', productName: '旧商品', imageUrl: 'https://images.example.invalid/old.webp', priceFrom: 99,
+  }
+  assert.deepEqual(hotManualPreview(detail, 'OLD-1'), {
+    productName: '旧商品', imageUrl: detail.imageUrl, priceFrom: 99, hidesSnapshot: false,
+  })
+  assert.deepEqual(hotManualPreview(detail, 'NEW-1', '新商品'), {
+    productName: '新商品', imageUrl: null, priceFrom: null, hidesSnapshot: true,
+  })
+  assert.deepEqual(hotManualPreview(detail, 'NEW-1'), {
+    productName: '', imageUrl: null, priceFrom: null, hidesSnapshot: true,
+  })
+  assert.deepEqual(hotManualPreview(detail, ''), {
+    productName: '', imageUrl: null, priceFrom: null, hidesSnapshot: true,
+  })
+  assert.deepEqual(hotManualPreview(undefined, 'NEW-1', '新商品'), {
+    productName: '新商品', imageUrl: null, priceFrom: null, hidesSnapshot: false,
+  })
 })
 
 test('hot endpoints submit only editable fields with encoded product codes and string ids', async t => {

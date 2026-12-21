@@ -87,3 +87,18 @@ export function reconcileModeRefresh(dirty: boolean, selectedMode: HotMode, inco
   if (!dirty) return { selectedMode: incomingMode, clearBaseVersion: true }
   return { selectedMode, clearBaseVersion: incomingMode === selectedMode }
 }
+
+/** 编辑手动热销时仅同货号沿用详情旧快照，换商品后隐藏旧图旧价并优先展示新商品名称。 */
+export function hotManualPreview(
+  detail: Pick<HotManualRow, 'saleProductNo' | 'productName' | 'imageUrl' | 'priceFrom'> | undefined,
+  saleProductNo: string,
+  listingName?: string,
+) {
+  const sameProduct = !!detail && saleProductNo === detail.saleProductNo
+  return {
+    productName: listingName || (sameProduct ? detail.productName : '') || '',
+    imageUrl: sameProduct ? detail.imageUrl : null,
+    priceFrom: sameProduct ? detail.priceFrom : null,
+    hidesSnapshot: !!detail && !sameProduct,
+  }
+}
