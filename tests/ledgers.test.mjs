@@ -2,7 +2,7 @@ import { formatFinanceAmount } from '../src/api/financeMoney.ts'
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import {
-  exportLedger, getLedger, getLedgerDetail, ledgerDicts, ledgerWriter, uploadVoucher, voucherPreviewUrl,
+  canUploadPayableInvoice, exportLedger, getLedger, getLedgerDetail, ledgerDicts, ledgerWriter, uploadVoucher, voucherPreviewUrl,
 } from '../src/api/ledgers.ts'
 import { canCollect, collectionBlockReason, collectionTotal, ledgerForm, postedReceiptNo, receivableOverdueDays, receiptTransactionLabel, validateBatch, validateConfirmation } from '../src/views/ledgerForm.ts'
 
@@ -10,6 +10,21 @@ const credit = { receivableNo: 'AR01', status: 'OPEN', canConfirm: true, payMode
 const cash = { ...credit, receivableNo: 'AR02', payMode: 'CASH', transactionNo: 'WX02', transactionAmount: 4.07 }
 const supplier = { payableNo: 'AP01', status: 'PARTIAL_PAID', canConfirm: true, unpaidAmount: 1280.50, version: 2 }
 const form = { ...ledgerForm(credit), transactionNo: 'BANK01' }
+
+test('进项按账款独立登记，未上传无需申请，已关联必须同单，关闭与缺权限禁止写入', () => {
+  const grants = ['payables', 'payables.invoice']
+  const can = code => grants.includes(code)
+  for (const invoiceStatus of ['NOT_APPLIED', 'PENDING', 'ISSUED']) {
+    const row = { ...supplier, invoiceStatus, invoiceRequestNo: invoiceStatus === 'NOT_APPLIED' ? null : 'AP01' }
+    for (const status of ['OPEN', 'PARTIAL_PAID', 'PAID']) {
+      assert.equal(canUploadPayableInvoice({ ...row, status }, can), true)
+    }
+    assert.equal(canUploadPayableInvoice({ ...row, status: 'CLOSED' }, can), false)
+    assert.equal(canUploadPayableInvoice({ ...row, invoiceRequestNo: 'AP02' }, can), false)
+    for (const grant of grants) assert.equal(canUploadPayableInvoice(row, k => k === grant), false)
+  }
+  assert.equal(canUploadPayableInvoice({ ...supplier, invoiceStatus: 'UNKNOWN' }, can), false)
+})
 
 test('账期单只能一次收齐未核销余额，不覆盖已核实的流水', () => {
   assert.equal(ledgerForm(credit).transactionNo, '')

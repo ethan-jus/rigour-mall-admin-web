@@ -72,7 +72,7 @@ export interface Invoice extends InvoiceEdit {
   payableNo: string | null
   /** 含税开票金额，单位元。 */
   totalAmount: FinanceMoney
-  /** 申请所在的开票阶段。 */
+  /** 发票台账记录的状态。 */
   status: InvoiceStage
   /** 发票原件上的号码，未登记时为空。 */
   invoiceNo: string | null
@@ -157,7 +157,7 @@ export function invoiceTaxSummary(labels: InvoiceLabels['taxHistory'], rates: In
 }
 
 export interface InvoiceFile {
-  /** 当前申请下的原件版本序号。 */
+  /** 当前发票记录的原件版本序号。 */
   versionNo: number
   /** 原始文件名。 */
   fileName: string
@@ -198,7 +198,7 @@ export function exportInvoices(status: InvoiceStage, filters: InvoiceFilters) {
 
 export async function getInvoice(no: string) {
   const result = await readFinance<InvoiceDetail>(invoicePath(no))
-  if (result.requestNo !== no) throw new Error('发票申请编号不匹配，请刷新列表。')
+  if (result.requestNo !== no) throw new Error('发票记录编号不匹配，请刷新列表。')
   return result
 }
 
@@ -244,7 +244,7 @@ export function canOperateInvoice(row: Invoice, code: string, can: (permission: 
     case 'invoicePending.edit': return !!invoiceOrderNo(row)
     case 'invoicePending.issue':
       if (row.businessType !== 'SUPPLIER_PAYABLE') return !!invoiceOrderNo(row)
-      return !!invoicePayableNo(row) && !row.hasFile && can('payables.invoice')
+      return !!invoicePayableNo(row) && !row.hasFile && can('payables') && can('payables.invoice')
     case 'invoiceDone.replace': return row.businessType === 'SUPPLIER_PAYABLE' ? !!row.payableNo?.trim() : !!invoiceOrderNo(row)
     case 'invoicePending.delete': return row.businessType === 'MERCHANT_ORDER'
     case 'invoiceDone.preview': return true
@@ -316,7 +316,7 @@ export async function invoiceOriginal(no: string, versionNo?: number, payableNo?
   const detail = await getInvoice(no)
   if (payableNo) supplierInvoiceVersions(detail, payableNo)
   if (detail.status !== 'ISSUED' || !Array.isArray(detail.actions) || !detail.actions.includes('invoiceDone.preview')) {
-    throw new Error('该申请当前不可查看发票原件。')
+    throw new Error('当前不可查看该发票原件。')
   }
   const files = Array.isArray(detail.files) ? detail.files : []
   const matches = files.filter(f => versionNo == null ? f.current : f.versionNo === versionNo)

@@ -84,7 +84,7 @@ test('供应商待开进项凭单据动作和双重授权登记，不允许错�
   const issue = 'invoicePending.issue'
   const row = { status: 'PENDING', businessType: 'SUPPLIER_PAYABLE', requestNo: 'AP01', payableNo: 'AP01',
     orderNos: [], hasFile: false, actions: [issue] }
-  const grants = ['invoicePending', issue, 'payables.invoice']
+  const grants = ['invoicePending', issue, 'payables', 'payables.invoice']
   const can = code => grants.includes(code)
   assert.equal(invoicePayableNo(row), 'AP01')
   assert.equal(invoiceOrderNo(row), undefined)

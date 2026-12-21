@@ -82,13 +82,20 @@ test('财务对话框按各自权限渲染，供应商换件回填实际票面�
     assert.doesNotMatch(await render('InvoiceRelations', mismatch, pendingAccess), /<button/)
     assert.doesNotMatch(await render('InvoiceRelations', { ...incoming, detail }, ['invoicePending', 'payables.invoice']), /<button/)
   }
-  const payable = { payableNo: 'AP-BJ-01', amount: 7890, supplierName: '测试供应商', invoiceStatus: 'PENDING' }
+  const payable = { payableNo: 'AP-BJ-01', amount: 7890, supplierName: '测试供应商', status: 'OPEN',
+    invoiceStatus: 'PENDING', invoiceRequestNo: 'AP-BJ-01' }
   const codes = ['payables', 'payables.invoice']
   const upload = await render('InvoiceDialog', { mode: 'upload', payable }, codes)
   assert.match(upload, /发票号码（选填）/)
   assert.match(upload, /开票日期（选填）/)
   assert.match(upload, /选择 1 张发票图片/)
   assert.doesNotMatch(upload, /application\/pdf/)
+  assert.match(upload, /保存发票/)
+  const unregistered = await render('InvoiceDialog', { mode: 'upload', payable: {
+    ...payable, invoiceStatus: 'NOT_APPLIED', invoiceRequestNo: null,
+  } }, codes)
+  assert.match(unregistered, /账款编号.*AP-BJ-01.*供应商.*测试供应商.*关联账款金额.*选择 1 张发票图片.*保存发票/s)
+  assert.doesNotMatch(unregistered, /申请单号|申请时间|保存上传发票|application\/pdf/)
   const replace = await render('InvoiceDialog', { mode: 'upload', payable: {
     ...payable, invoiceStatus: 'ISSUED', invoiceNo: '原件/001', invoiceIssuedAt: '2026-12-14T16:00:00Z',
   } }, codes)
@@ -100,9 +107,9 @@ test('财务对话框按各自权限渲染，供应商换件回填实际票面�
   assert.match(replace, /value="2026-12-15"/)
   assert.match(replace, /未填写时不自动生成/)
   const noUpload = await render('InvoiceDialog', { mode: 'upload', payable }, ['payables'])
-  assert.doesNotMatch(noUpload, /保存上传发票|选择 1 张发票图片/)
+  assert.doesNotMatch(noUpload, /保存发票|保存上传发票|选择 1 张发票图片/)
   const closed = await render('InvoiceDialog', { mode: 'upload', payable: { ...payable, status: 'CLOSED' } }, codes)
-  assert.doesNotMatch(closed, /type="file"|保存上传发票/)
+  assert.doesNotMatch(closed, /type="file"|保存发票|保存上传发票/)
   const pdf = { file: new Blob(['%PDF']), name: '测试.pdf', pdf: true }
   t.mock.method(URL, 'createObjectURL', () => 'blob:test')
   assert.match(await render('InvoicePreview', pdf, []), /<iframe /)
@@ -246,7 +253,7 @@ test('待开进项按应付单查询和上传，双重授权、关闭、重复�
   const detail = (await open('view')).html
   assert.match(detail, /申请单号<\/dt><dd[^>]*>-<\/dd>.*关联供应商账款.*AP01.*申请时间<\/dt><dd[^>]*>-<\/dd>.*查看关联账款完整详情/s)
   assert.doesNotMatch(detail, /编辑该记录|确认删除|查看关联订单完整详情/)
-  for (const denied of ['invoicePending.issue', 'payables.invoice']) {
+  for (const denied of ['invoicePending', 'invoicePending.issue', 'payables', 'payables.invoice']) {
     permissions.delete(denied)
     const { html, state } = await open()
     assert.doesNotMatch(html, /type="file"|保存上传发票/)
@@ -255,7 +262,7 @@ test('待开进项按应付单查询和上传，双重授权、关闭、重复�
     permissions.add(denied)
   }
   for (const invalid of [{ requestNo: 'AP02' }, { payableNo: 'AP02' }, { status: 'ISSUED' },
-    { actions: [] }, { businessType: 'MERCHANT_ORDER', payableNo: null, orderNos: ['DD01'] }]) {
+    { actions: [] }, { status: 'NOT_APPLIED' }, { businessType: 'MERCHANT_ORDER', payableNo: null, orderNos: ['DD01'] }]) {
     entry = { ...supplier, ...invalid }
     const { html, state } = await open()
     assert.match(html, /role="alert"/)
@@ -325,10 +332,13 @@ test('供应商账款按授权读取原件和上传人，只读反查不可写�
     if (url.includes('/payables/')) return Response.json({ account, history: [] })
     return Response.json({})
   })
+  const labels = { finance_invoice_status: [
+    { code: 'NOT_APPLIED', label: '未申请' }, { code: 'PENDING', label: '待开票' }, { code: 'ISSUED', label: '已开票' },
+  ] }
   let state
   async function render(readonly = false, replace = false) {
     const app = replace ? createSSRApp(Dialog, { payable: account, mode: 'upload' })
-      : createSSRApp(Ledger, { payableNo: 'AP01', mode: 'view', readonly, labels: {} })
+      : createSSRApp(Ledger, { payableNo: 'AP01', mode: 'view', readonly, labels })
     app.mixin({ async serverPrefetch() {
       if (this.$options.__name === 'LedgerDialog') await this.$.setupState.load()
       if (this.$options.__name === 'SupplierInvoiceFiles') {
@@ -352,7 +362,7 @@ test('供应商账款按授权读取原件和上传人，只读反查不可写�
   const visible = await render()
   assert.match(visible, /当前文件 新版.pdf 发票查看 下载原件 上传人 上传员工 上传时间 2026-12-21 00:17:45 附件记录版本 V2/)
   assert.match(visible, /发票附件与登记历史（1 条） 原文件 · V1 · 旧版.png 原发票号码 007 .*上传人 - · 上传时间 - 替换时间 2026-12-21 00:17:45 · 操作人 上传员工 发票查看 下载原件/)
-  assert.match(visible, /重新上传发票/)
+  assert.match(visible, /重新上传发票.*发票状态 已开票/)
   const linked = await render(true)
   assert.match(linked, /当前文件 新版.pdf/)
   assert.doesNotMatch(linked, /重新上传发票|确认付款|补传付款凭证|查看发票/)
@@ -375,7 +385,17 @@ test('供应商账款按授权读取原件和上传人，只读反查不可写�
   const before = reads
   account.invoiceRequestNo = 'AP02'
   assert.match(await render(), /关联异常/)
+  assert.doesNotMatch(await render(), /重新上传发票/)
   account.invoiceStatus = 'PENDING'
-  assert.match(await render(), /当前文件 未上传/)
+  account.invoiceRequestNo = account.payableNo
+  assert.match(await render(), /上传发票.*发票状态 待开票.*当前文件 未上传/)
+  account.invoiceStatus = 'NOT_APPLIED'
+  account.invoiceRequestNo = null
+  const none = await render()
+  assert.match(none, /上传发票.*发票状态 尚未上传 发票号码 未登记 开票日期 未登记 当前文件 未上传/)
+  assert.doesNotMatch(none, /未申请|待开票|查看发票|重新上传发票|下载原件/)
+  assert.doesNotMatch(await render(true), /上传发票/)
+  account.status = 'CLOSED'
+  assert.doesNotMatch(await render(), /上传发票/)
   assert.equal(reads, before)
 })

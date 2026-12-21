@@ -2,7 +2,7 @@
 import { computed, ref, shallowRef } from 'vue'
 import { dictLabel } from '../api/dicts'
 import { invoiceTaxLabel } from '../api/invoices'
-import { statusGroup, type Payable } from '../api/ledgers'
+import { canUploadPayableInvoice, statusGroup, type Payable } from '../api/ledgers'
 import { formatFinanceAmount as money } from '../api/financeMoney'
 import EditorDialog from '../components/EditorDialog.vue'
 import { hasGlobalPermission as can } from '../router'
@@ -82,7 +82,7 @@ function saved(message: string) {
               <button type="button" class="link-btn" @click="dialog = { no: row.payableNo, mode: 'view' }">查看</button>
               <button v-if="can('payables.confirm') && row.canConfirm" type="button" class="link-btn" @click="openPayment(row)">确认付款</button>
               <button v-if="can('payables.supplement') && row.canSupplement" type="button" class="link-btn" @click="dialog = { no: row.payableNo, mode: 'supplement' }">补传付款凭证</button>
-              <button v-if="can('payables.invoice') && row.status !== 'CLOSED'" type="button" class="link-btn" @click="invoice = row">
+              <button v-if="canUploadPayableInvoice(row, can)" type="button" class="link-btn" @click="invoice = row">
                 {{ row.invoiceStatus === 'ISSUED' ? '重新上传发票' : '上传发票' }}
               </button>
             </td>

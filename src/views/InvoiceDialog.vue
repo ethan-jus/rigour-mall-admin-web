@@ -7,7 +7,7 @@ import {
   canOperateInvoice, invoiceTaxLabel, invoiceTaxOptions, invoiceText, getInvoice, invoiceLabels, invoiceWriter, loadInvoiceLabels,
   invoiceOrderNo, invoiceOrderText, invoicePayableNo, type InvoiceDetail, type InvoiceEdit, type InvoiceLabels, type InvoiceStage,
 } from '../api/invoices'
-import { statusGroup, type Payable } from '../api/ledgers'
+import { canUploadPayableInvoice, statusGroup, type Payable } from '../api/ledgers'
 import { statusText } from '../api/orderDisplay'
 import { formatFinanceAmount } from '../api/financeMoney'
 import EditorDialog from '../components/EditorDialog.vue'
@@ -53,7 +53,7 @@ const name = computed(() => {
   return { view: '发票详情', edit: '编辑发票申请', delete: '删除发票申请' }[props.mode]
 })
 const allowed = computed(() => {
-  if (props.payable) return props.mode === 'upload' && props.payable.status !== 'CLOSED' && can('payables') && can('payables.invoice')
+  if (props.payable) return props.mode === 'upload' && canUploadPayableInvoice(props.payable, can)
   if (!row.value) return false
   const entry = row.value
   switch (props.mode) {
@@ -144,7 +144,7 @@ function readDetail() {
       }
       return
     }
-    if (!props.requestNo) throw new Error('缺少开票申请单号，请刷新列表。')
+    if (!props.requestNo) throw new Error('缺少发票记录编号，请刷新列表。')
     const [entry, dicts] = await Promise.all([getInvoice(props.requestNo), props.labels ?? loadInvoiceLabels()])
     if (props.stage && props.stage !== entry.status) throw new Error('发票状态已变化，请返回列表重新查询。')
     if (props.businessType && props.businessType !== entry.businessType) throw new Error('发票业务类型已变化，请返回列表重新查询。')
@@ -167,7 +167,7 @@ async function write() {
     return writer.supplier(p.payableNo, p.version, original, invoiceNo.value, issuedAt.value)
   }
   const current = row.value
-  if (!current) throw new Error('开票申请已失效，请重新打开。')
+  if (!current) throw new Error('发票记录已失效，请重新打开。')
   if (props.mode === 'edit' && edit.value) {
     const values = edit.value
     if (!values.title.trim()) throw new Error('请填写发票抬头。')
@@ -187,7 +187,7 @@ function save() {
       const saved = await write()
       if (!saved.requestNo || saved.requestNo !== (props.payable?.payableNo ?? props.requestNo)) {
         stale.value = true
-        throw new Error('保存回执与开票申请不符，请返回列表核实。')
+        throw new Error('保存回执与发票记录不符，请返回列表核实。')
       }
       stale.value = true
       emit('saved')
@@ -296,7 +296,7 @@ onMounted(readDetail)
       <button v-if="mode !== 'view' && allowed && !load.error.value" class="btn" type="submit" form="invoice-form"
         :class="mode === 'delete' ? 'btn-danger' : 'btn-primary'"
         :disabled="action.busy.value || stale || (mode === 'upload' && !file)">
-        {{ action.busy.value ? '正在提交…' : mode === 'delete' ? '确认删除' : mode === 'edit' ? '保存修改' : '保存上传发票' }}
+        {{ action.busy.value ? '正在提交…' : mode === 'delete' ? '确认删除' : mode === 'edit' ? '保存修改' : payable ? '保存发票' : '保存上传发票' }}
       </button>
     </template>
   </EditorDialog>

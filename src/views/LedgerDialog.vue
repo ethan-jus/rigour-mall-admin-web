@@ -3,7 +3,7 @@ import { computed, onMounted, ref, shallowRef } from 'vue'
 import { formatCatalogTime } from '../api/catalogTime'
 import { dictLabel, type DictMap } from '../api/dicts'
 import { invoiceTaxLabel, invoiceText } from '../api/invoices'
-import { getLedgerDetail, ledgerDicts, ledgerWriter, statusGroup, type LedgerDetail } from '../api/ledgers'
+import { canUploadPayableInvoice, getLedgerDetail, ledgerDicts, ledgerWriter, statusGroup, type LedgerDetail } from '../api/ledgers'
 import { formatFinanceAmount as money } from '../api/financeMoney'
 import EditorDialog from '../components/EditorDialog.vue'
 import { hasGlobalPermission as can } from '../router'
@@ -50,6 +50,9 @@ const action = useTask()
 const writer = ledgerWriter()
 const account = computed(() => detail.value?.account)
 const pay = computed(() => account.value && 'payableNo' in account.value ? account.value : undefined)
+// NOT_APPLIED 在订单中指未申请，在应付中指没有进项记录。保留公用字典的订单文案。
+const payableInvoiceStatus = computed(() => pay.value?.invoiceStatus === 'NOT_APPLIED'
+  ? '尚未上传' : invoiceText(dictLabel(labels.value, 'finance_invoice_status', pay.value?.invoiceStatus)))
 const canViewInvoice = computed(() => !props.readonly && can('payables') && can('invoiceDone') && can('invoiceDone.preview') &&
   pay.value?.invoiceStatus === 'ISSUED' && pay.value.invoiceRequestNo === pay.value.payableNo)
 const receive = computed(() => account.value && 'receivableNo' in account.value ? account.value : undefined)
@@ -190,17 +193,17 @@ onMounted(load)
       <section v-if="pay && !editing" class="entry">
         <div class="head">
           <h3>供应商发票 <small>每条账款 1 份当前发票</small></h3>
-          <button v-if="!readonly && pay.status !== 'CLOSED' && can('payables.invoice')" class="btn btn-soft" type="button" @click="invoice = 'upload'">
+          <button v-if="!readonly && canUploadPayableInvoice(pay, can)" class="btn btn-soft" type="button" @click="invoice = 'upload'">
             {{ pay.invoiceStatus === 'ISSUED' ? '重新上传发票' : '上传发票' }}
           </button>
         </div>
         <dl class="facts">
           <div><dt>关联账款</dt><dd>{{ pay.payableNo }}</dd></div>
           <div><dt>供应商</dt><dd>{{ pay.supplierName || pay.supplierShortName || pay.supplierCode }}</dd></div>
-          <div><dt>发票状态</dt><dd>{{ invoiceText(dictLabel(labels, 'finance_invoice_status', pay.invoiceStatus)) }}</dd></div>
-          <div><dt>发票号码</dt><dd>{{ invoiceText(pay.invoiceNo) }}</dd></div>
+          <div><dt>发票状态</dt><dd>{{ payableInvoiceStatus }}</dd></div>
+          <div><dt>发票号码</dt><dd>{{ pay.invoiceNo?.trim() || '未登记' }}</dd></div>
           <div><dt>开票日期</dt>
-            <dd>{{ invoiceText(formatCatalogTime(pay.invoiceIssuedAt).slice(0, 10)) }}</dd>
+            <dd>{{ pay.invoiceIssuedAt ? invoiceText(formatCatalogTime(pay.invoiceIssuedAt).slice(0, 10)) : '未登记' }}</dd>
           </div>
           <SupplierInvoiceFiles :payable="pay" />
           <div v-if="canViewInvoice">

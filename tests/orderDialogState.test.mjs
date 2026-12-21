@@ -1131,7 +1131,8 @@ test('供应商账款待开票按原型显示，点击只切换已提交筛选�
   const queries = []
   const { state, inputs, session } = await dialog(t, 'LedgerHeader', {
     kind: 'payables', applied, summary: { pendingInvoiceCount: 2 }, busy: false, exporting: false,
-    labels: { finance_invoice_status: [{ code: 'PENDING', label: '待开票' }, { code: 'ISSUED', label: '已开票' }] },
+    labels: { finance_invoice_status: [{ code: 'NOT_APPLIED', label: '未申请' },
+      { code: 'PENDING', label: '待开票' }, { code: 'ISSUED', label: '已开票' }] },
     onSearch: filters => queries.push(filters),
   }, { payables: 'ALL' })
   const card = state.cards.at(-1)
