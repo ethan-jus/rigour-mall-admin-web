@@ -240,6 +240,8 @@ export interface ContractTemplateVersion {
   sealFileKey: string | null
   /** 本次模板查阅授权的私桶电子章地址，不写回确认请求。 */
   sealUrl?: string | null
+  /** 该版本正文及电子章的确认时间（ISO 8601 UTC），历史记录未留存时为空。 */
+  confirmedAt?: string | null
   /** 生效时点，未生效时为空。 */
   activatedAt: string | null
 }

@@ -1,10 +1,12 @@
 <script setup lang="ts">
+import { computed } from 'vue'
 import SupplyPages from '../components/SupplyPages.vue'
 import type { OrderDisplayStatus, OrderFulfillment } from '../api/orders'
 import { statusText, type OrderLabels } from '../api/orderDisplay'
 import type { FulfillmentLine, locateSource } from './urgentPlan'
 
-defineProps<{
+const props = defineProps<{
+  collapsible?: boolean
   status: OrderDisplayStatus | null
   progress?: OrderFulfillment | null
   itemKinds: OrderLabels['itemKind']
@@ -14,18 +16,20 @@ defineProps<{
   canOpenPlan?: (line: FulfillmentLine) => boolean
   busy?: boolean
 }>()
+// 已配送时先看物流。备货、仓库查单和加急来源定位仍直接展示逐行数据。
+const fold = computed(() => props.collapsible && !props.focus && !props.supply && !!props.progress?.lines?.length)
 defineEmits<{ openPlan: [line: FulfillmentLine] }>()
 </script>
 
 <template>
-  <section v-if="focus || (status && (progress || status === 'PENDING_OUTBOUND' || status === 'PARTIAL_OUTBOUND'))"
+  <component :is="fold ? 'details' : 'section'" v-if="focus || (status && (progress || status === 'PENDING_OUTBOUND' || status === 'PARTIAL_OUTBOUND'))"
     class="fulfillment" aria-label="仓库履约进度">
-    <header>
+    <component :is="fold ? 'summary' : 'header'">
       <strong>仓库履约进度</strong>
       <span v-if="progress" class="stage">{{ progress.stageLabel?.trim() || '—' }}</span>
       <span v-else>暂无法获取备货进度</span>
       <small v-if="progress?.lines?.length">按基础件计</small>
-    </header>
+    </component>
     <p v-if="focus?.message" class="warning">{{ focus.message }}</p>
     <SupplyPages v-if="progress?.lines?.length" :disabled="!supply"
       :focus-index="progress.lines.findIndex(line => line === focus?.line)"
@@ -58,12 +62,17 @@ defineEmits<{ openPlan: [line: FulfillmentLine] }>()
         </li>
       </ul>
     </SupplyPages>
-  </section>
+  </component>
 </template>
 
 <style scoped>
 .fulfillment { padding: 12px; border-bottom: 1px dashed var(--line); overflow-wrap: anywhere; color: var(--text-2); font-size: 11.5px; }
-header, .product, .task { display: flex; flex-wrap: wrap; align-items: center; gap: 5px 9px; }
+details.fulfillment { border-top: 1px dashed var(--line); border-bottom: none; padding: 0; }
+summary { cursor: pointer; padding: 10px 12px; }
+summary::before { content: '›'; font-size: 15px; color: var(--brand-ink); }
+details[open] summary::before { transform: rotate(90deg); }
+details ul { margin: 0 10px 10px; }
+summary, header, .product, .task { display: flex; flex-wrap: wrap; align-items: center; gap: 5px 9px; }
 strong, dd { color: var(--text-1); }
 small { margin-left: auto; color: var(--text-3); }
 .stage, .kind { background: var(--brand-soft); color: var(--brand-ink); border-radius: 6px; padding: 2px 6px; }

@@ -3,7 +3,7 @@ import test from 'node:test'
 import {
   exportLedger, getLedger, getLedgerDetail, ledgerDicts, ledgerWriter, uploadVoucher, voucherPreviewUrl,
 } from '../src/api/ledgers.ts'
-import { canCollect, collectionBlockReason, collectionTotal, ledgerForm, postedReceiptNo, receivableOverdueDays, validateBatch, validateConfirmation } from '../src/views/ledgerForm.ts'
+import { canCollect, collectionBlockReason, collectionTotal, ledgerForm, postedReceiptNo, receivableOverdueDays, receiptTransactionLabel, validateBatch, validateConfirmation } from '../src/views/ledgerForm.ts'
 
 const credit = { receivableNo: 'AR01', status: 'OPEN', canConfirm: true, payMode: 'CREDIT', paidAmount: 0, unpaidAmount: 4.07, version: 7 }
 const cash = { ...credit, receivableNo: 'AR02', payMode: 'CASH', transactionNo: 'WX02', transactionAmount: 4.07 }
@@ -239,4 +239,13 @@ test('列表在应收单号下只展示已核销的收款原号，缺失或异�
     { status: 'CLOSED' }, { status: 'OPEN' }, { paidAmount: 0 }, { unpaidAmount: 2 }]) {
     assert.equal(postedReceiptNo({ ...row, ...change }), '')
   }
+})
+
+test('账期流水来源异常时不误标为银行收款，已核实的渠道保留原标签', () => {
+  assert.equal(receiptTransactionLabel(cash), '微信交易号')
+  assert.equal(receiptTransactionLabel(credit), '银行流水号')
+  assert.equal(receiptTransactionLabel({ ...credit, paymentTxnNo: 'ZF01' }), '微信交易号')
+  const unmatched = { ...credit, paidAmount: 4.07, status: 'PAID', receiptWarning: '缺少原流水' }
+  assert.equal(receiptTransactionLabel(unmatched), '交易流水号')
+  assert.equal(receiptTransactionLabel({ ...unmatched, paymentTxnNo: ' ' }), '交易流水号')
 })
