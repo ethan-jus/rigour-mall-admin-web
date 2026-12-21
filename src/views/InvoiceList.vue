@@ -254,7 +254,7 @@ onMounted(() => load())
               <tr v-for="(row, index) in table.items" :key="row.requestNo">
                 <td class="idx">{{ (table.page - 1) * table.size + index + 1 }}</td>
                 <td v-if="row.payableNo">
-                  供应商进项票<small class="cell-sub">登记时间 {{ invoiceText(formatCatalogTime(row.createdAt)) }}</small>
+                  -<small class="cell-sub">登记时间 {{ invoiceText(formatCatalogTime(row.createdAt)) }}</small>
                 </td>
                 <td v-else><b>{{ invoiceText(row.requestNo) }}</b><small class="cell-sub">{{ invoiceText(formatCatalogTime(row.createdAt)) }}</small></td>
                 <td><span class="chip" :class="row.businessType === 'MERCHANT_ORDER' ? 'chip-brand' : 'chip-cyan'">
@@ -294,9 +294,10 @@ onMounted(() => load())
       </template>
     </section>
 
-    <InvoiceDialog v-if="selected" v-bind="selected" :stage="status" :labels="labels" @saved="saved" @close="closeDetail">
+    <InvoiceDialog v-if="selected" :key="selected.mode" v-bind="selected" allow-change
+      @change="selected = { requestNo: selected.requestNo, mode: $event }" :stage="status" :labels="labels" @saved="saved" @close="closeDetail">
       <template #related="{ row }">
-        <InvoiceRelations :row="row" :opening-order="openingOrder" @order="openOrder" @payable="openPayable" />
+        <InvoiceRelations detail :row="row" :opening-order="openingOrder" @order="openOrder" @payable="openPayable" />
       </template>
     </InvoiceDialog>
     <OrderDetailDialog v-if="order && can(menu) && can('orders')" :order-no="order.no" :labels="order.labels"

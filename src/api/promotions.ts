@@ -27,6 +27,8 @@ export interface PromotionItemDraft {
 export interface PromotionItem extends PromotionItemDraft {
   /** 当前规格、品类发布状态和箱规换算是否允许履行此规则。 */
   available?: boolean
+  /** 条件商品是否有可见货架，赠品无须上架。只做提示，不限制配置操作。 */
+  conditionListed?: boolean | null
   /** SKU 所属的商品主档显示名称。 */
   productName: string
   /** SKU 的基础计量单位，例如「个」。 */

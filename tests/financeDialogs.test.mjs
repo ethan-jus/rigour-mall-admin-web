@@ -95,3 +95,52 @@ test('财务对话框按各自权限渲染，供应商换件回填实际票面�
   assert.match(image, /<img /)
   assert.doesNotMatch(image, /仅预览 PDF 首页/)
 })
+
+test('发票台账按入口渲染详情、编辑、上传和删除，详情只按当前权限与有效动作提供入口', async t => {
+  const vite = await createServer({
+    server: { middlewareMode: true, hmr: false, ws: false, watch: null },
+    optimizeDeps: { noDiscovery: true },
+    plugins: [{
+      name: 'invoice-permissions', enforce: 'pre',
+      resolveId(id) { if (id === '../router') return 'virtual:invoice-permissions' },
+      load(id) {
+        if (id === 'virtual:invoice-permissions') return 'export const permissions = new Set(); export const hasGlobalPermission = code => permissions.has(code)'
+      },
+    }],
+  })
+  t.after(() => vite.close())
+  const { permissions } = await vite.ssrLoadModule('virtual:invoice-permissions')
+  const { default: Dialog } = await vite.ssrLoadModule('/src/views/InvoiceDialog.vue')
+  const { default: Relations } = await vite.ssrLoadModule('/src/views/InvoiceRelations.vue')
+  const { h } = await import('vue')
+  const row = { status: 'ISSUED', requestNo: 'KP001', title: '示例抬头', orderNos: ['DD1', 'DD2'],
+    businessType: 'MERCHANT_ORDER', applicant: '申请人', totalAmount: 108.05, version: 1,
+    actions: ['invoiceDone.preview', 'invoiceDone.replace'], hasFile: true,
+    files: [{ current: true, versionNo: 1, fileName: '测试原件.pdf' }] }
+  const labels = { type: {}, tax: {}, business: {}, status: { ISSUED: '已开票', PENDING: '待开票' }, taxHistory: {} }
+  t.mock.method(globalThis, 'fetch', async () => Response.json(row))
+  async function render(mode = 'view') {
+    const app = createSSRApp({ render: () => h(Dialog, { requestNo: row.requestNo, stage: row.status,
+      mode, labels, allowChange: true }, { related: ({ row }) => h(Relations, { row, detail: true, openingOrder: '' }) }) })
+    app.mixin({ async serverPrefetch() {
+      if (this.$options.__name === 'InvoiceDialog') await this.$.setupState.readDetail()
+    } })
+    return (await renderToString(app)).replace(/<!--[\s\S]*?-->/g, '')
+  }
+  permissions.add('invoiceDone')
+  const limited = await render()
+  assert.match(limited, /RECORD DETAIL · 已开票列表.*查看 · 示例抬头.*申请单号.*业务类型.*申请方.*关联商户订单.*DD1、DD2.*发票抬头.*纳税人识别号.*开票金额.*108.05.*发票类型.*税率.*0%.*当前状态.*申请时间.*发票号码.*开票日期.*发票原件.*接收邮箱.*记录 ID：KP001.*关闭/s)
+  assert.doesNotMatch(limited, /查看关联订单完整详情|测试原件.pdf|编辑该记录/)
+  for (const code of ['invoiceDone.preview', 'invoiceDone.replace', 'orders']) permissions.add(code)
+  const issued = await render()
+  assert.match(issued, /测试原件.pdf.*查看关联订单完整详情 · DD1.*查看关联订单完整详情 · DD2.*编辑该记录/s)
+  assert.match(await render('upload'), /替换发票原件.*保存上传发票/s)
+  row.actions = []
+  assert.doesNotMatch(await render(), /测试原件.pdf|编辑该记录/)
+  Object.assign(row, { status: 'PENDING', hasFile: false, files: [], actions: ['invoicePending.edit', 'invoicePending.issue', 'invoicePending.delete'] })
+  for (const code of ['invoicePending', ...row.actions]) permissions.add(code)
+  assert.match(await render(), /RECORD DETAIL · 待开票列表.*编辑该记录/s)
+  assert.match(await render('edit'), /EDIT RECORD.*编辑 · 待开票列表.*记录 ID：KP001.*保存修改/s)
+  assert.match(await render('delete'), /DELETE CONFIRMATION.*删除确认.*示例抬头.*取消.*确认删除/s)
+  assert.match(await render('upload'), /INVOICE ORIGINAL.*申请单号.*申请类型.*关联商户订单.*申请方.*保存上传发票/s)
+})

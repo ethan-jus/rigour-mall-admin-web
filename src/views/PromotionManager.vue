@@ -68,6 +68,10 @@ function availabilityIssue(rule: PromotionRule) {
   }
   return ''
 }
+function conditionHint(rule: PromotionRule) {
+  return rule.ruleType === 'PRODUCT_GIFT' && rule.condition?.available !== false
+    && rule.condition?.conditionListed === false ? '条件商品未在售，暂时无法达标' : ''
+}
 const defaultHint = computed(() => {
   if (defaultPromotion.value?.enabled && availabilityIssue(defaultPromotion.value)) return availabilityIssue(defaultPromotion.value)
   if (defaultChanged.value) return defaultActive.value
@@ -97,6 +101,11 @@ const title = computed(() => {
     case 'edit': return `编辑促销规则 · ${view.value.rule.ruleNo}`
     case 'delete': return '删除促销规则'
   }
+})
+const description = computed(() => {
+  if (view.value.kind === 'list') return '配置满足商品数量或订单金额条件后的买赠规则。每条规则需手动「生效」，支持与默认促销设置并存。'
+  if (view.value.kind === 'create' || view.value.kind === 'edit') return '设置满足商品数量 / 订单金额条件后可获得的赠品。'
+  return undefined
 })
 const eyebrow = computed(() => {
   switch (view.value.kind) {
@@ -230,7 +239,7 @@ onMounted(() => { void loadPage() })
 
 <template>
   <EditorDialog
-    class="promotion-dialog" :title="title" :eyebrow="eyebrow"
+    class="promotion-dialog" :title="title" :eyebrow="eyebrow" :description="description"
     :size="view.kind === 'list' ? 'xl' : view.kind === 'delete' ? 'sm' : 'lg'" @close="close"
   >
     <template v-if="view.kind === 'list'">
@@ -290,7 +299,7 @@ onMounted(() => { void loadPage() })
         <div class="form-section-head">
           <span class="sec-no" aria-hidden="true">§</span>
           <h4>促销规则列表<span v-if="data">（共 {{ data.total }} 条 · {{ labels.promotionStatus.ACTIVE ?? '—' }} {{ data.activeCount }} 条）</span></h4>
-          <small>{{ labels.promotionType.PRODUCT_GIFT ?? '—' }} · 每条新增规则默认不生效</small>
+          <small>每条新增规则默认不生效</small>
         </div>
         <div v-if="data?.items.length" class="table-wrap promotion-table-wrap">
           <table class="data-table promotion-table">
@@ -306,6 +315,7 @@ onMounted(() => { void loadPage() })
                   {{ rule.condition ? `${rule.condition.productName} · 满 ${quantityLabel(rule.condition)}` : '—' }}
                   <span v-if="rule.minOrderAmount > 0"> · ¥{{ decimal.format(rule.minOrderAmount) }}</span>
                   <span v-if="rule.condition" class="cell-sub promotion-sku">{{ skuLabel(rule.condition) }}</span>
+                  <small v-if="conditionHint(rule)" class="promotion-hint">{{ conditionHint(rule) }}</small>
                 </td>
                 <td>
                   {{ rule.gift ? `${rule.gift.productName} × ${quantityLabel(rule.gift)}` : '—' }}
@@ -352,6 +362,7 @@ onMounted(() => { void loadPage() })
 
     <template #footer>
       <template v-if="view.kind === 'list'">
+        <span class="promotion-list-hint">商品买赠优先，默认满额赠和商品买赠仅可选一份。</span>
         <button type="button" class="btn" :disabled="busy" @click="close">关闭</button>
         <button v-if="can('onSale.create')" type="button" class="btn btn-primary" :disabled="pending" @click="open({ kind: 'create' })">＋ 新增规则</button>
       </template>
@@ -370,12 +381,17 @@ onMounted(() => { void loadPage() })
 </template>
 
 <style scoped>
+.promotion-dialog :deep(.reference-dialog-heading) { padding-top: 18px; font-size: 16px; }
+.promotion-list-hint { margin-right: auto; color: var(--text-3); font-size: 11px; }
+@media (max-width: 520px) {
+  .promotion-list-hint { flex-basis: 100%; }
+}
 .form-section-head { flex-wrap: wrap; }
 .promotion-default-card { padding: 16px 18px; border: 1px solid var(--line); border-radius: 14px; background: var(--surface-2); }
 .promotion-default-head, .promotion-default-head > div { display: flex; align-items: center; gap: 10px; }
 .promotion-default-head { justify-content: space-between; }
 .promotion-default-head b { color: var(--text-1); font-size: 13.5px; }
-.promotion-chip { display: inline-flex; border-radius: 12px; padding: 2px 8px; font-size: 10.5px; line-height: 1.6; white-space: nowrap; }
+.promotion-chip { display: inline-flex; border-radius: 20px; padding: 2px 9px; font-size: 10.5px; font-weight: 700; line-height: 1.6; white-space: nowrap; }
 .promotion-chip.on { background: var(--success-soft); color: var(--success); }
 .promotion-chip.off { background: var(--surface-3); color: var(--text-3); }
 .promotion-chip.pending { background: var(--warn-soft); color: var(--warn); }
@@ -390,10 +406,10 @@ onMounted(() => { void loadPage() })
 .promotion-default-fields { margin-top: 14px; padding-top: 14px; border-top: 1px dashed var(--line); }
 .promotion-default-foot { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-top: 14px; }
 .promotion-default-foot .promotion-hint { margin-right: auto; }
-.promotion-default-note { margin: 8px 0 0; }
+.promotion-default-note { margin: 0; }
 .promotion-hint { color: var(--text-3); font-size: 10.8px; line-height: 1.6; }
 .promotion-btn-warn { background: var(--warn-soft); border-color: var(--warn); color: var(--warn); }
-.promotion-table-wrap { border: 1px solid var(--line); border-radius: 10px; }
+.promotion-table-wrap { overflow-x: auto; }
 .promotion-table { min-width: 670px; }
 .promotion-table td { font-size: 11.5px; }
 .promotion-table td:nth-child(-n+4), .promotion-hint { white-space: normal; overflow-wrap: anywhere; }

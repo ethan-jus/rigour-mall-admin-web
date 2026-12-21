@@ -235,8 +235,12 @@ onBeforeUnmount(() => { closed = true })
       <p v-else class="cash-source">保存修改后保留当前生效状态。</p>
     </form>
     <template v-else>
+      <div class="form-section-head">
+        <span class="sec-no" aria-hidden="true">§</span>
+        <h4>折扣规则列表（共 {{ page?.total ?? '—' }} 条<span v-if="page?.activeCount != null"> · 已生效 {{ page.activeCount }} 条</span>）</h4>
+        <small>每条新增规则默认不生效</small>
+      </div>
       <form class="cash-toolbar" @submit.prevent="search">
-        <h3>折扣规则列表（共 {{ page?.total ?? '—' }} 条<span v-if="page?.activeCount != null"> · 已生效 {{ page.activeCount }} 条</span>）</h3>
         <input v-model="keyword" :disabled="loading" type="search" placeholder="搜索规则名称" aria-label="规则名称" />
         <select v-model="enabled" :disabled="loading" aria-label="生效状态">
           <option :value="undefined">全部状态</option>
@@ -277,6 +281,7 @@ onBeforeUnmount(() => { closed = true })
       </template>
     </template>
     <template #footer>
+      <small v-if="!editor" class="cash-hint">时间精确到秒 · 仅授权销售在适用范围内手动改价</small>
       <button class="btn" type="button" :disabled="action.busy.value" @click="close">{{ editor ? '返回列表' : '关闭' }}</button>
       <button v-if="editor && canManage" class="btn btn-primary" type="submit" form="cash-rule-form" :disabled="action.busy.value">{{ action.busy.value ? '保存中…' : editor.rule ? '保存修改' : '新增规则' }}</button>
       <button v-else-if="canManage" class="btn btn-primary" type="button" :disabled="loading" @click="openEditor()">＋ 新增规则</button>
@@ -294,7 +299,7 @@ onBeforeUnmount(() => { closed = true })
 <style scoped>
 .cash-toolbar, .cash-area, .cash-provinces, .cash-ops { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .cash-toolbar { margin-bottom: 12px; }
-.cash-toolbar h3 { margin: 0 auto 0 0; }
+.cash-hint { margin-right: auto; color: var(--text-3); font-size: 11px; }
 .cash-table { min-width: 940px; }
 .cash-table small { display: block; color: var(--text-3); }
 .cash-region { min-width: 100px; max-width: 160px; white-space: normal; }
@@ -329,6 +334,7 @@ onBeforeUnmount(() => { closed = true })
 .cash-source { margin: 14px 0 0; padding: 9px 12px; background: var(--warn-soft); border-radius: 8px; color: var(--warn); font-size: 10.8px; line-height: 1.6; }
 @media (max-width: 650px) {
   .cash-fields { grid-template-columns: 1fr; }
+  .cash-hint { flex-basis: 100%; }
   .form-section-head { flex-wrap: wrap; }
 }
 .cash-error { color: var(--danger); }

@@ -156,8 +156,9 @@ function save() {
 <style scoped>
 .promotion-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 13px 16px; }
 .promotion-fields-default { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
-.promotion-fields .field { min-width: 0; align-content: start; }
-.promotion-fields .field input { background: var(--surface); border-color: var(--line-strong); border-radius: 8px; }
+.promotion-fields .field { min-width: 0; font-size: 11.5px; align-content: start; }
+.promotion-fields .field input { padding: 8px 10px; height: auto; font-size: 12px; background: var(--surface); border-color: var(--line-strong); border-radius: 8px; }
+.promotion-fields .field > span { font-size: 11.5px; }
 .promotion-fields small { color: var(--text-3); font-size: 10.5px; }
 .promotion-editor-tip { margin: 14px 0 0; padding: 9px 12px; color: var(--warn); background: var(--warn-soft); border-radius: 8px; font-size: 11px; }
 @media (max-width: 680px) {

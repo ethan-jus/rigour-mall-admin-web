@@ -91,14 +91,18 @@ function saved(message: string) {
       </template>
     </LedgerList>
     <EditorDialog v-if="choosing && can('payables.confirm')" title="登记付款 · 选择本页账款" eyebrow="SUPPLIER PAYMENT" size="lg" @close="choosing = false">
-      <div class="table-wrap"><table class="data-table">
+      <div class="table-wrap" role="region" aria-label="本页可登记付款的账款" tabindex="0">
+        <table class="data-table payment-picker">
         <thead><tr><th scope="col">账款编号</th><th scope="col">供应商</th><th scope="col">未付金额</th><th scope="col">操作</th></tr></thead>
         <tbody><tr v-for="row in payableRows" :key="row.payableNo">
-          <td>{{ row.payableNo }}</td><td>{{ row.supplierName || row.supplierCode }}</td><td class="money">{{ money(row.unpaidAmount) }}</td>
+          <td>{{ row.payableNo }}</td><td>{{ row.supplierName || row.supplierShortName || row.supplierCode }}</td><td class="money">{{ money(row.unpaidAmount) }}</td>
           <td><button type="button" class="link-btn" @click="openPayment(row)">选择</button></td>
         </tr></tbody>
       </table></div>
-      <template #footer><button class="btn" type="button" @click="choosing = false">取消</button></template>
+      <template #footer>
+        <span class="payment-hint payment-count">本页可登记 {{ payableRows.length }} 笔</span>
+        <button class="btn" type="button" @click="choosing = false">取消</button>
+      </template>
     </EditorDialog>
     <LedgerDialog v-if="dialog && (dialog.mode === 'view' || can('payables.' + dialog.mode))" :payable-no="dialog.no" :mode="dialog.mode" :labels="labels" @saved="saved" @close="dialog = undefined" />
     <InvoiceDialog v-if="invoice && can('payables.invoice')" :payable="invoice" mode="upload" @close="invoice = undefined" @saved="saved('供应商发票已保存。')" />
@@ -107,4 +111,13 @@ function saved(message: string) {
 
 <style scoped>
 .payment-hint { font-size: 12px; color: var(--text-2); }
+.payment-picker { min-width: 0; width: 100%; table-layout: fixed; }
+.payment-picker th, .payment-picker td { white-space: normal; overflow-wrap: anywhere; }
+.payment-picker th:last-child { width: 64px; }
+.payment-picker td:last-child { text-align: right; }
+.payment-count { margin-right: auto; }
+@media (max-width: 620px) {
+  .payment-picker th, .payment-picker td { padding: 10px 4px; }
+  .payment-picker th:last-child { width: 40px; }
+}
 </style>

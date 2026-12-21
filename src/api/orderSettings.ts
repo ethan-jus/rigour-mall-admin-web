@@ -267,6 +267,13 @@ export interface ContractTemplate {
 
 /** 真实账期订单关联的电子合同。 */
 export interface OrderContract {
+  /** 独立手签留档与本次签发的短时授权图片。旧接口没有留档标志时保持未知。 */
+  hasSignature?: boolean
+  signatureUrl?: string | null
+  /** 签署记录和原始合同留存的签署人、甲乙方名称，不能用当前主档填补。 */
+  signerName?: string | null
+  partyAName?: string | null
+  partyBName?: string | null
   /** 已按订单及模板权限核对的原版电子章，未授权则为空。 */
   sealUrl?: string | null
   /** 原合同中缺少已核实值的变量名。 */

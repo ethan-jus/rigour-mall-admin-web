@@ -21,9 +21,10 @@ const props = withDefaults(defineProps<{
   stage?: InvoiceStage
   labels?: InvoiceLabels
   payable?: Payable
+  allowChange?: boolean
   mode?: 'view' | 'edit' | 'upload' | 'delete'
 }>(), { mode: 'view' })
-const emit = defineEmits<{ close: []; saved: [] }>()
+const emit = defineEmits<{ close: []; saved: []; change: [mode: 'edit' | 'upload'] }>()
 const labels = shallowRef(props.labels ?? invoiceLabels({}))
 const row = shallowRef<InvoiceDetail>()
 const edit = ref<InvoiceEdit>()
@@ -37,6 +38,7 @@ const action = useTask()
 const stale = ref(false)
 const replacing = computed(() => (props.payable?.invoiceStatus ?? row.value?.status) === 'ISSUED')
 const description = computed(() => {
+  if (props.mode === 'edit') return '修改后点击「保存修改」，列表即时更新。'
   if (props.mode !== 'upload') return
   return props.payable
     ? '上传供应商开具的1张发票图片，支持JPG、PNG、WebP，每张不超过8MB。'
@@ -58,6 +60,30 @@ const allowed = computed(() => {
     case 'upload': return canOperateInvoice(entry, replacing.value ? 'invoiceDone.replace' : 'invoicePending.issue', can)
   }
 })
+const viewing = computed(() => props.mode === 'view' && !props.payable)
+const showFiles = ref(false)
+const canPreview = computed(() => !!row.value?.files?.length && canOperateInvoice(row.value, 'invoiceDone.preview', can))
+const currentFile = computed(() => canPreview.value ? row.value?.files.find(item => item.current) : undefined)
+const changeMode = computed(() => {
+  const entry = row.value
+  if (!viewing.value || !props.allowChange || !entry) return
+  if (canOperateInvoice(entry, 'invoicePending.edit', can)) return 'edit'
+  if (canOperateInvoice(entry, 'invoiceDone.replace', can)) return 'upload'
+})
+const heading = computed(() => {
+  const entry = row.value
+  if (props.mode === 'delete') return '删除确认'
+  if (props.mode === 'edit') return '编辑 · 待开票列表'
+  if (viewing.value && entry && allowed.value) return '查看 · ' + (entry.title?.trim() || entry.applicant || entry.requestNo)
+  return name.value + ' · ' + (props.payable?.payableNo ?? props.requestNo)
+})
+const eyebrow = computed(() => {
+  if (props.payable) return 'SUPPLIER INVOICE · 单张发票'
+  if (props.mode === 'upload') return 'INVOICE ORIGINAL · PDF / IMAGE'
+  const page = (props.stage ?? row.value?.status) === 'ISSUED' ? '已开票列表' : '待开票列表'
+  if (viewing.value) return 'RECORD DETAIL · ' + page
+  return props.mode === 'edit' ? 'EDIT RECORD' : 'DELETE CONFIRMATION'
+})
 const facts = computed(() => {
   const p = props.payable
   if (p) return [
@@ -67,23 +93,31 @@ const facts = computed(() => {
   const entry = row.value
   if (!entry) return []
   const groups = labels.value
+  const business = statusText(groups.business, entry.businessType)
+  const type = statusText(groups.type, entry.invoiceType)
+  const status = statusText(groups.status, entry.status)
+  const amount = formatFinanceAmount(entry.totalAmount)
+  const applicant = entry.payableNo ? '供应商' : '申请方'
+  if (viewing.value) return [
+    [entry.payableNo ? '账款编号' : '申请单号', entry.requestNo], ['业务类型', business], [applicant, entry.applicant],
+    [entry.payableNo ? '关联供应商账款' : '关联商户订单', entry.payableNo || entry.orderNos?.join('、')],
+    ['发票抬头', entry.title], ['纳税人识别号', entry.taxNo],
+    ['开票金额', amount], ['发票类型', type], ['税率', invoiceTaxLabel(groups.taxHistory, entry.taxRate)],
+    ['当前状态', status], [entry.payableNo ? '登记时间' : '申请时间', formatCatalogTime(entry.createdAt)],
+    ['发票号码', entry.invoiceNo], ['开票日期', formatCatalogTime(entry.issuedAt).slice(0, 10)],
+  ]
   const data = [
-    [entry.payableNo ? '业务类型' : '申请类型', statusText(groups.business, entry.businessType)],
-    [entry.payableNo ? '供应商' : '申请方', entry.applicant], ['发票抬头', entry.title],
-    ['开票金额', formatFinanceAmount(entry.totalAmount)], ['发票类型', statusText(groups.type, entry.invoiceType)],
-    ['当前状态', statusText(groups.status, entry.status)],
+    [entry.payableNo ? '业务类型' : '申请类型', business],
+    [entry.payableNo ? '关联供应商账款' : '关联商户订单', entry.payableNo || entry.orderNos?.join('、')],
+    [applicant, entry.applicant],
+    ['发票抬头', entry.title], ['开票金额', amount], ['发票类型', type], ['当前状态', status],
   ]
   if (!entry.payableNo) data.unshift(['申请单号', entry.requestNo])
-  if (props.mode === 'view') data.push(
-    ['纳税人识别号', entry.taxNo], ['税率', invoiceTaxLabel(groups.taxHistory, entry.taxRate)],
-    ['接收邮箱', entry.receiveEmail], [entry.payableNo ? '登记时间' : '申请时间', formatCatalogTime(entry.createdAt)],
-    ['发票号码', entry.invoiceNo], ['开票日期', formatCatalogTime(entry.issuedAt).slice(0, 10)],
-  )
   return data
 })
 
 function readDetail() {
-  void load.run(async () => {
+  return load.run(async () => {
     if (props.payable) {
       if (allowed.value) {
         const data = await loadDicts([statusGroup.payables], true)
@@ -153,26 +187,37 @@ onMounted(readDetail)
 </script>
 
 <template>
-  <EditorDialog :title="name + ' · ' + (payable?.payableNo ?? requestNo)" size="lg"
-    :eyebrow="payable ? 'SUPPLIER INVOICE · 单张发票' : mode === 'upload' ? 'INVOICE ORIGINAL · PDF / IMAGE' : 'INVOICE DETAIL'"
+  <EditorDialog :title="heading" :size="mode === 'delete' ? 'sm' : 'lg'" :eyebrow="eyebrow"
     :description="description" @close="close">
     <p v-if="load.busy.value" role="status">正在加载发票…</p>
     <p v-else-if="load.error.value" role="alert">
+      {{ load.error.value }}
       <button class="btn btn-sm" type="button" @click="readDetail">重试</button>
     </p>
     <p v-else-if="!allowed" role="alert">当前权限或单据状态不允许此操作，请返回列表重新查询。</p>
-    <form v-else id="invoice-form" :class="{ supplier: payable }" @submit.prevent="save">
-      <dl class="invoice-meta">
+    <form v-else id="invoice-form" :class="{ supplier: payable, record: viewing }" @submit.prevent="save">
+      <section v-if="mode === 'delete' && row" class="confirm-box">
+        <strong aria-hidden="true">!</strong>
+        <h4>删除确认</h4>
+        <p>确定删除「{{ row.title || row.requestNo }}」的开票申请 {{ row.requestNo }} 吗？删除后该记录将从列表移除，操作不可恢复。</p>
+      </section>
+      <dl v-else class="invoice-meta">
         <div v-for="[label, value] in facts" :key="label ?? ''"><dt>{{ label }}</dt><dd>{{ invoiceText(value) }}</dd></div>
-        <div v-if="row">
-          <dt>{{ row.payableNo ? '关联供应商账款' : '关联商户订单' }}</dt>
-          <dd>
-            <slot v-if="mode === 'view' && $slots.related" name="related" :row="row" />
-            <template v-else>{{ row.payableNo ? '应付单号 ' + row.payableNo : invoiceText(row.orderNos?.join('、')) }}</template>
-          </dd>
-        </div>
+        <template v-if="row && viewing">
+          <div>
+            <dt>发票原件</dt>
+            <dd>
+              <button v-if="canPreview" class="file-access" type="button" :aria-expanded="showFiles"
+                aria-controls="invoice-versions" @click="showFiles = !showFiles">
+                {{ currentFile?.fileName || '查看原件及历史版本' }} {{ showFiles ? '▴' : '▾' }}
+              </button>
+              <template v-else>{{ row.hasFile ? '已上传（无查看权限）' : '-' }}</template>
+            </dd>
+          </div>
+          <div v-if="!row.payableNo"><dt>接收邮箱</dt><dd>{{ invoiceText(row.receiveEmail) }}</dd></div>
+        </template>
       </dl>
-      <p v-if="mode === 'delete'" class="caution">确认删除此申请？删除后将从待开票列表移除。</p>
+      <slot v-if="row && viewing" name="related" :row="row" />
       <fieldset v-if="mode === 'edit' && edit" class="form-grid" :disabled="action.busy.value || stale">
         <label class="field"><span>发票抬头</span><input v-model="edit.title" maxlength="100" required /></label>
         <label class="field"><span>纳税人识别号</span><input v-model="edit.taxNo" maxlength="32" pattern="[a-zA-Z0-9]{8,32}" title="8 到 32 位数字或字母" :required="edit.invoiceType === 'VAT_SPECIAL'" /></label>
@@ -199,7 +244,7 @@ onMounted(readDetail)
         <InvoiceFilePicker v-model="file" :images-only="!!payable" :disabled="action.busy.value || stale" />
         <p v-if="payable && replacing" class="note existing">当前已保存供应商发票，保存新图片后才替换。</p>
       </template>
-      <section v-if="row?.files?.length && canOperateInvoice(row, 'invoiceDone.preview', can)" class="attachments">
+      <section v-if="row && canPreview" v-show="!viewing || showFiles" id="invoice-versions" class="attachments">
         <h3>{{ mode === 'upload' ? '当前已保存原件' : '发票原件及历史版本' }}</h3>
         <article v-for="item in row.files" :key="item.versionNo">
           <div>
@@ -210,12 +255,14 @@ onMounted(readDetail)
           <InvoiceFileActions :request-no="row.requestNo" :version-no="item.versionNo" />
         </article>
       </section>
-      <p v-else-if="mode === 'view' && row && !row.hasFile" class="muted">暂无已保存的发票原件。</p>
       <p v-if="mode === 'upload' && row?.hasFile" class="note">保存新文件后才替换。原文件与登记信息保留在历史中。</p>
     </form>
     <template #footer>
+      <span v-if="(viewing || mode === 'edit') && allowed && row" class="note footer-note">记录 ID：{{ row.requestNo }}</span>
       <span v-if="mode === 'upload' && allowed" class="note footer-note">{{ payable ? '发票号码与开票日期以原件为准，未填写时不自动生成。' : '不生成虚构票号、日期或附件' }}</span>
       <button class="btn" type="button" :disabled="action.busy.value" @click="close">{{ mode === 'view' ? '关闭' : '取消' }}</button>
+      <button v-if="changeMode && allowed" class="btn btn-primary" type="button"
+        :title="changeMode === 'upload' ? '替换发票原件，保留旧版本' : '编辑发票申请'" @click="emit('change', changeMode)">编辑该记录</button>
       <button v-if="mode !== 'view' && allowed && !load.error.value" class="btn" type="submit" form="invoice-form"
         :class="mode === 'delete' ? 'btn-danger' : 'btn-primary'"
         :disabled="action.busy.value || stale || (mode === 'upload' && !file)">
@@ -231,6 +278,12 @@ form { display: grid; grid-template-columns: minmax(0, 1fr); gap: 18px; font-siz
 .invoice-meta > div { padding: 11px 14px; min-width: 0; background: var(--surface); }
 dt, small { display: block; font-size: 12px; color: var(--text-3); }
 dd { margin: 6px 0 0; line-height: 1.8; overflow-wrap: anywhere; }
+.record .invoice-meta { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.record .invoice-meta > div { padding: 12px 14px; }
+.record dt { font-size: 10.5px; line-height: 1.4; }
+.record dd { font-size: 13px; font-weight: 700; line-height: 1.4; margin-top: 5px; }
+.file-access { text-align: left; background: transparent; border: 0; padding: 0; font: inherit; color: var(--brand); cursor: pointer; max-width: 100%; overflow-wrap: anywhere; }
+.file-access:hover { text-decoration: underline; }
 .supplier { gap: 16px; }
 .supplier .invoice-meta { border-radius: 10px; }
 .supplier .invoice-meta > div { padding: 10px 12px; }
@@ -246,9 +299,16 @@ fieldset { min-width: 0; border: 0; padding: 0; margin: 0; }
 .attachments article { display: flex; gap: 8px; align-items: center; padding: 10px 0; border-top: 1px solid var(--line); flex-wrap: wrap; }
 .attachments article > div { flex: 1 1 230px; overflow-wrap: anywhere; }
 .attachments small { margin-top: 5px; }
-.caution { color: var(--warn); font-size: 13px; }
+.confirm-box { text-align: center; padding: 12px 8px 4px; }
+.confirm-box strong { display: grid; place-items: center; margin: 0 auto 14px; border-radius: 50%; width: 52px; height: 52px; background: var(--danger-soft); color: var(--danger); font-size: 24px; }
+.confirm-box h4 { margin: 0 0 8px; font-size: 15px; }
+.confirm-box p { color: var(--text-2); overflow-wrap: anywhere; font-size: 13px; line-height: 1.7; }
 [role='alert'] { color: var(--danger); font-size: 12px; }
+@media (max-width: 760px) {
+  .record .invoice-meta { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
 @media (max-width: 640px) {
+  .record .invoice-meta { grid-template-columns: minmax(0, 1fr); }
   .invoice-meta, .form-grid { grid-template-columns: minmax(0, 1fr); }
   .footer-note { width: 100%; line-height: 1.5; }
 }

@@ -4,6 +4,7 @@ import { toast, useToastError } from '../toast'
 import { useTask } from '../task'
 import { uploadVoucher, voucherPreviewUrl, type Ledger, type VoucherImage } from '../api/ledgers'
 import { imageTypes } from '../api/media'
+import { checkInvoiceFile } from './invoiceFile'
 import { safeFileUrl } from '../api/orderDisplay'
 import EditorDialog from '../components/EditorDialog.vue'
 
@@ -15,6 +16,7 @@ const preview = ref('')
 const busy = ref(false)
 const error = useToastError()
 const viewer = useTask()
+const label = props.kind === 'receivables' ? '收款凭证' : '付款凭证'
 
 function open(image: VoucherImage) {
   void viewer.run(async () => {
@@ -41,9 +43,8 @@ async function select(event: Event) {
   error.value = ''
   try {
     if (uploaded.value.length + files.length > 10) throw new Error('每笔最多上传 10 张凭证')
-    if (files.some(f => !imageTypes.includes(f.type) || !f.size || f.size > 8 * 1024 * 1024)) {
-      throw new Error('请选择非空 JPG、PNG 或 WebP 图片，每张不超过 8 MB')
-    }
+    // 先验证本次选择的全部图片，避免末张损坏时前几张已提交。
+    for (const file of files) await checkInvoiceFile(file, true, '凭证')
     for (const file of files) {
       uploaded.value.push(await uploadVoucher(props.kind, props.no, file))
       keys.value = uploaded.value.map(image => image.file_key)
@@ -66,23 +67,25 @@ function remove(index: number) {
 <template>
   <div class="vouchers">
     <label v-if="!images" class="upload">
-      <input type="file" :disabled="busy || disabled || uploaded.length === 10" multiple :accept="imageTypes.join(',')" @change="select" />
-      <b>{{ busy ? '正在上传…' : '＋ 上传' + (kind === 'receivables' ? '收款' : '付款') + '凭证' }}</b>
-      <small>{{ uploaded.length }} / 10 张 · JPG、PNG、WebP · 每张不超过 8 MB</small>
+      <input type="file" :aria-label="'上传' + label + '图片，最多 10 张'" :disabled="busy || disabled || uploaded.length === 10" multiple :accept="imageTypes.join(',')" @change="select" />
+      <b>{{ busy ? '正在上传…' : uploaded.length === 10 ? '已达到 10 张上限' : '＋ 上传' + label }}</b>
+      <small role="status">已上传 {{ uploaded.length }} / 10 张 · JPG、PNG、WebP · 每张不超过 8 MB</small>
+      <small>可追加、移除和预览。请在上传后 30 分钟内提交。</small>
     </label>
     <button v-if="error" type="button" class="link-btn" @click="error = ''; emit('blocked', false)">忽略未上传的文件</button>
     <div class="photos">
       <div v-for="(img, index) in images ?? uploaded" :key="img.file_key">
-        <button v-if="images || safeFileUrl(img.url)" type="button" class="photo" :disabled="viewer.busy.value" @click="open(img)">
-          <img v-if="safeFileUrl(img.url)" :src="img.url" :alt="'凭证图片 ' + (index + 1)" loading="lazy" referrerpolicy="no-referrer" />
-          <span v-else>预览凭证</span>
+        <button v-if="images || safeFileUrl(img.url)" type="button" class="photo" :aria-label="'预览' + label + ' ' + (index + 1)" :disabled="viewer.busy.value" @click="open(img)">
+          <img v-if="safeFileUrl(img.url)" :src="img.url" :alt="label + ' ' + (index + 1)" loading="lazy" referrerpolicy="no-referrer" />
+          <span>{{ label }} {{ index + 1 }} · 点击预览</span>
         </button>
         <span v-else>暂无预览</span>
-        <button v-if="!images" type="button" class="link-btn" :disabled="busy || disabled" @click="remove(index)">移除</button>
+        <button v-if="!images" type="button" class="link-btn" :aria-label="'移除' + label + ' ' + (index + 1)" :disabled="busy || disabled" @click="remove(index)">移除</button>
       </div>
     </div>
-    <EditorDialog v-if="preview" title="凭证预览" size="lg" @close="preview = ''">
-      <img class="preview" :src="preview" alt="收付款凭证原图" referrerpolicy="no-referrer" @error="previewFailed" />
+    <EditorDialog v-if="preview" :title="label + '预览 · ' + no" size="lg" @close="preview = ''">
+      <img class="preview" :src="preview" :alt="label + '原图'" referrerpolicy="no-referrer" @error="previewFailed" />
+      <template #footer><button class="btn" type="button" @click="preview = ''">关闭预览</button></template>
     </EditorDialog>
   </div>
 </template>
@@ -92,9 +95,13 @@ function remove(index: number) {
 .upload:focus-within { outline: 2px solid var(--brand); }
 .upload small { color: var(--text-3); }
 .upload input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }
-.photos { display: flex; flex-wrap: wrap; gap: 10px; }
-.photos div { display: grid; margin-top: 8px; gap: 5px; }
-.photo { width: 92px; height: 72px; padding: 3px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface-2); cursor: zoom-in; }
-.photo img { width: 100%; height: 100%; object-fit: contain; }
-.preview { display: block; margin: auto; max-width: 100%; max-height: 72dvh; }
+.photos { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
+.photos:not(:empty) { margin-top: 14px; }
+.photos div { display: grid; min-width: 0; gap: 5px; }
+.photo { padding: 8px; min-width: 0; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); color: var(--text-2); cursor: zoom-in; }
+.photo img { display: block; width: 100%; height: 120px; object-fit: contain; background: white; border-radius: 6px; }
+.photo span { display: block; margin-top: 7px; font-size: 12px; }
+.photo:focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; }
+@media (max-width: 760px) { .photos { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+.preview { display: block; margin: auto; max-width: 100%; max-height: 58dvh; }
 </style>

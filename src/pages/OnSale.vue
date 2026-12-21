@@ -109,6 +109,11 @@ const dialogTitle = computed(() => {
     default: return ''
   }
 })
+const dialogDescription = computed(() => {
+  if (dialog.value?.kind === 'create') return '商品名称与搜索合并，效果图支持 1–10 张，保存后可在商品详情中预览全部图片。'
+  if (dialog.value?.kind === 'edit') return '已绑定的商品规格不可更换。效果图支持 1–10 张，保存后可在商品详情中预览全部图片。'
+  return undefined
+})
 const dialogEyebrow = computed(() => {
   switch (dialog.value?.kind) {
     case 'create': return 'CREATE LISTING'
@@ -318,7 +323,10 @@ onMounted(() => {
 <template>
   <template v-if="can('onSale')">
     <PromotionManager v-if="showPromotions && can('onSale.promotions')" :labels="labels" @back="showPromotions = false" />
-    <PageTitle />
+    <PageTitle
+      eyebrow="MODULE 10 · ON-SALE GOODS"
+      description="新增在售商品时搜索商品名称即可自动带出品类、售价、效果图、描述、单位与供应商，发布后同步到小程序商城。"
+    />
     <div class="stat-grid">
       <component
         :is="card.url ? 'RouterLink' : card.categories ? 'article' : 'button'" v-for="card in cards" :key="card.label"
@@ -333,16 +341,16 @@ onMounted(() => {
     </div>
     <section v-if="can('onSale.promotions') || canImport || can('onSale.create')" class="panel">
       <div class="toolbar listing-toolbar">
-        <span class="toolbar-title">OPERATIONS · 操作区</span>
+        <span class="toolbar-title" aria-hidden="true">OPERATIONS · 操作区</span>
         <span class="spacer" aria-hidden="true"></span>
-        <button v-if="can('onSale.promotions')" type="button" class="btn btn-soft" :disabled="dictLoading" @click="showPromotions = true">促销规则设置</button>
+        <button v-if="can('onSale.promotions')" type="button" class="btn btn-soft" :disabled="dictLoading" @click="showPromotions = true"><span aria-hidden="true">🎁</span> 促销规则设置</button>
         <button
           v-if="canImport" type="button" class="btn" :disabled="templateBusy"
           @click="downloadTemplate"
-        >{{ templateBusy ? '正在下载模板…' : '在售商品模板下载' }}</button>
-        <button v-if="canImport" type="button" class="btn" :disabled="dictLoading || loading" @click="showImport = true">批量导入在售商品</button>
+        ><span aria-hidden="true">⇩</span> {{ templateBusy ? '正在下载模板…' : '在售商品模板下载' }}</button>
+        <button v-if="canImport" type="button" class="btn" :disabled="dictLoading || loading" @click="showImport = true"><span aria-hidden="true">⇧</span> 批量导入在售商品</button>
         <button v-if="can('onSale.create')" type="button" class="btn btn-primary" :disabled="dictLoading || loading" @click="openDialog({ kind: 'create' })">
-          新增在售商品
+          <span aria-hidden="true">＋</span> 新增在售商品
         </button>
       </div>
     </section>
@@ -400,10 +408,10 @@ onMounted(() => {
       <div class="table-wrap listing-table-wrap" role="region" aria-label="在售商品表格" tabindex="0">
         <table class="data-table listing-table">
           <colgroup>
-            <col style="width: 4%" /><col style="width: 5%" /><col style="width: 15.5%" />
-            <col style="width: 6.5%" /><col style="width: 9%" /><col style="width: 7%" />
-            <col style="width: 5%" /><col style="width: 10.5%" /><col style="width: 5%" />
-            <col style="width: 6%" /><col span="2" style="width: 7%" /><col style="width: 12.5%" />
+            <col style="width: 4%" /><col style="width: 5%" /><col style="width: 14%" />
+            <col style="width: 7.5%" /><col style="width: 9%" /><col style="width: 7.5%" />
+            <col style="width: 8%" /><col style="width: 7.5%" /><col style="width: 4%" />
+            <col style="width: 6.5%" /><col span="2" style="width: 6%" /><col style="width: 15%" />
           </colgroup>
           <thead>
             <tr>
@@ -494,7 +502,7 @@ onMounted(() => {
     />
     <EditorDialog
       v-if="dialog && authorized(dialog)" :size="dialog.kind === 'delete' || dialog.kind === 'status' ? 'sm' : 'lg'"
-      :title="dialogTitle" :eyebrow="dialogEyebrow"
+      class="listing-dialog" :title="dialogTitle" :eyebrow="dialogEyebrow" :description="dialogDescription"
       @close="closeDialog"
     >
       <ListingEditor
@@ -552,7 +560,12 @@ onMounted(() => {
 </template>
 
 <style scoped>
+@media (min-width: 1051px) and (max-width: 1500px) {
+  .page-heading, .stat-grid, .panel { margin-inline: -8px; }
+}
 .listing-toolbar { border-bottom: 0; }
+.listing-toolbar .toolbar-title { font-size: 10.5px; letter-spacing: .14em; color: var(--text-3); }
+.listing-toolbar .btn { display: inline-flex; gap: 6px; align-items: center; }
 /* 让长名称、供应商和操作组在各自的列内换行，避免挤压相邻表头。 */
 .listing-table-wrap { container-type: inline-size; }
 .listing-table { min-width: 950px; table-layout: fixed; }
@@ -564,8 +577,9 @@ onMounted(() => {
 .listing-table .listing-photo, .listing-table td:nth-child(2) { padding-inline: 4px; }
 .listing-table .chip { gap: 3px; padding-inline: 5px; max-width: 100%; white-space: normal; }
 .listing-table .op-group { flex-wrap: wrap; gap: 2px; }
+.listing-table th { padding-block: 11px; }
 .listing-table .op-btn { padding-inline: 4px; }
-.listing-table .state-cell { --pin-right: 12.5%; }
+.listing-table .state-cell { --pin-right: 15%; }
 .listing-sku-context { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 @container (width < 950px) {
   .listing-table .state-cell, .listing-table .op-cell { position: static; box-shadow: none; }
@@ -573,6 +587,10 @@ onMounted(() => {
 .listing-stock-low { color: var(--danger); }
 .listing-cover { width: 38px; height: 38px; }
 .listing-stat-value { display: block; }
-.listing-editor-hint { margin-right: auto; color: var(--text-3); font-size: 11px; }
+.listing-dialog :deep(.reference-dialog-heading) { padding-top: 18px; font-size: 16px; }
+.listing-editor-hint { margin-right: auto; color: var(--text-3); font-size: 11px; overflow-wrap: anywhere; }
+@media (max-width: 500px) {
+  .listing-editor-hint { flex-basis: 100%; }
+}
 .panel { scroll-margin-top: 76px; }
 </style>

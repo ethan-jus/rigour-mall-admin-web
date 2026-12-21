@@ -5,8 +5,9 @@ import { ApiError, saveDownload } from '../api/http'
 import { chipTone, safeFileUrl, statusText, type OrderLabels } from '../api/orderDisplay'
 import { getOrderContract, type OrderContract } from '../api/orderSettings'
 import { useOrderRead } from './useOrderRead'
+import OrderSignature from './OrderSignature.vue'
 import EditorDialog from '../components/EditorDialog.vue'
-import { contractCopyHtml, contractFacts, printContractCopy, signedOriginal } from './orderContractCopy'
+import { contractCopyHtml, contractDocumentFacts, contractFacts, printContractCopy, signedOriginal } from './orderContractCopy'
 
 const props = defineProps<{
   orderNo: string
@@ -148,6 +149,7 @@ onMounted(load)
       <div>
         <span class="eyebrow">ORDER CREDIT CONTRACT</span>
         <h3>账期合同</h3>
+        <p>查看与编辑共用此订单的独立合同记录</p>
       </div>
       <span v-if="contract" class="chip" :class="chipTone(contract.status)">{{ signatureStatus }}</span>
     </header>
@@ -157,13 +159,7 @@ onMounted(load)
       <dl class="contract-facts">
         <div v-for="[label, value] in facts.slice(0, 4)" :key="label"><dt>{{ label }}</dt><dd>{{ value }}</dd></div>
       </dl>
-      <div class="contract-signature">
-        <div>
-          <strong>甲方手写签名</strong>
-          <p>订单用户　{{ buyerName || '—' }}</p>
-        </div>
-        <span>{{ original?.message }}</span>
-      </div>
+      <OrderSignature compact :contract="contract" :buyer-name="buyerName" />
       <div class="contract-actions">
         <button type="button" class="btn btn-soft" @click="open">查看合同</button>
         <template v-if="allowExport">
@@ -192,21 +188,27 @@ onMounted(load)
       </div>
       <article class="contract-document">
         <h3>{{ contract.title || '账期采购合同' }}</h3>
-        <dl class="contract-facts">
-          <div v-for="[label, value] in facts" :key="label"><dt>{{ label }}</dt><dd>{{ value }}</dd></div>
+        <dl class="contract-facts document-facts">
+          <div v-for="[label, value] in contractDocumentFacts(contract, props.labels)" :key="label"><dt>{{ label }}</dt><dd>{{ value }}</dd></div>
         </dl>
+        <div class="contract-parties">
+          <div><small>甲方（采购方）</small><strong>{{ contract.partyAName || '未留存名称' }}</strong></div>
+          <div><small>乙方（供货方）</small><strong>{{ contract.partyBName || '未留存名称' }}</strong></div>
+        </div>
         <div v-if="contract.content?.trim()" class="contract-body">{{ contract.content }}</div>
         <p v-else>未留存合同正文。</p>
         <div class="contract-signature">
-          <div><strong>甲方手写签名</strong><p>{{ original?.message }}</p></div>
+          <div><strong>甲方签署人</strong><p>{{ contract.signerName || '未留存姓名' }}</p></div>
           <div><strong>乙方电子章</strong>
             <img v-if="sealUrl" :src="sealUrl" alt="下单时留存的乙方电子章" referrerpolicy="no-referrer" @error="sealFailed = true">
             <p v-else>{{ sealFailed ? '加载失败，请刷新合同' : '未提供可查看的电子章' }}</p>
           </div>
         </div>
       </article>
+      <OrderSignature :contract="contract" :buyer-name="buyerName" />
     </template>
     <template #footer>
+      <small class="contract-note">合同副本仅供查阅，签名及电子章以签署原件为准。</small>
       <button class="btn" type="button" @click="close">{{ embedded ? '返回订单' : '关闭' }}</button>
       <template v-if="allowExport && contract">
         <button type="button" class="btn" :disabled="!contract.content?.trim()" @click="output('download')">下载合同 HTML（副本）</button>
@@ -221,15 +223,18 @@ onMounted(load)
 <style scoped>
 .contract-card { min-width: 0; border-radius: 12px; border: 1px solid var(--line); padding: 20px 22px; background: linear-gradient(115deg,var(--surface),var(--brand-soft)); }
 .contract-card header, .contract-actions, .contract-files { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; justify-content: space-between; }
+.contract-card header { align-items: flex-start; gap: 16px; }
+.contract-card header p { color: var(--text-3); font-size: 11px; margin: 0; line-height: 1.8; }
+.contract-card header .chip { font-size: 11px; padding: 5px 9px; border-radius: 6px; }
 .contract-card h3 { margin: 5px 0; font-size: 17px; }
 .contract-card .eyebrow { font-size: 10px; color: var(--brand); letter-spacing: .16em; }
-.contract-facts { display: grid; grid-template-columns: 1.2fr 1.5fr .65fr .9fr; gap: 14px; margin: 16px 0; padding: 15px 0; border-block: 1px solid var(--line); }
+.contract-facts { display: grid; grid-template-columns: 1.2fr 1.5fr .65fr .9fr; gap: 14px; margin: 20px 0 0; padding: 15px 0; border-block: 1px solid var(--line); }
 .contract-facts > div { min-width: 0; }
 .contract-facts dt { font-size: 10px; color: var(--text-3); }
 .contract-facts dd { margin: 6px 0 0; overflow-wrap: anywhere; font-size: 12px; line-height: 1.7; }
 .contract-signature { display: grid; grid-template-columns: minmax(0,.8fr) minmax(0,1.5fr); gap: 14px; align-items: center; border: 1px solid var(--line); padding: 13px 15px; background: var(--surface); border-radius: 9px; overflow-wrap: anywhere; }
 .contract-signature p, .contract-notice p { margin: 6px 0; font-size: 11px; color: var(--text-2); }
-.contract-signature > span { border: 1px dashed var(--line-strong); border-radius: 6px; background: var(--surface-2); color: var(--text-3); padding: 20px 12px; font-size: 11px; }
+
 .contract-signature img { display: block; width: 126px; max-width: 100%; height: 126px; object-fit: contain; }
 .contract-files { justify-content: flex-start; font-size: 12px; }
 .contract-actions { justify-content: flex-end; margin-top: 16px; }
@@ -237,12 +242,21 @@ onMounted(load)
 .contract-error { color: var(--danger); overflow-wrap: anywhere; }
 .contract-notice { padding: 15px 18px; margin-bottom: 18px; background: var(--brand-soft); border: 1px solid var(--line); border-radius: 8px; overflow-wrap: anywhere; }
 .contract-document { border: 1px solid var(--line); border-radius: 8px; padding: 24px 28px; background: var(--surface); }
-.contract-document h3 { text-align: center; margin: 0; overflow-wrap: anywhere; }
+.contract-note { margin-right: auto; color: var(--text-3); font-size: 11px; }
+.document-facts { grid-template-columns: repeat(2,minmax(0,1fr)); gap: 3px 16px; margin-top: 12px; border-top: 0; border-bottom-width: 2px; }
+.document-facts > div { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; }
+.document-facts dd { margin: 0; font-size: 11px; }
+.contract-parties { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); margin: 16px 0; gap: 12px; }
+.contract-parties > div { display: grid; gap: 4px; font-size: 12.5px; border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; overflow-wrap: anywhere; }
+.contract-parties small { color: var(--text-3); font-size: 10px; }
+.contract-document h3 { font-size: 16px; line-height: 1.85; text-align: center; margin: 0; overflow-wrap: anywhere; }
 .contract-body { margin: 20px 0; overflow-wrap: anywhere; white-space: pre-wrap; line-height: 1.9; }
 .contract-print { position: fixed; left: -10000px; top: 0; width: 800px; height: 1000px; border: none; pointer-events: none; }
 @media (max-width: 800px) {
   .contract-card, .contract-document { padding: 14px; }
   .contract-facts { grid-template-columns: repeat(2, minmax(0,1fr)); }
   .contract-signature { grid-template-columns: minmax(0,1fr); }
+  .contract-actions { justify-content: flex-start; }
+  .contract-note { flex-basis: 100%; }
 }
 </style>

@@ -183,9 +183,9 @@ onMounted(load)
   <EditorDialog title="账期规则和合同模块配置" eyebrow="ACCOUNT RULES · CONTRACT CONFIGURATION" size="xl"
     description="线上支付与账期最长30天，内部风控单独维护。合同正文与电子章确认保存后再生效。" @close="close">
     <nav class="policy-tabs" aria-label="支付、合同与内部风控配置">
-      <button v-if="can('orders.accountRules')" class="btn policy-tab" :disabled="locked" :class="{ 'is-active': tab === 'rules' }" @click="tab = 'rules'">支付与账期</button>
-      <button v-if="can('orders.contractTemplates')" class="btn policy-tab" :disabled="locked" :class="{ 'is-active': tab === 'contracts' }" @click="tab = 'contracts'">合同模块</button>
-      <button v-if="can('orders.accountRules')" class="btn policy-tab" :disabled="locked" :class="{ 'is-active': tab === 'risk' }" @click="tab = 'risk'">内部风控</button>
+      <button v-if="can('orders.accountRules')" class="btn policy-tab" :disabled="locked" :aria-pressed="tab === 'rules'" :class="{ 'is-active': tab === 'rules' }" @click="tab = 'rules'">支付与账期</button>
+      <button v-if="can('orders.contractTemplates')" class="btn policy-tab" :disabled="locked" :aria-pressed="tab === 'contracts'" :class="{ 'is-active': tab === 'contracts' }" @click="tab = 'contracts'">合同模块</button>
+      <button v-if="can('orders.accountRules')" class="btn policy-tab" :disabled="locked" :aria-pressed="tab === 'risk'" :class="{ 'is-active': tab === 'risk' }" @click="tab = 'risk'">内部风控</button>
     </nav>
     <p v-if="loading && !saved" role="status">正在加载支付方式…</p>
     <button v-if="error && !saved" class="link-btn" @click="load">重新加载支付方式</button>
@@ -202,15 +202,17 @@ onMounted(load)
         </div>
         <form v-if="adding" class="draft" @submit.prevent="addMode">
           <h4>新增信用账期</h4>
-          <p>保存后生成专属合同模板。货到付款可与信用账期使用相同天数。</p>
+          <p>账期先加入草稿。保存后生成专属模板，合同生效后才可启用。信用账期天数不可重复，货到付款可与信用账期同天。</p>
           <div class="pair">
-            <label>账期名称 <input v-model="adding.name" maxlength="30" placeholder="例如：10天信用账期" required /></label>
-            <label>账期天数 <input v-model.number="adding.days" type="number" min="1" max="30" step="1" required placeholder="1–30天" /></label>
+            <label><span>账期名称 <b class="danger" aria-hidden="true">*</b></span><input v-model="adding.name" maxlength="30" placeholder="例如：10天信用账期（30字以内）" required /></label>
+            <label><span>账期天数 <b class="danger" aria-hidden="true">*</b></span><input v-model.number="adding.days" type="number" min="1" max="30" step="1" required placeholder="1–30天" /></label>
           </div>
-          <button type="button" class="btn" @click="adding = undefined">取消</button>
-          <button class="btn btn-primary" type="submit">加入草稿</button>
+          <div class="draft-actions">
+            <button type="button" class="btn btn-sm" @click="adding = undefined">取消新增</button>
+            <button class="btn btn-sm btn-primary" type="submit">添加到账期草稿</button>
+          </div>
         </form>
-        <section v-if="removing !== undefined" class="draft">
+        <section v-if="removing !== undefined" class="draft removing">
           <h4>确认删除“{{ title(modes[removing]) }}”？</h4>
           <p>保存后该账期不再供新订单选择，原订单和合同版本继续保留。</p>
           <label v-if="preferred === removing">替代默认支付方式
@@ -221,8 +223,10 @@ onMounted(load)
               </template>
             </select>
           </label>
-          <button class="btn" @click="removing = undefined">取消</button>
-          <button class="btn btn-primary" @click="confirmDelete">确认删除</button>
+          <div class="draft-actions">
+            <button class="btn btn-sm" type="button" @click="removing = undefined">取消</button>
+            <button class="btn btn-sm btn-danger" type="button" @click="confirmDelete">确认删除</button>
+          </div>
         </section>
         <div class="cards">
           <article v-for="(mode, i) in modes" :key="mode.termCode || 'draft-' + mode.days" :class="{ enabled: mode.enabled }">
@@ -352,9 +356,13 @@ article p { font-size: 11px; min-height: 42px; }
 .contract-state .pending { color: var(--orange, #b76200); }
 .days input, .draft input, .draft select, .basis select { color: var(--text-1); border: 1px solid var(--line-strong); background: var(--surface); border-radius: 8px; min-width: 0; }
 .draft input, .draft select, .basis select { height: 36px; padding: 0 10px; width: 100%; }
-.draft { border-color: var(--brand); }
-.draft button { margin: 10px 8px 0 0; }
-.pair { grid-template-columns: repeat(2,minmax(0,1fr)); }
+.draft { display: grid; gap: 13px; margin: 14px 0; padding: 18px 20px; border-color: var(--line-strong); border-radius: 12px; }
+.draft label { display: grid; gap: 6px; min-width: 0; }
+.draft-actions { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: 9px; }
+.removing { border-color: color-mix(in srgb,var(--danger) 35%,transparent); background: var(--danger-soft); }
+.removing h4 { color: var(--danger); }
+.removing select { max-width: 500px; }
+.pair { grid-template-columns: minmax(0,1fr) minmax(140px,.5fr); gap: 16px; margin: 0; }
 .basis, .draft label { display: grid; max-width: 510px; }
 input[type="checkbox"], input[type="radio"] { width: 15px; height: 15px; margin: 0; accent-color: var(--brand); }
 .options, .reference { flex-wrap: wrap; gap: 10px 24px; margin-top: 10px; }

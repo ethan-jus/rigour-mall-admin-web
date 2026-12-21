@@ -1,7 +1,6 @@
 <script setup lang="ts">
 import { ref, watch } from 'vue'
 import type { ListingImageReference } from '../api/listings'
-import EditorDialog from './EditorDialog.vue'
 
 const props = defineProps<{
   image: ListingImageReference | null
@@ -11,6 +10,8 @@ const props = defineProps<{
 }>()
 const unavailable = ref(false)
 const previewOpen = ref(false)
+const preview = ref<HTMLDialogElement>()
+watch(preview, dialog => dialog?.showModal(), { flush: 'post' })
 const previewFailed = ref(false)
 
 watch(() => props.image?.url, () => {
@@ -39,14 +40,20 @@ function openPreview() {
     <span v-if="caption">{{ caption }}</span>
     <span v-if="image && showKey" class="photo-key" :title="image.file_key">{{ image.file_key }}</span>
   </div>
-  <EditorDialog v-if="previewOpen && image?.url" :title="caption || alt" eyebrow="IMAGE PREVIEW" size="lg" @close="previewOpen = false">
+  <dialog
+    v-if="previewOpen && image?.url" ref="preview" class="listing-image-dialog"
+    aria-label="商品效果图预览" closedby="any" @close="previewOpen = false"
+  >
+    <header>
+      <strong>{{ alt }}{{ caption ? ' · ' + caption : '' }}</strong>
+      <button type="button" class="btn" autofocus @click="preview?.close()">关闭预览</button>
+    </header>
     <p v-if="previewFailed" role="status">效果图暂时无法打开。</p>
     <img
       v-else class="listing-expanded-image" :src="image.url" :alt="alt"
       referrerpolicy="no-referrer" @error="previewFailed = true"
     />
-    <template #footer><button type="button" class="btn" @click="previewOpen = false">关闭</button></template>
-  </EditorDialog>
+  </dialog>
 </template>
 
 <style scoped>
@@ -75,5 +82,18 @@ function openPreview() {
   object-fit: contain;
 }
 .gallery-card .placeholder { display: grid; place-items: center; color: var(--text-3); }
-.listing-expanded-image { display: block; width: 100%; max-height: 65dvh; object-fit: contain; }
+.listing-image-dialog {
+  width: min(1080px, 94vw); max-width: 94vw; max-height: 90dvh;
+  background: var(--surface); color: var(--text-1); border: 1px solid var(--line-strong);
+  border-radius: 13px; padding: 18px; box-shadow: var(--shadow-lg); margin: auto;
+}
+.listing-image-dialog[open] { display: flex; flex-direction: column; }
+.listing-image-dialog::backdrop { background: rgb(8 10 27 / .83); }
+.listing-image-dialog header { display: flex; align-items: center; justify-content: space-between; gap: 18px; margin-bottom: 15px; }
+.listing-image-dialog strong { font-size: 15px; overflow-wrap: anywhere; }
+.listing-image-dialog .btn { flex-shrink: 0; font-size: 14px; }
+.listing-expanded-image { display: block; width: 100%; min-height: 0; max-height: 76dvh; object-fit: contain; background: #fff; border-radius: 8px; }
+@media (max-width: 680px) {
+  .listing-image-dialog { padding: 12px; }
+}
 </style>
