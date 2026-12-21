@@ -125,3 +125,27 @@ test('全局组件以纯文本展示订单异常，弱网及无效响应有中�
   mock.mock.mockImplementation(async () => new Response('broken response'))
   assert.match(await load(), /服务响应/)
 })
+
+test('订单关联的业务原因编号按字符串保留，提示仅显示中文，兼容旧版本响应', async t => {
+  const detail = '请先确认当前模板的待生效版本'
+  const mock = t.mock.method(globalThis, 'fetch', async () => problem(409, {
+    code: 'STATE_CONFLICT', reason: 'TEMPLATE_UNCONFIRMED', reasonCode: '74000008', detail,
+  }))
+  await assert.rejects(getOrderContract('DD01'), error => {
+    assert.equal(error.status, 409)
+    assert.equal(error.code, 'STATE_CONFLICT')
+    assert.equal(error.reasonCode, '74000008')
+    assert.equal(error.reason, 'TEMPLATE_UNCONFIRMED')
+    assert.equal(error.message, detail)
+    return true
+  })
+  for (const invalid of [{}, { reason: 'bad key', reasonCode: '123' }, { reason: 'BAD', reasonCode: 10000000 }]) {
+    mock.mock.mockImplementation(async () => problem(409, { code: 'STATE_CONFLICT', detail, ...invalid }))
+    await assert.rejects(getOrderContract('DD01'), error => {
+      assert.equal(error.reasonCode, undefined)
+      assert.equal(error.reason, undefined)
+      assert.equal(error.message, detail)
+      return true
+    })
+  }
+})

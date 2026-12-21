@@ -60,8 +60,11 @@ export class ApiError extends Error {
   readonly detail?: string
   readonly errors: readonly FieldViolation[]
   readonly traceId?: string
+  readonly reason?: string
+  readonly reasonCode?: string
 
-  constructor(status: number, detail?: string, code?: string, errors: FieldViolation[] = [], traceId?: string) {
+  constructor(status: number, detail?: string, code?: string, errors: FieldViolation[] = [], traceId?: string,
+    causeInfo?: { reason: string, reasonCode: string }) {
     const messages = [...new Set([...(detail ? [detail] : []), ...errors.map(error => error.message)])]
     // Toast 仅短暂显示，批量校验保留所有错误供表单使用。
     const text = messages.slice(0, 3).join('。').replace(/。+/g, '。')
@@ -71,6 +74,8 @@ export class ApiError extends Error {
     this.detail = detail
     this.errors = errors
     this.traceId = traceId
+    this.reason = causeInfo?.reason
+    this.reasonCode = causeInfo?.reasonCode
   }
 }
 
@@ -92,7 +97,11 @@ function problemError(status: number, problem: unknown) {
       })
     }
   }
-  return new ApiError(status, detail, code, errors, traceId)
+  // 编号和枚举仅用于定位业务分支。旧服务、认证拦截和意外异常可能没有这两项。
+  const causeInfo = status !== 500 && typeof data.reason === 'string' && /^[A-Z][A-Z0-9_]*$/.test(data.reason)
+    && typeof data.reasonCode === 'string' && /^[0-9]{8}$/.test(data.reasonCode)
+    ? { reason: data.reason, reasonCode: data.reasonCode } : undefined
+  return new ApiError(status, detail, code, errors, traceId, causeInfo)
 }
 
 export async function request(path: string, init?: RequestInit) {
