@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, shallowRef } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { ApiError } from '../api/http'
 import {
@@ -9,7 +9,7 @@ import {
   type Entry, type Inventory, type Lot, type StockActivity, type TaskTarget, type Transfer,
 } from '../api/inventory'
 import { listRegions, locationText, warehouseByUnit, type Region, type Warehouse } from '../api/warehouses'
-import { can as hasPage, hasGlobalPermission } from '../router'
+import { can as hasPage, hasGlobalPermission, staff } from '../router'
 import StockOrder from '../views/StockOrder.vue'
 import StockSourcePlan from '../views/StockSourcePlan.vue'
 import { sourcePlanViews } from '../views/stockPlan'
@@ -42,13 +42,14 @@ const unitId = String(useRoute().meta.resourceId)
 const { run, error, busy } = useTask()
 const warehouse = shallowRef<Warehouse>()
 const regions = shallowRef(new Map<string, Region>())
-const data = shallowRef<Inventory>({ skus: [], balances: [], ledger: [], lots: [], transfers: [], activities: [] })
+const emptyInventory = (): Inventory => ({ skus: [], balances: [], ledger: [], lots: [], transfers: [], activities: [] })
+const data = shallowRef<Inventory>(emptyInventory())
 const can = (action: string) => warehouse.value?.actions.includes('warehouseDetail.' + action)
 const {
   snapshot, resume, view, tab, filters, page, size, selected, previous, skus, sku, balances, entries, ledgerQuery, transfers,
   released, relatedTask, pendingRows, incoming, count, inboundTab, stock, total, offset, current, reset, go, back, switchView, clampPage,
 } = useWarehouseList(data, computed(() => warehouse.value?.id ?? ''))
-const position = useSupplyMemory('warehouse:' + unitId, () => warehouse.value && ({
+let position = useSupplyMemory('warehouse:' + unitId, () => warehouse.value && ({
   id: warehouse.value.id, list: snapshot(),
 }))
 const sums = computed(() => inventoryTotals(data.value))
@@ -89,12 +90,14 @@ function proceedSale(action: Action) {
 }
 function openSale(row: StockActivity, action: Action) {
   if (!row.orderNo || !row.lineId || !warehouse.value || busy.value || sale.value) return
+  if (!data.value.activities.includes(row)) return
   if (action === 'APPLY' ? !canApply(row) : !saleActions(row).some(op => op === action)) return
   const context = { action, orderNo: row.orderNo, warehouseId: warehouse.value.id }
   sale.value = action === 'APPLY' ? { ...context, shipmentItemId: row.lineId } :
     { ...context, afterSaleNo: row.no, itemId: row.lineId }
 }
 function saleSaved(no: string) {
+  if (!sale.value || sale.value.action === 'DETAIL' || (sale.value.afterSaleNo && sale.value.afterSaleNo !== no)) return
   sale.value = undefined
   load('售后单 ' + no + ' 已更新')
 }
@@ -155,24 +158,74 @@ const taskSearch = ref<TaskTarget>()
 const matchedTransfer = shallowRef<{ transferNo: string; items: Transfer['items'] }>()
 const transfer = shallowRef<{ transfer: Transfer; itemId?: string; sign?: boolean }>()
 
+// 同一仓库菜单可跨会话刷新复用。仅看操作列表，无法区分销售查看、代申请及仓库范围变化。
+const saleAccessCodes = [
+  'warehouseDetail.afterSale', 'warehouseDetail.afterSaleCheck', 'warehouseDetail.afterSaleShip',
+  'orders', 'orders.afterSale', 'orders.afterSaleApply', 'orders.afterSaleReview', 'orders.afterSaleReturn', 'orders.afterSaleClose',
+]
+let accessVersion = 0
+let reloadPending = false
+watch([() => staff.value?.username, () => staff.value?.permissions.warehouseDetail,
+  ...saleAccessCodes.map(code => () => staff.value?.permissions[code])],
+  ([user, warehouseScope], [previousUser, previousScope]) => {
+    accessVersion++
+    sale.value = undefined
+    if (user !== previousUser || warehouseScope !== previousScope) {
+      warehouse.value = undefined
+      data.value = emptyInventory()
+      activity.value = taskSearch.value = matchedTransfer.value = undefined
+      receipt.value = action.value = trace.value = transfer.value = undefined
+      details.value = checklist.value = logistics.value = false
+      orderNo.value = planNo.value = ''
+      if (user !== previousUser) {
+        position = undefined
+        switchView('库存明细', {})
+        snapshot().positions.clear()
+      }
+    } else {
+      if (activity.value?.afterSale || activity.value?.signedQty != null) {
+        activity.value = undefined
+        logistics.value = false
+      }
+      data.value = { ...data.value, activities: [] }
+    }
+    reloadPending = !!warehouseScope && busy.value
+    if (warehouseScope && !busy.value) load()
+  }, { flush: 'sync' })
+
+// useTask 忙时会拒绝新任务。旧请求失效后，合并等待中的刷新，按最新范围重查。
+watch(busy, working => {
+  if (!working && reloadPending) {
+    reloadPending = false
+    load()
+  }
+}, { flush: 'sync' })
+onBeforeUnmount(() => { accessVersion++ })
+
 function load(message = '', refresh = false) {
+  if (!hasPage('warehouseDetail')) return
+  const version = accessVersion
   void run(async () => {
     const originView = view.value
     const originTab = tab.value
     try {
       const row = await warehouseByUnit(unitId)
+      if (version !== accessVersion) return
       const [inventory, areas] = await Promise.all([
         getInventory(row.id), regions.value.size ? undefined : listRegions(),
       ])
+      if (version !== accessVersion) return
       if (areas) regions.value = new Map(areas.map((area) => [area.code, area]))
       const initial = !warehouse.value
       warehouse.value = row
       data.value = inventory
       if (initial && position?.id === row.id) resume(position.list)
+      position = undefined
       if (refresh && view.value === originView && tab.value === originTab) page.value = 1
       selected.value = []
       clampPage()
     } catch (cause) {
+      if (version !== accessVersion) return
       const unavailable = cause instanceof ApiError && [401, 403, 404].includes(cause.status)
       if (!refresh || unavailable) warehouse.value = undefined
       if (message) throw new Error(message + '。刷新失败，请重新加载，勿重复提交。')

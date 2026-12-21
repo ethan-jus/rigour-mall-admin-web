@@ -3,6 +3,7 @@ import test from 'node:test'
 import { setImmediate } from 'node:timers/promises'
 import { createServer } from 'vite'
 import { createRenderer, h, nextTick, reactive, ssrContextKey } from 'vue'
+import { routeLocationKey } from 'vue-router'
 
 // 只挂载弹窗的 setup 和生命周期，使用实际的请求、状态和权限判断，不依赖浏览器。
 async function dialog(t, name, props, permissions) {
@@ -16,6 +17,7 @@ async function dialog(t, name, props, permissions) {
         if (id === 'virtual:order-dialog-permissions') return `
           import { ref } from 'vue'
           export const staff = ref(${JSON.stringify(permissions ? { permissions } : null)})
+          export const can = code => !!staff.value?.permissions[code]
           export const hasGlobalPermission = code => !staff.value || staff.value.permissions[code] === 'ALL'
           export const linkFor = () => undefined
         `
@@ -23,7 +25,7 @@ async function dialog(t, name, props, permissions) {
     }],
   })
   t.after(() => vite.close())
-  const folder = name === 'MemberRecords' ? 'components' : name === 'Orders' ? 'pages' : 'views'
+  const folder = name === 'MemberRecords' ? 'components' : ['Orders', 'Warehouse'].includes(name) ? 'pages' : 'views'
   const { default: view } = await vite.ssrLoadModule('/src/' + folder + '/' + name + '.vue')
   const { clearToast } = await vite.ssrLoadModule('/src/toast.ts')
   const renderer = createRenderer({
@@ -33,6 +35,7 @@ async function dialog(t, name, props, permissions) {
   const inputs = reactive(props)
   const app = renderer.createApp({ render: () => h(dialogView, inputs) })
   app.provide(ssrContextKey, { modules: new Set() })
+  if (name === 'Warehouse') app.provide(routeLocationKey, { meta: { resourceId: '11' } })
   const vm = app.mount({})
   t.after(() => { app.unmount(); clearToast() })
   const session = permissions && await vite.ssrLoadModule('virtual:order-dialog-permissions')
@@ -231,6 +234,86 @@ const salePermissions = {
   'orders.afterSaleReturn': 'UNIT', warehouseDetail: 'UNIT', 'warehouseDetail.afterSale': 'UNIT',
   'warehouseDetail.afterSaleCheck': 'UNIT', 'warehouseDetail.afterSaleShip': 'UNIT',
 }
+
+test('单仓刷新会话时按员工与实际权限范围销毁旧售后弹窗，无关权限变更保留现场', async t => {
+  const signed = { no: 'PS1', orderNo: 'DD1', lineId: '2', status: 'UNVERIFIED', qty: 2, signedQty: 2, applicableQty: 1 }
+  const record = { no: 'A1', orderNo: 'DD1', lineId: '3', status: 'AFTERSALE', afterSale: { allowedActions: ['DETAIL'] } }
+  const inventory = { skus: [], transfers: [], ledger: [], lots: [], balances: [], activities: [signed, record] }
+  let count = 0
+  let delayed
+  t.mock.method(globalThis, 'fetch', async url => {
+    if (url.endsWith('/by-unit/11')) return Response.json({ id: '1', actions: [] })
+    if (url.endsWith('/regions')) return Response.json([])
+    assert(url.endsWith('/1/inventory'))
+    count++
+    if (delayed) return delayed.promise
+    return Response.json(inventory)
+  })
+  const { state, session } = await dialog(t, 'Warehouse', {}, { ...salePermissions })
+  await setImmediate()
+  state.tab = '已实签'
+  state.filters.keyword = 'DD1'
+  state.openSale(state.data.activities[0], 'APPLY')
+  assert.equal(state.sale.action, 'APPLY')
+  const update = (permissions, username) => {
+    session.staff.value = { permissions, username }
+  }
+  update({ ...salePermissions, 'orders.priceAdjust': 'ALL' })
+  await setImmediate()
+  assert.equal(state.sale.action, 'APPLY')
+  assert.equal(count, 1)
+  update({ ...salePermissions, 'orders.afterSaleApply': 'UNIT' })
+  assert.equal(state.sale, undefined)
+  await setImmediate()
+  assert.equal(count, 2)
+  assert.equal(state.tab, '已实签')
+  assert.equal(state.filters.keyword, 'DD1')
+  state.openSale(state.data.activities[0], 'APPLY')
+  assert.equal(state.sale, undefined)
+  state.openSale(state.data.activities[1], 'DETAIL')
+  assert.equal(state.sale.action, 'DETAIL')
+  const scope = { ...salePermissions, 'orders.afterSaleApply': 'UNIT' }
+  // 只撤回销售查看权限，仓库仍可查看不含金额的详情。
+  delayed = Promise.withResolvers()
+  update({ ...scope, 'orders.afterSale': 'UNIT' })
+  assert.equal(state.sale, undefined)
+  await setImmediate()
+  assert.equal(count, 3)
+  const old = delayed
+  delayed = undefined
+  update({ ...scope, 'warehouseDetail.afterSale': 'ALL' })
+  old.resolve(Response.json({ ...inventory, activities: [signed] }))
+  await setImmediate()
+  assert.equal(count, 4)
+  assert.equal(state.data.activities.length, 2)
+  state.openSale(state.data.activities[1], 'DETAIL')
+  assert.equal(state.sale.action, 'DETAIL')
+  update({ ...scope, 'warehouseDetail.afterSale': 'UNIT' })
+  assert.equal(state.sale, undefined)
+  await setImmediate()
+  state.openSale(state.data.activities[1], 'DETAIL')
+  assert.equal(state.sale.action, 'DETAIL')
+  update(scope, 'another-staff')
+  assert.equal(state.sale, undefined)
+  await setImmediate()
+  assert.equal(count, 6)
+  assert.equal(state.filters.keyword, '')
+  const beforeRevoke = state.data.activities[1]
+  state.openSale(beforeRevoke, 'DETAIL')
+  assert.equal(state.sale.action, 'DETAIL')
+  update({ warehouseDetail: 'UNIT' }, 'another-staff')
+  assert.equal(state.sale, undefined)
+  state.saleSaved('A1')
+  await setImmediate()
+  assert.equal(count, 7)
+  state.openSale(beforeRevoke, 'DETAIL')
+  assert.equal(state.sale, undefined)
+  update({ orders: 'ALL' }, 'another-staff')
+  await setImmediate()
+  assert.equal(state.warehouse, undefined)
+  assert.equal(state.data.activities.length, 0)
+  assert.equal(count, 7)
+})
 
 test('仅订单查看入口接入售后。旧接口、非唯一单号和缺失权限不得按订单状态推断办理动作', async t => {
   const afterSales = [
