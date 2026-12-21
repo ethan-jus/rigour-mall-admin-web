@@ -725,6 +725,27 @@ test('关闭后重开电子合同重新核对权限，已取消的读取不能�
   assert.equal(state.error, '')
 })
 
+test('合同确认时间跟随所选版本按北京时间显示，缺失时不借用生效时间或其他版本的确认时间', async t => {
+  const active = { versionNo: 1, confirmedAt: '2026-12-20T17:02:03Z', activatedAt: '2026-12-21T04:56:00Z' }
+  const candidate = { versionNo: 2, confirmedAt: '2026-12-31T16:30:05Z', activatedAt: null }
+  t.mock.method(globalThis, 'fetch', async () => Response.json([
+    { templateCode: 'BOTH', active, candidate },
+    { templateCode: 'ACTIVE', active },
+    { templateCode: 'PENDING', active, candidate: { ...candidate, confirmedAt: null } },
+    { templateCode: 'HISTORY', readOnly: true, active: { versionNo: 1, activatedAt: active.activatedAt } },
+    { templateCode: 'EMPTY' },
+  ]))
+  const { state } = await dialog(t, 'OrderTemplateSettings', { labels: {} })
+  await setImmediate()
+  assert.equal(state.confirmedTime, '2027-01-01 00:30:05')
+  state.selectTemplate('ACTIVE')
+  assert.equal(state.confirmedTime, '2026-12-21 01:02:03')
+  for (const code of ['PENDING', 'HISTORY', 'EMPTY']) {
+    state.selectTemplate(code)
+    assert.equal(state.confirmedTime, '—')
+  }
+})
+
 test('支付方式保存触发的模板刷新不受前一次慢查询失败影响', async t => {
   const slow = Promise.withResolvers()
   const fetch = t.mock.method(globalThis, 'fetch', async (_, { signal }) => {

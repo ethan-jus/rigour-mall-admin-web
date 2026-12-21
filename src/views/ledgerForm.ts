@@ -23,6 +23,12 @@ export function collectionBlockReason(row: Receivable) {
   return ''
 }
 
+/** 账期可能通过微信或银行收款。来源异常时不能据缺失的支付流水推断为银行收款。 */
+export function receiptTransactionLabel(row: Receivable) {
+  if (row.payMode === 'CASH' || row.paymentTxnNo?.trim()) return '微信交易号'
+  return row.receiptWarning?.trim() ? '交易流水号' : '银行流水号'
+}
+
 /** 只展示已核销的内部收款原号。历史编号原样保留，渠道流水不能补位。 */
 export function postedReceiptNo(row: Receivable) {
   if (row.status !== 'PAID' || !(row.paidAmount > 0) || row.unpaidAmount !== 0) return ''

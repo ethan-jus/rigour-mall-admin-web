@@ -14,6 +14,7 @@ import {
 import { exportOrders, getOrder, saveOrderPrice, type OrderDetail, type OrderPriceAdjustment } from '../api/orders'
 import InvoiceFileActions from './InvoiceFileActions.vue'
 import OrderFulfillmentPanel from './OrderFulfillmentPanel.vue'
+import OrderLogisticsPanel from './OrderLogisticsPanel.vue'
 import OrderContractDialog from './OrderContractDialog.vue'
 import { useOrderRead } from './useOrderRead'
 import SupplyPages from '../components/SupplyPages.vue'
@@ -147,13 +148,15 @@ const paymentFacts = computed(() => {
   const state = payment?.financialStatus
   const label = !cash ? state : state === 'CONFIRMED' ? 'AUTO_SETTLED'
     : state === 'NOT_CONFIRMED' && order?.paymentStatus !== 'CANCELED' ? 'AUTO_PENDING' : null
-  return [
+  const facts = [
     ['支付方式', payMode.value, chipTone(order?.settlementMode)],
     ['支付状态', statusText(props.labels.paymentStatus, order?.paymentStatus), chipTone(order?.paymentStatus)],
     [cash ? '系统核销' : '财务确认', statusText(props.labels.financialStatus, label),
       payment?.financialStatus === 'CONFIRMED' ? 'chip-success' : 'chip-warn'],
     [refunds.value.length ? '最新退款状态' : '退款状态', statusText(props.labels.refundStatus, payment?.refundStatus), chipTone(payment?.refundStatus)],
   ] as const
+  const showRefund = refunds.value.length || payment?.refundNo || (payment?.refundStatus && payment.refundStatus !== 'NOT_REQUIRED')
+  return showRefund ? facts : facts.slice(0, 3)
 })
 const editing = computed(() => !readOnly.value && mode.value !== 'view')
 const title = computed(() => {
@@ -464,55 +467,25 @@ onMounted(loadDetail)
       <div class="detail-grid">
         <section class="detail-section">
           <h3><span class="section-index" aria-hidden="true">03</span>物流信息</h3>
+          <OrderLogisticsPanel :logistics="detail.logistics" :fulfillment="detail.fulfillment"
+            :after-sales="visibleAfterSales" :labels="props.labels" :supply="supply">
+            <template #review="{ number }">
+              <button v-if="saleAllowed('REVIEW', number)" class="link-btn" type="button"
+                :disabled="action.busy.value" @click="openSale('REVIEW', number)">销售确认处理</button>
+              <button v-if="saleAllowed('DETAIL', number)" class="link-btn" type="button"
+                :disabled="action.busy.value" @click="openSale('DETAIL', number)">售后详情</button>
+            </template>
+          </OrderLogisticsPanel>
           <OrderFulfillmentPanel :supply="supply" :progress="detail.fulfillment" :status="detail.order.displayStatus"
+            :key="detail.order.orderNo" :collapsible="!!detail.logistics?.legs?.length"
             :item-kinds="props.labels.itemKind" :focus="focus" :hide-plans="!canSeePlans"
             :can-open-plan="canOpenPlan" :busy="action.busy.value" @open-plan="openPlan" />
-          <div v-if="detail.logistics" class="logistics">
-            <div class="shipping-head">
-              <div class="shipping-route">
-                <span>发货仓　{{ shippingWarehouses(detail.logistics.warehouseNames).join('、') }}</span>
-                <strong>{{ detail.logistics.routeName || '—' }}</strong>
-                <small>履约单号　{{ detail.logistics.taskNo || '—' }}</small>
-                <small v-if="detail.logistics.flowNo">总部仓流向单号　{{ detail.logistics.flowNo }}</small>
-              </div>
-              <div class="sign-result" :class="{ signed: detail.logistics.signStatus === 'SIGNED' }">
-                <small>签收状态</small>
-                <strong>{{ statusText(props.labels.signStatus, detail.logistics.signStatus) }}</strong>
-                <small>签收时间　{{ formatCatalogTime(detail.logistics.signedAt) }}</small>
-                <small v-if="detail.logistics.signatureNo">签收回执编号　{{ detail.logistics.signatureNo }}</small>
-                <small v-if="detail.logistics.handlerName">处理人　{{ detail.logistics.handlerName }}</small>
-              </div>
-            </div>
-            <SupplyPages v-if="detail.logistics.legs?.length" :disabled="!supply" :rows="detail.logistics.legs" v-slot="{ part, offset }">
-              <ol class="detail-list shipping-legs">
-                <li v-for="(leg, index) in part" :key="leg.shipmentNo || index">
-                  <header>
-                    <b>{{ String(offset + index + 1).padStart(2, '0') }}　{{ statusText(props.labels.legType, leg.legType) }}</b>
-                    <span>{{ statusText(props.labels.shipmentStatus, leg.status) }}</span>
-                  </header>
-                  <p v-if="leg.fromName || leg.toName">{{ leg.fromName || '—' }} → {{ leg.toName || '—' }}</p>
-                  <dl class="detail-facts">
-                    <div><dt>配送方式</dt><dd>{{ statusText(props.labels.deliveryMethod, leg.deliveryMethod) }}</dd></div>
-                    <div><dt>物流单号</dt><dd>{{ leg.trackingNo || (['SELF', 'SELF_DELIVERY'].includes(leg.deliveryMethod || '') ? '无快递单号' : '—') }}</dd></div>
-                    <div v-if="leg.carrierName"><dt>承运公司</dt><dd>{{ leg.carrierName }}</dd></div>
-                    <div v-if="leg.shipmentNo"><dt>配送批次</dt><dd>{{ leg.shipmentNo }}</dd></div>
-                    <div><dt>出库时间</dt><dd>{{ formatCatalogTime(leg.outboundAt) }}</dd></div>
-                    <div v-if="leg.arrivedAt"><dt>到仓时间</dt><dd>{{ formatCatalogTime(leg.arrivedAt) }}</dd></div>
-                    <div><dt>签收确认</dt><dd>{{ formatCatalogTime(leg.signedAt) }}</dd></div>
-                    <div v-if="leg.acceptanceNo && !detail.logistics.signatureNo"><dt>签收回执编号</dt><dd>{{ leg.acceptanceNo }}</dd></div>
-                  </dl>
-                </li>
-              </ol>
-            </SupplyPages>
-            <p v-else class="detail-placeholder">暂无物流记录。</p>
-          </div>
-          <p v-else class="detail-placeholder">暂无物流信息。</p>
         </section>
 
         <section class="detail-section">
           <h3><span class="section-index" aria-hidden="true">04</span>收款和发票确认</h3>
           <h4 class="detail-subheading">收款</h4>
-          <dl class="detail-facts">
+          <dl class="detail-facts finance-facts">
             <div v-for="[label, value, tone] in paymentFacts" :key="label">
               <dt>{{ label }}</dt><dd><span class="chip" :class="tone">{{ value }}</span></dd>
             </div>
@@ -537,22 +510,25 @@ onMounted(loadDetail)
             </ul>
           </template>
           <h4 class="detail-subheading">发票确认</h4>
-          <dl class="detail-facts">
+          <dl class="detail-facts finance-facts">
             <div>
               <dt>发票状态</dt>
               <dd><span class="chip" :class="chipTone(detail.invoice?.status)">{{ invoiceText(statusText(props.labels.invoiceStatus, invoiceStatusCode(detail.invoice?.status))) }}</span></dd>
             </div>
-            <div v-if="detail.invoice?.businessType"><dt>业务类型</dt><dd>{{ invoiceText(statusText(props.labels.invoiceBusiness, detail.invoice.businessType)) }}</dd></div>
-            <div><dt>发票类型</dt><dd>{{ invoiceText(statusText(props.labels.invoiceType, detail.invoice?.invoiceType)) }}</dd></div>
-            <div v-if="detail.invoice?.documentType"><dt>票据方向</dt><dd>{{ invoiceText(statusText(props.labels.documentType, detail.invoice.documentType)) }}</dd></div>
             <div><dt>申请时间</dt><dd>{{ invoiceText(formatCatalogTime(detail.invoice?.appliedAt)) }}</dd></div>
             <div><dt>开票时间</dt><dd>{{ invoiceText(formatCatalogTime(detail.invoice?.issuedAt)) }}</dd></div>
-            <div v-if="detail.invoice?.blockedReason && detail.invoice.blockedReason !== detail.order.paymentWarning"><dt>暂缓原因</dt><dd>{{ detail.invoice.blockedReason }}</dd></div>
-            <div v-if="!readonly && detail.invoice?.status === 'ISSUED' && detail.invoice.requestNo && detail.invoice.hasFile
-              && can('invoiceDone') && can('invoiceDone.preview')">
-              <dt>发票原件</dt>
-              <dd class="invoice-links"><InvoiceFileActions :request-no="detail.invoice.requestNo" /></dd>
+            <div>
+              <dt>发票查看</dt>
+              <dd v-if="!readonly && detail.invoice?.status === 'ISSUED' && detail.invoice.requestNo && detail.invoice.hasFile
+                && can('invoiceDone') && can('invoiceDone.preview')" class="invoice-links">
+                <InvoiceFileActions :request-no="detail.invoice.requestNo" />
+              </dd>
+              <dd v-else>—</dd>
             </div>
+            <div v-if="detail.invoice?.businessType"><dt>业务类型</dt><dd>{{ invoiceText(statusText(props.labels.invoiceBusiness, detail.invoice.businessType)) }}</dd></div>
+            <div v-if="detail.invoice?.invoiceType"><dt>发票类型</dt><dd>{{ invoiceText(statusText(props.labels.invoiceType, detail.invoice.invoiceType)) }}</dd></div>
+            <div v-if="detail.invoice?.documentType"><dt>票据方向</dt><dd>{{ invoiceText(statusText(props.labels.documentType, detail.invoice.documentType)) }}</dd></div>
+            <div v-if="detail.invoice?.blockedReason && detail.invoice.blockedReason !== detail.order.paymentWarning" class="wide"><dt>暂缓原因</dt><dd>{{ detail.invoice.blockedReason }}</dd></div>
           </dl>
         </section>
 
@@ -743,7 +719,7 @@ onMounted(loadDetail)
 .amount-summary .summary-total { margin: 8px 0; padding: 10px 0; border-block: 1px dashed var(--line-strong); color: var(--brand-ink); font-size: 19px; }
 .summary-total dt { font-size: 12px; font-weight: 700; }
 .detail-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; align-items: start; }
-.detail-subheading { margin: 0; padding: 12px 13px 6px; border-block: 1px solid var(--line); font-size: 11px; }
+.detail-subheading { margin: 12px 0 6px; padding: 0 10px; border-left: 3px solid var(--brand); font-size: 11px; color: var(--text-2); }
 .detail-list { list-style: none; display: grid; padding: 13px; margin: 0; gap: 8px; }
 .detail-list:not(.history) > li { min-width: 0; border: 1px solid var(--line); border-radius: 9px; background: var(--surface-2); font-size: 11.5px; overflow: hidden; }
 .detail-list header { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 6px; overflow-wrap: anywhere; }
@@ -761,17 +737,11 @@ onMounted(loadDetail)
 .history .latest { background: var(--brand); color: white; }
 .history time { margin-left: auto; color: var(--text-2); font-size: 10px; }
 .history p { color: var(--text-2); margin: 4px 0 0; font-size: 10.5px; }
-.logistics { padding: 12px; display: grid; gap: 10px; }
-.shipping-head { display: grid; grid-template-columns: 1.5fr 1fr; gap: 10px; }
-.shipping-head > div { display: grid; align-content: center; justify-items: start; gap: 5px; background: var(--surface-2); border: 1px solid var(--line); border-radius: 11px; padding: 10px; min-width: 0; overflow-wrap: anywhere; font-size: 12px; }
-.shipping-head small { font-size: 10px; color: var(--text-2); }
-.shipping-route span { background: var(--brand-soft); color: var(--brand-ink); border-radius: 8px; padding: 3px 8px; font-size: 10px; }
-.shipping-head .sign-result { background: var(--warn-soft); color: var(--warn); }
-.shipping-head .signed { background: var(--success-soft); color: var(--success); }
-.sign-result strong { font-size: 14px; }
-.shipping-legs { padding: 0; grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr)); }
-.shipping-legs .detail-facts > div { padding: 7px 10px; }
-.shipping-legs dd { font-size: 10.5px; }
+/* 收款与发票的主字段各占一行，附加凭据按有无继续换行。 */
+.finance-facts { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0; background: var(--surface); }
+.finance-facts > div { box-shadow: inset 0 0 0 0.5px var(--line); }
+.finance-facts > div:last-child:nth-child(odd):not(.wide) { grid-column: auto; }
+.finance-facts .chip { white-space: normal; }
 .detail-placeholder, .order-detail-id { padding: 12px; margin: 0; color: var(--text-3); font-size: 11.5px; }
 .order-detail-id { margin-right: auto; padding: 0; overflow-wrap: anywhere; }
 .order-detail-error { display: flex; justify-content: center; align-items: center; gap: 8px; color: var(--danger); }
@@ -783,7 +753,7 @@ onMounted(loadDetail)
   .order-detail-header { flex-direction: column; align-items: flex-start; }
   .order-detail-chips { justify-content: flex-start; }
   .timeline-legend { margin-left: 0; }
-  .timeline-group, .shipping-head { grid-template-columns: minmax(0,1fr); }
+  .timeline-group { grid-template-columns: minmax(0,1fr); }
   .detail-grid .detail-facts .chip { white-space: normal; }
   .detail-goods, .detail-grid, .timeline-nodes, .timeline-nodes.service-nodes { grid-template-columns: minmax(0, 1fr); }
 }

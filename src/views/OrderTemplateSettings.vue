@@ -44,6 +44,7 @@ const current = computed(() => selection.value?.template)
 const term = computed(() => selection.value?.mode)
 const cash = computed(() => term.value?.termCode === 'CASH')
 const edition = computed(() => current.value?.candidate ?? current.value?.active)
+const confirmedTime = computed(() => formatCatalogTime(edition.value?.confirmedAt))
 const draft = computed(() => drafts.value.get(selected.value))
 const stale = computed(() => !!draft.value && (current.value?.readOnly || draft.value.version !== current.value?.version))
 const content = computed({
@@ -218,6 +219,7 @@ defineExpose({ templates: verifiedTemplates, confirmTemplate, publishTemplate, c
         <dl class="metadata">
           <div><dt>模板编号</dt><dd>{{ selected }}</dd></div>
           <div><dt>已确认版本</dt><dd>{{ edition ? 'V' + edition.versionNo : '尚未确认' }}</dd></div>
+          <div><dt>确认时间</dt><dd>{{ confirmedTime }}</dd></div>
           <div><dt>当前生效版本</dt><dd>{{ current.active ? 'V' + current.active.versionNo : '—' }}</dd></div>
           <div><dt>生效时间</dt><dd>{{ formatCatalogTime(current.active?.activatedAt) }}</dd></div>
         </dl>
@@ -287,8 +289,9 @@ summary { margin-top: 9px; color: var(--brand-ink); cursor: pointer; }
 details button { margin: 4px 4px 0 0; }
 .metadata { margin: 0; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); border: 1px solid var(--line); border-radius: 10px; }
 .metadata div { padding: 10px 12px; overflow-wrap: anywhere; }
-.metadata div:nth-child(odd) { border-right: 1px solid var(--line); }
-.metadata div:nth-child(-n+2) { border-bottom: 1px solid var(--line); }
+.metadata div:first-child { grid-column: 1 / -1; }
+.metadata div:nth-child(even) { border-right: 1px solid var(--line); }
+.metadata div:nth-child(n+2) { border-top: 1px solid var(--line); }
 dd { margin: 0; font-size: 12px; }
 .seal, .notice { padding: 16px; border-radius: 12px; border: 1px solid var(--line); background: var(--surface-2); }
 .seal h4 { margin: 0 0 12px; }

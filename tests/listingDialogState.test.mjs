@@ -51,7 +51,7 @@ for (const ruleType of ['DEFAULT_GIFT', 'PRODUCT_GIFT']) {
     const saved = []
     const save = draft => saved.push(draft)
     let calls = 0
-    t.mock.method(globalThis, 'fetch', async () => ++calls === 1 ? pending.promise : Response.json({ items: [{ ...gift, defaultPackQty: 6 }], total: 1, page: 1, size: 100 }))
+    t.mock.method(globalThis, 'fetch', async () => ++calls === 1 ? pending.promise : Response.json([{ skus: [{ ...gift, defaultPackQty: 6 }] }]))
     const { state, toast } = await mount(t, 'views/PromotionEditor', {
       formId: 'TEST', ruleType, labels, busy: false, rule: { ...promotion, ruleType, condition: gift },
       onSave: save, onSaveDefault: save,
@@ -89,7 +89,7 @@ test('默认满额赠有修改时不能使旧配置生效，还原后可生效�
   const writes = []
   let refreshFails = false
   t.mock.method(globalThis, 'fetch', async (url, init) => {
-    if (url.includes('scene=PROMOTION')) return Response.json({ items: [{ ...gift, defaultPackQty: 6 }], total: 1, page: 1, size: 100 })
+    if (url.includes('scene=PROMOTION')) return Response.json([{ skus: [{ ...gift, defaultPackQty: 6 }] }])
     if (init.method === 'PATCH') {
       writes.push(JSON.parse(init.body))
       return Response.json({})
