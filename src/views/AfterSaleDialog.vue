@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
+import { clearRequired } from '../fieldValidation'
 import EditorDialog from '../components/EditorDialog.vue'
 import { ApiError, newRequestKey } from '../api/http'
 import { stockTime } from '../api/inventory'
@@ -37,6 +38,7 @@ const error = ref('')
 const busy = ref(false)
 const expired = ref(false)
 const type = ref<SaleType>('RETURN_REFUND')
+const form = ref<HTMLFormElement>()
 const reason = ref('')
 const remark = ref('')
 const approve = ref(true)
@@ -123,6 +125,15 @@ onBeforeUnmount(() => {
   disposed = true
   clearPhotos()
 })
+
+// 快捷原因、退回方式和审核切换由程序修改值或必填条件，不会触发原控件的 input 事件。
+watch([reason, requiresNote, quality, selectedId], () => {
+  for (const field of form.value?.querySelectorAll('[aria-invalid="true"]') ?? []) {
+    if (field instanceof HTMLInputElement || field instanceof HTMLTextAreaElement) {
+      if (!field.required || field.readOnly || field.value.trim()) clearRequired(field)
+    }
+  }
+}, { flush: 'post' })
 
 watch(selectedId, () => {
   clearPhotos()
@@ -309,7 +320,7 @@ async function submit() {
         </div>
       </section>
       <section class="stack operation">
-        <form v-if="editable" id="sale-action" @submit.prevent="submit">
+        <form v-if="editable" ref="form" id="sale-action" @submit.prevent="submit">
           <fieldset :disabled="busy">
             <h3 class="wide">{{ applying ? '申请信息' : reviewing ? '整单审核' : checking ? '退回商品核收' : actionLabels[action] }}</h3>
             <template v-if="applying">
