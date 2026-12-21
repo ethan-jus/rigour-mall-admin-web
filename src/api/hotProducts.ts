@@ -43,6 +43,7 @@ export interface HotManualRow {
   position: number
   startAt: string
   endAt: string
+  firstEnabledAt: string | null
   status: HotStatus
   displayPhase: HotPhase
   visible: boolean
