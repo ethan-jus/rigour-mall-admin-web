@@ -19,7 +19,7 @@ function showRequired(field: Field) {
   field.after(note)
 }
 
-function clearRequired(field: EventTarget | null) {
+export function clearRequired(field: EventTarget | null) {
   if (!isField(field)) return
   const note = field.nextElementSibling
   if (!note?.id.startsWith('required-error-') || note.id !== field.getAttribute('aria-errormessage')) return

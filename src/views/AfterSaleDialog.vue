@@ -1,21 +1,36 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, shallowRef, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
+import { clearRequired } from '../fieldValidation'
 import EditorDialog from '../components/EditorDialog.vue'
 import { ApiError, newRequestKey } from '../api/http'
 import { stockTime } from '../api/inventory'
+import { formatOrderAmount } from '../api/orderDisplay'
+import type { OrderDetail } from '../api/orders'
+import type { Sku } from '../api/supply'
 import {
-  actionLabels, actionableLines, options, saleDetail, saleStage, saleStatuses, saleTypes, submitSale, uploadPhoto,
-  type Detail, type Goods, type SaleTarget, type SaleType,
+  actionLabels, actionableLines, lineProgress, options, qualities, saleDetail, saleStatuses, saleTypes, settlementStatuses,
+  submitSale, uploadPhoto, type Action, type Detail, type Goods, type SaleTarget, type SaleType,
 } from '../api/afterSale'
+import AfterSaleGoods from './AfterSaleGoods.vue'
+import AfterSaleHistory from './AfterSaleHistory.vue'
+import AfterSaleImages from './AfterSaleImages.vue'
 
-const props = defineProps<{ target: SaleTarget }>()
-const emit = defineEmits<{ close: []; saved: [afterSaleNo: string] }>()
+const props = defineProps<{
+  target: SaleTarget
+  orderItems?: OrderDetail['items']
+  skus?: Sku[]
+  permitted?: Action[]
+}>()
+const emit = defineEmits<{ close: []; saved: [afterSaleNo: string]; proceed: [action: Action] }>()
 const { target } = props
 const { action } = target
 const checking = action === 'WAREHOUSE_CHECK'
 const shipping = action === 'EXCHANGE_SHIP'
 const returning = action === 'RETURN_SHIP'
 const applying = action === 'APPLY'
+const reviewing = action === 'REVIEW'
+const receiving = action === 'EXCHANGE_RECEIPT'
+const perLine = (op: Action) => ['WAREHOUSE_CHECK', 'EXCHANGE_SHIP', 'EXCHANGE_RECEIPT', 'RESERVE'].includes(op)
 const detail = shallowRef<Detail>()
 const candidates = shallowRef<Goods[]>([])
 const customer = ref('')
@@ -23,38 +38,118 @@ const error = ref('')
 const busy = ref(false)
 const expired = ref(false)
 const type = ref<SaleType>('RETURN_REFUND')
+const form = ref<HTMLFormElement>()
 const reason = ref('')
 const remark = ref('')
 const approve = ref(true)
 const selectedId = ref('')
-const quantity = ref(1)
+const quantity = ref<number | ''>(1)
 const quality = ref('QUALIFIED')
-const qualities: Record<string, string> = { QUALIFIED: '合格', DAMAGED: '破损', REJECTED: '拒收' }
-const delivery: Record<string, string> = { EXPRESS: '快递', PICKUP: '取货', SELF: '自送' }
 const mode = ref('EXPRESS')
 const carrier = ref('')
 const trackingNo = ref('')
-const photos = ref<{ id: string; name: string }[]>([])
+const photos = ref<{ id: string; url: string }[]>([])
 const lines = computed(() => detail.value ? actionableLines(target, detail.value) : [])
 const line = computed(() => lines.value.find(i => i.itemId === selectedId.value))
 const goods = computed(() => candidates.value.find(i => i.receiptId === selectedId.value))
 const maximum = computed(() => line.value ? line.value.approved - line.value.received : goods.value?.available ?? 0)
-const difference = computed(() => checking && (quality.value !== 'QUALIFIED' || quantity.value < maximum.value))
+const difference = computed(() => checking && (quality.value !== 'QUALIFIED' ||
+  typeof quantity.value === 'number' && quantity.value < maximum.value))
 const requiresPhoto = computed(() => shipping || (returning && mode.value === 'EXPRESS'))
+const requiresNote = computed(() => receiving || difference.value || !approve.value || mode.value === 'PICKUP')
 const editable = computed(() => !expired.value && (applying ? !!goods.value :
-  action !== 'DETAIL' && detail.value?.allowedActions?.includes(action) && (!(checking || shipping) || !!line.value)))
+  action !== 'DETAIL' && (!props.permitted || props.permitted.includes(action)) &&
+  detail.value?.allowedActions?.includes(action) && (!perLine(action) || !!line.value?.goods)))
+const nextActions = computed(() => {
+  const current = detail.value
+  if (action !== 'DETAIL' || !current || expired.value) return []
+  return props.permitted?.filter(op => op !== 'DETAIL' && current.allowedActions?.includes(op) &&
+    (!perLine(op) || actionableLines({ ...target, action: op }, current).some(i => i.goods))) ?? []
+})
+const settlement = computed(() => detail.value?.settlement)
+const feedback = computed(() => detail.value?.history?.find(entry => entry.stage === 'APPLY'))
+const lineLabels = computed(() => {
+  const items = detail.value?.items ?? []
+  const labels = new Map<string, string>()
+  if (items.length > 1) items.forEach((item, index) => labels.set(item.itemId, '明细 ' + (index + 1)))
+  return labels
+})
+const rows = computed(() => {
+  if (perLine(action) && line.value) return [line.value]
+  const items = detail.value?.items ?? []
+  const focused = items.find(item => item.itemId === target.itemId)
+  return focused ? [focused, ...items.filter(item => item !== focused)] : items
+})
+const noteLabel = computed(() => applying ? '问题描述' : difference.value ? '差异说明' : !approve.value ? '驳回原因' :
+  receiving ? '签收依据' : mode.value === 'PICKUP' ? '交接情况' : reviewing ? '审核意见' : '办理备注')
+const photoLabel = applying ? '问题照片' : shipping ? '新商品照片' : returning ? '退回凭证' : '核收凭证'
+const submitLabels = {
+  APPLY: '提交售后申请', REVIEW: '审核通过', RETURN_SHIP: '确认退回登记', WAREHOUSE_CHECK: '确认核收',
+  RESERVE: '确认重新预占', EXCHANGE_SHIP: '确认补发出库', EXCHANGE_RECEIPT: '确认换货签收',
+  CLOSE: '确认结案', SETTLE: '确认重新清算', DETAIL: '',
+}
+const guidance = computed(() => {
+  switch (action) {
+    case 'APPLY': return type.value === 'EXCHANGE'
+      ? '审核通过后登记退回。换货按原仓、同规格、等量补发。'
+      : '审核通过后登记退回。全单核收合格后，按原支付及账期记录清算。'
+    case 'REVIEW': return approve.value ? '审核针对整张售后单。通过后可登记退回。' : '驳回后本次申请结束，请写明原因。'
+    case 'RETURN_SHIP': return '按实际交接方式登记。提交后由各仓核对退回商品。'
+    case 'WAREHOUSE_CHECK':
+      if (difference.value) return '本次仅记录差异，暂不入库、清算或补发。提交前请核对数量与原因。'
+      return detail.value?.type === 'EXCHANGE'
+        ? '足量合格后自动入库，并从其他可用批次预占同规格商品。库存不足时转为待补货。'
+        : '足量合格后自动入库。各仓全部核收后，系统将尝试原路退款或冲减未收账期。'
+    case 'RESERVE': return '请先通过备货或调拨补足库存，再按原规格和实收件数重新预占。'
+    case 'EXCHANGE_SHIP': return '按原规格等量补发，确认后扣减预占库存。客户收货后由销售登记签收。'
+    case 'EXCHANGE_RECEIPT': return '请先与客户核实换货已签收，再登记实际签收时间和依据。'
+    case 'SETTLE': return '系统按原支付和账期记录重新清算。退款结果以渠道回执为准。'
+    case 'CLOSE': return '请核对各仓办理记录和处理结果。确认后整张售后单结案，其他在办售后仍可能限制开票。'
+    default: return ''
+  }
+})
 let last: { body: string; key: string } | undefined
+let disposed = false
+
+function removePhoto(index: number) {
+  const [photo] = photos.value.splice(index, 1)
+  URL.revokeObjectURL(photo.url)
+}
+
+function clearPhotos() {
+  for (const photo of photos.value) URL.revokeObjectURL(photo.url)
+  photos.value = []
+}
+
+onBeforeUnmount(() => {
+  disposed = true
+  clearPhotos()
+})
+
+// 快捷原因、退回方式和审核切换由程序修改值或必填条件，不会触发原控件的 input 事件。
+watch([reason, requiresNote, quality, selectedId], () => {
+  for (const field of form.value?.querySelectorAll('[aria-invalid="true"]') ?? []) {
+    if (field instanceof HTMLInputElement || field instanceof HTMLTextAreaElement) {
+      if (!field.required || field.readOnly || field.value.trim()) clearRequired(field)
+    }
+  }
+}, { flush: 'post' })
 
 watch(selectedId, () => {
-  photos.value = []
+  clearPhotos()
   quality.value = 'QUALIFIED'
-  quantity.value = checking ? maximum.value : 1
-  remark.value = carrier.value = trackingNo.value = ''
+  quantity.value = checking ? '' : 1
+  mode.value = 'EXPRESS'
+  remark.value = carrier.value = trackingNo.value = error.value = ''
 }, { flush: 'sync' })
 
 function failed(e: unknown) {
-  error.value = e instanceof ApiError || e instanceof Error && !(e instanceof TypeError)
-    ? e.message : '网络异常，请核对办理进度后重试'
+  if (e instanceof ApiError && e.code?.startsWith('OBJECT_STORAGE_')) {
+    error.value = '图片服务暂不可用，请稍后重试或联系管理员'
+  } else {
+    error.value = e instanceof ApiError || e instanceof Error && !(e instanceof TypeError)
+      ? e.message : '网络异常，请核对办理进度后重试'
+  }
   if (e instanceof ApiError && [403, 404, 409].includes(e.status)) expired.value = true
 }
 
@@ -84,9 +179,14 @@ async function upload(event: Event) {
   const input = event.target as HTMLInputElement
   const files = Array.from(input.files ?? [])
   input.value = ''
-  if (busy.value || !editable.value) return
+  if (busy.value || !editable.value || !files.length) return
   if (files.length + photos.value.length > 10) {
     error.value = '最多上传 10 张图片'
+    return
+  }
+  if (files.some(file => !['image/jpeg', 'image/png', 'image/webp'].includes(file.type) ||
+    !file.size || file.size > 8 * 1024 * 1024)) {
+    error.value = '请选择有效的 JPG、PNG 或 WebP 图片，每张不超过 8 MB'
     return
   }
   busy.value = true
@@ -94,7 +194,8 @@ async function upload(event: Event) {
   try {
     for (const file of files) {
       const id = await uploadPhoto(target, file, line.value?.itemId)
-      photos.value.push({ id, name: file.name })
+      if (disposed) return
+      photos.value.push({ id, url: URL.createObjectURL(file) })
     }
   } catch (e) {
     failed(e)
@@ -105,16 +206,35 @@ async function upload(event: Event) {
 
 function payload() {
   const fileIds = photos.value.map(p => p.id)
-  if (requiresPhoto.value && !fileIds.length) throw new Error('请上传凭证图片')
+  const note = remark.value.trim()
+  if (requiresPhoto.value && !fileIds.length) throw new Error('请上传' + photoLabel)
+  if (applying || checking) {
+    const refused = checking && quality.value === 'REJECTED'
+    if (quantity.value === '' || !Number.isInteger(quantity.value) ||
+      (refused ? quantity.value !== 0 : quantity.value < 1 || quantity.value > maximum.value)) {
+      throw new Error(refused ? '拒收时实收须为 0 件' : '请填写 1 至 ' + maximum.value + ' 之间的整数件数')
+    }
+  }
+  if (requiresNote.value && !note) throw new Error('请填写' + noteLabel.value)
   if (applying) {
-    return { type: type.value, reason: reason.value, description: remark.value, fileIds,
+    if (!reason.value.trim()) throw new Error('请填写售后原因')
+    return { type: type.value, reason: reason.value.trim(), description: note, fileIds,
       items: [{ receiptId: selectedId.value, quantity: quantity.value }] }
   }
-  const common = { version: detail.value!.version, remark: remark.value }
-  if (action === 'REVIEW') return { ...common, approve: approve.value }
-  if (checking) return { ...common, itemId: selectedId.value, quality: quality.value, quantity: quantity.value, fileIds }
-  return { ...common, itemId: line.value?.itemId, mode: mode.value, fileIds,
-    ...(mode.value === 'EXPRESS' ? { carrier: carrier.value, trackingNo: trackingNo.value } : {}) }
+  const version = detail.value!.version
+  const common = { version, remark: note }
+  const itemId = selectedId.value
+  if (reviewing) return { ...common, approve: approve.value }
+  if (action === 'SETTLE') return { version }
+  if (action === 'CLOSE') return common
+  if (action === 'RESERVE') return { version, itemId }
+  if (receiving) return { ...common, itemId }
+  if (checking) return { ...common, itemId, quality: quality.value, quantity: quantity.value, fileIds }
+  if (mode.value === 'EXPRESS' && (!trackingNo.value.trim() || returning && !carrier.value.trim())) {
+    throw new Error(returning ? '请填写承运方和退回运单号' : '请填写补发运单号')
+  }
+  return { ...common, itemId: shipping ? itemId : undefined, mode: mode.value, fileIds,
+    ...(mode.value === 'EXPRESS' ? { carrier: carrier.value.trim(), trackingNo: trackingNo.value.trim() } : {}) }
 }
 
 async function submit() {
@@ -136,129 +256,216 @@ async function submit() {
 </script>
 
 <template>
-  <EditorDialog size="lg" :title="actionLabels[action]" :description="'订单 ' + target.orderNo"
-    :eyebrow="target.afterSaleNo" @close="!busy && emit('close')">
-    <section v-if="detail" class="sheet">
-      <div class="summary">
-        <strong>{{ saleTypes[detail.type] }} · {{ saleStatuses[detail.status] || detail.status }}</strong>
-        <span>{{ detail.source === 'ADMIN' ? '销售代办' : '买家申请' }} · {{ stockTime(detail.createdAt) }}</span>
-      </div>
-      <p v-if="detail.customer && detail.allowedActions?.includes('REVIEW')">客户编号 {{ detail.customer }}</p>
-      <p>{{ detail.reason }} {{ detail.description }}</p>
-      <p v-if="detail.status === 'INSPECTING'">本仓办完后，售后单仍在办。退款或换货签收需另行核实。</p>
-      <div v-for="row in detail.items" :key="row.itemId" class="goods" :class="{ chosen: row.itemId === selectedId }">
-        <strong>{{ row.goods?.productName || row.skuCode }} {{ row.goods?.spec }}</strong>
-        <span class="cell-sub">明细 {{ row.itemId }}</span>
-        <span class="chip chip-info">{{ saleStatuses[saleStage({ ...row, status: detail.status })] }}</span>
-        <template v-if="row.goods">
-          <p>{{ row.goods.warehouseName }} · {{ row.goods.itemKind === 'GIFT' ? '赠品' : '实购' }} · {{ row.skuCode }}
-            · 配送 {{ row.goods.shipmentNo }}</p>
-          <p>实签 {{ row.goods.signedQty }} 件 · 剩余可申请 {{ row.goods.available }} 件 · 回执 {{ row.goods.acceptanceNo }} · {{ stockTime(row.goods.acceptedAt) }}</p>
-        </template>
-        <p v-else>原签收关联待核实，仅供查看</p>
-        <p>申请 {{ row.applied }} 件　核准 {{ row.approved }} 件　累计实收 {{ row.received }} 件
-          <strong v-if="row.progress === 'DIFFERENCE'">　差额 {{ row.approved - row.received }} 件，待核实</strong>
-        </p>
-      </div>
-      <ol v-if="detail.history.length" class="history">
-        <li v-for="(entry, index) in detail.history" :key="index">
-          <strong>{{ actionLabels[entry.stage] || entry.stage }}</strong>
-          <span v-if="entry.itemId"> · 明细 {{ entry.itemId }}</span>
-          <span v-if="entry.quantity != null"> · {{ entry.quantity }} 件</span>
-          <span v-if="entry.quality"> · {{ qualities[entry.quality] }}</span>
-          <span v-if="entry.mode"> · {{ delivery[entry.mode] }} {{ entry.carrier }} {{ entry.trackingNo }}</span>
-          <span class="cell-sub">{{ entry.operator }} · {{ stockTime(entry.time) }}</span>
-          <p v-if="entry.remark && entry.stage !== 'APPLY'">{{ entry.remark }}</p>
-          <a v-for="(url, i) in entry.photos" :key="i" :href="url" target="_blank" rel="noreferrer">
-            <img :src="url" referrerpolicy="no-referrer" :alt="'凭证 ' + (i + 1)" />
-          </a>
-        </li>
-      </ol>
-    </section>
-    <form v-if="editable" id="sale-action" @submit.prevent="submit">
-      <fieldset :disabled="busy">
-        <template v-if="applying">
-          <label class="field wide">客户编号 {{ customer }} · 实签商品
-            <select v-model="selectedId" required>
-              <option v-for="g in candidates" :key="g.receiptId" :value="g.receiptId">
-                {{ g.warehouseName }} · {{ g.productName }} {{ g.spec }} · {{ g.itemKind === 'GIFT' ? '赠品' : '实购' }} · {{ g.shipmentNo }}
-              </option>
-            </select>
-          </label>
-          <p class="wide">签收回执 {{ goods?.acceptanceNo }} · 实签 {{ goods?.signedQty }} 件 · 可申请 {{ maximum }} 件</p>
-          <label class="field">申请类型
-            <select v-model="type"><option v-for="(label, k) in saleTypes" :key="k" :value="k">{{ label }}</option></select>
-          </label>
-          <label class="field">申请件数<input v-model.number="quantity" type="number" min="1" :max="maximum" required /></label>
-          <label class="field wide">原因<input v-model.trim="reason" required maxlength="32" /></label>
-        </template>
-        <label v-if="action === 'REVIEW'" class="field wide">整单审核结果
-          <select v-model="approve"><option :value="true">通过</option><option :value="false">驳回</option></select>
-        </label>
-        <label v-if="checking || shipping" class="field wide">本次办理明细
-          <select v-model="selectedId" required>
-            <option v-for="i in lines" :key="i.itemId" :value="i.itemId">
-              {{ i.goods?.warehouseName }} · {{ i.goods?.productName }} {{ i.goods?.spec }} · {{ i.goods?.shipmentNo }} · 明细 {{ i.itemId }}
+  <EditorDialog class="sale-dialog" size="lg" :title="actionLabels[action]"
+    :eyebrow="applying ? '销售代申请' : '售后单 ' + target.afterSaleNo"
+    :description="'订单 ' + target.orderNo + ((customer || detail?.customer) ? '　客户编号 ' + (customer || detail?.customer) : '')"
+    @close="!busy && emit('close')">
+    <p v-if="!detail && !goods" class="empty-state">{{ busy ? '正在核对单据信息…' : '无法继续办理，请关闭后刷新。' }}</p>
+    <div v-else class="sale-layout">
+      <section class="stack">
+        <div v-if="detail" class="status">
+          <strong>{{ saleTypes[detail.type] }}申请</strong>
+          <span class="chip" :class="detail.status === 'COMPLETED' ? 'chip-success' : 'chip-brand'">
+            {{ detail.status === 'INSPECTING' ? '整单在办' : saleStatuses[detail.status] || '进度待核实' }}
+          </span>
+          <span>{{ detail.source === 'ADMIN' ? '销售代办' : '买家申请' }} · {{ stockTime(detail.createdAt) }}</span>
+        </div>
+        <h3 v-else>实签商品</h3>
+        <label v-if="applying && candidates.length > 1" class="field">
+          <span>选择签收批次</span>
+          <select v-model="selectedId" :disabled="busy || expired">
+            <option v-for="g in candidates" :key="g.receiptId" :value="g.receiptId">
+              {{ g.itemKind === 'GIFT' ? '赠品' : '实购' }} · {{ g.productName }} {{ g.spec }} · {{ g.warehouseName }} · {{ g.shipmentNo }} · 回执 {{ g.acceptanceNo }}
             </option>
           </select>
         </label>
-        <template v-if="checking">
-          <label class="field">质量结果
-            <select v-model="quality" @change="quantity = quality === 'REJECTED' ? 0 : maximum">
-              <option v-for="(label, value) in qualities" :key="value" :value="value">{{ label }}</option>
-            </select>
-          </label>
-          <label class="field">本次实收（剩余 {{ maximum }} 件）
-            <input v-model.number="quantity" type="number" :readonly="quality === 'REJECTED'" min="1" :max="maximum" required />
-          </label>
-          <p class="wide">{{ difference ? '本次将记录差异，暂不能复核或继续办理。' : '仅登记实收，不自动回库、退款或结案。' }}</p>
-        </template>
-        <template v-if="returning || shipping">
-          <label class="field wide">{{ shipping ? '补发方式 · ' + line?.received + ' 件' : '退回方式' }}
-            <select v-model="mode">
-              <option value="EXPRESS">快递</option>
-              <option v-if="returning" value="PICKUP">取货</option><option v-else value="SELF">自送</option>
-            </select>
-          </label>
-          <template v-if="mode === 'EXPRESS'">
-            <label class="field">承运方<input v-model.trim="carrier" maxlength="80" :required="returning" /></label>
-            <label class="field">{{ shipping ? '补发' : '退回' }}运单号<input v-model.trim="trackingNo" maxlength="64" required /></label>
+        <label v-if="perLine(action) && lines.length > 1" class="field">
+          <span>本次办理明细</span>
+          <select v-model="selectedId" :disabled="busy || expired">
+            <option v-for="i in lines" :key="i.itemId" :value="i.itemId">
+              {{ lineLabels.get(i.itemId) }} · {{ i.goods?.itemKind === 'GIFT' ? '赠品' : '实购' }} · {{ i.goods?.productName }} {{ i.goods?.spec }} · {{ i.goods?.warehouseName }} · {{ i.goods?.acceptanceNo }}
+            </option>
+          </select>
+        </label>
+        <AfterSaleGoods v-if="goods" :goods="goods" :order-items="props.orderItems" :skus="props.skus" />
+        <AfterSaleGoods v-for="row in rows" :key="row.itemId" :row="row" :goods="row.goods" :status="detail?.status"
+          :progress="detail && lineProgress(row, detail)"
+          :label="lineLabels.get(row.itemId)" :class="{ focused: row.itemId === target.itemId && rows.length > 1 }"
+          :order-items="props.orderItems" :skus="props.skus" />
+        <div v-if="applying" class="route">
+          <h3>办理流程</h3>
+          <ol>
+            <li>销售审核</li><li>登记退回</li><li>仓库核收</li>
+            <li>{{ type === 'EXCHANGE' ? '补发签收' : '退货清算' }}</li><li>销售结案</li>
+          </ol>
+        </div>
+        <div v-if="detail" class="feedback">
+          <h3>客户反馈</h3>
+          <p>{{ detail.reason }}</p>
+          <p v-if="detail.description" class="note">{{ detail.description }}</p>
+          <template v-if="feedback?.photos?.length">
+            <p class="muted">问题照片</p>
+            <AfterSaleImages title="问题照片" :urls="feedback.photos" />
           </template>
+        </div>
+        <div v-if="settlement" class="finance">
+          <h3>退货清算</h3>
+          <p>
+            <strong>{{ settlementStatuses[settlement.status] || '待核实' }}</strong>
+            <b v-if="settlement.amount != null">{{ formatOrderAmount(settlement.amount) }}</b>
+          </p>
+          <p v-if="settlement.refundNo">退款单号　{{ settlement.refundNo }}</p>
+          <p v-if="settlement.message" class="muted">{{ settlement.message }}</p>
+          <p v-if="settlement.status === 'NOT_POSTED'">含赠品、涉及票据或线下收款等情况，请先联系财务核实。</p>
+        </div>
+      </section>
+      <section class="stack operation">
+        <form v-if="editable" ref="form" id="sale-action" @submit.prevent="submit">
+          <fieldset :disabled="busy">
+            <h3 class="wide">{{ applying ? '申请信息' : reviewing ? '整单审核' : checking ? '退回商品核收' : actionLabels[action] }}</h3>
+            <template v-if="applying">
+              <div class="field">
+                <span>售后类型 <i>*</i></span>
+                <div class="choices">
+                  <button v-for="(text, key) in saleTypes" :key="key" type="button" :aria-pressed="type === key" @click="type = key">{{ text }}</button>
+                </div>
+              </div>
+              <label class="field">
+                <span>申请数量 <i>*</i> <small>最多 {{ maximum }} 件</small></span>
+                <input v-model.number="quantity" type="number" min="1" :max="maximum" required />
+              </label>
+              <label class="field wide">
+                <span>售后原因 <i>*</i> <small>{{ reason.length }} / 32</small></span>
+                <input v-model="reason" placeholder="选择常用原因，或直接输入" required maxlength="32" />
+              </label>
+              <div class="wide reasons">
+                <button v-for="choice in ['商品破损', '规格不符', '质量问题', '发错商品']" :key="choice"
+                  type="button" :aria-pressed="choice === reason" @click="reason = choice">{{ choice }}</button>
+              </div>
+            </template>
+            <template v-if="checking">
+              <label class="field">
+                <span>核收结果 <i>*</i></span>
+                <select v-model="quality" @change="quantity = quality === 'REJECTED' ? 0 : ''">
+                  <option v-for="(label, key) in qualities" :key="key" :value="key">{{ label }}</option>
+                </select>
+              </label>
+              <label class="field">
+                <span>本次实收 <i>*</i> <small>应收 {{ maximum }} 件</small></span>
+                <input v-model.number="quantity" type="number" :readonly="quality === 'REJECTED'"
+                  :min="quality === 'REJECTED' ? 0 : 1" :max="maximum" required placeholder="填写实收件数" />
+              </label>
+            </template>
+            <template v-if="returning || shipping">
+              <label class="field wide">
+                <span>{{ shipping ? '补发方式' : '退回方式' }} <i>*</i> <small v-if="shipping">补发 {{ line?.received }} 件</small></span>
+                <select v-model="mode">
+                  <option value="EXPRESS">快递</option>
+                  <option v-if="returning" value="PICKUP">取货</option>
+                  <option v-else value="SELF">自送</option>
+                </select>
+              </label>
+              <template v-if="mode === 'EXPRESS'">
+                <label class="field">
+                  <span>承运方 <i v-if="returning">*</i></span>
+                  <input v-model="carrier" maxlength="80" :required="returning" placeholder="填写物流公司" />
+                </label>
+                <label class="field">
+                  <span>{{ shipping ? '补发' : '退回' }}运单号 <i>*</i></span>
+                  <input v-model="trackingNo" maxlength="64" required placeholder="填写快递单号" />
+                </label>
+              </template>
+            </template>
+            <p v-if="!applying" class="wide guidance" :class="{ caution: difference || !approve }">{{ guidance }}</p>
+            <label v-if="action !== 'RESERVE' && action !== 'SETTLE'" class="field wide">
+              <span>{{ noteLabel }} <i v-if="requiresNote">*</i><small>{{ remark.length }} / 500</small></span>
+              <textarea v-model="remark" rows="3" maxlength="500" :required="requiresNote"
+                :placeholder="receiving ? '记录实际签收时间及客户确认方式' : difference ? '说明差异数量、情况及处理经过' :
+                  applying ? '补充客户遇到的问题、商品状况等' : '请填写' + noteLabel + (requiresNote ? '' : '（选填）')" />
+            </label>
+            <div v-if="applying || checking || returning || shipping" class="field wide">
+              <span>{{ photoLabel }} <i v-if="requiresPhoto">*</i><small>{{ photos.length }} / 10</small></span>
+              <AfterSaleImages :title="photoLabel" :urls="photos.map(p => p.url)" removable @remove="removePhoto">
+                <label v-if="photos.length < 10" class="upload">
+                  <input type="file" accept="image/png,image/jpeg,image/webp" multiple :aria-label="'上传' + photoLabel" @change="upload" />
+                  <b aria-hidden="true">+</b>上传图片
+                </label>
+              </AfterSaleImages>
+              <small>{{ requiresPhoto ? '至少 1 张' : '选填' }}，支持 JPG、PNG、WebP，每张不超过 8 MB</small>
+            </div>
+            <p v-if="applying" class="wide guidance">{{ guidance }}</p>
+          </fieldset>
+        </form>
+        <template v-if="detail">
+          <p v-if="target.warehouseId && action === 'DETAIL'" class="guidance">仅展示本仓可见记录。跨仓售后请从订单查看整单。</p>
+          <AfterSaleHistory :detail="detail" :line-labels="lineLabels" />
         </template>
-        <label class="field wide">{{ applying ? '问题描述' : difference ? '差异说明' : !approve ? '驳回原因' : mode === 'PICKUP' ? '交接情况' : '备注' }}
-          <textarea v-model.trim="remark" rows="2" maxlength="500" :required="!approve || difference || mode === 'PICKUP'" />
-        </label>
-        <label v-if="action !== 'REVIEW'" class="field wide">{{ shipping ? '新商品照片' : '凭证照片' }}（{{ requiresPhoto ? '必传，' : '' }}最多 10 张，每张 8 MB）
-          <input type="file" accept="image/png,image/jpeg,image/webp" multiple @change="upload" />
-        </label>
-        <button v-for="(photo, index) in photos" :key="photo.id" class="btn btn-sm" type="button"
-          @click="photos.splice(index, 1)">{{ photo.name }} · 移除</button>
-      </fieldset>
-    </form>
+      </section>
+    </div>
     <template #footer>
       <span v-if="error" role="alert">{{ error }}</span>
       <span v-if="busy" role="status">正在处理…</span>
-      <button class="btn" :disabled="busy" @click="emit('close')">关闭</button>
-      <button v-if="editable" class="btn btn-primary" form="sale-action" :disabled="busy">提交{{ actionLabels[action] }}</button>
+      <button class="btn" :disabled="busy" @click="emit('close')">{{ editable ? '取消' : '关闭' }}</button>
+      <button v-for="op in nextActions" :key="op" class="btn btn-primary" :disabled="busy" @click="emit('proceed', op)">
+        {{ actionLabels[op] }}
+      </button>
+      <button v-if="editable && reviewing" class="btn" :class="{ 'btn-danger': approve }" :disabled="busy"
+        @click="approve = !approve; error = ''">{{ approve ? '驳回申请' : '返回审核' }}</button>
+      <button v-if="editable" class="btn" :class="approve ? 'btn-primary' : 'btn-danger'" form="sale-action" :disabled="busy">
+        {{ !approve ? '确认驳回' : difference ? '确认记录差异' : submitLabels[action] }}
+      </button>
     </template>
   </EditorDialog>
 </template>
 
 <style scoped>
-.sheet, fieldset { display: grid; gap: 12px; overflow-wrap: anywhere; }
-.summary, .goods > strong { margin-right: 10px; }
-.summary { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 6px; }
-p { margin: 0; line-height: 1.7; }
-.goods { padding: 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface-2); }
-.chosen { border-color: var(--brand); }
-.history { margin: 0; padding-left: 20px; }
-.history li { margin-bottom: 8px; }
-img { width: 68px; height: 68px; object-fit: cover; margin: 6px 6px 0 0; border-radius: 6px; }
-fieldset { grid-template-columns: repeat(2, minmax(0, 1fr)); margin: 0; padding: 12px 0 0; border: none; min-width: 0; }
-.field, select, input { min-width: 0; max-width: 100%; }
+.sale-dialog :deep(.reference-dialog-heading) { overflow-wrap: anywhere; }
+.sale-layout { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 22px; align-items: start;
+  font-size: 12px; line-height: 1.55; overflow-wrap: anywhere; }
+.stack { display: grid; min-width: 0; grid-template-columns: minmax(0, 1fr); gap: 14px; }
+.operation { padding-left: 22px; border-left: 1px solid var(--line); }
+.operation > form + section { padding-top: 16px; border-top: 1px solid var(--line); }
+.status, .choices, .reasons, .route ol, .finance p { display: flex; flex-wrap: wrap; align-items: center; gap: 7px; }
+.status strong, h3 { margin: 0; font-size: 14px; }
+.status span:last-child { margin-left: auto; color: var(--text-3); font-size: 11px; }
+.focused { border-color: var(--brand); }
+p { margin: 0; }
+.route { padding: 13px 14px; background: var(--surface-2); border-radius: 11px; }
+.route ol { padding: 0; margin: 9px 0 0; list-style: none; color: var(--text-2); }
+.route li + li::before { content: '›'; font-weight: 700; margin-right: 7px; color: var(--brand); }
+.feedback, .finance { display: grid; gap: 6px; }
+.note { color: var(--text-2); white-space: pre-wrap; }
+.finance { padding: 12px 14px; border: 1px solid var(--line); border-radius: 10px; }
+.finance b { margin-left: auto; font-size: 16px; color: var(--brand-ink); }
+fieldset { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 13px; border: none; margin: 0; padding: 0; }
+form, fieldset, .field, select, input, textarea { min-width: 0; max-width: 100%; }
 .wide { grid-column: 1 / -1; }
-[role=alert] { color: var(--danger); margin-right: auto; }
-@media (max-width: 560px) {
+.field > span { font-size: 12px; }
+.field i { color: var(--danger); font-style: normal; }
+.field small { font-size: 11px; font-weight: 400; }
+.field span small { float: right; }
+.choices { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+.choices button, .reasons button { border: 1px solid var(--line); color: var(--text-2); background: var(--surface); }
+.choices button { height: 34px; border-radius: 9px; font-weight: 600; }
+.reasons { margin-top: -6px; }
+.reasons button { padding: 3px 9px; font-size: 11px; border-radius: 15px; }
+button[aria-pressed=true], button[aria-pressed]:hover, .upload:hover { background: var(--brand-soft); border-color: var(--brand); color: var(--brand-ink); }
+.upload { position: relative; width: 62px; height: 62px; overflow: hidden; border: 1px dashed var(--line-strong);
+  display: grid; place-content: center; text-align: center; border-radius: 9px; font-size: 11px; color: var(--brand-ink); }
+.upload b { font-size: 20px; line-height: 1.15; font-weight: 400; }
+.upload input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }
+.upload:focus-within { outline: 2px solid var(--brand); }
+.guidance { padding: 10px 12px; line-height: 1.7; border-radius: 9px; background: var(--brand-soft); color: var(--brand-ink); }
+.caution { background: var(--danger-soft); color: var(--danger); }
+[role=alert], [role=status] { margin-right: auto; overflow-wrap: anywhere; font-size: 12px; }
+[role=alert] { color: var(--danger); }
+@media (max-width: 740px) {
+  .sale-layout { grid-template-columns: minmax(0, 1fr); gap: 16px; }
+  .operation { border-left: 0; border-top: 1px solid var(--line); padding: 15px 0 0; }
+  .route { display: none; }
+}
+@media (max-width: 440px) {
   fieldset { grid-template-columns: minmax(0, 1fr); }
+  .btn { padding: 0 9px; }
 }
 </style>

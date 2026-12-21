@@ -2,16 +2,26 @@ import { query, read, request } from './http.ts'
 
 export const actionLabels = {
   APPLY: '申请售后', DETAIL: '售后详情', REVIEW: '售后审核', RETURN_SHIP: '登记退回',
-  WAREHOUSE_CHECK: '核收确认', EXCHANGE_SHIP: '登记补发',
+  WAREHOUSE_CHECK: '售后确认', RESERVE: '重新预占', EXCHANGE_SHIP: '换货补发',
+  EXCHANGE_RECEIPT: '登记换货签收', SETTLE: '重新清算', CLOSE: '销售结案',
 } as const
 export type Action = keyof typeof actionLabels
 export type SaleType = 'RETURN_REFUND' | 'EXCHANGE'
 export const saleTypes = { RETURN_REFUND: '退货', EXCHANGE: '换货' }
 export const saleStatuses: Record<string, string> = {
-  PENDING_REVIEW: '待审核', APPROVED: '待退回', RETURNING: '退回中', INSPECTING: '查验中',
-  DIFFERENCE: '差异待核实', RESEND: '待补发', DONE: '本仓已办理', COMPLETED: '已结案',
+  PENDING_REVIEW: '待审核', APPROVED: '待退回', RETURNING: '退回中', INSPECTING: '待核收',
+  DIFFERENCE: '差异待核实', WAIT_STOCK: '待补货', RESEND: '待补发', SENT: '待换货签收',
+  DONE: '本仓已办理', COMPLETED: '已结案',
   REJECTED: '已驳回', CANCELLED: '已取消', UNKNOWN: '关联或权限待核实',
 }
+export const pendingStages = ['PENDING_REVIEW', 'APPROVED', 'RETURNING', 'INSPECTING', 'DIFFERENCE', 'WAIT_STOCK', 'RESEND', 'UNKNOWN']
+export const handledStages = ['SENT', 'DONE', 'COMPLETED', 'UNKNOWN']
+export const qualities: Record<string, string> = { QUALIFIED: '合格', DAMAGED: '破损', REJECTED: '拒收' }
+export const delivery: Record<string, string> = { EXPRESS: '快递', PICKUP: '取货', SELF: '自送' }
+export const settlementStatuses = {
+  NOT_POSTED: '尚未清算', PENDING: '退款处理中', FAILED: '退款失败',
+  REFUNDED: '已退款', ADJUSTED: '已冲减应收', REVIEW: '待财务核实',
+} as const
 
 export interface SaleTarget {
   orderNo: string
@@ -36,11 +46,13 @@ export interface StockSale {
 }
 
 export function saleStage(sale: Pick<StockSale, 'status' | 'progress'>) {
+  if (['COMPLETED', 'REJECTED', 'CANCELLED'].includes(sale.status)) return sale.status
   return sale.progress && sale.progress !== 'WAITING' ? sale.progress : sale.status
 }
 
 export interface Goods {
   receiptId: string
+  sourceId?: string
   acceptanceNo: string
   acceptedAt: string
   shipmentNo: string
@@ -57,12 +69,28 @@ export interface Goods {
 export interface SaleLine {
   itemId: string
   goods?: Goods
+  stockReceived?: boolean | null
   skuCode: string
   applied: number
   approved: number
   received: number
   progress: string
   allowedActions?: Action[]
+}
+
+/** 旧单可能已登记核收、补发，但缺少实际入库和客户签收凭据。 */
+export function lineProgress(line: SaleLine, detail: Detail) {
+  const labels: string[] = []
+  if (line.stockReceived === true) labels.push('已入库')
+  else if (line.stockReceived === false && ['DONE', 'RESEND', 'SENT', 'WAIT_STOCK'].includes(line.progress)) {
+    labels.push('入库凭据待核实')
+  }
+  if (detail.type === 'EXCHANGE') {
+    const events = detail.history.filter(e => e.itemId === line.itemId)
+    if (events.some(e => e.stage === 'EXCHANGE_SHIP')) labels.push('已补发')
+    if (events.some(e => e.stage === 'EXCHANGE_RECEIPT')) labels.push('已签收')
+  }
+  return labels
 }
 
 export interface Detail {
@@ -76,6 +104,12 @@ export interface Detail {
   description?: string
   version: number | string
   createdAt: string
+  settlement?: {
+    status: keyof typeof settlementStatuses
+    amount?: number | null
+    refundNo?: string | null
+    message?: string | null
+  } | null
   items: SaleLine[]
   allowedActions?: Action[]
   history: {
@@ -139,6 +173,7 @@ export async function uploadPhoto(target: SaleTarget, file: File, itemId?: strin
 
 const steps = {
   REVIEW: '/reviews', RETURN_SHIP: '/returns', WAREHOUSE_CHECK: '/checks', EXCHANGE_SHIP: '/reshipments',
+  RESERVE: '/reservations', EXCHANGE_RECEIPT: '/receipts', SETTLE: '/settlements', CLOSE: '/closures',
 }
 
 export async function submitSale(target: SaleTarget, body: string, key: string): Promise<{ afterSaleNo: string }> {

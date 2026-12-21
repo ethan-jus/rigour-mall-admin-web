@@ -218,6 +218,11 @@ function openSale(op: Action, no?: string) {
   saleTarget.value = { orderNo: props.orderNo, action: op, afterSaleNo: no }
 }
 
+function proceedSale(action: Action) {
+  const target = saleTarget.value
+  if (target?.action === 'DETAIL' && saleAllowed(action, target.afterSaleNo)) saleTarget.value = { ...target, action }
+}
+
 watch(() => saleTarget.value && !saleAllowed(saleTarget.value.action, saleTarget.value.afterSaleNo), revoked => {
   if (revoked) {
     saleTarget.value = undefined
@@ -611,7 +616,9 @@ onMounted(loadDetail)
   <StockPlanDetail v-if="linkedPlan" mode="linked" :detail="linkedPlan.detail" :arrivals="linkedPlan.arrivals"
     @close="closePlan" />
   <OrderPrintPreview v-if="printable" :fields="printable" @close="previewOpen = false" />
-  <AfterSaleDialog v-if="saleTarget" :target="saleTarget" @close="saleTarget = undefined" @saved="saleSaved" />
+  <AfterSaleDialog v-if="saleTarget" :key="saleTarget.action" :target="saleTarget" :order-items="detail?.items"
+    :permitted="saleActions.get(saleTarget.afterSaleNo || '')" @proceed="proceedSale"
+    @close="saleTarget = undefined" @saved="saleSaved" />
 </template>
 
 <style scoped>

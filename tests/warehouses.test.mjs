@@ -6,14 +6,51 @@ import {
   coverageText, deleteWarehouse, listWarehouses, locationText, saveWarehouse, toggleCoverage, warehouseByUnit,
 } from '../src/api/warehouses.ts'
 import {
-  adjustLot, downloadReceiptTemplate, duplicateReceiptRows, exportChecklist, exportPending, getInventory, getLotSource, inventoryRows,
+  activityLabel, adjustLot, applicable, downloadReceiptTemplate, duplicateReceiptRows, exportChecklist, exportPending, getInventory, getLotSource, inventoryRows,
   currentPrice, inventoryTotals, listFulfillmentTasks, needsVerification, pendingLines, pendingTaskCount, pendingTotal,
   previewReceipt, printableChecklist, quantityLabel, receiptLines, receiptQty, receiveStock, sendTransfer, shipTask, signTransfer,
+  sourceNames, taskTarget, visibleStock,
 } from '../src/api/inventory.ts'
 
 const base = '/api/admin/v1/supply/warehouses'
 const warehouseId = '9007199254740993'
 const unitId = '25'
+
+test('有效签收明细显示实签件数，兼容旧接口并避免累加未完成的订单任务与售后', () => {
+  const record = { status: 'UNVERIFIED', no: 'PS1', lineId: '11', orderNo: 'DD1', qty: 5, signedQty: 3, applicableQty: 2 }
+  const activities = [record, { ...record, status: 'SHIPPED', lineId: '12', itemKind: 'GIFT' },
+    { status: 'PENDING', signedQty: 8 }, { status: 'RETURNED', qty: 1 }]
+  const data = { lots: [], balances: [{ availableQty: 1, reservedQty: 2 }], activities }
+  assert.deepEqual(inventoryTotals(data), { stored: 3, sold: 6, returned: 1, total: 13 })
+  assert.deepEqual(inventoryRows(data).map(r => r.status), ['已实签', '已实签', '待出库', '已售后'])
+  assert.equal(visibleStock(inventoryRows(data), 'SHIPPED').length, 0)
+  assert.equal(activityLabel(record), '已实签')
+  assert.equal(needsVerification(record), false)
+  assert.equal(applicable(record), true)
+  assert.deepEqual(taskTarget(record), { shipmentNo: 'PS1' })
+  for (const patch of [{ signedQty: null }, { signedQty: 0 }, { signedQty: 6 }, { no: '' },
+    { lineId: null }, { orderNo: '' }, { applicableQty: 0 }, { applicableQty: 4 }]) {
+    assert.equal(applicable({ ...record, ...patch }), false)
+  }
+  assert.equal(sourceNames.AFTERSALE_IN, '售后入库')
+  assert.equal(sourceNames.EXCHANGE_RESERVE, '换货预占')
+  assert.equal(sourceNames.EXCHANGE_DEDUCT, '换货出库')
+})
+
+test('换货预占按当前仓的规格和售后行合并批次，出库后不再占用，旧待补发行不推断预占', () => {
+  const activities = ['1', '2', '3'].map(lineId => ({
+    status: 'AFTERSALE', no: 'SH-1', lineId, skuId: '1', afterSale: { type: 'EXCHANGE', progress: 'RESEND' },
+  }))
+  const reservation = { bizType: 'EXCHANGE_RESERVE', bizNo: 'SH-1-1', skuId: '1', deltaReserved: 3 }
+  const data = { lots: [], activities, ledger: [
+    reservation, { ...reservation, deltaReserved: 2 }, { ...reservation, skuId: '2' },
+    { ...reservation, bizNo: 'SH-1-2' }, { ...reservation, bizType: 'EXCHANGE_DEDUCT', bizNo: 'SH-1-2', deltaReserved: -3 },
+  ] }
+  const rows = inventoryRows(data)
+  assert.equal(rows[0].exchangeReserved, 5)
+  assert.deepEqual(visibleStock(rows, 'reserved').map(row => row.activity.lineId), ['1'])
+  assert.deepEqual(visibleStock(rows, 'shortage'), [])
+})
 
 test('库存明细保留同任务同规格的实购和赠品，需求和累计实发不叠加进库存', () => {
   const pending = { status: 'PENDING', no: 'CK1', orderNo: 'DD1', skuId: '1', qty: null }
