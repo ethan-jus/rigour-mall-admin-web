@@ -8,8 +8,8 @@ import {
   updateHotManual,
 } from '../src/api/hotProducts.ts'
 import {
-  hotManualDraft, hotManualPreview, hotPrice, hotRows, manualEditable, mergeThresholdInputs, parseThreshold,
-  reconcileModeRefresh, toHotManualConfig,
+  hotManualDraft, hotManualPreview, hotModeLabel, hotPrice, hotRows, manualEditable, mergeThresholdInputs,
+  parseThreshold, reconcileModeRefresh, toHotManualConfig,
 } from '../src/views/hotContent.ts'
 import { createUuidKey } from '../src/views/requestKey.ts'
 
@@ -141,6 +141,16 @@ test('two-column preview groups items by row number and sorts left before right'
   assert.equal(manualEditable({ status: 'ENABLED' }), false)
   assert.equal(manualEditable({ status: 'PENDING' }), true)
   assert.equal(manualEditable({ status: 'DISABLED' }), true)
+})
+
+test('phone preview mode text prefers dictionary labels and falls back to built-in copy', () => {
+  const labels = { modes: { AUTO: '按成交推荐', MANUAL: '手动配置（字典）' } }
+  assert.equal(hotModeLabel('MANUAL', labels), '手动配置（字典）')
+  assert.equal(hotModeLabel('AUTO', labels), '按成交推荐')
+  assert.equal(hotModeLabel('MANUAL'), '手动配置')
+  assert.equal(hotModeLabel('AUTO'), '按成交订单数推荐')
+  assert.equal(hotModeLabel(undefined, labels), '按成交订单数推荐')
+  assert.equal(hotModeLabel('MANUAL', { modes: { MANUAL: '  ' } }), '手动配置')
 })
 
 test('mode refresh keeps an unsaved choice and clears the stale base version once the server matches it', () => {

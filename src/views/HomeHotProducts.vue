@@ -44,6 +44,7 @@ const loading = ref(false)
 const listError = useToastError()
 const previewError = useToastError()
 const hidden = ref(document.hidden)
+const failedImages = ref(new Set<string>())
 const modeDirty = computed(() => !!modeView.value && selectedMode.value !== modeView.value.mode)
 const currentMode = computed(() => modeView.value?.mode ?? 'AUTO')
 const manualRows = computed(() => manuals.value?.items ?? [])
@@ -68,6 +69,7 @@ async function refresh(page = manualPage.value) {
     getHotMode(), getHotThresholds(), getHotManuals(page, pageSize), getHomeNotices(), getHomeHotProducts(),
   ])
   if (current !== generation) return
+  failedImages.value.clear()
   if (manualList.status === 'fulfilled') {
     const lastPage = Math.max(1, Math.ceil(manualList.value.total / pageSize))
     if (page > lastPage) {
@@ -283,7 +285,7 @@ function applyConfirmation() {
         <span v-if="homeHot" class="right chip chip-success">{{ homeHot.items.length }} 个热销商品</span>
       </header>
       <div class="phone-panel">
-        <HomeContentPhone :notices="notices" :hot="homeHot" show-hot />
+        <HomeContentPhone :notices="notices" :hot="homeHot" :labels="labels" show-hot />
         <p v-if="previewError" class="error" role="alert">{{ previewError }}</p>
       </div>
     </aside>
@@ -351,10 +353,11 @@ function applyConfirmation() {
         <article v-for="row in thresholds?.items" :key="row.saleProductNo" class="record">
           <div class="thumb-wrap">
             <img
-              v-if="imageAddress(row.imageUrl)" :src="imageAddress(row.imageUrl)"
-              alt="" loading="lazy" referrerpolicy="no-referrer"
+              v-if="imageAddress(row.imageUrl) && !failedImages.has('threshold:' + row.saleProductNo)"
+              :src="imageAddress(row.imageUrl)" alt="" loading="lazy" referrerpolicy="no-referrer"
+              @error="failedImages.add('threshold:' + row.saleProductNo)"
             />
-            <span v-else>暂无图片</span>
+            <span v-else>{{ imageAddress(row.imageUrl) ? '图片加载失败' : '暂无图片' }}</span>
           </div>
           <div class="info">
             <div class="title-row">
@@ -416,10 +419,11 @@ function applyConfirmation() {
         <article v-for="row in manualRows" :key="row.id" class="record">
           <div class="thumb-wrap">
             <img
-              v-if="imageAddress(row.imageUrl)" :src="imageAddress(row.imageUrl)"
-              alt="" loading="lazy" referrerpolicy="no-referrer"
+              v-if="imageAddress(row.imageUrl) && !failedImages.has('manual:' + row.id)"
+              :src="imageAddress(row.imageUrl)" alt="" loading="lazy" referrerpolicy="no-referrer"
+              @error="failedImages.add('manual:' + row.id)"
             />
-            <span v-else>暂无图片</span>
+            <span v-else>{{ imageAddress(row.imageUrl) ? '图片加载失败' : '暂无图片' }}</span>
             <b>{{ slotText(row) }}</b>
           </div>
           <div class="info">
@@ -440,6 +444,7 @@ function applyConfirmation() {
               <template v-if="row.priceFrom != null"> · {{ hotPrice(row.priceFrom) }}</template>
             </p>
             <p>排期 · {{ formatCatalogTime(row.startAt) }} 至 {{ formatCatalogTime(row.endAt) }}</p>
+            <p>首次生效 · {{ row.firstEnabledAt ? formatCatalogTime(row.firstEnabledAt) : '尚未生效' }}</p>
             <p v-if="row.invalidReason" class="warning">{{ row.invalidReason }}</p>
           </div>
           <div class="actions">

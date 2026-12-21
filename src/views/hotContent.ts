@@ -88,6 +88,13 @@ export function reconcileModeRefresh(dirty: boolean, selectedMode: HotMode, inco
   return { selectedMode, clearBaseVersion: incomingMode === selectedMode }
 }
 
+/** 手机预览热销模式文案优先使用字典标签，缺省时回退内置文案。 */
+export function hotModeLabel(mode: HotMode | undefined, labels?: { modes?: Readonly<Record<string, string>> }) {
+  if (!mode) return '按成交订单数推荐'
+  const label = labels?.modes?.[mode]
+  return label?.trim() ? label : mode === 'MANUAL' ? '手动配置' : '按成交订单数推荐'
+}
+
 /** 编辑手动热销时仅同货号沿用详情旧快照，换商品后隐藏旧图旧价并优先展示新商品名称。 */
 export function hotManualPreview(
   detail: Pick<HotManualRow, 'saleProductNo' | 'productName' | 'imageUrl' | 'priceFrom'> | undefined,

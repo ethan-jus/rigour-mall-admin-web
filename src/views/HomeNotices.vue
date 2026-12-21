@@ -224,6 +224,7 @@ function applyConfirmation() {
             </div>
           </div>
           <p>展示 · {{ formatCatalogTime(row.startAt) }} 至 {{ formatCatalogTime(row.endAt) }}</p>
+          <p>首次发布 · {{ row.firstPublishedAt ? formatCatalogTime(row.firstPublishedAt) : '尚未发布' }}</p>
           <p>更新于 {{ formatCatalogTime(row.updatedAt) }}</p>
         </div>
         <div class="actions">

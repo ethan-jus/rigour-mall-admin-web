@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
+import { formatCatalogTime } from '../api/catalogTime'
 import { validateRequired } from '../fieldValidation'
 import { ApiError } from '../api/http'
 import {
@@ -43,6 +44,10 @@ const listingName = computed(() => selectedListing.value?.productName
 const preview = computed(() => hotManualPreview(props.detail, draft.value.saleProductNo, listingName.value))
 const productName = computed(() => preview.value.productName)
 const previewImage = computed(() => imageAddress(preview.value.imageUrl))
+const previewFailed = ref(false)
+watch(previewImage, () => {
+  previewFailed.value = false
+})
 
 function rememberListing() {
   chosenListing.value = selectedListing.value
@@ -127,6 +132,7 @@ function save() {
             {{ labels.statuses[detail.status] || detail.status }}
             · {{ labels.phases[detail.displayPhase] || detail.displayPhase }}
           </strong>
+          <small>首次生效 {{ detail.firstEnabledAt ? formatCatalogTime(detail.firstEnabledAt) : '尚未生效' }}</small>
           <span v-if="detail.invalidReason" class="warning">{{ detail.invalidReason }}</span>
         </div>
         <label class="field">
@@ -201,8 +207,11 @@ function save() {
       <aside>
         <h3>商品预览</h3>
         <div class="preview-card">
-          <img v-if="previewImage" :src="previewImage" alt="" referrerpolicy="no-referrer" />
-          <span v-else class="placeholder">商品图</span>
+          <img
+            v-if="previewImage && !previewFailed" :src="previewImage" alt="" referrerpolicy="no-referrer"
+            @error="previewFailed = true"
+          />
+          <span v-else class="placeholder">{{ previewImage ? '图片加载失败' : '商品图' }}</span>
           <strong>{{ productName || '待选择商品' }}</strong>
           <small>{{ draft.saleProductNo || '选择品类后搜索在售商品' }}</small>
           <small v-if="selectedCategory">{{ selectedCategory.categoryName }} · {{ selectedCategory.categoryCode }}</small>
