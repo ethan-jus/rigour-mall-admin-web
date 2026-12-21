@@ -9,7 +9,7 @@ import {
 } from '../src/api/hotProducts.ts'
 import {
   hotManualDraft, hotManualPreview, hotModeLabel, hotPrice, hotRows, manualEditable, mergeThresholdInputs,
-  parseThreshold, reconcileModeRefresh, toHotManualConfig,
+  parseThreshold, reconcileModeRefresh, thresholdNote, thresholdUnchanged, toHotManualConfig,
 } from '../src/views/hotContent.ts'
 import { createUuidKey } from '../src/views/requestKey.ts'
 
@@ -110,6 +110,17 @@ test('threshold input accepts only integers from 0 to one billion', () => {
   for (const value of ['', ' ', '-1', '1.5', '1000000001', '1e3', 'abc', -1, 1.5, 1000000001]) {
     assert.throws(() => parseThreshold(value), /阈值/)
   }
+})
+
+test('threshold note shows the active threshold and flags unsaved edits', () => {
+  assert.equal(thresholdNote(null, '0', 0), '当前生效 0（默认阈值）')
+  assert.equal(thresholdNote(3, '5', 5), '当前生效 5（单独设置）')
+  assert.equal(thresholdNote(null, '7', 0), '当前生效 0（默认阈值），已修改未保存')
+  assert.equal(thresholdNote(null, undefined, 0), '当前生效 0（默认阈值）')
+  assert.equal(thresholdUnchanged('0', 0), true)
+  assert.equal(thresholdUnchanged('7', 0), false)
+  assert.equal(thresholdUnchanged(undefined, 0), true)
+  assert.equal(thresholdUnchanged('', 0), false)
 })
 
 test('background refresh keeps unsaved threshold edits and drops removed products', () => {
