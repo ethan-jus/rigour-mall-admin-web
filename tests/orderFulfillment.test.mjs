@@ -121,8 +121,15 @@ test('订单详情按配送事实排列路线、签收、分批物流、售后�
     assert.match(html, /FLOW-1.*总部仓 → 地区仓.*TRANSFER-01.*地区仓 → 购买人.*售后商品快递.*巧粉.*SH-01.*退货 · 待审核.*RETURN-01.*36 小时/s)
     assert.doesNotMatch(html, /销售确认处理|售后详情/)
     assert.match(html, />总部仓发货</)
+    assert.match(html, /一次物流单.*总部仓发货时间.*到仓 \/ 收货确认.*二次物流单.*最终收件人/s)
+    assert.doesNotMatch(html, /已二次出库/)
+    const relay = await render({ ...logistics, legs: [
+      { ...transfer, arrivedAt: '2026-12-19T08:00:00Z' }, { ...leg, outboundAt: '2026-12-19T10:00:00Z' },
+    ] })
+    assert.match(relay, /地区仓到仓后已二次出库/)
     const parallel = await render({ ...logistics, legs: [{ ...leg, fromName: '总部仓', shipmentNo: 'PS-03' }, leg] })
     assert.match(parallel, />总部仓、地区仓发货</)
+    assert.doesNotMatch(parallel, /一次物流单|二次物流单|已二次出库/)
   })
   await t.test('资料不足时不编造路线和签收，客户未发货仍可显示已有售后记录', async () => {
     const empty = await render(null)

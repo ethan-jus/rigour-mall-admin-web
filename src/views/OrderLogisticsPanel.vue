@@ -21,15 +21,19 @@ const tasks = computed(() => {
   return [...new Set(numbers)].join('、') || '—'
 })
 // 只有配送单能证明已经从某仓出库。任务仓可能只是尚未出库的默认仓。
-const sources = computed(() => {
+const relay = computed(() => {
   const [first, last] = legs.value
-  // 明确的一次调拨接一次客户配送，第二段的出库仓是中转仓。并行配送仍展示各自的发货仓。
-  if (legs.value.length === 2 && first?.legType === 'WAREHOUSE_TRANSFER' && last?.legType === 'CUSTOMER_DELIVERY'
-      && first.fromName?.trim() && first.toName?.trim() && first.toName.trim() === last.fromName?.trim()) {
-    return [first.fromName.trim()]
+  // 只有一段明确的调拨和接续的客户配送才是两段路线。并行的配送批次不能相互拼接。
+  if (legs.value.length !== 2 || first?.legType !== 'WAREHOUSE_TRANSFER' || last?.legType !== 'CUSTOMER_DELIVERY'
+      || !first.fromName?.trim() || !first.toName?.trim() || first.toName.trim() !== last.fromName?.trim()) return null
+  return {
+    origin: first.fromName.trim(),
+    via: first.toName.trim(),
+    forwarded: !!first.arrivedAt && !!last.outboundAt && Date.parse(first.arrivedAt) <= Date.parse(last.outboundAt),
   }
-  return [...new Set(legs.value.map(leg => leg.fromName?.trim()).filter(Boolean))]
 })
+const sources = computed(() => relay.value ? [relay.value.origin]
+  : [...new Set(legs.value.map(leg => leg.fromName?.trim()).filter(Boolean))])
 const signed = computed(() => props.logistics?.signStatus === 'SIGNED')
 </script>
 
@@ -65,13 +69,13 @@ const signed = computed(() => props.logistics?.signStatus === 'SIGNED')
             <div v-if="leg.legType === 'WAREHOUSE_TRANSFER' || leg.carrierName"><dt>承运公司</dt><dd>{{ leg.carrierName || '—' }}</dd></div>
             <div v-if="leg.legType !== 'WAREHOUSE_TRANSFER'"><dt>配送方式</dt><dd class="highlight">{{ statusText(labels.deliveryMethod, leg.deliveryMethod) }}</dd></div>
             <div>
-              <dt>物流单号</dt>
+              <dt>{{ relay ? (index + offset === 0 ? '一次物流单' : '二次物流单') : '物流单号' }}</dt>
               <dd v-if="!leg.trackingNo && ['SELF', 'SELF_DELIVERY'].includes(leg.deliveryMethod || '')" class="done">自送（无快递单号）</dd>
               <dd v-else class="tracking highlight">{{ leg.trackingNo || '—' }}</dd>
             </div>
-            <div><dt>出库时间</dt><dd>{{ formatCatalogTime(leg.outboundAt) }}</dd></div>
-            <div v-if="leg.legType === 'WAREHOUSE_TRANSFER' || leg.arrivedAt"><dt>到仓时间</dt><dd>{{ formatCatalogTime(leg.arrivedAt) }}</dd></div>
-            <div v-if="leg.legType === 'CUSTOMER_DELIVERY'"><dt>收货人</dt><dd class="receiver">{{ leg.toName || '—' }}</dd></div>
+            <div><dt>{{ relay && index + offset === 0 ? relay.origin + '发货时间' : '出库时间' }}</dt><dd>{{ formatCatalogTime(leg.outboundAt) }}</dd></div>
+            <div v-if="leg.legType === 'WAREHOUSE_TRANSFER' || leg.arrivedAt"><dt>{{ relay ? '到仓 / 收货确认' : '到仓时间' }}</dt><dd>{{ formatCatalogTime(leg.arrivedAt) }}</dd></div>
+            <div v-if="leg.legType === 'CUSTOMER_DELIVERY'"><dt>{{ relay ? '最终收件人' : '收货人' }}</dt><dd class="receiver">{{ leg.toName || '—' }}</dd></div>
             <div v-if="leg.shipmentNo"><dt>配送批次</dt><dd>{{ leg.shipmentNo }}</dd></div>
             <div v-if="leg.signedAt || leg.legType === 'CUSTOMER_DELIVERY'"><dt>签收确认</dt><dd>{{ formatCatalogTime(leg.signedAt) }}</dd></div>
             <div v-if="leg.acceptanceNo && leg.acceptanceNo !== logistics?.signatureNo"><dt>签收回执编号</dt><dd class="receipt">{{ leg.acceptanceNo }}</dd></div>
@@ -97,6 +101,7 @@ const signed = computed(() => props.logistics?.signStatus === 'SIGNED')
       </div>
       <p v-else class="empty">{{ logistics ? '暂无物流记录。' : '暂无物流信息。' }}</p>
     </SupplyPages>
+    <small v-if="relay?.forwarded">↻ {{ relay.via }}到仓后已二次出库</small>
     <dl v-if="logistics" class="shipping-foot">
       <div><dt>履约单号</dt><dd>{{ tasks }}</dd></div>
       <div><dt>发货仓</dt><dd>{{ warehouses }}</dd></div>
@@ -120,6 +125,7 @@ small, dt { color: var(--text-3); font-size: 9.5px; }
 .sign-result strong { font-size: 14px; }
 .shipping-legs { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(148px,100%),1fr)); gap: 8px; }
 article, aside { display: flex; flex-direction: column; min-width: 0; border: 1px solid var(--line); border-radius: 11px; overflow: hidden; }
+.shipping-leg { background: var(--surface-2); }
 header { display: flex; align-items: center; gap: 7px; padding: 8px 10px; background: var(--brand-soft); }
 header span { flex: none; white-space: nowrap; padding: 2px 5px; border-radius: 6px; color: var(--brand-ink); background: var(--surface); border: 1px solid var(--line-strong); font-size: 10px; }
 header small { margin-left: auto; color: var(--warn); flex-shrink: 0; max-width: 34%; }
