@@ -17,12 +17,20 @@ import { hasGlobalPermission as can } from '../router'
 import { useTask } from '../task'
 import { toast, useToastError } from '../toast'
 import BannerEditor from '../views/BannerEditor.vue'
+import HomeHotProducts from '../views/HomeHotProducts.vue'
+import HomeNotices from '../views/HomeNotices.vue'
 import { imageAddress, refreshDelay } from '../views/bannerContent'
 
 type Confirmation =
   | { kind: 'interval'; settings: BannerInterval }
   | { kind: 'visibility' | 'delete'; row: Banner }
 
+const tabs = [
+  { key: 'banner', label: 'Banner设置' },
+  { key: 'notice', label: '公告' },
+  { key: 'hot', label: '首页热销推荐商品' },
+] as const
+const tab = ref<(typeof tabs)[number]['key']>('banner')
 const pageSize = 10
 const table = ref<BannerPage>()
 const home = ref<HomeBanners>()
@@ -84,12 +92,17 @@ async function refresh(page = table.value?.page ?? 1) {
     : settings.status === 'rejected' ? '读取轮播时间失败。' + settings.reason.message : ''
   previewError.value = live.status === 'rejected' ? '读取公开预览失败。' + live.reason.message : ''
   loading.value = false
-  if (hidden.value) return
+  if (hidden.value || tab.value !== 'banner') return
   const delays = [table.value, home.value].map(result => result
     ? refreshDelay(result.serverTime, result.nextChangeAt, performance.now() - start)
     : 60000)
   timer = window.setTimeout(() => refresh(), Math.min(...delays))
 }
+
+watch(tab, value => {
+  if (value === 'banner') reload()
+  else window.clearTimeout(timer)
+})
 
 watch(() => confirm.value && can('banners.' + confirm.value.kind), allowed => {
   if (!allowed) confirm.value = undefined
@@ -187,11 +200,18 @@ function move(row: Banner, direction: 'UP' | 'DOWN', index: number) {
 
 <template>
   <PageTitle description="设置首页轮播顺序与活动排期。用户点击轮播图后，先阅读活动详情，再进入品类或商品。">
-    <div class="heading-actions">
+    <div v-if="tab === 'banner'" class="heading-actions">
       <button class="btn" :disabled="loading || busy || dictLoading" @click="reload">{{ loading ? '读取中…' : '刷新' }}</button>
     </div>
   </PageTitle>
   <template v-if="can('banners')">
+    <div class="home-tabs" role="tablist" aria-label="首页内容设置">
+      <button
+        v-for="item in tabs" :key="item.key" type="button" role="tab"
+        :aria-selected="tab === item.key" @click="tab = item.key"
+      >{{ item.label }}</button>
+    </div>
+    <template v-if="tab === 'banner'">
     <StatStrip class="banner-stats" :cards="stats" />
     <p v-if="dictError" class="error" role="alert">
       缺少名称时显示编码，未加载的跳转类型不可选。
@@ -321,11 +341,17 @@ function move(row: Banner, direction: 'UP' | 'DOWN', index: number) {
         >{{ busy ? '提交中…' : confirm.kind === 'interval' ? '保存设置' : '确认' + confirmLabel }}</button>
       </template>
     </EditorDialog>
+    </template>
+    <HomeNotices v-else-if="tab === 'notice'" />
+    <HomeHotProducts v-else />
   </template>
   <p v-else class="error">当前账号未获得首页 Banner 的全局访问权限。</p>
 </template>
 
 <style scoped>
+.home-tabs { display: flex; align-items: center; gap: 7px; width: fit-content; max-width: 100%; margin-bottom: 18px; padding: 5px; overflow: auto; background: var(--surface-2); border: 1px solid var(--line); border-radius: 12px; }
+.home-tabs button { padding: 11px 19px; border: 0; border-radius: 9px; background: transparent; color: var(--text-2); font-size: 13px; white-space: nowrap; }
+.home-tabs button[aria-selected='true'] { background: var(--brand); color: white; }
 .banner-stats { grid-template-columns: repeat(5, minmax(0, 1fr)); }
 .banner-stats :deep(.stat-label), .banner-stats :deep(.stat-foot) { overflow-wrap: anywhere; }
 .labels, .labels .chip { max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
@@ -363,5 +389,6 @@ aside { position: sticky; top: 82px; }
 }
 @media (max-width: 620px) {
   .banner-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .home-tabs button { padding: 10px 12px; font-size: 11px; }
 }
 </style>

@@ -1,15 +1,11 @@
 import { formatCatalogTime } from '../api/catalogTime.ts'
-import { newRequestKey } from '../api/http.ts'
 import { bannerTargets, type BannerConfig, type BannerDetail, type BannerLink, type BannerTarget } from '../api/banners.ts'
+import { createUuidKey } from './requestKey.ts'
 
 export const wordCount = (value: string) => Array.from(value.trim()).length
 
 export function createBannerKey() {
-  const key = newRequestKey()
-  if (key.includes('-')) return key
-  // 普通 HTTP 的备用随机数没有 UUID 版本位及连字符。
-  const variant = ((parseInt(key[16], 16) & 3) | 8).toString(16)
-  return `${key.slice(0, 8)}-${key.slice(8, 12)}-4${key.slice(13, 16)}-${variant}${key.slice(17, 20)}-${key.slice(20)}`
+  return createUuidKey()
 }
 
 export function inputTime(stamp?: string | null) {
