@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { canOperateInvoice, invoiceOrderNo, invoiceOrderText, validInvoiceOrders, exportInvoices, getInvoices, invoiceCardCounts, invoiceLabels, invoiceOriginal, invoiceTaxLabel, invoiceTaxOptions, invoiceTaxSummary, invoiceText, invoiceWriter, loadInvoiceLabels } from '../src/api/invoices.ts'
+import { canOperateInvoice, invoiceOrderNo, invoiceOrderText, invoicePayableNo, supplierInvoiceVersions, validInvoiceOrders, exportInvoices, getInvoices, invoiceCardCounts, invoiceLabels, invoiceOriginal, invoiceTaxLabel, invoiceTaxOptions, invoiceTaxSummary, invoiceText, invoiceWriter, loadInvoiceLabels } from '../src/api/invoices.ts'
 import { checkInvoiceFile, invoiceAccept } from '../src/views/invoiceFile.ts'
 
 test('待开与已开票的卡片数量按已选业务过滤，保留其他页签计数，未加载不显示零张', () => {
@@ -78,6 +78,65 @@ test('商户发票严格校验原关联数组，异常单仅可按权限撤销�
   assert.equal(canOperateInvoice(supplier, 'invoiceDone.replace', can), true)
   assert.equal(canOperateInvoice({ ...supplier, payableNo: null }, 'invoiceDone.replace', can), false)
   assert.equal(canOperateInvoice({ ...supplier, status: 'PENDING' }, 'invoicePending.delete', can), false)
+})
+
+test('供应商待开进项凭单据动作和双重授权登记，不允许错单、关闭后提交或通用修改', () => {
+  const issue = 'invoicePending.issue'
+  const row = { status: 'PENDING', businessType: 'SUPPLIER_PAYABLE', requestNo: 'AP01', payableNo: 'AP01',
+    orderNos: [], hasFile: false, actions: [issue] }
+  const grants = ['invoicePending', issue, 'payables.invoice']
+  const can = code => grants.includes(code)
+  assert.equal(invoicePayableNo(row), 'AP01')
+  assert.equal(invoiceOrderNo(row), undefined)
+  assert.equal(canOperateInvoice(row, issue, can), true)
+  for (const denied of grants) {
+    assert.equal(canOperateInvoice(row, issue, code => can(code) && code !== denied), false)
+  }
+  for (const fields of [{ payableNo: null }, { payableNo: 'AP02' }, { requestNo: 'AP02' },
+    { orderNos: null }, { orderNos: ['DD1'] }, { payableNo: ' ', requestNo: ' ' }]) {
+    assert.equal(invoicePayableNo({ ...row, ...fields }), undefined)
+    assert.equal(canOperateInvoice({ ...row, ...fields }, issue, can), false)
+  }
+  for (const fields of [{ actions: [] }, { actions: null }, { hasFile: true }, { status: 'ISSUED' }]) {
+    assert.equal(canOperateInvoice({ ...row, ...fields }, issue, can), false)
+  }
+  for (const code of ['invoicePending.edit', 'invoicePending.delete', 'invoiceDone.replace']) {
+    assert.equal(canOperateInvoice({ ...row, actions: [code] }, code, () => true), false)
+  }
+  const issued = { ...row, status: 'ISSUED', actions: ['invoiceDone.replace'] }
+  assert.equal(canOperateInvoice(issued, 'invoiceDone.replace', code => ['invoiceDone', 'invoiceDone.replace'].includes(code)), true)
+})
+
+test('供应商附件按应付单和版本反查，跨单、重版、无权和历史缺档均不得串用其他原件', async t => {
+  const row = {
+    status: 'ISSUED', businessType: 'SUPPLIER_PAYABLE', requestNo: 'AP01', payableNo: 'AP01', orderNos: [],
+    actions: ['invoiceDone.preview'], hasFile: true, files: [
+      { versionNo: 1, current: false }, { versionNo: 4, current: true, uploadedByName: '操作员' },
+      { versionNo: 3, current: false, uploadedByName: null },
+    ],
+  }
+  const { current, history } = supplierInvoiceVersions(row, 'AP01')
+  assert.equal(current.versionNo, 4)
+  assert.deepEqual(history.map(({ file }) => file.versionNo), [3, 1])
+  assert.equal(history[0].successor.uploadedByName, '操作员')
+  assert.equal(history[1].successor, undefined)
+  assert.equal(supplierInvoiceVersions({ ...row, hasFile: false, files: [] }, 'AP01'), undefined)
+  const calls = []
+  let response = row
+  t.mock.method(globalThis, 'fetch', async url => {
+    calls.push(url)
+    return url.includes('/files/') ? new Response('原件') : Response.json(response)
+  })
+  for (const mismatch of [{ businessType: 'MERCHANT_ORDER' }, { orderNos: ['DD01'] }, { actions: [] },
+    { payableNo: 'AP02' }, { files: [] }, { hasFile: false }, { files: [row.files[0]] },
+    { files: [row.files[1], row.files[1]] }, { files: [...row.files, row.files[0]] }]) {
+    response = { ...row, ...mismatch }
+    await assert.rejects(invoiceOriginal('AP01', 1, 'AP01'), /不匹配|不可查看|版本异常/)
+  }
+  assert.equal(calls.some(url => url.includes('/files/')), false)
+  response = row
+  await invoiceOriginal('AP01', 3, 'AP01')
+  assert.equal(calls.at(-1), '/api/admin/v1/finance/invoices/AP01/files/3')
 })
 
 test('单据类型、税率和票种使用不同字典，停用税率可回显不可选，缺失分组提示重试', async t => {

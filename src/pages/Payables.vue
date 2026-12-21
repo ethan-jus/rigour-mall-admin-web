@@ -104,8 +104,10 @@ function saved(message: string) {
         <button class="btn" type="button" @click="choosing = false">取消</button>
       </template>
     </EditorDialog>
-    <LedgerDialog v-if="dialog && (dialog.mode === 'view' || can('payables.' + dialog.mode))" :payable-no="dialog.no" :mode="dialog.mode" :labels="labels" @saved="saved" @close="dialog = undefined" />
-    <InvoiceDialog v-if="invoice && can('payables.invoice')" :payable="invoice" mode="upload" @close="invoice = undefined" @saved="saved('供应商发票已保存。')" />
+    <LedgerDialog v-if="dialog && (dialog.mode === 'view' || can('payables.' + dialog.mode))" :key="dialog.mode + ':' + dialog.no"
+      :payable-no="dialog.no" :mode="dialog.mode" :labels="labels" @saved="saved" @close="dialog = undefined" />
+    <InvoiceDialog v-if="invoice && can('payables.invoice')" :key="invoice.payableNo"
+      :payable="invoice" mode="upload" @close="invoice = undefined" @saved="saved('供应商发票已保存。')" />
   </template>
 </template>
 

@@ -5,7 +5,7 @@ import { dictLabel, loadDicts } from '../api/dicts'
 import { ApiError } from '../api/http'
 import {
   canOperateInvoice, invoiceTaxLabel, invoiceTaxOptions, invoiceText, getInvoice, invoiceLabels, invoiceWriter, loadInvoiceLabels,
-  invoiceOrderNo, invoiceOrderText, type InvoiceDetail, type InvoiceEdit, type InvoiceLabels, type InvoiceStage,
+  invoiceOrderNo, invoiceOrderText, invoicePayableNo, type InvoiceDetail, type InvoiceEdit, type InvoiceLabels, type InvoiceStage,
 } from '../api/invoices'
 import { statusGroup, type Payable } from '../api/ledgers'
 import { statusText } from '../api/orderDisplay'
@@ -15,9 +15,11 @@ import { hasGlobalPermission as can } from '../router'
 import { useTask } from '../task'
 import InvoiceFileActions from './InvoiceFileActions.vue'
 import InvoiceFilePicker from './InvoiceFilePicker.vue'
+import SupplierInvoiceFiles from './SupplierInvoiceFiles.vue'
 
 const props = withDefaults(defineProps<{
   requestNo?: string
+  businessType?: InvoiceDetail['businessType']
   stage?: InvoiceStage
   labels?: InvoiceLabels
   payable?: Payable
@@ -51,7 +53,7 @@ const name = computed(() => {
   return { view: '发票详情', edit: '编辑发票申请', delete: '删除发票申请' }[props.mode]
 })
 const allowed = computed(() => {
-  if (props.payable) return props.mode === 'upload' && can('payables') && can('payables.invoice')
+  if (props.payable) return props.mode === 'upload' && props.payable.status !== 'CLOSED' && can('payables') && can('payables.invoice')
   if (!row.value) return false
   const entry = row.value
   switch (props.mode) {
@@ -64,8 +66,10 @@ const allowed = computed(() => {
 const viewing = computed(() => props.mode === 'view' && !props.payable)
 const relationWarning = computed(() => {
   const entry = row.value
-  if (props.payable || !entry || entry.businessType !== 'MERCHANT_ORDER' || invoiceOrderNo(entry)) return ''
+  if (props.payable || !entry) return ''
   if (!can(entry.status === 'ISSUED' ? 'invoiceDone' : 'invoicePending')) return ''
+  if (entry.businessType === 'SUPPLIER_PAYABLE') return invoicePayableNo(entry) ? '' : '供应商账款关联异常，请返回列表核对。'
+  if (invoiceOrderNo(entry)) return ''
   return '历史关联异常，每张商户发票只能关联一笔有效订单，请核对原申请。'
 })
 const showFiles = ref(false)
@@ -109,23 +113,25 @@ const facts = computed(() => {
   const status = statusText(groups.status, entry.status)
   const amount = formatFinanceAmount(entry.totalAmount)
   const supplier = entry.businessType === 'SUPPLIER_PAYABLE'
+  const supplierPending = supplier && entry.status === 'PENDING'
   const relation = supplier ? entry.payableNo : invoiceOrderText(entry.orderNos)
   const applicant = supplier ? '供应商' : '申请方'
   if (viewing.value) return [
-    [supplier ? '账款编号' : '申请单号', entry.requestNo], ['业务类型', business], [applicant, entry.applicant],
+    [supplier && !supplierPending ? '账款编号' : '申请单号', supplierPending ? '-' : entry.requestNo],
+    ['业务类型', business], [applicant, entry.applicant],
     [supplier ? '关联供应商账款' : '关联商户订单', relation],
     ['发票抬头', entry.title], ['纳税人识别号', entry.taxNo],
     ['开票金额', amount], ['发票类型', type], ['税率', invoiceTaxLabel(groups.taxHistory, entry.taxRate)],
-    ['当前状态', status], [supplier ? '登记时间' : '申请时间', formatCatalogTime(entry.createdAt)],
+    ['当前状态', status], [supplier && !supplierPending ? '登记时间' : '申请时间', supplierPending ? '-' : formatCatalogTime(entry.createdAt)],
     ['发票号码', entry.invoiceNo], ['开票日期', formatCatalogTime(entry.issuedAt).slice(0, 10)],
   ]
   const data = [
-    [supplier ? '业务类型' : '申请类型', business],
+    [supplier && !supplierPending ? '业务类型' : '申请类型', business],
     [supplier ? '关联供应商账款' : '关联商户订单', relation],
-    [applicant, entry.applicant],
+    [applicant, supplierPending ? entry.title || entry.applicant : entry.applicant],
     ['发票抬头', entry.title], ['开票金额', amount], ['发票类型', type], ['当前状态', status],
   ]
-  if (!supplier) data.unshift(['申请单号', entry.requestNo])
+  if (!supplier || supplierPending) data.unshift(['申请单号', supplierPending ? '-' : entry.requestNo])
   return data
 })
 
@@ -141,6 +147,10 @@ function readDetail() {
     if (!props.requestNo) throw new Error('缺少开票申请单号，请刷新列表。')
     const [entry, dicts] = await Promise.all([getInvoice(props.requestNo), props.labels ?? loadInvoiceLabels()])
     if (props.stage && props.stage !== entry.status) throw new Error('发票状态已变化，请返回列表重新查询。')
+    if (props.businessType && props.businessType !== entry.businessType) throw new Error('发票业务类型已变化，请返回列表重新查询。')
+    if (props.businessType === 'SUPPLIER_PAYABLE' && entry.payableNo !== props.requestNo) {
+      throw new Error('发票与供应商账款不匹配，请刷新账款。')
+    }
     row.value = entry
     labels.value = dicts
     invoiceNo.value = entry.invoiceNo ?? ''
@@ -172,13 +182,14 @@ async function write() {
 
 function save() {
   if (!allowed.value || props.mode === 'view' || stale.value || load.busy.value || load.error.value) return
-  void action.run(async () => {
+  return action.run(async () => {
     try {
       const saved = await write()
       if (!saved.requestNo || saved.requestNo !== (props.payable?.payableNo ?? props.requestNo)) {
         stale.value = true
         throw new Error('保存回执与开票申请不符，请返回列表核实。')
       }
+      stale.value = true
       emit('saved')
     } catch (e) {
       if (e instanceof ApiError && [403, 404, 409].includes(e.status)) stale.value = true
@@ -188,7 +199,9 @@ function save() {
 }
 
 function close() {
-  if (!action.busy.value) emit('close')
+  if (action.busy.value) return
+  stale.value = true
+  emit('close')
 }
 
 function clearDateSegments(event: Event) {
@@ -256,7 +269,10 @@ onMounted(readDetail)
           </label>
         </fieldset>
         <InvoiceFilePicker v-model="file" :images-only="!!payable" :disabled="action.busy.value || stale" />
-        <p v-if="payable && replacing" class="note existing">当前已保存供应商发票，保存新图片后才替换。</p>
+        <div v-if="payable && replacing" class="note existing">
+          <SupplierInvoiceFiles compact :payable="payable" />
+          当前已保存供应商发票，保存新图片后才替换。
+        </div>
       </template>
       <section v-if="row && canPreview" v-show="!viewing || showFiles" id="invoice-versions" class="attachments">
         <h3>{{ mode === 'upload' ? '当前已保存原件' : '发票原件及历史版本' }}</h3>

@@ -1,11 +1,12 @@
 <script setup lang="ts">
 import { computed } from 'vue'
-import { invoiceOrderNo, invoiceOrderText, type Invoice } from '../api/invoices'
+import { invoiceOrderNo, invoiceOrderText, invoicePayableNo, type Invoice } from '../api/invoices'
 import { hasGlobalPermission as can } from '../router'
 
 const props = defineProps<{ row: Invoice; openingOrder: string; detail?: boolean }>()
 const orderNo = computed(() => invoiceOrderNo(props.row))
 const supplier = computed(() => props.row.businessType === 'SUPPLIER_PAYABLE')
+const payableNo = computed(() => invoicePayableNo(props.row))
 function canRead(target: 'payables' | 'orders') {
   return can(target) && (props.row.status === 'ISSUED' && can('invoiceDone') ||
     props.row.status === 'PENDING' && can('invoicePending'))
@@ -18,9 +19,9 @@ const emit = defineEmits<{
 
 <template>
   <template v-if="detail">
-    <div v-if="supplier && row.payableNo && canRead('payables')" class="detail-actions">
-      <button :data-payable="row.payableNo" type="button" class="btn btn-primary"
-        @click="emit('payable', row.payableNo, $event.currentTarget as HTMLElement)">查看关联账款完整详情 →</button>
+    <div v-if="payableNo && canRead('payables')" class="detail-actions">
+      <button :data-payable="payableNo" type="button" class="btn btn-primary"
+        @click="emit('payable', payableNo, $event.currentTarget as HTMLElement)">查看关联账款完整详情 →</button>
     </div>
     <div v-else-if="orderNo && canRead('orders')" class="detail-actions">
       <button class="btn btn-primary" type="button"
@@ -32,9 +33,10 @@ const emit = defineEmits<{
   </template>
   <div v-else-if="supplier" class="related">
     <small>应付单号</small>
-    <button v-if="row.payableNo && canRead('payables')" :data-payable="row.payableNo" type="button" class="link-btn"
-      @click="emit('payable', row.payableNo, $event.currentTarget as HTMLElement)">{{ row.payableNo }}</button>
+    <button v-if="payableNo && canRead('payables')" :data-payable="payableNo" type="button" class="link-btn"
+      @click="emit('payable', payableNo, $event.currentTarget as HTMLElement)">{{ payableNo }}</button>
     <span v-else>{{ row.payableNo || '-' }}</span>
+    <small v-if="!payableNo" class="warning">账款关联异常</small>
   </div>
   <div v-else class="related">
     <button v-if="orderNo && canRead('orders')" class="link-btn" type="button" :aria-disabled="openingOrder === orderNo"

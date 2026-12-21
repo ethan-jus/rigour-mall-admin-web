@@ -11,6 +11,7 @@ import { validateRequired } from '../fieldValidation'
 import { useTask } from '../task'
 import { canCollect, ledgerForm, receivableOverdueDays, receiptTransactionLabel, validateConfirmation, type LedgerForm } from './ledgerForm'
 import InvoiceDialog from './InvoiceDialog.vue'
+import SupplierInvoiceFiles from './SupplierInvoiceFiles.vue'
 import { useFinanceOrder } from './useFinanceOrder'
 import OrderDetailDialog from './OrderDetailDialog.vue'
 import VoucherImages from './VoucherImages.vue'
@@ -49,6 +50,8 @@ const action = useTask()
 const writer = ledgerWriter()
 const account = computed(() => detail.value?.account)
 const pay = computed(() => account.value && 'payableNo' in account.value ? account.value : undefined)
+const canViewInvoice = computed(() => !props.readonly && can('payables') && can('invoiceDone') && can('invoiceDone.preview') &&
+  pay.value?.invoiceStatus === 'ISSUED' && pay.value.invoiceRequestNo === pay.value.payableNo)
 const receive = computed(() => account.value && 'receivableNo' in account.value ? account.value : undefined)
 const title = computed(() => {
   if (supplement) return '补传付款凭证 · ' + no
@@ -199,7 +202,8 @@ onMounted(load)
           <div><dt>开票日期</dt>
             <dd>{{ invoiceText(formatCatalogTime(pay.invoiceIssuedAt).slice(0, 10)) }}</dd>
           </div>
-          <div v-if="!readonly && pay.invoiceRequestNo && pay.invoiceStatus === 'ISSUED' && can('invoiceDone')">
+          <SupplierInvoiceFiles :payable="pay" />
+          <div v-if="canViewInvoice">
             <dt>附件与登记历史</dt>
             <dd><button type="button" class="link-btn" @click="invoice = 'view'">查看发票</button></dd>
           </div>
@@ -229,7 +233,8 @@ onMounted(load)
   </EditorDialog>
   <OrderDetailDialog v-if="order && can('orders')" :order-no="order.no" :labels="order.labels" @close="closeOrder" @saved="load" />
   <InvoiceDialog v-if="!readonly && invoice === 'upload' && pay && can('payables.invoice')" mode="upload" :payable="pay" @close="invoice = undefined" @saved="invoiceSaved" />
-  <InvoiceDialog v-if="!readonly && invoice === 'view' && pay?.invoiceRequestNo && can('invoiceDone')" mode="view" :request-no="pay.invoiceRequestNo" @close="invoice = undefined" />
+  <InvoiceDialog v-if="invoice === 'view' && pay && canViewInvoice" mode="view" :request-no="pay.payableNo"
+    stage="ISSUED" business-type="SUPPLIER_PAYABLE" @close="invoice = undefined" />
 </template>
 
 <style scoped>

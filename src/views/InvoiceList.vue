@@ -3,7 +3,7 @@ import { computed, nextTick, onMounted, ref, shallowRef, watch } from 'vue'
 import { formatCatalogTime } from '../api/catalogTime'
 import {
   canOperateInvoice, exportInvoices, getInvoices, invoiceCardCounts, invoiceLabels, invoiceTaxLabel, invoiceTaxSummary, invoiceText, loadInvoiceLabels,
-  type InvoiceFilters, type InvoicePage, type InvoiceStage,
+  type Invoice, type InvoiceFilters, type InvoicePage, type InvoiceStage,
 } from '../api/invoices'
 import { chipTone, statusText } from '../api/orderDisplay'
 import { formatFinanceAmount } from '../api/financeMoney'
@@ -32,7 +32,8 @@ const table = shallowRef<InvoicePage>()
 let requested: { page: number; filters: InvoiceFilters; turn?: PageTurn } = { page: 1, filters: applied.value }
 const listing = useListTask()
 const action = useTask()
-const selected = ref<{ requestNo: string; mode: 'view' | 'edit' | 'upload' | 'delete' }>()
+type Mode = 'view' | 'edit' | 'upload' | 'delete'
+const selected = ref<{ requestNo: string; businessType: Invoice['businessType']; mode: Mode }>()
 const payableNo = ref('')
 const listPanel = ref<HTMLElement>()
 const canExport = computed(() => can(menu) && can(menu + '.export'))
@@ -110,9 +111,9 @@ watch(() => can(menu) && can('payables'), granted => {
   if (!granted && payableNo.value) closeRelated()
 }, { flush: 'sync' })
 
-function showDetail(no: string, trigger: HTMLElement) {
+function showDetail(row: Invoice, mode: Mode, trigger: HTMLElement) {
   detailTrigger = trigger
-  selected.value = { requestNo: no, mode: 'view' }
+  selected.value = { requestNo: row.requestNo, businessType: row.businessType, mode }
 }
 
 function closeDetail() {
@@ -254,7 +255,7 @@ onMounted(() => load())
               <tr v-for="(row, index) in table.items" :key="row.requestNo">
                 <td class="idx">{{ (table.page - 1) * table.size + index + 1 }}</td>
                 <td v-if="row.businessType === 'SUPPLIER_PAYABLE'">
-                  -<small class="cell-sub">登记时间 {{ invoiceText(formatCatalogTime(row.createdAt)) }}</small>
+                  -<small v-if="!pending" class="cell-sub">登记时间 {{ invoiceText(formatCatalogTime(row.createdAt)) }}</small>
                 </td>
                 <td v-else><b>{{ invoiceText(row.requestNo) }}</b><small class="cell-sub">{{ invoiceText(formatCatalogTime(row.createdAt)) }}</small></td>
                 <td><span class="chip" :class="row.businessType === 'MERCHANT_ORDER' ? 'chip-brand' : 'chip-cyan'">
@@ -276,13 +277,13 @@ onMounted(() => load())
                 <td class="state-cell"><span class="chip" :class="chipTone(row.status)">{{ invoiceText(statusText(labels.status, row.status)) }}</span></td>
                 <td class="op-cell">
                   <div class="op-group">
-                    <button v-if="can(menu)" class="op-btn" type="button" @click="showDetail(row.requestNo, $event.currentTarget as HTMLElement)">查看</button>
+                    <button v-if="can(menu)" class="op-btn" type="button" @click="showDetail(row, 'view', $event.currentTarget as HTMLElement)">查看</button>
                     <button v-if="canOperateInvoice(row, 'invoicePending.edit', can)" class="op-btn" type="button"
-                      @click="selected = { requestNo: row.requestNo, mode: 'edit' }">编辑</button>
+                      @click="showDetail(row, 'edit', $event.currentTarget as HTMLElement)">编辑</button>
                     <button v-if="canOperateInvoice(row, 'invoicePending.delete', can)" class="op-btn danger" type="button"
-                      @click="selected = { requestNo: row.requestNo, mode: 'delete' }">删除</button>
+                      @click="showDetail(row, 'delete', $event.currentTarget as HTMLElement)">删除</button>
                     <button v-if="canOperateInvoice(row, pending ? 'invoicePending.issue' : 'invoiceDone.replace', can)" class="op-btn" type="button"
-                      @click="selected = { requestNo: row.requestNo, mode: 'upload' }">{{ pending || !row.hasFile ? '上传发票' : '替换原件' }}</button>
+                      @click="showDetail(row, 'upload', $event.currentTarget as HTMLElement)">{{ pending || !row.hasFile ? '上传发票' : '替换原件' }}</button>
                     <InvoiceFileActions v-if="row.hasFile && canOperateInvoice(row, 'invoiceDone.preview', can)" :request-no="row.requestNo" preview-only />
                   </div>
                 </td>
@@ -294,15 +295,15 @@ onMounted(() => load())
       </template>
     </section>
 
-    <InvoiceDialog v-if="selected" :key="selected.mode" v-bind="selected" allow-change
-      @change="selected = { requestNo: selected.requestNo, mode: $event }" :stage="status" :labels="labels" @saved="saved" @close="closeDetail">
+    <InvoiceDialog v-if="selected" :key="selected.requestNo + ':' + selected.mode" v-bind="selected" allow-change
+      @change="selected = { ...selected, mode: $event }" :stage="status" :labels="labels" @saved="saved" @close="closeDetail">
       <template #related="{ row }">
         <InvoiceRelations detail :row="row" :opening-order="openingOrder" @order="openOrder" @payable="openPayable" />
       </template>
     </InvoiceDialog>
     <OrderDetailDialog v-if="order && can(menu) && can('orders')" :order-no="order.no" :labels="order.labels"
       :readonly="!!selected" :invoice-stage="selected ? status : undefined" @close="closeRelated" />
-    <LedgerDialog v-if="payableNo && can(menu) && can('payables')" :payable-no="payableNo" :readonly="!!selected"
+    <LedgerDialog v-if="payableNo && can(menu) && can('payables')" :key="payableNo" :payable-no="payableNo" :readonly="pending || !!selected"
       @close="closeRelated" @saved="payableSaved" />
   </div>
 </template>

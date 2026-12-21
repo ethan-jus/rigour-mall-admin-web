@@ -4,7 +4,7 @@ import { downloadFile, newRequestKey, query, request } from './http.ts'
 import type { Page } from './system.ts'
 import type { InvoiceStatus } from './orders.ts'
 
-/** 只有已有有效申请的单据才进入财务发票台账。 */
+/** 商户按申请、供应商按应付单进入发票台账。 */
 export type InvoiceStage = Exclude<InvoiceStatus, 'NOT_APPLIED'>
 
 /** 发票台账筛选条件，业务类型与票种分别使用独立字典。 */
@@ -56,12 +56,12 @@ export interface InvoiceEdit {
   version: number
 }
 
-/** 发票台账记录，以申请单号关联业务单据和发票原件。 */
+/** 发票台账记录，进项待开票不生成虚拟开票申请。 */
 export interface Invoice extends InvoiceEdit {
-  /** 唯一申请编号。 */
+  /** 台账查询键，商户使用申请编号，供应商使用应付单号。 */
   requestNo: string
-  /** 申请提交时间。 */
-  createdAt: string
+  /** 申请或登记时间，尚未登记的进项为空。 */
+  createdAt: string | null
   /** 商户订单为销项、供应商账款为进项。 */
   businessType: 'MERCHANT_ORDER' | 'SUPPLIER_PAYABLE'
   /** 申请企业、个人或供应商名称。 */
@@ -169,6 +169,8 @@ export interface InvoiceFile {
   url: string | null
   /** 原件登记时间。 */
   uploadedAt: string
+  /** 该版本上传人姓名，历史缺失时不使用付款人或当前登录人代替。 */
+  uploadedByName: string | null
   /** 是否为当前生效的原件。 */
   current: boolean
 }
@@ -220,6 +222,14 @@ export function invoiceOrderNo(row: Invoice) {
     ? row.orderNos[0] : undefined
 }
 
+/** 待开进项的查询键和应付单必须一致，不能反查或提交到别的账款。 */
+export function invoicePayableNo(row: Invoice) {
+  const no = row.payableNo
+  if (row.businessType !== 'SUPPLIER_PAYABLE' || typeof no !== 'string' || !no.trim() || no !== no.trim()) return
+  if (row.status === 'PENDING' && (row.requestNo !== no || !Array.isArray(row.orderNos) || row.orderNos.length)) return
+  return no
+}
+
 /** 审计展示保留原顺序和重复项，异常值仅作为文本，不能触发跳转。 */
 export function invoiceOrderText(numbers: unknown) {
   const text = (no: unknown) => typeof no === 'string' ? invoiceText(no) : '-'
@@ -231,8 +241,10 @@ export function canOperateInvoice(row: Invoice, code: string, can: (permission: 
   if (!page || !code.startsWith(page + '.') || !can(page) || !can(code) ||
       !Array.isArray(row.actions) || !row.actions.includes(code)) return false
   switch (code) {
-    case 'invoicePending.edit':
-    case 'invoicePending.issue': return !!invoiceOrderNo(row)
+    case 'invoicePending.edit': return !!invoiceOrderNo(row)
+    case 'invoicePending.issue':
+      if (row.businessType !== 'SUPPLIER_PAYABLE') return !!invoiceOrderNo(row)
+      return !!invoicePayableNo(row) && !row.hasFile && can('payables.invoice')
     case 'invoiceDone.replace': return row.businessType === 'SUPPLIER_PAYABLE' ? !!row.payableNo?.trim() : !!invoiceOrderNo(row)
     case 'invoicePending.delete': return row.businessType === 'MERCHANT_ORDER'
     case 'invoiceDone.preview': return true
@@ -277,9 +289,32 @@ export function invoiceWriter() {
   }
 }
 
+/** 供应商账款反查原件时，校验归属、预览授权和版本。缺少直接后继时不推算替换人。 */
+export function supplierInvoiceVersions(detail: InvoiceDetail, payableNo: string) {
+  if (detail.status !== 'ISSUED' || detail.requestNo !== payableNo || invoicePayableNo(detail) !== payableNo ||
+      !Array.isArray(detail.orderNos) || detail.orderNos.length) {
+    throw new Error('发票与供应商账款不匹配，请刷新账款。')
+  }
+  if (!Array.isArray(detail.actions) || !detail.actions.includes('invoiceDone.preview')) {
+    throw new Error('当前不可查看供应商发票原件。')
+  }
+  const files = Array.isArray(detail.files) ? detail.files : []
+  const current = files.filter(item => item.current)
+  if (!detail.hasFile && !files.length) return
+  const versions = new Map(files.map(item => [item.versionNo, item]))
+  if (!detail.hasFile || current.length !== 1 || versions.size !== files.length ||
+      files.some(item => !Number.isSafeInteger(item.versionNo) || item.versionNo < 1 || item.versionNo > current[0]!.versionNo)) {
+    throw new Error('供应商发票原件版本异常，请刷新账款核对。')
+  }
+  const history = files.filter(item => !item.current).sort((a, b) => b.versionNo - a.versionNo)
+    .map(file => ({ file, successor: versions.get(file.versionNo + 1) }))
+  return { current: current[0]!, history }
+}
+
 /** 预览时核对最新版本与权限，已打开的预览下载同一版本，避免换件后下载另一份文件。 */
-export async function invoiceOriginal(no: string, versionNo?: number) {
+export async function invoiceOriginal(no: string, versionNo?: number, payableNo?: string) {
   const detail = await getInvoice(no)
+  if (payableNo) supplierInvoiceVersions(detail, payableNo)
   if (detail.status !== 'ISSUED' || !Array.isArray(detail.actions) || !detail.actions.includes('invoiceDone.preview')) {
     throw new Error('该申请当前不可查看发票原件。')
   }

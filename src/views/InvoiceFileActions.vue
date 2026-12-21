@@ -6,8 +6,9 @@ import { hasGlobalPermission as can } from '../router'
 import { useTask } from '../task'
 import InvoicePreview from './InvoicePreview.vue'
 
-const props = defineProps<{ requestNo: string; versionNo?: number; previewOnly?: boolean }>()
-const visible = computed(() => can('invoiceDone') && can('invoiceDone.preview'))
+const props = defineProps<{ requestNo: string; versionNo?: number; previewOnly?: boolean; payableNo?: string }>()
+const visible = computed(() => can('invoiceDone') && can('invoiceDone.preview') &&
+  (props.payableNo === undefined || can('payables') && props.payableNo === props.requestNo))
 const preview = shallowRef<Awaited<ReturnType<typeof invoiceOriginal>>>()
 const { busy, run } = useTask()
 // 读取期间关闭详情、切换单号/版本或撤权，旧文件不再打开或触发下载。
@@ -16,7 +17,7 @@ function clearFile() {
   generation++
   preview.value = undefined
 }
-watch([visible, () => props.requestNo, () => props.versionNo], clearFile, { flush: 'sync' })
+watch([visible, () => props.requestNo, () => props.versionNo, () => props.payableNo], clearFile, { flush: 'sync' })
 onBeforeUnmount(clearFile)
 
 function open(download = false) {
@@ -24,7 +25,7 @@ function open(download = false) {
   const no = props.requestNo
   const current = generation
   void run(async () => {
-    const result = await invoiceOriginal(no, preview.value?.file.versionNo ?? props.versionNo)
+    const result = await invoiceOriginal(no, preview.value?.file.versionNo ?? props.versionNo, props.payableNo)
     if (!visible.value || current !== generation) return
     if (download) saveDownload(result.body, result.file.fileName)
     else preview.value = result
