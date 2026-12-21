@@ -22,6 +22,7 @@ export interface AnnouncementRow {
   status: AnnouncementStatus
   displayPhase: AnnouncementPhase
   visible: boolean
+  firstPublishedAt: string | null
   version: number
   updatedAt: string
   updatedBy: string | null
