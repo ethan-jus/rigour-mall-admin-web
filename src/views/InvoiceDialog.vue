@@ -238,6 +238,7 @@ onMounted(readDetail)
                 aria-controls="invoice-versions" @click="showFiles = !showFiles">
                 {{ currentFile?.fileName || '查看原件及历史版本' }} {{ showFiles ? '▴' : '▾' }}
               </button>
+              <template v-else-if="row.hasFile && row.businessType === 'SUPPLIER_PAYABLE' && relationWarning">已上传</template>
               <template v-else-if="row.hasFile">{{ canReadFiles ? '已上传，原件版本待核对' : '已上传（无查看权限）' }}</template>
               <template v-else>-</template>
             </dd>

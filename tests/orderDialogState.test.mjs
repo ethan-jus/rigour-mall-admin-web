@@ -950,7 +950,7 @@ test('退款后详情独立展示支付、核销和退款状态，内部核验�
   assert.equal(state.paymentFacts[3][1], '退款成功')
 })
 
-test('订单账期异常不展示额外文案、错误逾期天数或催收动作', async t => {
+test('订单账期异常时不展示预警文案、错误逾期天数或催收动作', async t => {
   t.mock.method(globalThis, 'fetch', async path => {
     if (path.includes('/dicts')) {
       const params = new URL(path, 'http://localhost').searchParams
@@ -964,7 +964,12 @@ test('订单账期异常不展示额外文案、错误逾期天数或催收动�
   const order = { settlementMode: 'CREDIT', paymentStage: 'RELEASED', paymentStatus: 'UNPAID', creditDays: 30, createdAt: '2021-01-01', dueDate: '2021-01-31' }
   assert(state.creditWarning(order).days.includes('逾期'))
   assert.equal(state.creditWarning({ ...order, paymentWarning: '账期合同缺失' }), null)
-  assert.equal(state.creditWarning({ ...order, dueDate: null }), null)
+  for (const dueDate of [null, undefined, '2026-02-30']) {
+    assert.equal(state.creditWarning({ ...order, dueDate }), null)
+  }
+  for (const creditDays of [null, 0, -1, 3.5]) {
+    assert.equal(state.creditWarning({ ...order, creditDays }), null)
+  }
   assert.equal(state.creditWarning({ ...order, paymentStage: 'PENDING_SIGN' }), null)
 })
 

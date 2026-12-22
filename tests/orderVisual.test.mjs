@@ -95,9 +95,9 @@ test('订单列表按原型排列六个分组和十五列，支付方式只展�
   const stats = { orderCount: 2, pendingPaymentOrderCount: 0, paidOrderCount: 1,
     waitingCashOrderCount: 0, waitingCreditOrderCount: 0, releasedCashOrderCount: 0, releasedCreditOrderCount: 1 }
   const row = { ...detail.order, goods: { productName: '样本', quantity: 1 }, goodsAmount: 100, payableAmount: 85.5,
-    discountRateBps: 8550, invoiceStatus: 'ISSUED', termCode: 'COD', paymentStage: 'RELEASED', warehouseNames: ['甲仓'] }
+    discountRateBps: 8550, invoiceStatus: 'ISSUED', termCode: 'COD', paymentStage: 'RELEASED', dueDate: '2026-12-27', warehouseNames: ['总部仓'] }
   const canceled = { ...row, orderNo: 'DD120002', displayStatus: null, paymentStatus: 'CANCELED', settlementMode: 'CASH',
-    paymentStage: null, termCode: 'CASH', creditDays: 0, invoiceStatus: 'NOT_APPLIED' }
+    paymentStage: null, termCode: 'CASH', creditDays: 0, invoiceStatus: null, discountRateBps: 8000, warehouseNames: ['甲仓'] }
   t.mock.method(globalThis, 'fetch', async () => Response.json({ items: [row, canceled], size: 10, total: 2, page: 1, stats }))
   const app = createSSRApp(Orders)
   app.provide(routeLocationKey, { meta: { title: '订单列表' } })
@@ -120,7 +120,12 @@ test('订单列表按原型排列六个分组和十五列，支付方式只展�
       '订单状态', '支付方式', '支付状态', '发票', '账期预警', '操作'])
   const data = cells(html, /<td\b[^>]*>(.*?)<\/td>/gs)
   assert.equal(data.length, 30)
-  assert.deepEqual(data.slice(6, 15), ['8.55 折', '¥85.50', '甲仓', '已完成', '账期支付', '已支付', '已开票', '已结清', '查看'])
+  assert.deepEqual(data.slice(6, 15), ['8.55 折', '¥85.50', '总部仓', '已完成', '账期支付', '已支付', '已开票', '已结清', '查看'])
+  assert.equal(data[21], '8.0 折')
+  for (const [name, tone] of [['总部仓', 'warn'], ['甲仓', 'brand'], ['账期支付', 'warn'], ['现金支付', 'info'],
+    ['已支付', 'brand'], ['未申请', 'info'], ['已开票', 'success'], ['已取消', 'muted']]) {
+    assert.match(html, new RegExp('<span class="[^"]*chip-' + tone + '[^"]*"[^>]*>' + name + '</span>'))
+  }
   assert.deepEqual(data.slice(24), ['—', '现金支付', '已取消', '未申请', '—', '查看'])
 })
 
@@ -239,4 +244,74 @@ test('实际订单弹窗结构、合同操作与页脚按交易类型、单据�
   current = { ...detail, order: { ...detail.order, settlementMode: 'CASH' } }
   assert.doesNotMatch(await render(grants), /contract-card|电子合同/)
   assert.equal(contractReads, reads)
+})
+
+test('订单列表临期三档用下单时的账期，保留实际结清、风控阈值和取消状态', async t => {
+  const { vite, staff } = await orderViews(t)
+  const { default: Orders } = await vite.ssrLoadModule('/src/pages/Orders.vue')
+  staff.value.permissions = { orders: 'ALL' }
+  const now = Date.parse('2026-12-22T10:11:00+08:00')
+  t.mock.timers.enable({ apis: ['Date'], now })
+  const order = { ...detail.order, paymentStatus: 'UNPAID', paymentStage: 'RELEASED',
+    goods: { productName: '样本', quantity: 1 }, warehouseNames: ['总部仓'], invoiceStatus: 'PENDING' }
+  const samples = [
+    [30, 21, /正常 \/ 安全.*剩 21 天/],
+    [30, 20, /中风险 \/ 关注.*剩 20 天/],
+    [30, 10, /高风险 \/ 预警.*剩 10 天/],
+    [15, 5, /高风险 \/ 预警/],
+    [60, 22, /历史留存 · 60 天.*中风险 \/ 关注/],
+    [2, 1, /临近到期.*剩 1 天.*到期提醒/],
+    [7, 0, /高风险 \/ 预警.*今日到期/],
+    [30, -1, /已逾期.*逾期 1 天/],
+    [30, -45, /内部风控 · 一级风险关注（45天）/],
+    [30, -60, /内部风控 · 二级风险升级（60天）/],
+    [30, -90, /内部 · 逾期90天人工法务评估/],
+    [15, null, /^—$/],
+    [15, null, /^—$/, { paymentStatus: 'PAID' }],
+    [15, null, /^—$/, { paymentStatus: 'PAID', dueDate: '2026-02-30' }],
+    [15, null, /^—$/, { dueDate: '2026-02-30' }],
+    [0, 12, /^—$/],
+    [null, -90, /^—$/],
+    [3, 2, /中风险 \/ 关注/],
+    [3, 1, /高风险 \/ 预警/],
+    [30, 11, /中风险 \/ 关注/],
+    [30, -89, /内部风控 · 二级风险升级（89天）/],
+    [15, 12, /^已结清$/, { paymentStatus: 'PAID' }],
+    [15, 12, /^—$/, { paymentStatus: 'CANCELED', displayStatus: null }],
+    [15, 12, /^—$/, { paymentWarning: '付款异常' }],
+    [null, null, /^—$/, { settlementMode: 'CASH', paymentStatus: 'PAID', paymentWarning: '退款渠道异常；微信退款单已关闭，请联系财务核对该笔退款' }],
+    [null, null, /^—$/, { settlementMode: 'CASH', paymentStatus: 'PAID', paymentWarning: '退款处理中' }],
+    [null, null, /^—$/, { settlementMode: 'CASH', paymentStatus: 'PAID', paymentWarning: ' ' }],
+    [15, 12, /^—$/, { paymentStage: 'WAITING' }],
+  ]
+  const items = samples.map(([creditDays, days, , props], index) => ({
+    ...order, orderNo: 'DD1000' + index, creditDays,
+    dueDate: days == null ? null : new Date(now + days * 86400000).toISOString().slice(0, 10),
+    ...props,
+  }))
+  t.mock.method(globalThis, 'fetch', async () => Response.json({ items, size: 20, total: items.length, page: 1, stats: {} }))
+  const app = createSSRApp(Orders)
+  app.provide(routeLocationKey, { meta: { title: '订单列表' } })
+  app.mixin({ async serverPrefetch() {
+    if (this.$options.__name !== 'Orders') return
+    const state = this.$.setupState
+    state.labels = { ...state.labels, ...labels, creditDueStatus: {
+      SETTLED: '已结清', OVERDUE: '已逾期', FOLLOW_UP: '一级风险关注', CONTROL: '二级风险升级',
+    } }
+    state.accountRules = { remindDays: 3, risk: { basis: 'OVERDUE', stageOneDays: 45, stageTwoDays: 60 } }
+    await state.loadPage()
+  } })
+  const html = await renderToString(app)
+  const cells = [...html.matchAll(/<td class="order-warning-cell"[^>]*>(.*?)<\/td>/gs)]
+  assert.equal(cells.length, samples.length)
+  // 订单列表只展示原型的支付状态，不把退款核查信息放进标题、悬浮或辅助阅读属性。
+  const rows = [...html.matchAll(/<tr[^>]*>(.*?)<\/tr>/gs)].filter(match => match[1].includes('<td'))
+  assert.equal(rows.length, items.length)
+  rows.forEach((row, i) => {
+    const payment = [...row[1].matchAll(/<td([^>]*)>(.*?)<\/td>/gs)][11]
+    const state = labels.paymentStatus[items[i].paymentStatus]
+    assert.equal(payment[2].replace(/<[^>]*>/g, '').trim(), state)
+    assert.doesNotMatch(payment[1] + payment[2], /title=|aria-label=/)
+  })
+  cells.forEach(([, cell], index) => assert.match(cell.replace(/<[^>]*>/g, '').trim(), samples[index][2]))
 })

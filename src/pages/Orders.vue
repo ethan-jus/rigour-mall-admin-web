@@ -253,20 +253,46 @@ function goodsNote(goods: OrderSummary['goods']) {
   return [quantity, goods.categoryName].filter(Boolean).join(' · ')
 }
 
+// 列表整折保留一位小数。历史精细折扣沿用成交倍率，不向一位小数舍入。
+function listDiscount(order: OrderSummary) {
+  const rate = order.discountRateBps
+  if (order.discountSource === 'NONE') return statusText(labels.value.discountSource, 'NONE')
+  if (rate != null && rate > 0 && rate < 10000 && rate % 1000 === 0) return (rate / 1000).toFixed(1) + ' 折'
+  return formatOrderDiscount(rate, labels.value.discountSource)
+}
+
+// 原型按订单留存天数的三等分展示临期程度，分界日归入风险更高的一档。
+// 仅影响列表徽标，不改已配置的内部风控、法务评估或提醒天数。
+function dueBadge(term: number, remaining: number) {
+  if (remaining < 0) return { color: '#C0392B' }
+  if (term < 3) return { label: '临近到期', color: '#E8664C' }
+  if (remaining <= Math.floor(term / 3)) return { label: '高风险 / 预警', color: '#E8664C' }
+  if (remaining <= Math.floor(term * 2 / 3)) return { label: '中风险 / 关注', color: '#E9B23C' }
+  return { label: '正常 / 安全', color: '#2F80ED' }
+}
+
 function creditWarning(order: OrderSummary) {
-  if (order.settlementMode !== 'CREDIT' || order.paymentStage !== 'RELEASED' || order.creditDays === 0 || order.paymentStatus === 'CANCELED') return null
-  if (order.paymentWarning?.trim()) return null
+  if (order.settlementMode !== 'CREDIT' || order.paymentStage !== 'RELEASED' || order.paymentStatus === 'CANCELED') return null
+  const term = order.creditDays
+  if (term == null || !Number.isSafeInteger(term) || term <= 0 || order.paymentWarning?.trim()) return null
   const dueStatus = labels.value.creditDueStatus
-  if (order.paymentStatus === 'PAID') return { label: statusText(dueStatus, 'SETTLED') }
   const remaining = daysUntilDue(order.dueDate ?? '')
   if (!Number.isFinite(remaining)) return null
+  if (order.paymentStatus === 'PAID') return { label: statusText(dueStatus, 'SETTLED') }
   const ordered = formatCatalogTime(order.createdAt).split(' ')[0]
-  const stage = riskStage(accountRules.value?.risk, remaining, -daysUntilDue(ordered))
+  const age = -daysUntilDue(ordered)
+  const risk = accountRules.value?.risk
+  const stage = riskStage(risk, remaining, age)
   const reminder = remaining >= 0 && remaining <= (accountRules.value?.remindDays ?? -1)
+  const badge = dueBadge(term, remaining)
+  const metricDays = risk?.basis === 'AGING' ? age : -remaining
+  const control = stage === 'FOLLOW_UP' || stage === 'CONTROL'
   return {
-    label: reminder && stage === 'NOT_DUE' ? '到期提醒' : statusText(dueStatus, stage),
+    term: (term > 30 ? '历史留存 · ' : '') + term + ' 天',
+    label: badge.label ?? statusText(dueStatus, 'OVERDUE'),
+    note: control ? `内部风控 · ${statusText(dueStatus, stage)}（${metricDays}天）` : reminder && stage === 'NOT_DUE' ? '到期提醒' : undefined,
     overdueDays: stage === 'LEGAL_REVIEW' ? -remaining : undefined,
-    color: stage === 'LEGAL_REVIEW' || stage === 'CONTROL' ? '#ba2640' : remaining < 0 || reminder || stage === 'FOLLOW_UP' ? '#e99b22' : '#387fed',
+    color: badge.color,
     days: remaining < 0 ? `逾期 ${Math.abs(remaining)} 天` : remaining === 0 ? '今日到期' : `剩 ${remaining} 天`,
   }
 }
@@ -439,7 +465,7 @@ onMounted(() => {
                 <td class="money">{{ formatOrderAmount(order.goodsAmount) }}</td>
                 <td class="order-discount-cell">
                   <b :class="{ 'order-discount': order.discountRateBps != null && order.discountRateBps < 10000 }">
-                    {{ order.discountSource === 'NONE' ? statusText(labels.discountSource, order.discountSource) : formatOrderDiscount(order.discountRateBps, labels.discountSource) }}
+                    {{ listDiscount(order) }}
                   </b>
                   <small v-if="order.discountSource === 'SALES_OVERRIDE'" class="order-cell-note">{{ statusText(labels.discountSource, order.discountSource) }}</small>
                 </td>
@@ -447,22 +473,24 @@ onMounted(() => {
                 <td class="order-tags">
                   <span
                     v-for="warehouse in shippingWarehouses(order.warehouseNames)" :key="warehouse" class="chip"
-                    :class="warehouse === '-' ? 'chip-muted' : 'chip-brand'"
+                    :class="warehouse === '-' ? 'chip-muted' : warehouse === '总部仓' ? 'chip-warn' : 'chip-brand'"
                   >{{ warehouse }}</span>
                 </td>
                 <td><span class="chip" :class="chipTone(order.displayStatus)">{{ statusText(labels.orderStatus, order.displayStatus) }}</span></td>
-                <td><span class="chip" :class="chipTone(order.settlementMode)">{{ statusText(labels.payMode, order.settlementMode) }}</span></td>
-                <td><span class="chip" :class="chipTone(order.paymentStatus)">{{ statusText(labels.paymentStatus, order.paymentStatus) }}</span></td>
+                <td><span class="chip" :class="order.settlementMode === 'CASH' ? 'chip-info' : 'chip-warn'">{{ statusText(labels.payMode, order.settlementMode) }}</span></td>
+                <td><span class="chip" :class="order.paymentStatus === 'PAID' ? 'chip-brand' : chipTone(order.paymentStatus)">{{ statusText(labels.paymentStatus, order.paymentStatus) }}</span></td>
                 <td>
-                  <span class="chip" :class="chipTone(order.invoiceStatus)">{{ statusText(labels.invoiceStatus, invoiceStatusCode(order.invoiceStatus)) }}</span>
+                  <span class="chip" :class="invoiceStatusCode(order.invoiceStatus) === 'NOT_APPLIED' ? 'chip-info' : chipTone(order.invoiceStatus)">{{ statusText(labels.invoiceStatus, invoiceStatusCode(order.invoiceStatus)) }}</span>
                 </td>
                 <td class="order-warning-cell">
                   <template v-for="warning in [creditWarning(order)]" :key="order.orderNo">
-                    <small v-if="warning && order.dueDate" class="order-cell-note">{{ order.dueDate }} 到期</small>
+                    <small v-if="warning?.term" class="order-cell-note">{{ warning.term }}</small>
                     <span v-if="warning" class="order-warning" :style="{ '--warning-color': warning.color }" :title="order.dueDate || undefined">
                       <i v-if="warning.color" aria-hidden="true" />{{ warning.label }} <small v-if="warning.days">{{ warning.days }}</small>
                     </span>
                     <span v-else class="order-warning">—</span>
+                    <small v-if="warning?.days && order.dueDate" class="order-cell-note">{{ order.dueDate }} 到期</small>
+                    <small v-if="warning?.note" class="order-cell-note">{{ warning.note }}</small>
                     <button v-if="warning?.overdueDays && canRun(order, 'VIEW_ORDER')" type="button" class="link-btn review-link"
                       @click="review = { orderNo: order.orderNo, overdueDays: warning.overdueDays }">
                       内部 · 逾期90天人工法务评估
@@ -545,7 +573,8 @@ onMounted(() => {
 .order-cell-note { display: block; margin-top: 3px; color: var(--text-3); font-size: 11px; }
 .order-list-table .link-btn { max-width: 100%; margin-top: 2px; overflow-wrap: anywhere; text-align: left; }
 .order-discount { color: var(--danger); }
-.order-tags .chip { display: flex; width: fit-content; }
+.order-tags .chip { display: flex; width: fit-content; border-radius: 6px; font-size: 10px; }
+.order-tags .chip::before { content: none; }
 .order-tags .chip + .chip { margin-top: 4px; }
 .order-list-feedback { display: flex; align-items: center; justify-content: center; gap: 10px; padding: 32px 16px; color: var(--danger); }
 </style>
