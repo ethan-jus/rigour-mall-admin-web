@@ -26,11 +26,21 @@ type Confirmation =
   | { kind: 'visibility' | 'delete'; row: Banner }
 
 const tabs = [
-  { key: 'banner', label: 'Banner设置' },
-  { key: 'notice', label: '公告' },
-  { key: 'hot', label: '首页热销推荐商品' },
+  {
+    key: 'banner', label: 'Banner设置',
+    description: '设置首页轮播顺序与活动排期。用户点击轮播图后，先阅读活动详情，再进入品类或商品。',
+  },
+  {
+    key: 'notice', label: '公告',
+    description: '维护小程序首页公告条与公告正文。发布后仅在排期内展示，到期自动隐藏。',
+  },
+  {
+    key: 'hot', label: '首页热销推荐商品',
+    description: '设置首页热销推荐模式、入榜阈值与手动排位。保存模式后按所选方式在首页展示。',
+  },
 ] as const
 const tab = ref<(typeof tabs)[number]['key']>('banner')
+const pageDescription = computed(() => tabs.find(item => item.key === tab.value)?.description ?? '')
 const pageSize = 10
 const table = ref<BannerPage>()
 const home = ref<HomeBanners>()
@@ -199,7 +209,7 @@ function move(row: Banner, direction: 'UP' | 'DOWN', index: number) {
 </script>
 
 <template>
-  <PageTitle description="设置首页轮播顺序与活动排期。用户点击轮播图后，先阅读活动详情，再进入品类或商品。">
+  <PageTitle :description="pageDescription">
     <div v-if="tab === 'banner'" class="heading-actions">
       <button class="btn" :disabled="loading || busy || dictLoading" @click="reload">{{ loading ? '读取中…' : '刷新' }}</button>
     </div>

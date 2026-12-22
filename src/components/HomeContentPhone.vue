@@ -1,13 +1,15 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, ref } from 'vue'
 import type { HomeNotices } from '../api/announcements'
+import type { HotLabels } from '../api/homeContentDisplay'
 import type { HomeHotProducts } from '../api/hotProducts'
 import { imageAddress, parseBannerContent } from '../views/bannerContent'
-import { hotPrice, hotRows } from '../views/hotContent'
+import { hotModeLabel, hotPrice, hotRows } from '../views/hotContent'
 
 const props = defineProps<{
   notices?: HomeNotices | null
   hot?: HomeHotProducts | null
+  labels?: HotLabels
   previewNotice?: { title: string; content: string } | null
   showHot?: boolean
 }>()
@@ -27,7 +29,12 @@ const cells = computed(() => {
   }
   return list
 })
-const mode = computed(() => props.hot?.mode === 'MANUAL' ? '手动配置' : '按成交订单数推荐')
+const mode = computed(() => hotModeLabel(props.hot?.mode, props.labels))
+const failedImages = ref(new Set<string>())
+
+function imageKey(cell: { key: string; item: HomeHotProducts['items'][number] }) {
+  return `${cell.key}:${imageAddress(cell.item.imageUrl)}`
+}
 </script>
 
 <template>
@@ -64,10 +71,11 @@ const mode = computed(() => props.hot?.mode === 'MANUAL' ? '手动配置' : '按
           <div v-if="cells.length" class="hot-grid">
             <div v-for="cell in cells" :key="cell.key" class="hot-cell">
               <img
-                v-if="imageAddress(cell.item.imageUrl)" :src="imageAddress(cell.item.imageUrl)"
-                alt="" referrerpolicy="no-referrer"
+                v-if="imageAddress(cell.item.imageUrl) && !failedImages.has(imageKey(cell))"
+                :src="imageAddress(cell.item.imageUrl)" alt="" referrerpolicy="no-referrer"
+                @error="failedImages.add(imageKey(cell))"
               />
-              <span v-else class="placeholder">商品图</span>
+              <span v-else class="placeholder">{{ imageAddress(cell.item.imageUrl) ? '图片加载失败' : '商品图' }}</span>
               <b>{{ cell.item.name }}</b>
               <small>{{ hotPrice(cell.item.priceFrom) }}</small>
             </div>

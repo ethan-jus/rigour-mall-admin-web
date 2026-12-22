@@ -69,7 +69,10 @@ function save() {
             {{ labels.statuses[detail.status] || detail.status }}
             · {{ labels.phases[detail.displayPhase] || detail.displayPhase }}
           </strong>
-          <small>更新于 {{ formatCatalogTime(detail.updatedAt) }} · 员工 ID {{ detail.updatedBy || '—' }}</small>
+          <small>
+            首次发布 {{ detail.firstPublishedAt ? formatCatalogTime(detail.firstPublishedAt) : '尚未发布' }}
+            · 更新于 {{ formatCatalogTime(detail.updatedAt) }} · 员工 ID {{ detail.updatedBy || '—' }}
+          </small>
         </div>
         <label class="field">
           <span>公告标题 * <small>{{ wordCount(draft.title) }} / {{ noticeTitleLimit }}</small></span>

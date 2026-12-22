@@ -8,7 +8,8 @@ import {
   updateHotManual,
 } from '../src/api/hotProducts.ts'
 import {
-  hotManualDraft, hotPrice, hotRows, manualEditable, mergeThresholdInputs, parseThreshold, toHotManualConfig,
+  hotManualDraft, hotManualPreview, hotModeLabel, hotPrice, hotRows, manualEditable, mergeThresholdInputs,
+  parseThreshold, reconcileModeRefresh, thresholdNote, thresholdUnchanged, toHotManualConfig,
 } from '../src/views/hotContent.ts'
 import { createUuidKey } from '../src/views/requestKey.ts'
 
@@ -111,6 +112,17 @@ test('threshold input accepts only integers from 0 to one billion', () => {
   }
 })
 
+test('threshold note shows the active threshold and flags unsaved edits', () => {
+  assert.equal(thresholdNote(null, '0', 0), '当前生效 0（默认阈值）')
+  assert.equal(thresholdNote(3, '5', 5), '当前生效 5（单独设置）')
+  assert.equal(thresholdNote(null, '7', 0), '当前生效 0（默认阈值），已修改未保存')
+  assert.equal(thresholdNote(null, undefined, 0), '当前生效 0（默认阈值）')
+  assert.equal(thresholdUnchanged('0', 0), true)
+  assert.equal(thresholdUnchanged('7', 0), false)
+  assert.equal(thresholdUnchanged(undefined, 0), true)
+  assert.equal(thresholdUnchanged('', 0), false)
+})
+
 test('background refresh keeps unsaved threshold edits and drops removed products', () => {
   const items = [
     { saleProductNo: 'SP1', threshold: 0 },
@@ -140,6 +152,44 @@ test('two-column preview groups items by row number and sorts left before right'
   assert.equal(manualEditable({ status: 'ENABLED' }), false)
   assert.equal(manualEditable({ status: 'PENDING' }), true)
   assert.equal(manualEditable({ status: 'DISABLED' }), true)
+})
+
+test('phone preview mode text prefers dictionary labels and falls back to built-in copy', () => {
+  const labels = { modes: { AUTO: '按成交推荐', MANUAL: '手动配置（字典）' } }
+  assert.equal(hotModeLabel('MANUAL', labels), '手动配置（字典）')
+  assert.equal(hotModeLabel('AUTO', labels), '按成交推荐')
+  assert.equal(hotModeLabel('MANUAL'), '手动配置')
+  assert.equal(hotModeLabel('AUTO'), '按成交订单数推荐')
+  assert.equal(hotModeLabel(undefined, labels), '按成交订单数推荐')
+  assert.equal(hotModeLabel('MANUAL', { modes: { MANUAL: '  ' } }), '手动配置')
+})
+
+test('mode refresh keeps an unsaved choice and clears the stale base version once the server matches it', () => {
+  assert.deepEqual(reconcileModeRefresh(true, 'MANUAL', 'AUTO'), { selectedMode: 'MANUAL', clearBaseVersion: false })
+  assert.deepEqual(reconcileModeRefresh(true, 'MANUAL', 'MANUAL'), { selectedMode: 'MANUAL', clearBaseVersion: true })
+  assert.deepEqual(reconcileModeRefresh(false, 'AUTO', 'MANUAL'), { selectedMode: 'MANUAL', clearBaseVersion: true })
+  assert.deepEqual(reconcileModeRefresh(false, 'AUTO', 'AUTO'), { selectedMode: 'AUTO', clearBaseVersion: true })
+})
+
+test('manual editor hides stale image and price after changing product and keeps the chosen listing name', () => {
+  const detail = {
+    saleProductNo: 'OLD-1', productName: '旧商品', imageUrl: 'https://images.example.invalid/old.webp', priceFrom: 99,
+  }
+  assert.deepEqual(hotManualPreview(detail, 'OLD-1'), {
+    productName: '旧商品', imageUrl: detail.imageUrl, priceFrom: 99, hidesSnapshot: false,
+  })
+  assert.deepEqual(hotManualPreview(detail, 'NEW-1', '新商品'), {
+    productName: '新商品', imageUrl: null, priceFrom: null, hidesSnapshot: true,
+  })
+  assert.deepEqual(hotManualPreview(detail, 'NEW-1'), {
+    productName: '', imageUrl: null, priceFrom: null, hidesSnapshot: true,
+  })
+  assert.deepEqual(hotManualPreview(detail, ''), {
+    productName: '', imageUrl: null, priceFrom: null, hidesSnapshot: true,
+  })
+  assert.deepEqual(hotManualPreview(undefined, 'NEW-1', '新商品'), {
+    productName: '新商品', imageUrl: null, priceFrom: null, hidesSnapshot: false,
+  })
 })
 
 test('hot endpoints submit only editable fields with encoded product codes and string ids', async t => {

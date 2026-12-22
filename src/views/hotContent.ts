@@ -1,5 +1,5 @@
 import { formatCatalogTime } from '../api/catalogTime.ts'
-import type { HotManualConfig, HotManualRow } from '../api/hotProducts.ts'
+import type { HotManualConfig, HotManualRow, HotMode } from '../api/hotProducts.ts'
 
 export const thresholdMax = 1_000_000_000
 export const rowNoMax = 9999
@@ -48,6 +48,18 @@ export function parseThreshold(value: string | number) {
   return number
 }
 
+/** 阈值输入框是否与当前生效阈值一致，用于禁用无变更的保存按钮。 */
+export function thresholdUnchanged(input: string | undefined, threshold: number) {
+  return (input ?? String(threshold)) === String(threshold)
+}
+
+/** 阈值编辑列提示：始终展示当前生效阈值及来源，修改未保存时明确标注。 */
+export function thresholdNote(version: number | null, input: string | undefined, threshold: number) {
+  const source = version == null ? '默认阈值' : '单独设置'
+  const active = `当前生效 ${threshold}（${source}）`
+  return thresholdUnchanged(input, threshold) ? active : `${active}，已修改未保存`
+}
+
 /** 后台刷新阈值输入框时保留尚未保存的本地修改；已不在列表中的商品不再保留。 */
 export function mergeThresholdInputs(
   items: readonly { saleProductNo: string; threshold: number }[],
@@ -80,4 +92,32 @@ export function manualEditable(row: Pick<HotManualRow, 'status'>) {
 
 export function hotPrice(value: number | null | undefined) {
   return value == null ? '—' : '¥' + Number(value).toFixed(2)
+}
+
+/** 后台刷新模式配置时保留未保存选择；服务端已追上本地选择后清除旧基准版本。 */
+export function reconcileModeRefresh(dirty: boolean, selectedMode: HotMode, incomingMode: HotMode) {
+  if (!dirty) return { selectedMode: incomingMode, clearBaseVersion: true }
+  return { selectedMode, clearBaseVersion: incomingMode === selectedMode }
+}
+
+/** 手机预览热销模式文案优先使用字典标签，缺省时回退内置文案。 */
+export function hotModeLabel(mode: HotMode | undefined, labels?: { modes?: Readonly<Record<string, string>> }) {
+  if (!mode) return '按成交订单数推荐'
+  const label = labels?.modes?.[mode]
+  return label?.trim() ? label : mode === 'MANUAL' ? '手动配置' : '按成交订单数推荐'
+}
+
+/** 编辑手动热销时仅同货号沿用详情旧快照，换商品后隐藏旧图旧价并优先展示新商品名称。 */
+export function hotManualPreview(
+  detail: Pick<HotManualRow, 'saleProductNo' | 'productName' | 'imageUrl' | 'priceFrom'> | undefined,
+  saleProductNo: string,
+  listingName?: string,
+) {
+  const sameProduct = !!detail && saleProductNo === detail.saleProductNo
+  return {
+    productName: listingName || (sameProduct ? detail.productName : '') || '',
+    imageUrl: sameProduct ? detail.imageUrl : null,
+    priceFrom: sameProduct ? detail.priceFrom : null,
+    hidesSnapshot: !!detail && !sameProduct,
+  }
 }

@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
+import { formatCatalogTime } from '../api/catalogTime'
 import { validateRequired } from '../fieldValidation'
 import { ApiError } from '../api/http'
 import {
@@ -13,7 +14,7 @@ import { hasGlobalPermission as can } from '../router'
 import { useTask } from '../task'
 import { useToastError } from '../toast'
 import { imageAddress } from './bannerContent'
-import { hotManualDraft, hotPrice, rowNoMax, toHotManualConfig } from './hotContent'
+import { hotManualDraft, hotManualPreview, hotPrice, rowNoMax, toHotManualConfig } from './hotContent'
 import { createUuidKey } from './requestKey'
 
 const props = defineProps<{
@@ -37,8 +38,22 @@ let searchId = 0
 const canSave = computed(() => can('banners') && can(props.detail ? 'banners.hot.edit' : 'banners.hot.create'))
 const selectedCategory = computed(() => categories.value.find(item => item.categoryCode === categoryCode.value))
 const selectedListing = computed(() => listings.value?.items.find(item => item.saleProductNo === draft.value.saleProductNo))
-const productName = computed(() => selectedListing.value?.productName || props.detail?.productName || '')
-const previewImage = computed(() => imageAddress(props.detail?.imageUrl))
+const chosenListing = ref<{ saleProductNo: string; productName: string }>()
+const listingName = computed(() => selectedListing.value?.productName
+  ?? (chosenListing.value?.saleProductNo === draft.value.saleProductNo ? chosenListing.value.productName : ''))
+const preview = computed(() => hotManualPreview(props.detail, draft.value.saleProductNo, listingName.value))
+const productName = computed(() => preview.value.productName)
+const previewImage = computed(() => imageAddress(preview.value.imageUrl))
+const previewFailed = ref(false)
+watch(previewImage, () => {
+  previewFailed.value = false
+})
+
+function rememberListing() {
+  chosenListing.value = selectedListing.value
+    ? { saleProductNo: draft.value.saleProductNo, productName: selectedListing.value.productName }
+    : undefined
+}
 
 function fetchCategories() {
   return loadCategories(async () => {
@@ -73,6 +88,7 @@ function changeCategory() {
   searchId++
   searching.value = false
   listings.value = undefined
+  chosenListing.value = undefined
   draft.value.saleProductNo = ''
   keyword.value = ''
   search()
@@ -116,6 +132,7 @@ function save() {
             {{ labels.statuses[detail.status] || detail.status }}
             · {{ labels.phases[detail.displayPhase] || detail.displayPhase }}
           </strong>
+          <small>首次生效 {{ detail.firstEnabledAt ? formatCatalogTime(detail.firstEnabledAt) : '尚未生效' }}</small>
           <span v-if="detail.invalidReason" class="warning">{{ detail.invalidReason }}</span>
         </div>
         <label class="field">
@@ -141,7 +158,7 @@ function save() {
         </div>
         <label class="field">
           <span>在售商品 *</span>
-          <select v-model="draft.saleProductNo" required :disabled="searching || !categoryCode">
+          <select v-model="draft.saleProductNo" required :disabled="searching || !categoryCode" @change="rememberListing">
             <option value="" disabled>{{ searching ? '读取中…' : '选择该品类下的在售商品' }}</option>
             <option v-if="draft.saleProductNo && !selectedListing" :value="draft.saleProductNo" disabled>
               {{ productName || '暂不可用' }} · {{ draft.saleProductNo }}
@@ -190,12 +207,16 @@ function save() {
       <aside>
         <h3>商品预览</h3>
         <div class="preview-card">
-          <img v-if="previewImage" :src="previewImage" alt="" referrerpolicy="no-referrer" />
-          <span v-else class="placeholder">商品图</span>
+          <img
+            v-if="previewImage && !previewFailed" :src="previewImage" alt="" referrerpolicy="no-referrer"
+            @error="previewFailed = true"
+          />
+          <span v-else class="placeholder">{{ previewImage ? '图片加载失败' : '商品图' }}</span>
           <strong>{{ productName || '待选择商品' }}</strong>
           <small>{{ draft.saleProductNo || '选择品类后搜索在售商品' }}</small>
           <small v-if="selectedCategory">{{ selectedCategory.categoryName }} · {{ selectedCategory.categoryCode }}</small>
-          <small v-if="detail?.priceFrom != null">售卖单位标价 {{ hotPrice(detail.priceFrom) }}</small>
+          <small v-if="preview.priceFrom != null">售卖单位标价 {{ hotPrice(preview.priceFrom) }}</small>
+          <small v-else-if="preview.hidesSnapshot" class="muted">已更换商品，保存生效后展示新商品图片与标价</small>
         </div>
         <p class="muted">保存后需确认生效，生效时复核商品可买、排期与排位冲突。</p>
       </aside>
@@ -225,6 +246,7 @@ aside p { margin: 14px 0 0; font-size: 11px; }
 .preview-card .placeholder { display: grid; place-items: center; background: var(--surface-3); color: var(--text-3); font-size: 11px; }
 .preview-card strong { font-size: 13px; }
 .preview-card small { color: var(--text-3); font-size: 11px; }
+.preview-card small.muted { color: var(--text-2); }
 @media (max-width: 740px) {
   .layout, .schedule { grid-template-columns: minmax(0, 1fr); }
   aside { position: static; }
