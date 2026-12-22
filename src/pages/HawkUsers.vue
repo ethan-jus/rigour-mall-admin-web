@@ -4,8 +4,8 @@ import { hawkTime, listHawkUsers, modes, type HawkUser, type UserSummary } from 
 import { hasGlobalPermission } from '../router'
 import PageTitle from '../components/PageTitle.vue'
 import StatStrip from '../components/StatStrip.vue'
-import HawkActivities from '../components/HawkActivities.vue'
 import HawkTable from '../components/HawkTable.vue'
+import HawkUserDetail from '../components/HawkUserDetail.vue'
 
 const user = ref<HawkUser>()
 const stats = (s?: UserSummary | null) => [
@@ -32,6 +32,7 @@ const stats = (s?: UserSummary | null) => [
         <th>用户</th>
         <th>最近活动</th>
         <th>最近活动俱乐部</th>
+        <th>最近活动设备</th>
         <th v-for="m in modes" :key="m.code">{{ m.label }}</th>
         <th class="op-cell">操作</th>
       </template>
@@ -43,17 +44,18 @@ const stats = (s?: UserSummary | null) => [
           </td>
           <td>{{ hawkTime(item.latestActivityAt) }}</td>
           <td>{{ item.latestClubName || '—' }}</td>
+          <td>
+            {{ item.latestDeviceName || item.latestDeviceSn || '—' }}
+            <span v-if="item.latestDeviceName && item.latestDeviceSn" class="cell-sub">{{ item.latestDeviceSn }}</span>
+          </td>
           <td v-for="m in modes" :key="m.code">{{ item[m.count] ?? '—' }}</td>
           <td class="op-cell">
-            <button class="link-btn" @click="user = item">活动记录</button>
+            <button class="link-btn" @click="user = item">详情</button>
           </td>
         </tr>
       </template>
     </HawkTable>
-    <HawkActivities
-      v-if="user" :title="user.userName || user.maskedPhone || '台球用户'" :scope="{ userId: user.userId }"
-      @close="user = undefined"
-    />
+    <HawkUserDetail v-if="user" :user="user" @close="user = undefined" />
   </template>
   <p v-else class="error" role="alert">没有查看鹰眼用户记录的权限</p>
 </template>

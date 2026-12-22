@@ -54,10 +54,13 @@ export type HawkUser = Partial<Record<(typeof modes)[number]['count'], number>> 
   maskedPhone?: string | null
   latestActivityAt?: string | null
   latestClubName?: string | null
+  latestDeviceName?: string | null
+  latestDeviceSn?: string | null
 }
 
 export type ActivityScope = { userId: string } | { clubId: string; deviceId: string }
-interface Activity {
+/** 已结束活动；模式明细字段仅在该模式有来源时返回，其余为空。 */
+export interface Activity {
   recordId: string
   mode: Mode
   userId?: string | null
@@ -65,10 +68,28 @@ interface Activity {
   clubId?: string | null
   clubName?: string | null
   deviceId?: string | null
+  deviceName?: string | null
+  deviceSn?: string | null
   startedAt?: string | null
   endedAt?: string | null
   durationSeconds?: number | null
   result?: string | null
+  ballType?: string | null
+  gameScore?: number | null
+  gameWin?: boolean | null
+  totalFrames?: number | null
+  totalFouls?: number | null
+  totalShot?: number | null
+  potSuccessRate?: number | null
+  questionName?: string | null
+  challengeGrade?: number | null
+  challengeStage?: number | null
+  questionId?: string | null
+  shotCount?: number | null
+  totalScore?: string | null
+  maxScore?: string | null
+  examLevel?: number | null
+  questionCount?: number | null
 }
 
 export type HawkPage<T, S> = Page<T> & { summary?: S | null }
@@ -149,4 +170,86 @@ export function activityResult(mode: Mode, result?: string | null) {
     case 'FAILED': return mode === 'GRADING' ? '未通过' : '失败'
     default: return result || '—'
   }
+}
+
+export function modeLabel(mode: Mode) {
+  return modes.find(m => m.code === mode)?.label ?? mode
+}
+
+export function ballTypeLabel(value?: string | null) {
+  switch (value) {
+    case 'EIGHT_BALL': return '中式 8 球'
+    case 'NINE_BALL': return '中式 9 球'
+    case 'SIX_BALL': return '六球'
+    case 'FOUR_BALL': return '四球'
+    default: return value || '—'
+  }
+}
+
+export function challengeGradeLabel(value?: number | null) {
+  switch (value) {
+    case 1: return '初级'
+    case 2: return '中级'
+    case 3: return '高级'
+    case null:
+    case undefined: return '—'
+    default: return `等级 ${value}`
+  }
+}
+
+export interface ActivityResultRow {
+  label: string
+  value: string
+}
+
+/** 按模式整理台球侧实际提供的活动结果字段，缺失字段不补占位。 */
+export function activityResultRows(item: Activity): ActivityResultRow[] {
+  const rows: ActivityResultRow[] = []
+  const add = (label: string, value: string | number | null | undefined, suffix = '') => {
+    if (value === null || value === undefined || value === '') return
+    rows.push({ label, value: `${value}${suffix}` })
+  }
+  switch (item.mode) {
+    case 'AI':
+    case 'MANUAL':
+      if (item.ballType) add('赛制', ballTypeLabel(item.ballType))
+      add('得分', item.gameScore)
+      if (item.gameWin === true) add('胜负', '胜')
+      else if (item.gameWin === false) add('胜负', '负')
+      add('总对局数', item.totalFrames)
+      add('犯规数', item.totalFouls)
+      add('出杆数', item.totalShot)
+      add('进球成功率', item.potSuccessRate, '%')
+      add('记录方式', item.mode === 'AI' ? 'AI 自动计分' : '手动计分')
+      break
+    case 'CHALLENGE':
+      add('题目', item.questionName)
+      if (item.challengeGrade != null) add('关卡等级', challengeGradeLabel(item.challengeGrade))
+      add('题位', item.challengeStage)
+      break
+    case 'ENDGAME':
+      add('题目编号', item.questionId)
+      break
+    case 'ARENA':
+      add('题目', item.questionName)
+      if (item.ballType) add('球型', ballTypeLabel(item.ballType))
+      break
+    case 'TRAINING':
+      add('训练项目', item.questionName)
+      add('杆数', item.shotCount)
+      break
+    case 'GRADING':
+      add('总分', item.totalScore)
+      add('满分', item.maxScore)
+      add('考试等级', item.examLevel)
+      add('题目数量', item.questionCount)
+      add('杆数', item.shotCount)
+      break
+  }
+  return rows
+}
+
+export function activitySummary(item: Activity) {
+  const rows = activityResultRows(item)
+  return rows.length ? rows.slice(0, 2).map(row => `${row.label}：${row.value}`).join(' / ') : '—'
 }

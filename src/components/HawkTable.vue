@@ -10,12 +10,13 @@ const props = defineProps<{
   hint?: string
   searchLabel?: string
   exportKind?: 'clubs' | 'users'
+  fixedMode?: HawkQuery['mode']
   load: (params: HawkQuery) => Promise<HawkPage<T, S>>
 }>()
 const { busy, error, run } = useTask()
 const data = shallowRef<HawkPage<T, S>>()
 const keyword = ref('')
-const mode = ref<HawkQuery['mode']>('')
+const mode = ref<HawkQuery['mode']>(props.fixedMode ?? '')
 const lifetime = new AbortController()
 let exporting: AbortController | undefined
 let applied = ''
@@ -53,6 +54,12 @@ function download() {
 }
 
 watch(() => props.exportKind, () => exporting?.abort())
+watch(() => props.fixedMode, value => {
+  if (value !== undefined && value !== mode.value) {
+    mode.value = value
+    void load(1)
+  }
+})
 onMounted(() => load(1))
 onBeforeUnmount(() => {
   lifetime.abort()
@@ -86,7 +93,7 @@ onBeforeUnmount(() => {
         <p v-if="hint">{{ hint }}</p>
       </div>
       <div class="right">
-        <label v-if="!searchLabel" class="field">
+        <label v-if="!searchLabel && !fixedMode" class="field">
           <select v-model="mode" :disabled="busy" aria-label="活动模式" @change="load(1)">
             <option value="">全部模式</option>
             <option v-for="m in modes" :key="m.code" :value="m.code">{{ m.label }}</option>
