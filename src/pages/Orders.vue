@@ -478,12 +478,7 @@ onMounted(() => {
                 </td>
                 <td><span class="chip" :class="chipTone(order.displayStatus)">{{ statusText(labels.orderStatus, order.displayStatus) }}</span></td>
                 <td><span class="chip" :class="order.settlementMode === 'CASH' ? 'chip-info' : 'chip-warn'">{{ statusText(labels.payMode, order.settlementMode) }}</span></td>
-                <td
-                  :title="order.paymentWarning?.trim() || undefined"
-                  :aria-label="order.paymentWarning?.trim() ? statusText(labels.paymentStatus, order.paymentStatus) + '，' + order.paymentWarning.trim() : undefined"
-                >
-                  <span class="chip" :class="order.paymentStatus === 'PAID' ? 'chip-brand' : chipTone(order.paymentStatus)">{{ statusText(labels.paymentStatus, order.paymentStatus) }}</span>
-                </td>
+                <td><span class="chip" :class="order.paymentStatus === 'PAID' ? 'chip-brand' : chipTone(order.paymentStatus)">{{ statusText(labels.paymentStatus, order.paymentStatus) }}</span></td>
                 <td>
                   <span class="chip" :class="invoiceStatusCode(order.invoiceStatus) === 'NOT_APPLIED' ? 'chip-info' : chipTone(order.invoiceStatus)">{{ statusText(labels.invoiceStatus, invoiceStatusCode(order.invoiceStatus)) }}</span>
                 </td>

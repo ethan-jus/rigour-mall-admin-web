@@ -304,18 +304,14 @@ test('订单列表临期三档用下单时的账期，保留实际结清、风�
   const html = await renderToString(app)
   const cells = [...html.matchAll(/<td class="order-warning-cell"[^>]*>(.*?)<\/td>/gs)]
   assert.equal(cells.length, samples.length)
-  // 原型的支付状态只占一列。悬停和辅助阅读能识别本行退款说明，不能改写原付款状态。
+  // 订单列表只展示原型的支付状态，不把退款核查信息放进标题、悬浮或辅助阅读属性。
   const rows = [...html.matchAll(/<tr[^>]*>(.*?)<\/tr>/gs)].filter(match => match[1].includes('<td'))
   assert.equal(rows.length, items.length)
   rows.forEach((row, i) => {
     const payment = [...row[1].matchAll(/<td([^>]*)>(.*?)<\/td>/gs)][11]
     const state = labels.paymentStatus[items[i].paymentStatus]
-    const warning = items[i].paymentWarning?.trim()
     assert.equal(payment[2].replace(/<[^>]*>/g, '').trim(), state)
-    if (warning) {
-      assert.ok(payment[1].includes('title="' + warning + '"'))
-      assert.ok(payment[1].includes('aria-label="' + state + '，' + warning + '"'))
-    } else assert.doesNotMatch(payment[1], /title=|aria-label=/)
+    assert.doesNotMatch(payment[1] + payment[2], /title=|aria-label=/)
   })
   cells.forEach(([, cell], index) => assert.match(cell.replace(/<[^>]*>/g, '').trim(), samples[index][2]))
 })
