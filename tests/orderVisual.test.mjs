@@ -95,7 +95,7 @@ test('订单列表按原型排列六个分组和十五列，支付方式只展�
   const stats = { orderCount: 2, pendingPaymentOrderCount: 0, paidOrderCount: 1,
     waitingCashOrderCount: 0, waitingCreditOrderCount: 0, releasedCashOrderCount: 0, releasedCreditOrderCount: 1 }
   const row = { ...detail.order, goods: { productName: '样本', quantity: 1 }, goodsAmount: 100, payableAmount: 85.5,
-    discountRateBps: 8550, invoiceStatus: 'ISSUED', termCode: 'COD', paymentStage: 'RELEASED', warehouseNames: ['总部仓'] }
+    discountRateBps: 8550, invoiceStatus: 'ISSUED', termCode: 'COD', paymentStage: 'RELEASED', dueDate: '2026-12-27', warehouseNames: ['总部仓'] }
   const canceled = { ...row, orderNo: 'DD120002', displayStatus: null, paymentStatus: 'CANCELED', settlementMode: 'CASH',
     paymentStage: null, termCode: 'CASH', creditDays: 0, invoiceStatus: null, discountRateBps: 8000, warehouseNames: ['甲仓'] }
   t.mock.method(globalThis, 'fetch', async () => Response.json({ items: [row, canceled], size: 10, total: 2, page: 1, stats }))
@@ -267,6 +267,8 @@ test('订单列表临期三档用下单时的账期，保留实际结清、风�
     [30, -60, /内部风控 · 二级风险升级（60天）/],
     [30, -90, /内部 · 逾期90天人工法务评估/],
     [15, null, /^—$/],
+    [15, null, /^—$/, { paymentStatus: 'PAID' }],
+    [15, null, /^—$/, { paymentStatus: 'PAID', dueDate: '2026-02-30' }],
     [15, null, /^—$/, { dueDate: '2026-02-30' }],
     [0, 12, /^—$/],
     [null, -90, /^—$/],

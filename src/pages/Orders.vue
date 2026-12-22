@@ -276,9 +276,9 @@ function creditWarning(order: OrderSummary) {
   const term = order.creditDays
   if (term == null || !Number.isSafeInteger(term) || term <= 0 || order.paymentWarning?.trim()) return null
   const dueStatus = labels.value.creditDueStatus
-  if (order.paymentStatus === 'PAID') return { label: statusText(dueStatus, 'SETTLED') }
   const remaining = daysUntilDue(order.dueDate ?? '')
   if (!Number.isFinite(remaining)) return null
+  if (order.paymentStatus === 'PAID') return { label: statusText(dueStatus, 'SETTLED') }
   const ordered = formatCatalogTime(order.createdAt).split(' ')[0]
   const age = -daysUntilDue(ordered)
   const risk = accountRules.value?.risk
