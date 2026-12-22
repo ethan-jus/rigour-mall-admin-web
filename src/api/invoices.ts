@@ -223,11 +223,11 @@ export function invoiceOrderNo(row: Invoice) {
     ? row.orderNos[0] : undefined
 }
 
-/** 待开进项的查询键和应付单必须一致，不能反查或提交到别的账款。 */
+/** 进项票的查询键须等于唯一的应付单号，不能同时关联商户订单。 */
 export function invoicePayableNo(row: Invoice) {
   const no = row.payableNo
   if (row.businessType !== 'SUPPLIER_PAYABLE' || typeof no !== 'string' || !no.trim() || no !== no.trim()) return
-  if (row.status === 'PENDING' && (row.requestNo !== no || !Array.isArray(row.orderNos) || row.orderNos.length)) return
+  if (row.requestNo !== no || !Array.isArray(row.orderNos) || row.orderNos.length) return
   return no
 }
 
@@ -241,12 +241,12 @@ export function canOperateInvoice(row: Invoice, code: string, can: (permission: 
   const page = row.status === 'ISSUED' ? 'invoiceDone' : row.status === 'PENDING' ? 'invoicePending' : null
   if (!page || !code.startsWith(page + '.') || !can(page) || !can(code) ||
       !Array.isArray(row.actions) || !row.actions.includes(code)) return false
+  if (row.businessType === 'SUPPLIER_PAYABLE' && !invoicePayableNo(row)) return false
   switch (code) {
     case 'invoicePending.edit': return !!invoiceOrderNo(row)
     case 'invoicePending.issue':
-      if (row.businessType !== 'SUPPLIER_PAYABLE') return !!invoiceOrderNo(row)
-      return !!invoicePayableNo(row) && !row.hasFile
-    case 'invoiceDone.replace': return row.businessType === 'SUPPLIER_PAYABLE' ? !!row.payableNo?.trim() : !!invoiceOrderNo(row)
+      return row.businessType === 'SUPPLIER_PAYABLE' ? !row.hasFile : !!invoiceOrderNo(row)
+    case 'invoiceDone.replace': return row.businessType === 'SUPPLIER_PAYABLE' || !!invoiceOrderNo(row)
     case 'invoicePending.delete': return row.businessType === 'MERCHANT_ORDER'
     case 'invoiceDone.preview': return true
     default: return false
@@ -292,8 +292,7 @@ export function invoiceWriter() {
 
 /** 供应商账款反查原件时，校验归属、预览授权和版本。缺少直接后继时不推算替换人。 */
 export function supplierInvoiceVersions(detail: InvoiceDetail, payableNo: string) {
-  if (detail.status !== 'ISSUED' || detail.requestNo !== payableNo || invoicePayableNo(detail) !== payableNo ||
-      !Array.isArray(detail.orderNos) || detail.orderNos.length) {
+  if (detail.status !== 'ISSUED' || !payableNo || invoicePayableNo(detail) !== payableNo) {
     throw new Error('发票与供应商账款不匹配，请刷新账款。')
   }
   if (!Array.isArray(detail.actions) || !detail.actions.includes('invoiceDone.preview')) {
@@ -315,7 +314,9 @@ export function supplierInvoiceVersions(detail: InvoiceDetail, payableNo: string
 /** 预览时核对最新版本与权限，已打开的预览下载同一版本，避免换件后下载另一份文件。 */
 export async function invoiceOriginal(no: string, versionNo?: number, payableNo?: string) {
   const detail = await getInvoice(no)
-  if (payableNo) supplierInvoiceVersions(detail, payableNo)
+  if (payableNo != null || detail.businessType === 'SUPPLIER_PAYABLE') {
+    supplierInvoiceVersions(detail, payableNo ?? no)
+  }
   if (detail.status !== 'ISSUED' || !Array.isArray(detail.actions) || !detail.actions.includes('invoiceDone.preview')) {
     throw new Error('当前不可查看该发票原件。')
   }

@@ -68,9 +68,15 @@ test('财务对话框按各自权限渲染，供应商换件回填实际票面�
     assert.doesNotMatch(text, /<button|正在打开|历史关联异常/)
     assert.match(text, /DD-A/)
   }
-  const supplier = { row: { status: 'ISSUED', businessType: 'SUPPLIER_PAYABLE', payableNo: 'AP-1', orderNos: [] }, openingOrder: '' }
+  const supplier = { row: { status: 'ISSUED', businessType: 'SUPPLIER_PAYABLE', requestNo: 'AP-1', payableNo: 'AP-1', orderNos: [] }, openingOrder: '' }
   const linked = await render('InvoiceRelations', supplier, ['invoiceDone', 'payables'])
   assert.match(linked, /应付单号.*<button [^>]*>AP-1/)
+  for (const detail of [true, false]) {
+    for (const fields of [{ requestNo: 'AP-2' }, { requestNo: undefined }, { orderNos: ['DD1'] }]) {
+      const mismatch = { ...supplier, detail, row: { ...supplier.row, ...fields } }
+      assert.doesNotMatch(await render('InvoiceRelations', mismatch, ['invoiceDone', 'payables']), /<button/)
+    }
+  }
   const plain = await render('InvoiceRelations', supplier, ['invoiceDone', 'payables.invoice'])
   assert.match(plain, /应付单号.*AP-1/)
   assert.doesNotMatch(plain, /<button/)

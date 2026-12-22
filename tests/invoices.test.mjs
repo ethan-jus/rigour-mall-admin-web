@@ -74,10 +74,27 @@ test('商户发票严格校验原关联数组，异常单仅可按权限撤销�
   assert.equal(invoiceOrderText(['DD2', 'DD1', '', null, 'DD2']), 'DD2、DD1、-、-、DD2')
   assert.equal(invoiceOrderText(null), '-')
   assert.equal(canOperateInvoice({ ...pending, payableNo: 'AP1' }, 'invoicePending.issue', can), false)
-  const supplier = { ...issued, businessType: 'SUPPLIER_PAYABLE', payableNo: 'AP1', orderNos: [] }
+  const supplier = { ...issued, businessType: 'SUPPLIER_PAYABLE', requestNo: 'AP1', payableNo: 'AP1', orderNos: [] }
   assert.equal(canOperateInvoice(supplier, 'invoiceDone.replace', can), true)
   assert.equal(canOperateInvoice({ ...supplier, payableNo: null }, 'invoiceDone.replace', can), false)
   assert.equal(canOperateInvoice({ ...supplier, status: 'PENDING' }, 'invoicePending.delete', can), false)
+})
+
+test('供应商已开进项须唯一关联同一应付单，关联异常不得跳转、取件或更正', () => {
+  const actions = ['invoiceDone.preview', 'invoiceDone.replace']
+  const can = code => ['invoiceDone', ...actions].includes(code)
+  const row = { status: 'ISSUED', businessType: 'SUPPLIER_PAYABLE', requestNo: 'AP1',
+    payableNo: 'AP1', orderNos: [], hasFile: true, actions }
+  assert.equal(invoicePayableNo(row), 'AP1')
+  for (const action of actions) assert.equal(canOperateInvoice(row, action, can), true)
+  for (const fields of [{ payableNo: 'AP2' }, { requestNo: 'AP2' }, { payableNo: null },
+    { payableNo: ' AP1', requestNo: ' AP1' }, { payableNo: '', requestNo: '' },
+    { orderNos: ['DD1'] }, { orderNos: ['DD1', 'DD1'] }, { orderNos: null }, { orderNos: undefined }]) {
+    const invalid = { ...row, ...fields }
+    assert.equal(invoicePayableNo(invalid), undefined)
+    for (const action of actions) assert.equal(canOperateInvoice(invalid, action, can), false)
+    assert.throws(() => supplierInvoiceVersions(invalid, 'AP1'), /不匹配/)
+  }
 })
 
 test('供应商待开进项凭本页授权和单据动作登记，不允许错单、关闭后提交或通用修改', () => {
@@ -133,6 +150,11 @@ test('供应商附件按应付单和版本反查，跨单、重版、无权和�
     { files: [row.files[1], row.files[1]] }, { files: [...row.files, row.files[0]] }]) {
     response = { ...row, ...mismatch }
     await assert.rejects(invoiceOriginal('AP01', 1, 'AP01'), /不匹配|不可查看|版本异常/)
+  }
+  assert.equal(calls.some(url => url.includes('/files/')), false)
+  for (const mismatch of [{ payableNo: 'AP02' }, { orderNos: ['DD01'] }]) {
+    response = { ...row, ...mismatch }
+    await assert.rejects(invoiceOriginal('AP01', 3), /不匹配/)
   }
   assert.equal(calls.some(url => url.includes('/files/')), false)
   response = row
