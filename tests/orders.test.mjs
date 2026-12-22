@@ -348,7 +348,13 @@ test('旧服务缺待审统计、忽略待审条件或混入非待审行时拒�
 })
 
 test('逐笔退款使用实际币种，未知币种和无效金额不回填人民币或零', () => {
-  assert.match(formatRefundAmount(10, 'CNY'), /^CNY\s*10\.00$/)
+  for (const amount of [0, 0.01, 18.8, 12345.67]) {
+    assert.equal(formatRefundAmount(amount, 'CNY'), formatOrderAmount(amount))
+  }
+  assert.match(formatRefundAmount(18.8, 'CNY'), /^[¥￥]18\.80$/)
+  assert.match(formatRefundAmount(12345.67, 'CNY'), /^[¥￥]12,345\.67$/)
+  assert.equal(formatRefundAmount(NaN, 'CNY'), '-')
+  assert.equal(formatRefundAmount(10, 'CN'), '-')
   assert.match(formatRefundAmount(2.25, 'USD'), /^USD\s*2\.25$/)
   assert.equal(formatRefundAmount(10, ''), '-')
   assert.equal(formatRefundAmount(null, 'CNY'), '-')

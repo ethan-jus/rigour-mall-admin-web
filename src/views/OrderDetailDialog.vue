@@ -8,7 +8,7 @@ import { actionLabels, options as saleOptions, type Action, type SaleTarget } fr
 import AfterSaleDialog from './AfterSaleDialog.vue'
 import { orderSaleActions } from './orderAfterSales'
 import {
-  chipTone, formatOrderAmount, formatOrderDiscount, formatRefundAmount, invoiceStatusCode, itemPricing, paymentModeLabel,
+  chipTone, formatDiscountAmount, formatOrderAmount, formatOrderDiscount, formatRefundAmount, invoiceStatusCode, itemPricing, paymentModeLabel,
   shippingWarehouses, statusText, type OrderLabels,
 } from '../api/orderDisplay'
 import { exportOrders, getOrder, saveOrderPrice, type OrderDetail, type OrderPriceAdjustment } from '../api/orders'
@@ -122,7 +122,7 @@ const moneyRows = computed(() => {
   const receivable = detail.value?.receivable
   return [
     { label: '商品总额', value: amount?.goodsAmount },
-    { label: '优惠金额', value: amount?.discountAmount },
+    { label: '优惠金额', value: amount?.discountAmount, discount: true },
     { label: '运费', value: amount?.freightAmount },
     { label: '已收金额', value: receivable?.receivedAmount ?? amount?.receivedAmount },
     { label: '应付金额', value: amount?.payableAmount, primary: true },
@@ -497,7 +497,7 @@ onMounted(loadDetail)
           <dl class="amount-summary" aria-label="金额汇总">
             <div v-for="row in moneyRows" :key="row.label" :class="{ 'summary-total': row.primary }">
               <dt>{{ row.label }}</dt>
-              <dd :class="{ cut: row.label === '优惠金额' }">{{ row.label === '优惠金额' && row.value != null && row.value > 0 ? '− ' : '' }}{{ formatOrderAmount(row.value) }}</dd>
+              <dd :class="{ cut: row.discount }">{{ row.discount ? formatDiscountAmount(row.value) : formatOrderAmount(row.value) }}</dd>
             </div>
           </dl>
         </div>
@@ -827,7 +827,7 @@ onMounted(loadDetail)
 .sale-notice[role="alert"] { color: var(--danger); background: var(--danger-soft); }
 .sale-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; margin-left: auto; }
 .detail-list .sale-actions { padding: 8px 10px; border-top: 1px solid var(--line); }
-.detail-list header > span, .detail-list small { color: var(--text-3); font-size: 10px; }
+.detail-list header > span:not(.chip), .detail-list small { color: var(--text-3); font-size: 10px; }
 .detail-list p { margin: 5px 10px; overflow-wrap: anywhere; line-height: 1.55; }
 .history { max-height: 356px; overflow: auto; }
 .history li > div { min-width: 0; flex: 1; }

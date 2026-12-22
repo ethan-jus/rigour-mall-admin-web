@@ -12,7 +12,7 @@ const labels = {
   payMode: { CREDIT: '账期支付', CASH: '现金支付' }, contractStatus: { SIGNED: '已签署' },
   invoiceStatus: { ISSUED: '已开票' }, orderStatus: { COMPLETED: '已完成' },
   deliveryMethod: { EXPRESS: '快递' }, afterSaleStage: { PENDING: '待售后' },
-  afterSaleStatus: { PENDING_REVIEW: '待审核' },
+  afterSaleStatus: { PENDING_REVIEW: '待审核' }, refundStatus: { PROCESSING: '退款中', SUCCESS: '已退款' },
 }
 const orderNo = 'DD120001'
 const createdAt = '2026-12-19T02:00:00Z'
@@ -203,6 +203,14 @@ test('实际订单弹窗结构、合同操作与页脚按交易类型、单据�
   assert.doesNotMatch(withoutExport, /下载合同 HTML|打印 \/ 另存 PDF|导出明细|打印订单/)
   current = { ...detail, order: { ...detail.order, allowedActions: ['VIEW_ORDER'] } }
   assert.doesNotMatch(await render(grants), /下载合同 HTML|打印 \/ 另存 PDF|导出明细|打印订单/)
+  current = { ...detail, payment: { ...detail.payment, refundStatus: 'PROCESSING', refunds: [
+    { refundNo: 'TK002', amount: 18.8, currency: 'CNY', status: 'PROCESSING' },
+    { refundNo: 'TK001', amount: 3.5, currency: 'CNY', status: 'SUCCESS', refundedAt: createdAt },
+  ] } }
+  const refundView = await render({ ...grants, 'orders.afterSale': 'ALL' }, { manageAfterSales: true })
+  assert.match(refundView, /TK002.*退款中.*退款金额<\/dt><dd[^>]*>[¥￥]18\.80<\/dd>.*退款时间<\/dt><dd[^>]*>-<\/dd>.*TK001.*已退款.*[¥￥]3\.50/s)
+  assert.doesNotMatch(refundView, /CNY/)
+  assert.doesNotMatch(await render(grants), /TK002|TK001|退款记录（最新在前）/)
   current = { ...detail, items: [{ itemKind: 'GIFT', orderItemId: '2', productName: '样本赠品' }] }
   assert.match(await render({ ...grants, 'orders.afterSale': 'ALL' }, { manageAfterSales: true }), /赠品单独核对，不计入退款金额.*无需等待赠品核对/)
   assert.match(await render({ ...grants, 'orders.afterSale': 'ALL' }, { manageAfterSales: true }), /暂无赠品回收明细，数量待核实/)
