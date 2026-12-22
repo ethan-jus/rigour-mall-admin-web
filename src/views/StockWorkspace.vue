@@ -376,8 +376,10 @@ onMounted(() => {
 .plan-search .field, .plan-search input, .plan-search select { min-width: 0; }
 .plan-search .keyword { grid-column: span 2; }
 .conditions, .supply-heading, .supply-heading .right { flex-wrap: wrap; }
-.conditions { display: flex; grid-column: span 3; align-items: center; gap: 12px; min-height: 34px; font-size: 12px; }
+.conditions { display: flex; grid-column: span 3; align-items: center; gap: 14px; min-height: 34px; font-size: 12px; }
 .conditions input { accent-color: var(--brand); vertical-align: middle; }
+.conditions .link-btn { border-left: 1px solid var(--line); padding-left: 14px; font-size: 12px; font-weight: 600; }
+.filter-actions { grid-column: 1 / -1; justify-self: end; margin-left: 0; }
 .filter-note { margin: 0; padding: 0 18px 14px; font-size: 12px; color: var(--brand-ink); }
 .data-table th, .data-table td { padding-inline: 8px; }
 .data-table .plan-ref { min-width: 124px; max-width: 158px; white-space: normal; overflow-wrap: anywhere; }
