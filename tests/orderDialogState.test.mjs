@@ -1088,6 +1088,7 @@ test('账期启用和默认选择须有生效合同，权限不足或模板状�
   assert.equal(state.missingContract(credit), true)
   state.contracts.templates[0].active = { status: 'ACTIVE', versionNo: 2 }
   assert.equal(state.canPrefer(state.modes[2]), true)
+  assert.equal(state.templateState(state.modes[2]), '对应合同：已生效 · V2')
   assert.equal(state.paymentPreview(state.modes[2]), '15天')
   const entry = state.contracts.templates[0]
   state.contracts.templates.push({ ...entry })
@@ -1119,6 +1120,8 @@ test('仅有账期权限也能读取已生效的档位，不加载合同正文�
   const { state } = await dialog(t, 'OrderAccountSettingsDialog', { labels: {} },
     { orders: 'ALL', 'orders.accountRules': 'ALL' })
   await setImmediate()
+  assert.equal(state.templateState(state.modes[1]), '对应合同：已生效')
+  assert.equal(state.templateState(state.modes[2]), '对应合同：尚未生效')
   assert.equal(state.missingContract(state.modes[1]), false)
   assert.equal(state.missingContract(state.modes[2]), true)
   state.modes[1].enabled = true

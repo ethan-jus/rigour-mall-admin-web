@@ -148,6 +148,7 @@ test('支付与账期顶部是折扣和提醒两项，补充设置保留开关�
   assert.match(card, /0表示不提前提醒/)
   assert.doesNotMatch(card, /单俱乐部账期额度|启用基础现金折扣|<button/)
   assert.match(html, /当前商城规则.*<h3[^>]*>支付与账期.*小程序支付选项预览.*补充设置.*启用基础现金折扣.*单俱乐部账期额度.*保存支付与账期/s)
+  assert.match(html, /<input[^>]*type="checkbox"[^>]*>在小程序提供此选项<\/label>.*设为默认选项/s)
   assert.equal(html.match(/保存支付与账期/g).length, 1)
   assert.match(card, /折扣未启用。仅修改折数不会生效/)
   rules.cashDiscountEnabled = true

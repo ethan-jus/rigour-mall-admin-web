@@ -81,11 +81,12 @@ function readyFromRules(mode: TermOption) {
 function templateState(mode: TermOption) {
   if (mode.termCode === 'CASH') return '即时付款 · 无账期合同'
   if (!mode.templateCode) return mode.termCode ? '未关联合同模板' : '保存后生成合同模板'
-  if (readyFromRules(mode)) return '合同已生效'
-  if (!can('orders.contractTemplates') && saved.value?.contractReadyTerms) return '待配置合同'
+  if (readyFromRules(mode)) return '对应合同：已生效'
+  if (!can('orders.contractTemplates') && saved.value?.contractReadyTerms) return '对应合同：尚未生效'
   const item = templateFor(mode)
   if (!item) return mode.templateCode + (verifiedTemplates.value ? ' · 未找到模板' : ' · 生效状态未核实')
-  return item.active?.status === 'ACTIVE' ? '合同已生效 · V' + item.active.versionNo : item.candidate ? '已确认 · 待生效' : '待配置合同'
+  if (item.active?.status === 'ACTIVE') return '对应合同：已生效 · V' + item.active.versionNo
+  return item.candidate ? '对应合同：已确认 · 待生效' : '对应合同：尚未生效'
 }
 
 function missingContract(mode: TermOption) {
@@ -276,7 +277,7 @@ onMounted(load)
               <template v-else>{{ mode.days }}</template><small>天</small>
             </div>
             <p>{{ mode.termCode === 'CASH' ? '下单即时付款，不产生延期应付账期。' : mode.termCode === 'COD' ? '默认7天，可设置1至30天，从下单日起算。' : '信用账期档位，可删除，线上账期最长30天。' }}</p>
-            <label><input v-model="mode.enabled" type="checkbox" :disabled="!!pending || (!mode.enabled && missingContract(mode))" @change="!modes[preferred]?.enabled && (preferred = modes.findIndex(canPrefer))" />启用此支付方式</label>
+            <label><input v-model="mode.enabled" type="checkbox" :disabled="!!pending || (!mode.enabled && missingContract(mode))" @change="!modes[preferred]?.enabled && (preferred = modes.findIndex(canPrefer))" />在小程序提供此选项</label>
             <label><input v-model="preferred" type="radio" :value="i" name="ptDefault" :disabled="!!pending || !canPrefer(mode)" />设为默认选项</label>
             <div class="contract-state">
               <small :class="{ pending: missingContract(mode) }">{{ templateState(mode) }}</small>
