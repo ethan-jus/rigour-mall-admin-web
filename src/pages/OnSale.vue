@@ -37,7 +37,7 @@ import { useTask } from '../task'
 import { resolveListPage, type PageTurn } from '../api/listPage'
 import { toast } from '../toast'
 import ListingDetail from '../views/ListingDetail.vue'
-import { supplierLabels } from '../views/listingSelection'
+import { canChangeListingSku, supplierLabels } from '../views/listingSelection'
 import ListingEditor from '../views/ListingEditor.vue'
 
 const ListingImportDialog = defineAsyncComponent(() => import('../views/ListingImportDialog.vue'))
@@ -75,7 +75,7 @@ const detail = ref<Listing | null>(null)
 const editorUploading = ref(false)
 const showImport = ref(false)
 const showPromotions = ref(false)
-const canImport = computed(() => can('onSale') && can('onSale.import') && can('onSale.create'))
+const canImport = computed(() => can('onSale') && can('onSale.import'))
 const cataloguePanel = ref<HTMLElement>()
 let appliedFilters = { ...emptyFilters }
 let attempt: { payload: string; key: string } | undefined
@@ -111,7 +111,11 @@ const dialogTitle = computed(() => {
 })
 const dialogDescription = computed(() => {
   if (dialog.value?.kind === 'create') return '商品名称与搜索合并，效果图支持 1–10 张，保存后可在商品详情中预览全部图片。'
-  if (dialog.value?.kind === 'edit') return '已绑定的商品规格不可更换。效果图支持 1–10 张，保存后可在商品详情中预览全部图片。'
+  if (dialog.value?.kind === 'edit' && detail.value) {
+    return canChangeListingSku(detail.value) && can('onSale.edit')
+      ? '此草稿从未发布且没有业务引用，可重新选择规格。保存前请核对箱规、描述和效果图。'
+      : '当前记录不可更换商品规格。效果图支持 1–10 张，保存后可在商品详情中预览全部图片。'
+  }
   return undefined
 })
 const dialogEyebrow = computed(() => {

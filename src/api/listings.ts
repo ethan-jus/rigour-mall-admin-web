@@ -14,9 +14,9 @@ export type SaleUnitMode = 'SINGLE' | 'CASE'
 
 /**
  * 服务端根据员工权限和货架状态给出的操作码。
- * `VIEW` 查看，`EDIT` 编辑，`DELETE` 删除草稿，`PUBLISH` 发布，`UNPUBLISH` 取消发布，`OFF_SHELF` 停售。
+ * `VIEW` 查看，`EDIT` 编辑，`CHANGE_SKU` 无引用的未发布草稿可更换规格，`DELETE` 删除草稿，`PUBLISH` 发布，`UNPUBLISH` 取消发布，`OFF_SHELF` 停售。
  */
-export type ListingAction = 'VIEW' | 'EDIT' | 'DELETE' | 'PUBLISH' | 'UNPUBLISH' | 'OFF_SHELF'
+export type ListingAction = 'VIEW' | 'EDIT' | 'CHANGE_SKU' | 'DELETE' | 'PUBLISH' | 'UNPUBLISH' | 'OFF_SHELF'
 
 /** 后台筛选和商品档案使用的品类信息。 */
 export interface CategoryOption {
@@ -166,9 +166,9 @@ export interface ListingFilters {
 
 /** 新增草稿或编辑展示资料所需的货架字段。 */
 export interface ListingDraft {
-  /** 所选 SKU 所属的商品主档编码。编辑时沿用原绑定编码。 */
+  /** 所选 SKU 所属的商品主档编码。只有可换规格的草稿允许修改。 */
   productCode: string
-  /** 所选的 SKU 编码。编辑时沿用原绑定编码。 */
+  /** 所选的 SKU 编码。换规格时须一同提交对应的商品编码。 */
   skuCode: string
   /** 选择按个或按整箱售卖。 */
   saleUnitMode: SaleUnitMode

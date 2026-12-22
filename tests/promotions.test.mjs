@@ -6,6 +6,8 @@ import {
   changePromotionStatus,
   createPromotionRule,
   deletePromotionRule,
+  formatPromotionAmount,
+  promotionAmount,
   getPromotionPage,
   getPromotionProducts,
   getPromotionRule,
@@ -87,5 +89,58 @@ test('catalog dates preserve real RFC 3339 precision and explicit offsets withou
   assert.equal(formatCatalogTime(String(epochMillis)), shanghaiTime)
   for (const invalid of ['invalid', '', null, undefined, Infinity]) {
     assert.equal(formatCatalogTime(invalid), '—')
+  }
+})
+
+test('促销门槛按 17 位整数及 4 位小数读取、分组展示并以原始 JSON 数字提交', async t => {
+  const maximum = '99999999999999999.9999'
+  const decimal = '12345678901234567.1234'
+  const raw = '{"minOrderAmount":' + decimal + ',"version":3,"ruleNo":"MZ001"}'
+  const writes = []
+  t.mock.method(globalThis, 'fetch', async (url, init) => {
+    if (init.body) {
+      writes.push(init.body)
+      return Response.json({})
+    }
+    return new Response(url.includes('?')
+      ? '{"items":[' + raw + '],"defaultPromotion":{"minOrderAmount":' + maximum + '}}' : raw)
+  })
+  const list = await getPromotionPage(1, 10, { keyword: '', status: '' })
+  assert.equal(list.defaultPromotion.minOrderAmount, maximum)
+  assert.equal(formatPromotionAmount(list.items[0].minOrderAmount), '12,345,678,901,234,567.1234')
+  const detail = await getPromotionRule('MZ001')
+  assert.equal(detail.minOrderAmount, decimal)
+  const name = '双引号 "minOrderAmount":1 与反斜线 \\'
+  await updatePromotionRule(detail, { name, minOrderAmount: detail.minOrderAmount }, 'same')
+  await updateDefaultPromotion({ enabled: true, minOrderAmount: maximum, version: 0 }, 'maximum')
+  assert.ok(writes[0].includes('"minOrderAmount":' + decimal + ','))
+  assert.equal(JSON.parse(writes[0]).name, name)
+  assert.ok(writes[1].includes('"minOrderAmount":' + maximum + ','))
+  assert.equal(promotionAmount('000000010.0100'), 10.01)
+  assert.equal(promotionAmount('00000000000000000.0001'), 0.0001)
+  assert.equal(promotionAmount('100000000000.1000'), '100000000000.1')
+  for (const invalid of ['-1', '1x', '0.00001', '1e5', '123456789012345678', '0,"version":3', Infinity, Number(decimal)]) {
+    assert.throws(() => createPromotionRule({ minOrderAmount: invalid }, 'invalid'), /金额/)
+  }
+  assert.equal(writes.length, 2)
+})
+
+test('浏览器不能保留原始大额门槛时拒绝继续保存，普通金额仍能提交', async t => {
+  const seen = []
+  t.mock.method(globalThis, 'fetch', async (_, init) => {
+    seen.push(init.body)
+    return new Response('{"minOrderAmount":12345678901234567.1234}')
+  })
+  t.mock.method(JSON, 'parse', (parse => (source, revive) =>
+    parse(source, (key, value) => revive(key, value)))(JSON.parse))
+  await assert.rejects(getPromotionRule('MZ001'), /准确读取/)
+  const original = JSON.rawJSON
+  try {
+    JSON.rawJSON = undefined
+    assert.throws(() => createPromotionRule({ minOrderAmount: '12345678901234567.1234' }, 'old'), /准确提交/)
+    await createPromotionRule({ minOrderAmount: '10.1234' }, 'normal')
+    assert.deepEqual(seen, [undefined, '{"minOrderAmount":10.1234}'])
+  } finally {
+    JSON.rawJSON = original
   }
 })

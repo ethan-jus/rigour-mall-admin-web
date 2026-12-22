@@ -3,7 +3,7 @@ import { computed, onMounted, ref, shallowRef } from 'vue'
 import { formatCatalogTime } from '../api/catalogTime'
 import { dictLabel, type DictMap } from '../api/dicts'
 import { invoiceTaxLabel, invoiceText } from '../api/invoices'
-import { getLedgerDetail, ledgerDicts, ledgerWriter, statusGroup, type LedgerDetail } from '../api/ledgers'
+import { canUploadPayableInvoice, getLedgerDetail, ledgerDicts, ledgerWriter, statusGroup, type LedgerDetail } from '../api/ledgers'
 import { formatFinanceAmount as money } from '../api/financeMoney'
 import EditorDialog from '../components/EditorDialog.vue'
 import { hasGlobalPermission as can } from '../router'
@@ -11,6 +11,7 @@ import { validateRequired } from '../fieldValidation'
 import { useTask } from '../task'
 import { canCollect, ledgerForm, receivableOverdueDays, receiptTransactionLabel, validateConfirmation, type LedgerForm } from './ledgerForm'
 import InvoiceDialog from './InvoiceDialog.vue'
+import SupplierInvoiceFiles from './SupplierInvoiceFiles.vue'
 import { useFinanceOrder } from './useFinanceOrder'
 import OrderDetailDialog from './OrderDetailDialog.vue'
 import VoucherImages from './VoucherImages.vue'
@@ -49,6 +50,11 @@ const action = useTask()
 const writer = ledgerWriter()
 const account = computed(() => detail.value?.account)
 const pay = computed(() => account.value && 'payableNo' in account.value ? account.value : undefined)
+// NOT_APPLIED 在订单中指未申请，在应付中指没有进项记录。保留公用字典的订单文案。
+const payableInvoiceStatus = computed(() => pay.value?.invoiceStatus === 'NOT_APPLIED'
+  ? '尚未上传' : invoiceText(dictLabel(labels.value, 'finance_invoice_status', pay.value?.invoiceStatus)))
+const canViewInvoice = computed(() => !props.readonly && can('payables') && can('invoiceDone') && can('invoiceDone.preview') &&
+  pay.value?.invoiceStatus === 'ISSUED' && pay.value.invoiceRequestNo === pay.value.payableNo)
 const receive = computed(() => account.value && 'receivableNo' in account.value ? account.value : undefined)
 const title = computed(() => {
   if (supplement) return '补传付款凭证 · ' + no
@@ -92,7 +98,7 @@ const history = computed(() => {
 })
 
 function load() {
-  void run(async () => {
+  return run(async () => {
     if (!can(kind)) throw new Error('没有查看该账款的权限')
     const [data, dicts] = await Promise.all([getLedgerDetail(kind, no), props.labels ?? ledgerDicts(kind)])
     const row = data.account
@@ -149,7 +155,7 @@ onMounted(load)
         <VoucherImages v-model="form.fileKeys" :kind="kind" :no="no" :disabled="action.busy.value" @uploading="uploading = $event" @blocked="blocked = $event" />
         <small v-if="voucherMissing && !form.fileKeys.length" class="field-feedback" role="alert">请至少上传一张付款凭证</small>
       </section>
-      <dl class="facts" :class="{ compact: !editing }">
+      <dl class="facts">
         <div v-for="[label, value] in rows" :key="label || ''"><dt>{{ label }}</dt><dd>{{ value || '—' }}</dd></div>
       </dl>
       <fieldset v-if="form && allowed && !supplement" ref="fields" class="form-grid">
@@ -175,7 +181,7 @@ onMounted(load)
             <span>{{ formatCatalogTime(record.confirmedAt) }}</span>
           </div>
           <dl class="facts">
-            <div><dt>{{ record.supplement ? '补传凭证编号' : verb + '单号' }}</dt><dd>{{ record.voucherNo || '-' }}</dd></div>
+            <div><dt>{{ record.supplement ? '关联付款单号' : verb + '单号' }}</dt><dd>{{ record.voucherNo || '-' }}</dd></div>
             <div><dt>原登记流水号</dt><dd>{{ record.transactionNo || '-' }}</dd></div>
             <div><dt>{{ record.supplement ? '上传人' : '确认人' }}</dt><dd>{{ record.operatorName || '—' }}</dd></div>
             <div><dt>凭证图片</dt><dd>{{ record.attachments.length }} 张</dd></div>
@@ -187,19 +193,20 @@ onMounted(load)
       <section v-if="pay && !editing" class="entry">
         <div class="head">
           <h3>供应商发票 <small>每条账款 1 份当前发票</small></h3>
-          <button v-if="!readonly && pay.status !== 'CLOSED' && can('payables.invoice')" class="btn btn-soft" type="button" @click="invoice = 'upload'">
+          <button v-if="!readonly && canUploadPayableInvoice(pay, can)" class="btn btn-soft" type="button" @click="invoice = 'upload'">
             {{ pay.invoiceStatus === 'ISSUED' ? '重新上传发票' : '上传发票' }}
           </button>
         </div>
-        <dl class="facts">
+        <dl class="facts invoice-facts">
           <div><dt>关联账款</dt><dd>{{ pay.payableNo }}</dd></div>
           <div><dt>供应商</dt><dd>{{ pay.supplierName || pay.supplierShortName || pay.supplierCode }}</dd></div>
-          <div><dt>发票状态</dt><dd>{{ invoiceText(dictLabel(labels, 'finance_invoice_status', pay.invoiceStatus)) }}</dd></div>
-          <div><dt>发票号码</dt><dd>{{ invoiceText(pay.invoiceNo) }}</dd></div>
+          <div><dt>发票状态</dt><dd>{{ payableInvoiceStatus }}</dd></div>
+          <div><dt>发票号码</dt><dd>{{ pay.invoiceNo?.trim() || '未登记' }}</dd></div>
           <div><dt>开票日期</dt>
-            <dd>{{ invoiceText(formatCatalogTime(pay.invoiceIssuedAt).slice(0, 10)) }}</dd>
+            <dd>{{ pay.invoiceIssuedAt ? invoiceText(formatCatalogTime(pay.invoiceIssuedAt).slice(0, 10)) : '未登记' }}</dd>
           </div>
-          <div v-if="!readonly && pay.invoiceRequestNo && pay.invoiceStatus === 'ISSUED' && can('invoiceDone')">
+          <SupplierInvoiceFiles :payable="pay" />
+          <div v-if="canViewInvoice">
             <dt>附件与登记历史</dt>
             <dd><button type="button" class="link-btn" @click="invoice = 'view'">查看发票</button></dd>
           </div>
@@ -229,7 +236,8 @@ onMounted(load)
   </EditorDialog>
   <OrderDetailDialog v-if="order && can('orders')" :order-no="order.no" :labels="order.labels" @close="closeOrder" @saved="load" />
   <InvoiceDialog v-if="!readonly && invoice === 'upload' && pay && can('payables.invoice')" mode="upload" :payable="pay" @close="invoice = undefined" @saved="invoiceSaved" />
-  <InvoiceDialog v-if="!readonly && invoice === 'view' && pay?.invoiceRequestNo && can('invoiceDone')" mode="view" :request-no="pay.invoiceRequestNo" @close="invoice = undefined" />
+  <InvoiceDialog v-if="invoice === 'view' && pay && canViewInvoice" mode="view" :request-no="pay.payableNo"
+    stage="ISSUED" business-type="SUPPLIER_PAYABLE" @close="invoice = undefined" />
 </template>
 
 <style scoped>
@@ -240,10 +248,6 @@ fieldset { border: 0; margin: 0; padding: 0; min-width: 0; }
 .facts > div { min-width: 0; background: var(--surface); padding: 12px 15px; }
 .facts dt, .head span, small, .no-photos { color: var(--text-3); font-size: 12px; font-weight: 400; }
 .facts dd { margin: 7px 0 0; line-height: 1.8; overflow-wrap: anywhere; }
-.facts.compact { grid-template-columns: repeat(3, minmax(0, 1fr)); }
-.compact > div { padding: 12px 14px; }
-.compact dt { font-size: 10.5px; }
-.compact dd { font-size: 13px; font-weight: 700; margin-top: 5px; line-height: 1.5; }
 .related { display: flex; justify-content: flex-end; }
 .record-id { margin-right: auto; min-width: 0; overflow-wrap: anywhere; color: var(--text-3); font-size: 11px; }
 .no-photos { margin: 12px 0 0; }
@@ -257,7 +261,10 @@ h3, .head { font-size: 15px; margin: 0 0 12px; }
 .form-grid input { background: var(--surface); }
 .form-grid input[readonly] { background: var(--brand-soft); }
 @media (max-width: 760px) {
-  .facts, .facts.compact, .form-grid { grid-template-columns: minmax(0, 1fr); }
+  .facts:not(.invoice-facts), .form-grid { grid-template-columns: minmax(0, 1fr); }
+}
+@media (max-width: 600px) {
+  .invoice-facts { grid-template-columns: minmax(0, 1fr); }
 }
 @media (max-width: 520px) { .record-id { flex-basis: 100%; } }
 </style>

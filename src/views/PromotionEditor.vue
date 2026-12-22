@@ -2,7 +2,7 @@
 import { computed, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
 import { toast } from '../toast'
 import type { ListingLabels } from '../api/listingDisplay'
-import { getPromotionProducts, type PromotionOption } from '../api/promotions'
+import { getPromotionProducts, promotionAmount, type PromotionOption } from '../api/promotions'
 import type { DefaultPromotionDraft, PromotionDraft, PromotionItem, PromotionItemDraft, PromotionRule, PromotionType } from '../api/promotions'
 import { useTask } from '../task'
 import PromotionItemEditor from './PromotionItemEditor.vue'
@@ -30,7 +30,7 @@ const productsReady = computed(() => !!products.value && !loadingProducts.value 
 const defaultChanged = computed(() => {
   if (!isDefault) return false
   const original = itemDraft(props.rule?.gift, 1)
-  return amount.value !== initialAmount.value || gift.value.skuCode !== original.skuCode
+  return promotionAmount(amount.value) !== initialAmount.value || gift.value.skuCode !== original.skuCode
     || gift.value.quantity !== original.quantity || gift.value.unitMode !== original.unitMode
 })
 const giftRevision = ref(0)
@@ -68,15 +68,20 @@ function validItem(item: PromotionItemDraft) {
     item.quantity > 0 && item.quantity * packQty <= 2147483647
 }
 
+// Vue 的数字输入双向绑定会提前转为浮点数，先保留浏览器给出的金额原文。
+function inputAmount(event: Event) {
+  amount.value = (event.target as HTMLInputElement).value
+}
+
 function save() {
   if (props.busy) return
   if (!productsReady.value) {
     toast(optionsError.value ? '可售商品加载失败，请重新加载后再保存。' : '正在加载可售商品，请稍后保存。', 'info')
     return
   }
-  const minOrderAmount = amount.value
-  if (typeof minOrderAmount !== 'number' || !Number.isFinite(minOrderAmount) || minOrderAmount < 0 || (isDefault && minOrderAmount === 0)) {
-    toast(isDefault ? '请填写有效的订单金额门槛（大于 0）。' : '订单金额不能为负。', 'error')
+  const minOrderAmount = !isDefault && amount.value === '' ? 0 : promotionAmount(amount.value)
+  if (minOrderAmount === null || (isDefault && minOrderAmount === 0)) {
+    toast((isDefault ? '满赠金额须大于 0' : '订单金额请填非负数') + '，最多 17 位整数、4 位小数。', 'error')
     return
   }
   if (!isDefault && !validItem(condition.value)) {
@@ -90,7 +95,13 @@ function save() {
   if (isDefault) {
     emit('saveDefault', { enabled: true, minOrderAmount, gift: { ...gift.value }, version: props.rule?.version ?? 0 })
   } else {
-    emit('save', { name: name.value.trim() || undefined, condition: { ...condition.value }, minOrderAmount, gift: { ...gift.value } })
+    const product = products.value?.find(option => option.skuCode === condition.value.skuCode)
+    const ruleName = name.value.trim() || (product?.productName ? `${product.productName}满${condition.value.quantity}送${gift.value.quantity}` : undefined)
+    if (ruleName && ruleName.length > 120) {
+      toast('规则名称不能超过 120 个字符，请填写较短的名称。', 'error')
+      return
+    }
+    emit('save', { name: ruleName, condition: { ...condition.value }, minOrderAmount, gift: { ...gift.value } })
   }
 }
 </script>
@@ -105,7 +116,7 @@ function save() {
     <div v-if="isDefault" class="promotion-fields promotion-fields-default">
       <label class="field">
         <span>订单总金额门槛（元）</span>
-        <input v-model.number="amount" type="number" min="0.0001" step="0.0001" placeholder="如 2000" required :disabled="busy" />
+        <input :value="amount" type="number" @input="inputAmount" min="0.0001" step="0.0001" placeholder="如 2000" required :disabled="busy" />
         <small>按订单折前商品金额计算</small>
       </label>
       <PromotionItemEditor :key="giftRevision"
@@ -129,8 +140,8 @@ function save() {
           />
           <label class="field">
             <span>订单金额（元）</span>
-            <input v-model.number="amount" type="number" min="0" step="0.0001" placeholder="如 500" required :disabled="busy" />
-            <small>按折前商品金额计算，填 0 表示不限</small>
+            <input :value="amount" type="number" @input="inputAmount" min="0" step="0.0001" placeholder="如 500" :disabled="busy" />
+            <small>按折前商品金额计算，留空或填 0 不限</small>
           </label>
         </div>
       </section>

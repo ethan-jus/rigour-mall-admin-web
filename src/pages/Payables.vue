@@ -2,7 +2,7 @@
 import { computed, ref, shallowRef } from 'vue'
 import { dictLabel } from '../api/dicts'
 import { invoiceTaxLabel } from '../api/invoices'
-import { statusGroup, type Payable } from '../api/ledgers'
+import { canUploadPayableInvoice, statusGroup, type Payable } from '../api/ledgers'
 import { formatFinanceAmount as money } from '../api/financeMoney'
 import EditorDialog from '../components/EditorDialog.vue'
 import { hasGlobalPermission as can } from '../router'
@@ -82,7 +82,7 @@ function saved(message: string) {
               <button type="button" class="link-btn" @click="dialog = { no: row.payableNo, mode: 'view' }">查看</button>
               <button v-if="can('payables.confirm') && row.canConfirm" type="button" class="link-btn" @click="openPayment(row)">确认付款</button>
               <button v-if="can('payables.supplement') && row.canSupplement" type="button" class="link-btn" @click="dialog = { no: row.payableNo, mode: 'supplement' }">补传付款凭证</button>
-              <button v-if="can('payables.invoice') && row.status !== 'CLOSED'" type="button" class="link-btn" @click="invoice = row">
+              <button v-if="canUploadPayableInvoice(row, can)" type="button" class="link-btn" @click="invoice = row">
                 {{ row.invoiceStatus === 'ISSUED' ? '重新上传发票' : '上传发票' }}
               </button>
             </td>
@@ -104,8 +104,10 @@ function saved(message: string) {
         <button class="btn" type="button" @click="choosing = false">取消</button>
       </template>
     </EditorDialog>
-    <LedgerDialog v-if="dialog && (dialog.mode === 'view' || can('payables.' + dialog.mode))" :payable-no="dialog.no" :mode="dialog.mode" :labels="labels" @saved="saved" @close="dialog = undefined" />
-    <InvoiceDialog v-if="invoice && can('payables.invoice')" :payable="invoice" mode="upload" @close="invoice = undefined" @saved="saved('供应商发票已保存。')" />
+    <LedgerDialog v-if="dialog && (dialog.mode === 'view' || can('payables.' + dialog.mode))" :key="dialog.mode + ':' + dialog.no"
+      :payable-no="dialog.no" :mode="dialog.mode" :labels="labels" @saved="saved" @close="dialog = undefined" />
+    <InvoiceDialog v-if="invoice && can('payables.invoice')" :key="invoice.payableNo"
+      :payable="invoice" mode="upload" @close="invoice = undefined" @saved="saved('供应商发票已保存。')" />
   </template>
 </template>
 

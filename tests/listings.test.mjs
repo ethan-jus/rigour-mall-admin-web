@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { listingChoiceCounts, listingChoices, supplierLabels } from '../src/views/listingSelection.ts'
+import { canChangeListingSku, listingChoiceCounts, listingChoices, supplierLabels } from '../src/views/listingSelection.ts'
 import { newRequestKey } from '../src/api/http.ts'
 import { exportListings, listingUnit } from '../src/api/listingExport.ts'
 import { listingImportOptions, listingLabels, listingStatusActions, listingStatusOptions, loadListingLabels, promotionUnitLabel } from '../src/api/listingDisplay.ts'
@@ -401,4 +401,27 @@ test('供应商显示唯一简称，重名和空白回退全名，保持编码�
     { supplierCode: '4', supplierName: '丁公司', supplierShortName: ' ' },
   ])
   assert.deepEqual([...labels.values()], ['甲', '乙公司', '丙公司', '丁公司'])
+})
+
+test('只有未首发且服务端明确授予编辑和换规格的草稿可以换规格', () => {
+  const draft = { status: 'PENDING', firstPublishedAt: null, allowedActions: ['EDIT', 'CHANGE_SKU'] }
+  assert.equal(canChangeListingSku(draft), true)
+  for (const patch of [
+    { status: 'ON_SALE' }, { status: 'OFF_SHELF' }, { firstPublishedAt: '2026-12-01T12:00:00Z' },
+    { firstPublishedAt: undefined }, { allowedActions: ['EDIT'] }, { allowedActions: ['CHANGE_SKU'] }, { allowedActions: [] },
+  ]) assert.equal(canChangeListingSku({ ...draft, ...patch }), false)
+})
+
+test('编辑草稿只允许选回自己的原规格和未占用规格，不能误选同名商品', () => {
+  const original = { productCode: 'A', skuCode: 'S1' }
+  const options = [{ productCode: 'A', productName: '球杆', categoryEnabled: true, skus: [
+    { skuCode: 'S1', alreadyListed: true }, { skuCode: 'S2', alreadyListed: false },
+  ] }, { productCode: 'B', productName: '球杆', categoryEnabled: true, skus: [{ skuCode: 'S3', alreadyListed: true }] }]
+  assert.deepEqual(listingChoices(options, '').choices.map(x => x.skuCode), ['S2'])
+  assert.deepEqual(listingChoices(options, '', original).choices.map(x => x.skuCode), ['S1', 'S2'])
+  assert.equal(listingChoices(options, '球杆', original).match, null)
+  assert.equal(listingChoices(options, 'S1', original).match.skuCode, 'S1')
+  assert.equal(listingChoices(options, 'S1', { ...original, productCode: 'B' }).match, null)
+  assert.equal(listingChoices(options, 'S3', original).match, null)
+  assert.equal(listingChoices(options, 'S2', original).match.productCode, 'A')
 })

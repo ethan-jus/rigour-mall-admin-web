@@ -141,6 +141,59 @@ test('订单切换后较晚返回的旧请求不覆盖当前合同，未关联�
   assert.equal(state.error, '')
 })
 
+test('发票反查只允许核对原订单的账期合同，撤权、现金单和其他只读入口不开放，不能借反查导出', async t => {
+  const order = { orderNo: 'DD1', settlementMode: 'CREDIT', allowedActions: ['VIEW_ORDER', 'EXPORT_ORDER'] }
+  t.mock.method(globalThis, 'fetch', async () => Response.json({ order }))
+  const { state, inputs, session } = await dialog(t, 'OrderDetailDialog', {
+    orderNo: 'DD1', readonly: true, invoiceStage: 'ISSUED', labels: {},
+  }, { orders: 'ALL', 'orders.export': 'ALL', invoiceDone: 'ALL' })
+  await setImmediate()
+  assert(state.canViewContract && !state.canExport)
+  session.staff.value.permissions.orders = 'UNIT'
+  assert(!state.canViewContract)
+  session.staff.value.permissions.orders = 'ALL'
+  inputs.invoiceStage = 'PENDING'
+  await nextTick()
+  assert(!state.canViewContract)
+  session.staff.value.permissions.invoicePending = 'ALL'
+  assert(state.canViewContract)
+  state.detail.order.allowedActions = []
+  assert(!state.canViewContract)
+  state.detail.order.allowedActions = ['VIEW_ORDER']
+  state.detail.order.settlementMode = 'CASH'
+  assert(!state.canViewContract)
+  state.detail.order.settlementMode = 'CREDIT'
+  inputs.invoiceStage = undefined
+  await nextTick()
+  assert(!state.canViewContract)
+  inputs.readonly = false
+  await nextTick()
+  assert(state.canViewContract && !state.canExport)
+})
+
+test('发票预览撤权后重授不显示之前的文件，切换原件版本忽略旧响应', async t => {
+  const slow = Promise.withResolvers()
+  const files = [{ versionNo: 1, current: false }, { versionNo: 2, current: true }]
+  t.mock.method(globalThis, 'fetch', async path => path.endsWith('/files/1') ? slow.promise :
+    path.endsWith('/files/2') ? new Response('第二版') :
+    Response.json({ requestNo: 'FP1', status: 'ISSUED', actions: ['invoiceDone.preview'], files }))
+  const { state, inputs, session } = await dialog(t, 'InvoiceFileActions', { requestNo: 'FP1', versionNo: 1 },
+    { invoiceDone: 'ALL', 'invoiceDone.preview': 'ALL' })
+  state.open()
+  await setImmediate()
+  inputs.versionNo = 2
+  await nextTick()
+  slow.resolve(new Response('第一版'))
+  await setImmediate()
+  assert(!state.preview)
+  state.open()
+  await setImmediate()
+  assert.equal(await state.preview.body.text(), '第二版')
+  delete session.staff.value.permissions['invoiceDone.preview']
+  session.staff.value.permissions['invoiceDone.preview'] = 'ALL'
+  assert(!state.preview)
+})
+
 test('订单预览就绪前及就绪时都不打印，确认时只打印本单的独立文档并防连点', async t => {
   const { state } = await dialog(t, 'OrderPrintPreview', { fields: { title: '订单 A' } })
   const calls = []
@@ -374,7 +427,7 @@ test('未放行、已取消、待出库、无权限和无实签余量均不显�
   t.mock.method(globalThis, 'fetch', async path => {
     if (!path.endsWith('/options')) return Response.json({ order: { orderNo: 'DD1', allowedActions: ['VIEW_ORDER'] } })
     queries.push(path)
-    return Response.json({ orderNo: 'DD1', items: [{ receiptId: '1', available }] })
+    return Response.json({ orderNo: 'DD1', items: [{ receiptId: '1', itemKind: 'SALE', signedQty: 1, available }] })
   })
   const { state, session } = await dialog(t, 'OrderDetailDialog', {
     orderNo: 'DD1', manageAfterSales: true, labels: {},
@@ -432,7 +485,101 @@ test('权限撤回后旧的实签余量不能重新开放代申请，刷新失�
   assert.equal(state.saleTarget, undefined)
 })
 
-test('订单代申请仅用可申请实签批次，提交连点只申请一次，回执按售后单号重查并定位赠品', async t => {
+test('订单售后预查区分空余量、临时错误和可办理，重复刷新只请求一次，失败不回退旧候选', async t => {
+  const current = { order: { orderNo: 'DD1', displayStatus: 'COMPLETED', allowedActions: ['VIEW_ORDER'] } }
+  const goods = { receiptId: '9007199254740993', itemKind: 'SALE', available: 2, signedQty: 3 }
+  const pending = Promise.withResolvers()
+  const replies = [
+    () => Response.json({ orderNo: 'DD1', items: [] }),
+    () => Response.json({ detail: '内部数据库错误' }, { status: 500 }),
+    () => pending.promise,
+    () => Response.json({ detail: '签收状态已变化，请刷新' }, { status: 409 }),
+    () => Response.json({ orderNo: 'DD2', items: [goods] }),
+    () => Response.json({ orderNo: 'DD1', items: [goods] }),
+  ]
+  let options = 0, refreshed = 0
+  t.mock.method(globalThis, 'fetch', async path => path.endsWith('/options')
+    ? replies[options++]() : Response.json(current))
+  const { state } = await dialog(t, 'OrderDetailDialog', {
+    orderNo: 'DD1', manageAfterSales: true, labels: {}, onRefresh: () => refreshed++,
+  }, { ...salePermissions })
+  await setImmediate()
+  assert.match(state.applyNotice, /未找到本单可申请/)
+  assert(!state.canApply && !state.applyError)
+  state.refreshAfterSales()
+  state.refreshAfterSales()
+  await setImmediate()
+  assert.equal(refreshed, 1)
+  assert.equal(options, 2)
+  assert(state.applyError && !state.canApply)
+  assert.equal(state.applyNotice, '系统繁忙，请稍后重试')
+  state.refreshAfterSales()
+  await setImmediate()
+  assert(state.checkingSale && !state.canApply)
+  state.refreshAfterSales()
+  state.openSale('APPLY')
+  assert.equal(state.saleTarget, undefined)
+  assert.equal(refreshed, 2)
+  pending.resolve(Response.json({ orderNo: 'DD1', items: [goods, { ...goods, itemKind: 'GIFT', receiptId: '2' }] }))
+  await setImmediate()
+  assert(state.canApply && !state.applyError && !state.checkingSale)
+  assert.match(state.applyNotice, /实购商品.*赠品不能单独退款/)
+  state.refreshAfterSales()
+  await setImmediate()
+  assert(!state.canApply && state.applyError)
+  assert.equal(state.applyNotice, '签收状态已变化，请刷新')
+  state.refreshAfterSales()
+  await setImmediate()
+  assert(!state.canApply)
+  state.refreshAfterSales()
+  await setImmediate()
+  assert(state.canApply)
+  assert.equal(state.applyNotice, '')
+  assert.equal(options, 6)
+})
+
+test('订单代申请防止缺失、超量和重复的签收行，已打开的申请不跨员工会话延用', async t => {
+  const valid = { receiptId: '1', itemKind: 'GIFT', signedQty: 2, available: 1 }
+  let items = [{ ...valid, signedQty: 0 }]
+  let closed = 0, saved = 0
+  t.mock.method(globalThis, 'fetch', async path => Response.json(path.endsWith('/options')
+    ? { orderNo: 'DD1', items } : { order: { orderNo: 'DD1', displayStatus: 'COMPLETED', allowedActions: ['VIEW_ORDER'] } }))
+  const { state, session } = await dialog(t, 'OrderDetailDialog', {
+    orderNo: 'DD1', manageAfterSales: true, labels: {}, onClose: () => closed++, onSaved: () => saved++,
+  }, { ...salePermissions })
+  await setImmediate()
+  assert(!state.canApply && state.applyError)
+  for (const invalid of [[valid, valid], [{ ...valid, receiptId: ' ' }], [{ ...valid, itemKind: 'UNKNOWN' }]]) {
+    items = invalid
+    state.refreshAfterSales()
+    await setImmediate()
+    assert(!state.canApply && state.applyError)
+    assert.match(state.applyNotice, /不完整或重复/)
+  }
+  items = [valid]
+  state.refreshAfterSales()
+  await setImmediate()
+  assert.match(state.applyNotice, /仅有赠品.*换货.*不能单独退货退款/)
+  state.openSale('APPLY')
+  assert.equal(state.saleTarget.action, 'APPLY')
+  session.staff.value.permissions['orders.afterSaleApply'] = 'UNIT'
+  state.saleSaved('AS1')
+  await nextTick()
+  assert.equal(saved, 0)
+  assert.equal(state.saleTarget, undefined)
+  assert.equal(state.applyNotice, '')
+  session.staff.value.permissions['orders.afterSaleApply'] = 'ALL'
+  await setImmediate()
+  state.openSale('APPLY')
+  assert.equal(state.saleTarget.action, 'APPLY')
+  session.staff.value = { username: 'next-test-user', permissions: { ...salePermissions } }
+  await nextTick()
+  assert.equal(state.saleTarget, undefined)
+  assert.equal(state.detail, null)
+  assert.equal(closed, 1)
+})
+
+test('订单代申请仅用可申请实签批次，赠品换货连点只申请一次，回执按售后单号重查并定位赠品', async t => {
   const calls = []
   let saved = 0
   const receiptId = '9007199254740993'
@@ -443,6 +590,7 @@ test('订单代申请仅用可申请实签批次，提交连点只申请一次�
       { receiptId: '1', available: 0 }, { receiptId, itemKind: 'GIFT', signedQty: 3, available: 2 },
     ] })
     if (init.method === 'POST') {
+      assert.equal(JSON.parse(init.body).type, 'EXCHANGE')
       assert.deepEqual(JSON.parse(init.body).items, [{ receiptId, quantity: 2 }])
       assert(init.headers.get('Idempotency-Key'))
       return response.promise
@@ -463,6 +611,7 @@ test('订单代申请仅用可申请实签批次，提交连点只申请一次�
   assert.equal(sale.candidates.length, 1)
   assert.equal(sale.selectedId, receiptId)
   assert.equal(sale.maximum, 2)
+  sale.type = 'EXCHANGE'
   sale.quantity = 2
   sale.reason = '商品破损'
   const submit = sale.submit()
@@ -847,6 +996,52 @@ test('内部风控预览跟随口径和两级阈值，编辑草稿不写入，�
   assert.deepEqual(calls, [['/api/admin/v1/credit/account-rules', 'GET']])
 })
 
+test('仅改到期提醒保留原折数，改成新步长后不能再写旧精度，权限收回禁止保存', async t => {
+  const current = { version: 5, defaultTermCode: 'CASH', cashDiscountEnabled: true, cashDiscount: 8.27,
+    accountLimit: 10000.25, remindDays: 3, risk: {}, modes: [{ termCode: 'CASH', name: '现金支付', days: 0, enabled: true }] }
+  const writes = []
+  t.mock.method(globalThis, 'fetch', async (url, init) => {
+    assert.match(url, /credit\/account-rules$/)
+    if (init.method === 'PUT') {
+      const body = JSON.parse(init.body)
+      writes.push(body)
+      Object.assign(current, body, { version: body.version + 1 })
+    }
+    return Response.json(current)
+  })
+  const { state, session } = await dialog(t, 'OrderAccountSettingsDialog', { labels: {} },
+    { orders: 'ALL', 'orders.accountRules': 'ALL' })
+  await setImmediate()
+  assert.equal(state.pricing.cashDiscount, '8.27')
+  assert.equal(state.keepingLegacyDiscount, true)
+  assert.deepEqual(state.changes, [])
+  state.pricing.remindDays = '0'
+  state.save()
+  state.save()
+  await setImmediate()
+  assert.equal(writes.length, 1)
+  assert.deepEqual(writes[0], { version: 5, cashDiscountEnabled: true, cashDiscount: 8.27,
+    accountLimit: 10000.25, remindDays: 0, modes: [{ termCode: 'CASH', name: '现金支付', days: 0, enabled: true, preferred: true }] })
+  state.pricing.cashDiscount = '8.28'
+  assert.match(state.preview.error, /步长/)
+  state.save()
+  assert.equal(writes.length, 1)
+  state.pricing.cashDiscount = '8.3'
+  state.save()
+  await setImmediate()
+  assert.equal(writes[1].cashDiscount, 8.3)
+  assert.equal(writes[1].version, 6)
+  assert.equal(state.keepingLegacyDiscount, false)
+  state.pricing.cashDiscount = '8.27'
+  state.save()
+  assert.match(state.preview.error, /步长/)
+  state.pricing.cashDiscount = '9'
+  delete session.staff.value.permissions['orders.accountRules']
+  state.save()
+  await setImmediate()
+  assert.equal(writes.length, 2)
+})
+
 test('账期启用和默认选择须有生效合同，权限不足或模板状态未核实时不放行', async t => {
   const modes = [
     { termCode: 'CASH', name: '现金支付', days: 0, enabled: true },
@@ -863,6 +1058,9 @@ test('账期启用和默认选择须有生效合同，权限不足或模板状�
     { orders: 'ALL', 'orders.accountRules': 'ALL' })
   await setImmediate()
   const [cash, cod, credit] = state.modes
+  assert.equal(state.templateState(cash), '即时付款 · 无账期合同')
+  assert.equal(state.paymentPreview(cash), '即时付款 · 0天 · 默认')
+  assert.equal(state.paymentPreview(cod), '7天 · 生效状态未核实')
   assert.equal(state.canPrefer(cash), true)
   assert.equal(state.canPrefer(cod), false)
   assert.equal(state.missingContract(credit), true)
@@ -889,6 +1087,17 @@ test('账期启用和默认选择须有生效合同，权限不足或模板状�
   state.contracts = { templates: [{ templateCode: credit.templateCode, candidate: { status: 'DRAFT' } }] }
   assert.equal(state.missingContract(credit), true)
   state.contracts.templates[0].active = { status: 'ACTIVE', versionNo: 2 }
+  assert.equal(state.canPrefer(state.modes[2]), true)
+  assert.equal(state.paymentPreview(state.modes[2]), '15天')
+  const entry = state.contracts.templates[0]
+  state.contracts.templates.push({ ...entry })
+  assert.equal(state.templateFor(credit), undefined)
+  assert.equal(state.canPrefer(state.modes[2]), false)
+  state.contracts.templates.pop()
+  entry.readOnly = true
+  assert.equal(state.templateFor(credit), undefined)
+  assert.equal(state.paymentPreview(state.modes[2]), '15天 · 待合同生效')
+  entry.readOnly = false
   assert.equal(state.canPrefer(state.modes[2]), true)
   session.staff.value.permissions['orders.contractTemplates'] = 'NONE'
   assert.equal(state.canPrefer(state.modes[2]), false)
@@ -982,7 +1191,8 @@ test('供应商账款待开票按原型显示，点击只切换已提交筛选�
   const queries = []
   const { state, inputs, session } = await dialog(t, 'LedgerHeader', {
     kind: 'payables', applied, summary: { pendingInvoiceCount: 2 }, busy: false, exporting: false,
-    labels: { finance_invoice_status: [{ code: 'PENDING', label: '待开票' }, { code: 'ISSUED', label: '已开票' }] },
+    labels: { finance_invoice_status: [{ code: 'NOT_APPLIED', label: '未申请' },
+      { code: 'PENDING', label: '待开票' }, { code: 'ISSUED', label: '已开票' }] },
     onSearch: filters => queries.push(filters),
   }, { payables: 'ALL' })
   const card = state.cards.at(-1)
@@ -999,4 +1209,191 @@ test('供应商账款待开票按原型显示，点击只切换已提交筛选�
   await nextTick()
   state.showPendingInvoices()
   assert.equal(queries.length, 1)
+})
+
+const templateAccess = { orders: 'ALL', 'orders.contractTemplates': 'ALL' }
+
+test('合同区分无权单独查看电子章、无可用图片和加载失败，撤权后隐藏旧图片', async t => {
+  const archive = { orderNo: 'DD1', contractNo: 'HT1', content: '订单合同', sealUrl: null }
+  t.mock.method(globalThis, 'fetch', async () => Response.json(archive))
+  const { state, session } = await dialog(t, 'OrderContractDialog', { orderNo: 'DD1', labels: {} }, { orders: 'ALL' })
+  await setImmediate()
+  assert.equal(state.sealStatus, '无权单独查看电子章图片')
+  assert.equal(state.contract.content, '订单合同')
+  session.staff.value.permissions = templateAccess
+  await state.load()
+  assert.equal(state.sealStatus, '未提供可查看的电子章')
+  archive.sealUrl = 'https://example.invalid/seal'
+  await state.load()
+  assert.equal(state.sealUrl, archive.sealUrl)
+  assert.equal(state.sealStatus, '使用合同生成时留存的图片')
+  state.sealFailed = true
+  assert.equal(state.sealStatus, '加载失败，请刷新合同')
+  assert.equal(state.sealUrl, '')
+  await state.load()
+  assert.equal(state.sealUrl, archive.sealUrl)
+  session.staff.value.permissions = { ...templateAccess, 'orders.contractTemplates': 'UNIT' }
+  assert.equal(state.sealUrl, '')
+  assert.equal(state.sealStatus, '无权单独查看电子章图片')
+})
+
+const activeReference = {
+  templateCode: 'CT-OLD', title: '参考模板',
+  active: { versionNo: 7, status: 'ACTIVE', content: '模板原文 {{orderNo}}', sealUrl: 'https://example.invalid/seal' },
+  candidate: { versionNo: 8, status: 'DRAFT', content: '新版草稿' },
+}
+
+test('合同缺档需显式预览，只按本单留存编码读取唯一生效版本，不使用现账期或草稿，不生成合同或副本', async t => {
+  const requests = []
+  t.mock.method(globalThis, 'fetch', async (url, init) => {
+    requests.push([url, init.method ?? 'GET'])
+    if (url.endsWith('/contract')) return Response.json({ detail: '订单未留存独立合同' }, { status: 404 })
+    if (url.endsWith('/template-reference')) return Response.json({ orderNo: 'OLD/A', templateCode: 'CT-OLD' })
+    return Response.json([{ ...activeReference, templateCode: 'CT-NEW' }, activeReference])
+  })
+  const { state } = await dialog(t, 'OrderContractDialog', {
+    orderNo: 'OLD/A', embedded: true, labels: {}, allowExport: true,
+  }, templateAccess)
+  await setImmediate()
+  assert.equal(requests.length, 1)
+  assert.equal(state.needsReference, true)
+  await Promise.all([state.previewReference(), state.previewReference()])
+  assert.deepEqual(requests, [
+    ['/api/admin/v1/trade/orders/OLD%2FA/contract', 'GET'],
+    ['/api/admin/v1/trade/orders/OLD%2FA/contract/template-reference', 'GET'],
+    ['/api/admin/v1/contract/templates', 'GET'],
+  ])
+  assert.deepEqual({ ...state.reference }, {
+    templateCode: 'CT-OLD', title: '参考模板', versionNo: 7, content: '模板原文 {{orderNo}}',
+  })
+  assert.equal(state.contract, undefined)
+  state.output('download')
+  state.output('print')
+  assert.equal(state.printDocument, '')
+  assert.equal(state.outputError, '')
+  state.closeReference()
+  assert.equal(state.reference, undefined)
+  assert.equal(state.error, '订单未留存独立合同')
+})
+
+test('原合同缺少正文时只用其模板编码，完整正文、无留存编码、非缺档错误或跨单响应均不查模板', async t => {
+  const archive = { orderNo: 'DD1', contractNo: 'HT1', versionNo: 2, templateCode: 'CT-OLD', content: ' ' }
+  let source = archive
+  const requests = []
+  t.mock.method(globalThis, 'fetch', async url => {
+    requests.push(url)
+    if (url.endsWith('/templates')) return Response.json([activeReference])
+    if (source === 'network') throw new TypeError()
+    if (typeof source === 'number') return Response.json({}, { status: source })
+    return Response.json(source)
+  })
+  const { state } = await dialog(t, 'OrderContractDialog', { orderNo: 'DD1', labels: {}, allowExport: true }, templateAccess)
+  await setImmediate()
+  await state.previewReference()
+  assert.equal(state.reference.versionNo, 7)
+  state.closeReference()
+  state.output('print')
+  state.output('download')
+  assert.equal(state.printDocument, '')
+  assert.equal(state.outputError, '')
+  assert.deepEqual({ ...state.contract }, archive)
+  for (source of [{ ...archive, content: '旧版正文' }, { ...archive, templateCode: '' },
+    { ...archive, orderNo: 'DD2' }, 403, 500, 'network']) {
+    await state.load()
+    await state.previewReference()
+    assert.equal(state.reference, undefined)
+  }
+  assert.deepEqual(requests.filter(url => !url.endsWith('/contract')), ['/api/admin/v1/contract/templates'])
+})
+
+test('无本单原始关联、错单、无权限、同码冲突或无生效正文均不得降级展示其他模板', async t => {
+  let link = { orderNo: 'DD1', templateCode: 'CT-OLD' }
+  let templates
+  let reads = 0
+  t.mock.method(globalThis, 'fetch', async url => {
+    if (url.endsWith('/contract')) return Response.json({}, { status: 404 })
+    if (url.endsWith('/template-reference')) {
+      if (typeof link === 'number') return Response.json({}, { status: link })
+      return Response.json(link)
+    }
+    reads++
+    return Response.json(templates)
+  })
+  const { state, session } = await dialog(t, 'OrderContractDialog', { orderNo: 'DD1', labels: {} }, templateAccess)
+  await setImmediate()
+  for (templates of [[], [activeReference, activeReference], [{ ...activeReference, templateCode: 'CT-NEW' }],
+    [{ ...activeReference, active: null }], ...[{ status: 'RETIRED' }, { status: 'DRAFT' }, { content: '' }, { versionNo: 0 }]
+      .map(change => [{ ...activeReference, active: { ...activeReference.active, ...change } }])]) {
+    await state.previewReference()
+    assert.equal(state.reference, undefined)
+    assert.match(state.referenceError, /无法唯一确定|暂无可预览/)
+  }
+  assert.equal(reads, 8)
+  for (link of [403, 404, { orderNo: 'DD2', templateCode: 'CT-OLD' }, { orderNo: 'DD1', templateCode: '  ' }]) {
+    await state.previewReference()
+    assert.equal(state.reference, undefined)
+    assert.match(state.referenceError, /无权|未查到/)
+  }
+  assert.equal(reads, 8)
+  session.staff.value.permissions = { orders: 'ALL' }
+  await nextTick()
+  assert.match(state.referenceBlock, /无权/)
+  assert.equal(state.referenceError, '')
+})
+
+test('模板参考须同时有全局订单和模板权限，撤权、关闭、换单或重查时取消两段查阅，旧响应不回显', async t => {
+  const slow = Promise.withResolvers()
+  let slowPath = ''
+  const calls = []
+  t.mock.method(globalThis, 'fetch', async (url, { signal }) => {
+    calls.push({ url, signal })
+    if (url.endsWith('/contract')) return Response.json({}, { status: 404 })
+    if (slowPath && url.endsWith(slowPath)) return slow.promise.then(value => Response.json(value))
+    return Response.json(url.endsWith('/template-reference') ? { orderNo: 'A', templateCode: 'CT-OLD' } : [activeReference])
+  })
+  const { state, inputs, session } = await dialog(t, 'OrderContractDialog', { orderNo: 'A', embedded: true, labels: {} }, templateAccess)
+  await setImmediate()
+  for (const grants of [{ orders: 'ALL' }, { 'orders.contractTemplates': 'ALL' }, { ...templateAccess, orders: 'UNIT' },
+    { ...templateAccess, 'orders.contractTemplates': 'UNIT' }]) {
+    session.staff.value.permissions = grants
+    await nextTick()
+    await state.previewReference()
+    assert.match(state.referenceBlock, /无权/)
+    assert.equal(calls.length, 1)
+  }
+  session.staff.value.permissions = templateAccess
+  await state.previewReference()
+  assert(state.reference)
+  session.staff.value.permissions = { orders: 'ALL' }
+  await nextTick()
+  assert.equal(state.reference, undefined)
+  session.staff.value.permissions = templateAccess
+  slowPath = '/template-reference'
+  const closed = state.previewReference()
+  state.close()
+  assert(calls.at(-1).signal.aborted)
+  slowPath = '/templates'
+  const refreshed = state.previewReference()
+  await setImmediate()
+  const oldList = calls.at(-1)
+  await state.load()
+  assert(oldList.signal.aborted)
+  const revoked = state.previewReference()
+  await setImmediate()
+  session.staff.value.permissions = {}
+  await nextTick()
+  assert(calls.at(-1).signal.aborted)
+  session.staff.value.permissions = templateAccess
+  const changed = state.previewReference()
+  await setImmediate()
+  const switched = calls.at(-1)
+  inputs.orderNo = 'B'
+  await setImmediate()
+  assert(switched.signal.aborted)
+  slow.resolve([activeReference])
+  await Promise.all([closed, refreshed, revoked, changed])
+  assert.equal(state.reference, undefined)
+  assert.equal(state.referenceBusy, false)
+  assert.equal(state.referenceError, '')
+  assert(calls.at(-1).url.endsWith('/B/contract'))
 })

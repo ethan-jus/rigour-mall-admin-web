@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { createServer } from 'vite'
 import { createSSRApp } from 'vue'
+import { routeLocationKey } from 'vue-router'
 import { renderToString } from 'vue/server-renderer'
 import { orderTimelineGroups } from '../src/views/orderTimeline.ts'
 import { contractCopyHtml } from '../src/views/orderContractCopy.ts'
@@ -64,7 +65,7 @@ test('手签已留档但临时链接不可用时保留留档状态，下载及�
   }
 })
 
-test('实际订单弹窗结构、合同操作与页脚按交易类型、单据许可和导出权限呈现', async t => {
+async function orderViews(t) {
   const vite = await createServer({
     server: { middlewareMode: true, hmr: false, ws: false, watch: null },
     optimizeDeps: { noDiscovery: true },
@@ -83,28 +84,116 @@ test('实际订单弹窗结构、合同操作与页脚按交易类型、单据�
     }],
   })
   t.after(() => vite.close())
-  const { default: Dialog } = await vite.ssrLoadModule('/src/views/OrderDetailDialog.vue')
   const { staff } = await vite.ssrLoadModule('virtual:order-visual-permissions')
+  return { vite, staff }
+}
+
+test('订单列表按原型排列六个分组和十五列，支付方式只展示大类，预警紧靠操作', async t => {
+  const { vite, staff } = await orderViews(t)
+  const { default: Orders } = await vite.ssrLoadModule('/src/pages/Orders.vue')
+  staff.value.permissions = { orders: 'ALL', 'orders.export': 'ALL' }
+  const stats = { orderCount: 2, pendingPaymentOrderCount: 0, paidOrderCount: 1,
+    waitingCashOrderCount: 0, waitingCreditOrderCount: 0, releasedCashOrderCount: 0, releasedCreditOrderCount: 1 }
+  const row = { ...detail.order, goods: { productName: '样本', quantity: 1 }, goodsAmount: 100, payableAmount: 85.5,
+    discountRateBps: 8550, invoiceStatus: 'ISSUED', termCode: 'COD', paymentStage: 'RELEASED', warehouseNames: ['甲仓'] }
+  const canceled = { ...row, orderNo: 'DD120002', displayStatus: null, paymentStatus: 'CANCELED', settlementMode: 'CASH',
+    paymentStage: null, termCode: 'CASH', creditDays: 0, invoiceStatus: 'NOT_APPLIED' }
+  t.mock.method(globalThis, 'fetch', async () => Response.json({ items: [row, canceled], size: 10, total: 2, page: 1, stats }))
+  const app = createSSRApp(Orders)
+  app.provide(routeLocationKey, { meta: { title: '订单列表' } })
+  app.mixin({ async serverPrefetch() {
+    if (this.$options.__name !== 'Orders') return
+    const state = this.$.setupState
+    state.labels = { ...state.labels, ...labels, payMode: { CASH: '现金支付', CREDIT: '账期支付' },
+      invoiceStatus: { ...labels.invoiceStatus, NOT_APPLIED: '未申请' }, creditDueStatus: { SETTLED: '已结清' } }
+    await state.loadPage()
+  } })
+  const html = await renderToString(app)
+  const text = s => s.replace(/<[^>]*>/g, '').trim()
+  const cells = (source, pattern) => [...source.matchAll(pattern)].map(m => text(m[1]))
+  assert.deepEqual(cells(html.match(/<nav[^>]*订单支付分组[^>]*>(.*?)<\/nav>/s)[1], /<button[^>]*>(.*?)<\/button>/gs),
+    ['全部订单2', '已取消1', '待付款 · 现金支付0', '待付款 · 账期支付0', '已支付 · 现金支付0', '已支付 · 账期支付1'])
+  assert.deepEqual(cells(html.match(/<select[^>]*>(.*?)<\/select>/s)[1], /<option[^>]*>(.*?)<\/option>/gs),
+    ['全部方式', '账期支付', '现金支付'])
+  assert.deepEqual(cells(html, /<th\b[^>]*>(.*?)<\/th>/gs),
+    ['序号', '订单编号', '下单俱乐部', '下单用户', '商品明细', '订单金额', '折扣', '应付金额', '发货仓',
+      '订单状态', '支付方式', '支付状态', '发票', '账期预警', '操作'])
+  const data = cells(html, /<td\b[^>]*>(.*?)<\/td>/gs)
+  assert.equal(data.length, 30)
+  assert.deepEqual(data.slice(6, 15), ['8.55 折', '¥85.50', '甲仓', '已完成', '账期支付', '已支付', '已开票', '已结清', '查看'])
+  assert.deepEqual(data.slice(24), ['—', '现金支付', '已取消', '未申请', '—', '查看'])
+})
+
+test('支付与账期顶部是折扣和提醒两项，补充设置保留开关与默认额度且只用底部保存', async t => {
+  const { vite, staff } = await orderViews(t)
+  const { default: Settings } = await vite.ssrLoadModule('/src/views/OrderAccountSettingsDialog.vue')
+  const rules = { version: 3, defaultTermCode: 'CASH', cashDiscount: 9.9, remindDays: 0,
+    accountLimit: 1000, cashDiscountEnabled: false, modes: [{ name: '现金', termCode: 'CASH', days: 0, enabled: true }] }
+  staff.value.permissions = { orders: 'ALL', 'orders.accountRules': 'ALL' }
+  async function render() {
+    const app = createSSRApp(Settings, { labels: { ...labels, creditRuleType: { CASH: '现金' } } })
+    app.mixin({ serverPrefetch() {
+      if (this.$options.__name !== 'OrderAccountSettingsDialog') return
+      const state = this.$.setupState
+      state.saved = rules
+      state.resetModes(rules)
+    } })
+    return renderToString(app)
+  }
+  const html = await render()
+  const card = html.match(/<section class="mall-rules".*?<\/section>/s)[0]
+  assert.deepEqual([...card.matchAll(/<label[^>]*>([^<]*)<\/label>/g)].map(m => m[1]), ['基础现金折扣（折）', '到期提醒（天）'])
+  assert.match(card, /id="ptCashDiscount"[^>]*min="1" max="10" step="0.1"[^>]*value="9.9"/)
+  assert.match(card, /id="ptRemindDays"[^>]*min="0" max="30" step="1"[^>]*value="0"/)
+  assert.match(card, /0表示不提前提醒/)
+  assert.doesNotMatch(card, /单俱乐部账期额度|启用基础现金折扣|<button/)
+  assert.match(html, /当前商城规则.*<h3[^>]*>支付与账期.*小程序支付选项预览.*补充设置.*启用基础现金折扣.*单俱乐部账期额度.*保存支付与账期/s)
+  assert.equal(html.match(/保存支付与账期/g).length, 1)
+  assert.match(card, /折扣未启用。仅修改折数不会生效/)
+  rules.cashDiscountEnabled = true
+  assert.doesNotMatch(await render(), /仅修改折数不会生效/)
+  rules.cashDiscount = 8.27
+  assert.match(await render(), /value="8.27".*保留历史折扣 8.27 折/s)
+  delete staff.value.permissions['orders.accountRules']
+  assert.doesNotMatch(await render(), /当前商城规则|保存支付与账期|补充设置/)
+})
+
+test('实际订单弹窗结构、合同操作与页脚按交易类型、单据许可和导出权限呈现', async t => {
+  const { vite, staff } = await orderViews(t)
+  const { default: Dialog } = await vite.ssrLoadModule('/src/views/OrderDetailDialog.vue')
   let current = detail
   let snapshot = contract
   let contractReads = 0
   t.mock.method(globalThis, 'fetch', async url => {
-    if (url.endsWith('/contract')) { contractReads++; return Response.json(snapshot) }
+    if (url.endsWith('/contract')) {
+      contractReads++
+      return snapshot ? Response.json(snapshot) : Response.json({ detail: '合同缺档' }, { status: 404 })
+    }
+    if (url.endsWith('/template-reference')) return Response.json({ orderNo, templateCode: 'CT-OLD' })
+    if (url.endsWith('/templates')) return Response.json([{
+      templateCode: 'CT-OLD', title: '原关联模板',
+      active: { status: 'ACTIVE', versionNo: 3, content: '<b>只读正文</b> {{orderNo}}', sealUrl: 'https://example.invalid/seal' },
+    }])
     return Response.json(current)
   })
-  async function render(grants, props = {}) {
+  async function render(grants, props = {}, preview = false) {
     staff.value.permissions = grants
     const app = createSSRApp(Dialog, { orderNo, labels, ...props })
     // SSR 不触发 mounted。只将真实组件的读单动作前移，仍执行原模板、请求和权限判断。
     app.mixin({ async serverPrefetch() {
       const state = this.$.setupState
       if (this.$options.__name === 'OrderDetailDialog') await state.loadDetail()
-      if (this.$options.__name === 'OrderContractDialog') await state.load()
+      if (this.$options.__name === 'OrderContractDialog') {
+        await state.load()
+        if (preview) await state.previewReference()
+      }
     } })
     return (await renderToString(app)).replace(/<!--[\s\S]*?-->/g, '')
   }
   const grants = { orders: 'ALL', 'orders.export': 'ALL' }
   const html = await render(grants)
+  assert.match(html, /class="order-detail-chips"[^>]*><span[^>]*>已完成<\/span><span[^>]*>账期支付<\/span><span[^>]*>已支付<\/span>/)
+  assert.match(html, /账期支付 · 15天/)
   assert.match(html, /<dialog[^>]*订单详情.*<section class="detail-section timeline-section".*已下单.*支付状态.*商品出库.*WL001.*签收时间.*service-nodes.*售后状态.*样本商品 × 2.*待审核.*开票状态.*FP001.*已开票.*<section class="contract-card".*ORDER CREDIT CONTRACT.*账期合同.*HT120001.*CT-15.*第 2 版.*账期天数.*15 天.*合同记录状态.*甲方手写签名.*手签已留档.*test-signature.*referrerpolicy="no-referrer".*查看合同.*下载合同 HTML.*打印 \/ 另存 PDF.*买家与收货信息/s)
   assert.match(html, /<footer class="reference-dialog-footer"[^>]*><small[^>]*>订单编号 DD120001<\/small><button[^>]*>关闭<\/button><button[^>]*>电子合同<\/button><\/footer>/)
   assert.doesNotMatch(html, /模拟客户手签/)
@@ -124,6 +213,18 @@ test('实际订单弹窗结构、合同操作与页脚按交易类型、单据�
   const gifts = await render({ ...grants, 'orders.afterSale': 'ALL' }, { manageAfterSales: true })
   assert.match(gifts, /同码赠品 · G1.*待回收 1 件.*已回收 0 件.*同码赠品 · G1.*待回收 待核实.*已回收 待核实/s)
   assert.doesNotMatch(await render(grants, { manageAfterSales: true }), /赠品单独核对|同码赠品/)
+  current = detail
+  const previewGrants = { ...grants, 'orders.contractTemplates': 'ALL' }
+  assert.doesNotMatch(await render(previewGrants), /查看当前模板|当前模板预览/)
+  snapshot = null
+  const denied = await render(grants)
+  assert.match(denied, /合同缺档.*无权查看当前合同模板/s)
+  assert.doesNotMatch(denied, /查看当前模板|当前模板预览/)
+  assert.match(await render(previewGrants), /合同缺档.*查看当前模板（仅供参考）/s)
+  const preview = (await render(previewGrants, {}, true)).match(/<dialog[^>]*当前模板预览[\s\S]*?<\/dialog>/)?.[0]
+  assert(preview)
+  assert.match(preview, /仅供参考.*不能作为订单合同或签署凭据.*CT-OLD.*第 3 版.*原关联模板.*&lt;b&gt;只读正文&lt;\/b&gt; {{orderNo}}.*返回订单/s)
+  assert.doesNotMatch(preview, /签名|手签|下载|打印|签署原件|电子章|test-signature|example.invalid|<a |<img|<iframe/)
   const reads = contractReads
   assert.doesNotMatch(await render(grants, { readonly: true }), /contract-card|电子合同/)
   current = { ...detail, order: { ...detail.order, settlementMode: 'CASH' } }

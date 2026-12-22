@@ -224,13 +224,13 @@ test('在售操作缺少对应单据授权时不打开编辑、删除或详情',
   }
 })
 
-test('在售仅菜单和促销查看时拒绝写入、导入模板与导出，受限范围不能代替全局权限', async t => {
+test('在售菜单仅有个人范围促销、导入、新增和编辑时不能操作全局货架', async t => {
   const seen = []
   t.mock.method(globalThis, 'fetch', async (url, init) => {
     seen.push([url, init?.method ?? 'GET'])
     return Response.json({ items: [], page: 1, size: 10, total: 0 })
   })
-  const grants = { onSale: 'ALL', 'onSale.promotions': 'ALL', 'onSale.import': 'ALL', 'onSale.create': 'SELF', 'onSale.edit': 'SELF' }
+  const grants = { onSale: 'ALL', 'onSale.promotions': 'SELF', 'onSale.import': 'SELF', 'onSale.create': 'SELF', 'onSale.edit': 'SELF' }
   const { state } = await mount(t, 'pages/OnSale', {}, grants)
   const { state: promotions } = await mount(t, 'views/PromotionManager', { labels }, grants)
   seen.length = 0
@@ -258,7 +258,7 @@ test('在售概览按已发布品类和在售池统计，停售商品数量包�
   assert.deepEqual(state.cards.map(card => card.foot), ['已发布品类', '已引入在售池', '小程序可见 6 个', '停售 / 待发布'])
 })
 
-test('已生效的买赠需要编辑和生效两项全局权限，旧接口多给的动作不能改变线上配置', async t => {
+test('促销按钮权限独立于货架操作，服务端未授权的动作仍不可用', async t => {
   const active = { ...promotion, status: 'ACTIVE', allowedActions: ['EDIT', 'DISABLE_DEFAULT', 'DEACTIVATE'] }
   const ordinary = { ...active, ruleType: 'PRODUCT_GIFT', allowedActions: ['EDIT', 'DELETE'] }
   const requests = []
@@ -266,9 +266,9 @@ test('已生效的买赠需要编辑和生效两项全局权限，旧接口多�
     requests.push([url, init?.method ?? 'GET'])
     return Response.json({ items: [ordinary], total: 1, size: 10, page: 1, defaultPromotion: active })
   })
-  const grants = { onSale: 'ALL', 'onSale.promotions': 'ALL', 'onSale.edit': 'ALL',
-    'onSale.delete': 'ALL', 'onSale.status': 'SELF' }
-  const { state } = await mount(t, 'views/PromotionManager', { labels }, grants)
+  const shelfOnly = { onSale: 'ALL', 'onSale.create': 'ALL', 'onSale.edit': 'ALL',
+    'onSale.delete': 'ALL', 'onSale.status': 'ALL' }
+  const { state } = await mount(t, 'views/PromotionManager', { labels }, shelfOnly)
   requests.length = 0
   assert.equal(state.canToggleDefault, false)
   assert.equal(state.canSaveDefault, false)
@@ -279,14 +279,21 @@ test('已生效的买赠需要编辑和生效两项全局权限，旧接口多�
   state.open({ kind: 'delete', rule: ordinary })
   assert.equal(state.view.kind, 'list')
   assert.deepEqual(requests, [])
-  assert.equal(state.canOperate({ ...ordinary, status: 'DRAFT' }, 'EDIT', 'onSale.edit'), true)
-  const { state: publisher } = await mount(t, 'views/PromotionManager', { labels },
-    { ...grants, 'onSale.status': 'ALL' })
+  const grants = { onSale: 'ALL', 'onSale.promotions': 'ALL' }
+  const { state: publisher } = await mount(t, 'views/PromotionManager', { labels }, grants)
   assert.equal(publisher.canToggleDefault, true)
   assert.equal(publisher.canSaveDefault, true)
   assert.equal(publisher.defaultActionAllowed, true)
-  assert.equal(publisher.canOperate(ordinary, 'EDIT', 'onSale.edit'), true)
-  assert.equal(publisher.canOperate({ ...ordinary, allowedActions: [] }, 'EDIT', 'onSale.edit'), false)
+  assert.equal(publisher.canOperate(ordinary, 'EDIT'), true)
+  assert.equal(publisher.canOperate(ordinary, 'DELETE'), false)
+  assert.equal(publisher.canOperate({ ...ordinary, status: 'DRAFT', activatedAt: null }, 'DELETE'), true)
+  assert.equal(publisher.canOperate({ ...ordinary, allowedActions: [] }, 'EDIT'), false)
+  publisher.open({ kind: 'create' })
+  assert.equal(publisher.view.kind, 'create')
+  const { state: shelf } = await mount(t, 'pages/OnSale', {}, grants)
+  shelf.openDialog({ kind: 'create' })
+  assert.equal(shelf.dialog, null)
+  assert.deepEqual(shelf.actionsFor({ allowedActions: ['PUBLISH'] }), [])
 })
 
 test('在售新增和编辑提交时重新核对发布权限，不能通过表单改写商品状态', async t => {
@@ -307,6 +314,25 @@ test('在售新增和编辑提交时重新核对发布权限，不能通过表�
   state.save({ status: 'ON_SALE' })
   await setImmediate()
   assert.deepEqual(writes, [])
+})
+
+test('仅有在售和导入权限时可打开模板与新增导入，不能单条新增、覆盖或发布', async t => {
+  t.mock.method(globalThis, 'fetch', async () => Response.json({ items: [], page: 1, size: 10, total: 0 }))
+  const grants = { onSale: 'ALL', 'onSale.import': 'ALL' }
+  const { state: page } = await mount(t, 'pages/OnSale', {}, grants)
+  assert.equal(page.canImport, true)
+  page.openDialog({ kind: 'create' })
+  assert.equal(page.dialog, null)
+  assert.deepEqual(page.actionsFor({ allowedActions: ['EDIT', 'PUBLISH'] }), [])
+  const props = { labels: { importMode: { CREATE_ONLY: '新增', CREATE_OR_UPDATE: '新增与更新' },
+    duplicate: { SKIP: '跳过', OVERWRITE: '覆盖' } }, canEdit: false, templateBusy: false }
+  const { state } = await mount(t, 'views/ListingImportDialog', props, grants)
+  assert.equal(state.canImport, true)
+  assert.deepEqual(state.options.modes.map(([code]) => code), ['CREATE_ONLY'])
+  assert.deepEqual(state.options.strategies.map(([code]) => code), ['SKIP'])
+  const { state: createOnly } = await mount(t, 'views/ListingImportDialog', props,
+    { onSale: 'ALL', 'onSale.create': 'ALL' })
+  assert.equal(createOnly.canImport, false)
 })
 
 test('在售导入复核菜单与全局编辑权限，过期弹窗不能继续覆盖', async t => {
@@ -482,4 +508,62 @@ test('在售新增默认待发布，选品前和未授权直接发布均禁止�
   assert.deepEqual(saved[0].imageFileKeys, ['main'])
   assert.equal(saved[0].skuCode, item.skuCode)
   assert.equal(saved[0].status, 'PENDING')
+})
+
+test('买赠空金额按不限保存，新增和编辑清空名称都用所选商品及当前数量生成名称', async t => {
+  const records = []
+  const goods = { productName: '球杆', skus: [{ ...gift, defaultPackQty: 6 }] }
+  t.mock.method(globalThis, 'fetch', async () => Response.json([goods]))
+  for (const rule of [null, { ...promotion, name: '旧名称', ruleType: 'PRODUCT_GIFT', condition: gift }]) {
+    const { state } = await mount(t, 'views/PromotionEditor', {
+      formId: 'TEST', ruleType: 'PRODUCT_GIFT', labels, busy: false, rule, onSave: draft => records.push(draft),
+    })
+    state.condition = { ...gift, quantity: 3 }
+    state.gift = { ...gift, quantity: 1 }
+    state.name = ' '
+    state.inputAmount({ target: { value: '' } })
+    state.save()
+    assert.equal(records.at(-1).name, '球杆满3送1')
+    assert.equal(records.at(-1).minOrderAmount, 0)
+    state.name = '  活动一  '
+    state.inputAmount({ target: { value: '12345678901234567.1234' } })
+    state.save()
+    assert.equal(records.at(-1).name, '活动一')
+    assert.equal(records.at(-1).minOrderAmount, '12345678901234567.1234')
+    const count = records.length
+    for (const invalid of ['-1', '0.00001', '100000000000000000']) {
+      state.amount = invalid
+      state.save()
+    }
+    state.amount = 0
+    state.name = '字'.repeat(121)
+    state.save()
+    assert.equal(records.length, count)
+  }
+  assert.equal(records.length, 4)
+})
+
+test('默认满额赠仍要求正金额，等值金额不算修改，超长商品名称需另填规则名', async t => {
+  const saved = []
+  t.mock.method(globalThis, 'fetch', async () => Response.json([{ productName: '字'.repeat(120), skus: [{ ...gift, defaultPackQty: 6 }] }]))
+  const { state } = await mount(t, 'views/PromotionEditor', {
+    formId: 'TEST', ruleType: 'DEFAULT_GIFT', labels, busy: false, rule: promotion, onSaveDefault: draft => saved.push(draft),
+  })
+  state.amount = '120.0000'
+  assert.equal(state.defaultChanged, false)
+  for (const value of ['', '0', '0.0000']) {
+    state.amount = value
+    state.save()
+  }
+  assert.equal(saved.length, 0)
+  state.amount = '0.0001'
+  state.save()
+  assert.equal(saved[0].minOrderAmount, 0.0001)
+  const { state: edit, toast } = await mount(t, 'views/PromotionEditor', {
+    formId: 'TEST', ruleType: 'PRODUCT_GIFT', labels, busy: false, rule: null, onSave: draft => saved.push(draft),
+  })
+  edit.condition = edit.gift = { ...gift }
+  edit.save()
+  assert.equal(saved.length, 1)
+  assert.match(toast.currentToast.value.message, /名称不能超过/)
 })

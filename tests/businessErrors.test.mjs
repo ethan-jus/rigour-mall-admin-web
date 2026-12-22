@@ -125,3 +125,49 @@ test('全局组件以纯文本展示订单异常，弱网及无效响应有中�
   mock.mock.mockImplementation(async () => new Response('broken response'))
   assert.match(await load(), /服务响应/)
 })
+
+test('订单关联的业务原因编号按字符串保留，提示仅显示中文，兼容旧版本响应', async t => {
+  const detail = '请先确认当前模板的待生效版本'
+  const mock = t.mock.method(globalThis, 'fetch', async () => problem(409, {
+    code: 'STATE_CONFLICT', reason: 'TEMPLATE_UNCONFIRMED', reasonCode: '74000008', detail,
+  }))
+  await assert.rejects(getOrderContract('DD01'), error => {
+    assert.equal(error.status, 409)
+    assert.equal(error.code, 'STATE_CONFLICT')
+    assert.equal(error.reasonCode, '74000008')
+    assert.equal(error.reason, 'TEMPLATE_UNCONFIRMED')
+    assert.equal(error.message, detail)
+    return true
+  })
+  for (const invalid of [{}, { reason: 'bad key', reasonCode: '123' }, { reason: 'BAD', reasonCode: 10000000 }]) {
+    mock.mock.mockImplementation(async () => problem(409, { code: 'STATE_CONFLICT', detail, ...invalid }))
+    await assert.rejects(getOrderContract('DD01'), error => {
+      assert.equal(error.reasonCode, undefined)
+      assert.equal(error.reason, undefined)
+      assert.equal(error.message, detail)
+      return true
+    })
+  }
+})
+
+test('图片与合同存储异常按登记原因提示，未知原因和不匹配的编号不能泄露存储服务原文', async t => {
+  const internal = '私有对象地址 https://storage.invalid/file?sign=private'
+  const mock = t.mock.method(globalThis, 'fetch')
+  for (const [status, code, reasonCode, reason, message] of [
+    [503, 'OBJECT_STORAGE_UNAVAILABLE', '71000216', 'CONTRACT_ARCHIVE_UNAVAILABLE', '合同归档暂不可用，请稍后再试或更换支付方式'],
+    [503, 'OBJECT_STORAGE_UNAVAILABLE', '73000028', 'LISTING_PUBLISH_STORAGE_UNAVAILABLE', '商品图片服务暂不可用，请稍后再发布'],
+    [503, 'OBJECT_STORAGE_UNAVAILABLE', '73000042', 'LISTING_IMAGE_SERVICE_UNAVAILABLE', '商品图片服务暂不可用，请稍后重试'],
+    [503, 'OBJECT_STORAGE_UNAVAILABLE', '73000054', 'LISTING_UPLOAD_REJECTED', '商品效果图上传暂不可用，请稍后重试'],
+    [503, 'OBJECT_STORAGE_UNAVAILABLE', '73000055', 'LISTING_UPLOAD_UNAVAILABLE', '商品效果图上传失败，请稍后重试'],
+    [502, 'OBJECT_STORAGE_UPSTREAM_FAILURE', '73000056', 'LISTING_UPLOAD_UPSTREAM_FAILURE', '商品效果图上传失败，请稍后重试'],
+    [503, 'OBJECT_STORAGE_UNAVAILABLE', '73000057', 'LISTING_UPLOAD_BUSY', '商品效果图上传繁忙，请稍后重试'],
+    [503, 'OBJECT_STORAGE_UNAVAILABLE', '73000058', 'LISTING_PREVIEW_UNAVAILABLE', '商品图片预览地址暂不可用，请稍后重新上传'],
+  ]) {
+    mock.mock.mockImplementation(async () => problem(status, { code, reason, reasonCode, detail: internal }))
+    await assert.rejects(getOrderContract('DD01'), { status, reason, reasonCode, message })
+    for (const overrides of [{ reason: 'UNKNOWN' }, { reasonCode: Number(reasonCode) }, { reasonCode: '99999999' }]) {
+      mock.mock.mockImplementation(async () => problem(status, { code, reason, reasonCode, detail: internal, ...overrides }))
+      await assert.rejects(getOrderContract('DD01'), { status, message: '系统繁忙，请稍后重试' })
+    }
+  }
+})

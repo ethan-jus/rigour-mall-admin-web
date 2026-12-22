@@ -3,9 +3,9 @@ import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vu
 import { formatCatalogTime } from '../api/catalogTime'
 import { ApiError, newRequestKey } from '../api/http'
 import {
-  chipTone, paymentModeLabel, formatOrderAmount, formatOrderDiscount, invoiceStatusCode, loadOrderLabels, orderLabels, shippingWarehouses, statusText,
+  chipTone, formatOrderAmount, formatOrderDiscount, invoiceStatusCode, loadOrderLabels, orderLabels, shippingWarehouses, statusText,
 } from '../api/orderDisplay'
-import { deleteOrder, exportOrders, getOrderView, orderTabMatches, pendingReviews, type OrderFilters, type OrderPage, type OrderSummary, type OrderPaymentStatus, type SettlementMode } from '../api/orders'
+import { canceledOrderCount, deleteOrder, exportOrders, getOrderView, orderTabMatches, pendingReviews, type OrderFilters, type OrderPage, type OrderSummary, type OrderPaymentStatus, type SettlementMode } from '../api/orders'
 import { daysUntilDue, getAccountRules, riskStage, type AccountRules } from '../api/orderSettings'
 import { useOrderRead } from '../views/useOrderRead'
 import EditorDialog from '../components/EditorDialog.vue'
@@ -21,17 +21,20 @@ import { canOpenOrder, type OrderMode } from '../views/orderSales'
 import OrderAccountSettingsDialog from '../views/OrderAccountSettingsDialog.vue'
 import CashDiscountDialog from '../views/CashDiscountDialog.vue'
 
+type TabStats = OrderPage['stats'] & { canceledOrderCount?: number }
+
 interface OrderTab {
   /** 当前页签限定的支付方式。 */
   mode?: SettlementMode
   /** 实际支付状态，与履约状态和放行阶段无关。 */
   paymentStatus?: OrderPaymentStatus
-  /** 后端按当前授权范围汇总的订单数。 */
-  total: keyof OrderPage['stats']
+  /** 基础筛选在授权范围内的分组计数。 */
+  total: keyof TabStats
 }
 
 const allOrders: OrderTab = { total: 'orderCount' }
 const groups: OrderTab[] = [
+  { paymentStatus: 'CANCELED', total: 'canceledOrderCount' },
   { mode: 'CASH', paymentStatus: 'UNPAID', total: 'waitingCashOrderCount' },
   { mode: 'CREDIT', paymentStatus: 'UNPAID', total: 'waitingCreditOrderCount' },
   { mode: 'CASH', paymentStatus: 'PAID', total: 'releasedCashOrderCount' },
@@ -40,8 +43,10 @@ const groups: OrderTab[] = [
 const labels = shallowRef(orderLabels({}))
 const dictTask = useTask()
 const tabs = computed(() => [allOrders, ...groups.filter(tab =>
-  tab.mode && tab.paymentStatus && labels.value.payMode[tab.mode] && labels.value.paymentStatus[tab.paymentStatus],
+  tab.paymentStatus && labels.value.paymentStatus[tab.paymentStatus] && (!tab.mode || labels.value.payMode[tab.mode]),
 )])
+// 列表筛选先账期后现金，页签仍按待支付现金、待支付账期、已支付现金、已支付账期排列。
+const paymentModes = computed(() => (['CREDIT', 'CASH'] as const).filter(mode => labels.value.payMode[mode]))
 function loadLabels() {
   void dictTask.run(async () => {
     labels.value = await loadOrderLabels()
@@ -71,7 +76,7 @@ function rulesSaved(rules: AccountRules) {
   accountRules.value = rules
 }
 const applied = shallowRef<OrderFilters>({})
-const tabStats = shallowRef<OrderPage['stats']>()
+const tabStats = shallowRef<TabStats>()
 const canReadAfterSales = computed(() => can('orders') && can('orders.afterSale'))
 const pendingSummary = computed(() => canReadAfterSales.value ? pendingReviews(table.value?.stats) : undefined)
 const canExportList = computed(() => can('orders') && can('orders.export') && !loading.value && !exporting.value &&
@@ -131,7 +136,7 @@ function loadPage(page = lastPage, refresh = false, turn?: PageTurn) {
         )
         if (signal.aborted) continue
         overview.value = totals
-        tabStats.value = stats
+        tabStats.value = { ...stats, canceledOrderCount: canceledOrderCount(stats) }
         pageTurn = undefined
         table.value = result
         lastPage = result.page
@@ -325,13 +330,13 @@ onMounted(() => {
           <span>支付方式</span>
           <select v-model="filters.settlementMode">
             <option :value="undefined">全部方式</option>
-            <option v-for="(label, code) in labels.payMode" :key="code" :value="code">{{ label }}</option>
+            <option v-for="mode in paymentModes" :key="mode" :value="mode">{{ labels.payMode[mode] }}</option>
           </select>
         </label>
         <label class="field">
           <span>支付状态</span>
           <select v-model="filters.paymentStatus">
-            <option :value="undefined">全部支付状态</option>
+            <option :value="undefined">全部状态</option>
             <option v-for="(label, code) in labels.paymentStatus" :key="code" :value="code">{{ label }}</option>
           </select>
         </label>
@@ -367,7 +372,7 @@ onMounted(() => {
           :aria-pressed="activeTab === tab" :disabled="!orderTabMatches(applied, tab)"
           :title="!orderTabMatches(applied, tab) ? '请先调整支付方式或支付状态筛选' : undefined" @click="selectTab(tab)"
         >
-          <template v-if="tab.paymentStatus && tab.mode">{{ labels.paymentStatus[tab.paymentStatus] }} · {{ labels.payMode[tab.mode] }}</template>
+          <template v-if="tab.paymentStatus">{{ labels.paymentStatus[tab.paymentStatus] }}<template v-if="tab.mode"> · {{ labels.payMode[tab.mode] }}</template></template>
           <template v-else>全部订单</template>
           <span v-if="tabStats?.[tab.total] != null" class="tab-count">{{ tabStats[tab.total] }}</span>
         </button>
@@ -395,18 +400,18 @@ onMounted(() => {
           <table class="data-table order-list-table">
             <colgroup>
               <col style="width: 32px" /><col style="width: 11.5%" /><col style="width: 6.75%" /><col style="width: 6%" />
-              <col /><col span="2" style="width: 7%" /><col style="width: 6%" />
-              <col style="width: 7.5%" /><col style="width: 5%" /><col style="width: 7%" />
-              <col style="width: 6.25%" /><col style="width: 6%" /><col style="width: 7%" />
+              <col /><col style="width: 7%" /><col style="width: 5%" /><col style="width: 7%" />
+              <col style="width: 6.25%" /><col span="2" style="width: 7%" /><col span="2" style="width: 6%" />
+              <col style="width: 7.5%" />
               <col style="width: var(--pin-right)" />
             </colgroup>
             <thead>
               <tr>
                 <th scope="col">序号</th><th scope="col">订单编号</th><th scope="col">下单俱乐部</th>
                 <th scope="col">下单用户</th><th scope="col">商品明细</th><th scope="col">订单金额</th>
-                <th scope="col">支付方式</th><th scope="col">支付状态</th>
-                <th scope="col" :title="accountTask.error.value">账期预警</th><th scope="col">折扣</th><th scope="col">应付金额</th>
-                <th scope="col">发货仓</th><th scope="col">发票</th><th scope="col" class="state-cell">订单状态</th>
+                <th scope="col">折扣</th><th scope="col">应付金额</th><th scope="col">发货仓</th>
+                <th scope="col">订单状态</th><th scope="col">支付方式</th><th scope="col">支付状态</th>
+                <th scope="col">发票</th><th scope="col" :title="accountTask.error.value">账期预警</th>
                 <th scope="col" class="op-cell">操作</th>
               </tr>
             </thead>
@@ -432,21 +437,6 @@ onMounted(() => {
                   <button v-if="canRun(order, 'VIEW_ORDER')" type="button" class="link-btn" @click="openDetail(order)">完整明细</button>
                 </td>
                 <td class="money">{{ formatOrderAmount(order.goodsAmount) }}</td>
-                <td><span class="chip" :class="chipTone(order.settlementMode)">{{ paymentModeLabel(labels, order.settlementMode, order.termCode, order.creditDays) }}</span></td>
-                <td><span class="chip" :class="chipTone(order.paymentStatus)">{{ statusText(labels.paymentStatus, order.paymentStatus) }}</span></td>
-                <td class="order-warning-cell">
-                  <template v-for="warning in [creditWarning(order)]" :key="order.orderNo">
-                    <small v-if="warning && order.dueDate" class="order-cell-note">{{ order.dueDate }} 到期</small>
-                    <span v-if="warning" class="order-warning" :style="{ '--warning-color': warning.color }" :title="order.dueDate || undefined">
-                      <i v-if="warning.color" aria-hidden="true" />{{ warning.label }} <small v-if="warning.days">{{ warning.days }}</small>
-                    </span>
-                    <span v-else class="order-warning">—</span>
-                    <button v-if="warning?.overdueDays && canRun(order, 'VIEW_ORDER')" type="button" class="link-btn review-link"
-                      @click="review = { orderNo: order.orderNo, overdueDays: warning.overdueDays }">
-                      内部 · 逾期90天人工法务评估
-                    </button>
-                  </template>
-                </td>
                 <td class="order-discount-cell">
                   <b :class="{ 'order-discount': order.discountRateBps != null && order.discountRateBps < 10000 }">
                     {{ order.discountSource === 'NONE' ? statusText(labels.discountSource, order.discountSource) : formatOrderDiscount(order.discountRateBps, labels.discountSource) }}
@@ -460,10 +450,25 @@ onMounted(() => {
                     :class="warehouse === '-' ? 'chip-muted' : 'chip-brand'"
                   >{{ warehouse }}</span>
                 </td>
+                <td><span class="chip" :class="chipTone(order.displayStatus)">{{ statusText(labels.orderStatus, order.displayStatus) }}</span></td>
+                <td><span class="chip" :class="chipTone(order.settlementMode)">{{ statusText(labels.payMode, order.settlementMode) }}</span></td>
+                <td><span class="chip" :class="chipTone(order.paymentStatus)">{{ statusText(labels.paymentStatus, order.paymentStatus) }}</span></td>
                 <td>
                   <span class="chip" :class="chipTone(order.invoiceStatus)">{{ statusText(labels.invoiceStatus, invoiceStatusCode(order.invoiceStatus)) }}</span>
                 </td>
-                <td class="state-cell"><span class="chip" :class="chipTone(order.displayStatus)">{{ statusText(labels.orderStatus, order.displayStatus) }}</span></td>
+                <td class="order-warning-cell">
+                  <template v-for="warning in [creditWarning(order)]" :key="order.orderNo">
+                    <small v-if="warning && order.dueDate" class="order-cell-note">{{ order.dueDate }} 到期</small>
+                    <span v-if="warning" class="order-warning" :style="{ '--warning-color': warning.color }" :title="order.dueDate || undefined">
+                      <i v-if="warning.color" aria-hidden="true" />{{ warning.label }} <small v-if="warning.days">{{ warning.days }}</small>
+                    </span>
+                    <span v-else class="order-warning">—</span>
+                    <button v-if="warning?.overdueDays && canRun(order, 'VIEW_ORDER')" type="button" class="link-btn review-link"
+                      @click="review = { orderNo: order.orderNo, overdueDays: warning.overdueDays }">
+                      内部 · 逾期90天人工法务评估
+                    </button>
+                  </template>
+                </td>
                 <td class="op-cell">
                   <div class="order-row-actions">
                     <button v-if="canRun(order, 'VIEW_ORDER')" type="button" class="link-btn" @click="openDetail(order)">查看</button>
@@ -518,7 +523,7 @@ onMounted(() => {
 @container (width < 950px) {
   .order-scroll-hint { display: block; }
 }
-/* 状态列偏移与操作列共用同一宽度，商品明细吸收余量，长文本不得撑开表格。 */
+/* 仅固定操作列，三列状态随表格连续滚动，商品明细吸收余量。 */
 .order-list-table { min-width: 950px; table-layout: fixed; --pin-right: max(68px, 7cqi); }
 .order-list-table th, .order-list-table td { padding-inline: 4px; white-space: normal; overflow-wrap: anywhere; }
 .order-list-table .money, .order-number strong, .order-discount-cell b { font-size: clamp(11px, 1cqi, 12px); letter-spacing: -.15px; }
@@ -529,7 +534,6 @@ onMounted(() => {
 .order-list-table .op-cell { position: sticky; }
 .order-list-table .empty-state { position: sticky; left: 0; width: fit-content; }
 .order-list-table:not(:has(.order-row-actions > button:nth-child(2))) { --pin-right: max(46px, 4cqi); }
-@media (max-width: 620px) { .order-list-table .state-cell { position: static; box-shadow: none; } }
 .order-toolbar, .order-toolbar-buttons, .order-row-actions { display: flex; flex-wrap: wrap; gap: 7px; }
 .order-toolbar { align-items: center; justify-content: space-between; padding: 12px 16px; background: var(--surface-2); }
 .tab-count { margin-left: 4px; padding: 2px 6px; border-radius: 99px; background: var(--brand-soft); color: var(--brand-ink); font-size: 10px; }

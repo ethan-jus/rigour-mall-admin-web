@@ -3,7 +3,7 @@ import { computed, onMounted, ref } from 'vue'
 import { toast } from '../toast'
 import { formatOrderAmount, statusText, type OrderLabels } from '../api/orderDisplay'
 import {
-  baseTerm, checkoutDraft, checkoutValues, getAccountRules, saveAccountRules, saveRisk, validateTerms,
+  baseTerm, checkoutDraft, checkoutValues, getAccountRules, isCashDiscountStep, saveAccountRules, saveRisk, validateTerms,
   type AccountRules, type CheckoutEditor, type RiskSettings, type TermOption,
 } from '../api/orderSettings'
 import { useOrderRead } from './useOrderRead'
@@ -24,8 +24,12 @@ const saved = ref<AccountRules>()
 const pricing = ref<CheckoutEditor>()
 const preview = computed(() => {
   if (!pricing.value) return {}
-  try { return { values: checkoutValues(pricing.value) } }
+  try { return { values: checkoutValues(pricing.value, saved.value?.cashDiscount) } }
   catch (cause) { return { error: (cause as Error).message } }
+})
+const keepingLegacyDiscount = computed(() => {
+  const original = saved.value?.cashDiscount
+  return original != null && !isCashDiscountStep(original) && Number(pricing.value?.cashDiscount) === original
 })
 const modes = ref<TermOption[]>([])
 const preferred = ref(-1)
@@ -63,7 +67,9 @@ function title(mode: TermOption) {
 
 const verifiedTemplates = computed(() => can('orders.contractTemplates') ? contracts.value?.templates : undefined)
 function templateFor(mode: TermOption) {
-  return mode.templateCode ? verifiedTemplates.value?.find(entry => entry.templateCode === mode.templateCode && !entry.readOnly) : undefined
+  if (!mode.templateCode || mode.termCode === 'CASH') return
+  const matches = verifiedTemplates.value?.filter(entry => entry.templateCode === mode.templateCode && !entry.readOnly)
+  return matches?.length === 1 ? matches[0] : undefined
 }
 
 // 只管账期时依赖服务端就绪标识。具备合同权限时以刚刷新的模板为准，刷新失败不能复用旧值。
@@ -73,7 +79,7 @@ function readyFromRules(mode: TermOption) {
 }
 
 function templateState(mode: TermOption) {
-  if (mode.termCode === 'CASH') return '无需合同'
+  if (mode.termCode === 'CASH') return '即时付款 · 无账期合同'
   if (!mode.templateCode) return mode.termCode ? '未关联合同模板' : '保存后生成合同模板'
   if (readyFromRules(mode)) return '合同已生效'
   if (!can('orders.contractTemplates') && saved.value?.contractReadyTerms) return '待配置合同'
@@ -84,6 +90,13 @@ function templateState(mode: TermOption) {
 
 function missingContract(mode: TermOption) {
   return mode.termCode !== 'CASH' && !readyFromRules(mode) && templateFor(mode)?.active?.status !== 'ACTIVE'
+}
+
+function paymentPreview(mode: TermOption) {
+  const label = (mode.termCode === 'CASH' ? '即时付款 · ' : '') + mode.days + '天'
+  const preferredLabel = modes.value[preferred.value] === mode ? ' · 默认' : ''
+  const pending = missingContract(mode) && (verifiedTemplates.value || !mode.templateCode || saved.value?.contractReadyTerms)
+  return label + preferredLabel + (pending ? ' · 待合同生效' : missingContract(mode) ? ' · 生效状态未核实' : '')
 }
 
 function canPrefer(mode: TermOption) {
@@ -165,7 +178,7 @@ function save() {
   }
   void run(async () => {
     const next = isRisk ? await saveRisk(current.version, risk.value!)
-      : await saveAccountRules(current.version, modes.value, preferred.value, pricing.value)
+      : await saveAccountRules(current.version, modes.value, preferred.value, pricing.value, current.cashDiscount)
     saved.value = next
     if (isRisk) risk.value = { ...next.risk }
     else {
@@ -192,9 +205,33 @@ onMounted(load)
     <OrderTemplateSettings v-if="can('orders.contractTemplates')" v-show="tab === 'contracts'" ref="contracts" :labels="labels" :terms="saved?.modes" />
     <template v-if="tab !== 'contracts' && can('orders.accountRules')">
       <fieldset v-if="saved && tab === 'rules'" class="policy" :disabled="locked">
+        <section v-if="pricing" class="mall-rules" aria-labelledby="mall-rules-title">
+          <h4 id="mall-rules-title">当前商城规则</h4>
+          <div class="mall-rule-grid">
+            <div class="form-item">
+              <label for="ptCashDiscount">基础现金折扣（折）</label>
+              <input id="ptCashDiscount" type="number" inputmode="decimal" :min="keepingLegacyDiscount ? 0.01 : 1" max="10"
+                :step="keepingLegacyDiscount ? 'any' : '0.1'" required :value="pricing.cashDiscount"
+                aria-describedby="ptCashNote" @input="pricing.cashDiscount = ($event.target as HTMLInputElement).value" />
+              <small id="ptCashNote">现金支付到手价折扣，1至10折，步长0.1。账期订单不叠加现金折扣。<template v-if="pricing.cashDiscountEnabled">改动随底部保存生效。</template>
+                <strong v-else>折扣未启用。仅修改折数不会生效，请在下方补充设置中开启并保存。</strong>
+                <span v-if="keepingLegacyDiscount">当前保留历史折扣 {{ saved.cashDiscount }} 折，修改其他设置不会改变此值。</span>
+              </small>
+            </div>
+            <div class="form-item">
+              <label for="ptRemindDays">到期提醒（天）</label>
+              <input id="ptRemindDays" type="number" inputmode="numeric" min="0" max="30" step="1" required
+                :value="pricing.remindDays" aria-describedby="ptRemindNote"
+                @input="pricing.remindDays = ($event.target as HTMLInputElement).value" />
+              <small id="ptRemindNote">账期到期前提醒天数，0表示不提前提醒，最长30天。改动随底部保存生效。</small>
+            </div>
+          </div>
+          <p v-if="preview.error" role="alert">{{ preview.error }}</p>
+        </section>
+        <p v-else>当前服务暂不支持修改商城规则。</p>
         <header class="intro">
-          <div><h3>支付与账期</h3><p>现金与货到付款为基础方式。信用账期可新增、删除，保存后仅对新订单生效。</p></div>
-          <span class="chip chip-brand">线上最长30天</span>
+          <div><h3>支付与账期</h3><p>现金与货到付款为基础方式，信用账期支持新增和删除。变更先保存在本窗口草稿，点击底部保存后生效，历史订单和合同不追改。</p></div>
+          <span class="policy-tag">线上最长30天</span>
         </header>
         <div class="toolbar">
           <p>信用账期可配置 1–30 天，每个天数保留一个档位。货到付款和信用账期均从北京时间下单日按自然日起算。</p>
@@ -244,43 +281,39 @@ onMounted(load)
             <div class="contract-state">
               <small :class="{ pending: missingContract(mode) }">{{ templateState(mode) }}</small>
               <small v-if="missingContract(mode) && (verifiedTemplates || !mode.templateCode || (!can('orders.contractTemplates') && saved?.contractReadyTerms))" class="pending">{{ mode.enabled ? '无生效合同，小程序暂不可选' : '合同生效后可启用' }}</small>
-              <button v-if="mode.termCode !== 'CASH' && mode.templateCode && can('orders.contractTemplates')" class="btn btn-sm btn-soft" @click="openTemplate(mode.templateCode)">配置合同</button>
+              <button v-if="mode.templateCode && templateFor(mode)" class="btn btn-sm btn-soft" @click="openTemplate(mode.templateCode)">
+                {{ missingContract(mode) ? '去配置' : '查看配置' }}
+              </button>
             </div>
           </article>
         </div>
         <section class="preview">
           <h4>小程序支付选项预览</h4>
-          <div class="options">
+          <p v-if="!enabled.length">当前没有启用选项，保存前至少启用一种支付方式。</p>
+          <div v-else class="options">
             <div v-for="row in enabled" :key="row.termCode || 'draft-' + row.days" :class="{ active: modes[preferred] === row && canPrefer(row) }">
-              <i /><div><strong>{{ title(row) }}</strong><small>{{ row.days }}天{{ modes[preferred] === row ? ' · 默认' : '' }}{{ row.termCode === 'CASH' ? ' · 即时付款' : missingContract(row) && (verifiedTemplates || !row.templateCode) ? ' · 暂不可选' : ' · ' + templateState(row) }}</small></div>
+              <i /><div><strong>{{ title(row) }}</strong><small>{{ paymentPreview(row) }}</small></div>
             </div>
           </div>
           <p>实际可选项还需核对下单资格、授信及已签合同版本。个人用户仅支持微信即时支付。</p>
         </section>
-        <section class="preview">
-          <h4>商城规则</h4>
-          <div v-if="pricing" class="reference">
+        <section v-if="pricing" class="preview">
+          <h4>补充设置</h4>
+          <div class="reference">
             <article>
               <label><input v-model="pricing.cashDiscountEnabled" type="checkbox" />启用基础现金折扣</label>
-              <label>基础现金折扣<input v-model="pricing.cashDiscount" inputmode="decimal" aria-label="基础现金折扣" />折</label>
               <small>10 折为原价。启用后与俱乐部等级优惠择优，不叠加。保存不改变已下单金额。</small>
             </article>
             <article>
               <label>单俱乐部账期额度<input v-model="pricing.accountLimit" inputmode="decimal" aria-label="单俱乐部账期额度" />元</label>
               <small>作为新增授信的默认额度，不自动授信，已有授信保持不变。</small>
             </article>
-            <article>
-              <label>到期提醒<input v-model="pricing.remindDays" inputmode="numeric" aria-label="到期提醒" />天</label>
-              <small>可提前 0 至 30 天提醒，填 0 表示到期当天提醒。</small>
-            </article>
           </div>
-          <p v-if="preview.error" role="alert">{{ preview.error }}</p>
-          <p v-else-if="preview.values" aria-live="polite">
+          <p v-if="preview.values" aria-live="polite">
             当前设置 · 基础现金折扣{{ preview.values.cashDiscountEnabled ? preview.values.cashDiscount + '折' : '未启用' }}
             · 新增授信默认额度 {{ formatOrderAmount(preview.values.accountLimit) }}
             · {{ preview.values.remindDays ? '到期前' + preview.values.remindDays + '天' : '到期当天' }}提醒
           </p>
-          <p v-else>当前服务暂不支持修改商城规则。</p>
         </section>
       </fieldset>
       <fieldset v-if="saved && risk && tab === 'risk'" class="policy" :disabled="locked">
@@ -342,8 +375,18 @@ header, .toolbar, .reference, .options, .options > div, label { display: flex; a
 header, .toolbar { justify-content: space-between; }
 header > :last-child { flex-shrink: 0; }
 .intro, .draft, .preview, article { padding: 18px; border: 1px solid var(--line); border-radius: 13px; background: var(--surface-2); }
-.intro { align-items: flex-start; }
-.intro p { margin-top: 5px; }
+.mall-rules { display: grid; gap: 14px; margin: 0 0 20px; padding: 19px; border: 1px solid var(--brand-soft); border-radius: 12px; background: var(--brand-soft); }
+.mall-rules h4 { display: flex; align-items: center; gap: 8px; line-height: 1.7; color: var(--brand-ink); }
+.mall-rules h4::before { content: ''; width: 4px; height: 15px; border-radius: 4px; background: var(--brand); }
+.mall-rule-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px; }
+.mall-rule-grid .form-item { align-content: start; }
+.mall-rule-grid input { font-size: 14px; max-width: 220px; }
+.mall-rule-grid small { margin-top: 9px; }
+.mall-rule-grid small span { display: block; color: var(--brand-ink); }
+.intro { align-items: flex-start; gap: 22px; padding: 18px 20px; margin-bottom: 18px; }
+.intro h3 { line-height: 1.5; margin-bottom: 8px; }
+.intro p { line-height: 1.9; }
+.policy-tag { white-space: nowrap; border: 1px solid var(--line-strong); padding: 5px 9px; border-radius: 99px; color: var(--brand-ink); font-size: 11px; background: var(--brand-soft); }
 .toolbar, .preview, .basis, .status { margin: 16px 0; }
 .cards, .pair { display: grid; grid-template-columns: repeat(4, minmax(0,1fr)); gap: 13px; margin: 18px 0; }
 .risk { grid-template-columns: repeat(3,minmax(0,1fr)); }
@@ -385,5 +428,5 @@ button:disabled { cursor: not-allowed; opacity: .6; }
 .danger, [role="alert"] { color: var(--danger); }
 [role="status"] { color: var(--success); }
 @media (max-width:1200px) { .cards { grid-template-columns: repeat(2,minmax(0,1fr)); } .legal { grid-column: 1/-1; } }
-@media (max-width:650px) { .cards, .pair { grid-template-columns: 1fr; } .policy-tab { min-width: 0; padding-inline: 3px; font-size: 11px; white-space: normal; } .policy-tabs { width: 100%; gap: 2px; } .intro, .toolbar { flex-wrap: wrap; } .hint { display: none; } }
+@media (max-width:650px) { .cards, .pair, .mall-rule-grid { grid-template-columns: 1fr; } .policy-tab { min-width: 0; padding-inline: 3px; font-size: 11px; white-space: normal; } .policy-tabs { width: 100%; gap: 2px; } .intro, .toolbar { flex-wrap: wrap; } .hint { display: none; } }
 </style>

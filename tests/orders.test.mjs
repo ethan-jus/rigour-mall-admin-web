@@ -4,7 +4,7 @@ import { newRequestKey } from '../src/api/http.ts'
 import {
   formatOrderAmount, formatOrderDiscount, formatRefundAmount, invoiceStatusCode, itemPricing, loadOrderLabels, orderLabels, shippingWarehouses, statusText,
 } from '../src/api/orderDisplay.ts'
-import { deleteOrder, exportOrders, getOrder, getOrderList, getOrders, orderTabMatches, pendingReviews, saveOrderPrice } from '../src/api/orders.ts'
+import { canceledOrderCount, deleteOrder, exportOrders, getOrder, getOrderList, getOrders, orderTabMatches, pendingReviews, saveOrderPrice } from '../src/api/orders.ts'
 import {
   riskStage, confirmContractTemplate, daysUntilDue, deleteCashRule, getOrderContract, publishContractTemplate, saveAccountRules,
   saveCashRule, setCashRuleEnabled, validateTerms, saveRisk,
@@ -263,6 +263,47 @@ test('订单页每页十条，基础筛选统计不受当前分组影响，导�
   assert.equal(orderTabMatches({ settlementMode: 'CASH' }, tab), false)
   await assert.rejects(getOrderList({ paymentStatus: 'CANCELED' }, tab, 1), /筛选条件/)
   assert.equal(requests.length, 2)
+})
+
+test('已取消按同一范围的支付三态计算，缺项和无效统计不能当作零', () => {
+  const stats = { orderCount: 21, pendingPaymentOrderCount: 11, paidOrderCount: 6 }
+  assert.equal(canceledOrderCount(stats), 4)
+  assert.equal(canceledOrderCount({ ...stats, orderCount: 17 }), 0)
+  for (const bad of [undefined, {}, { ...stats, orderCount: 16 }, { ...stats, paidOrderCount: -1 },
+    { ...stats, paidOrderCount: null }, { ...stats, pendingPaymentOrderCount: 1.5 }]) {
+    assert.equal(canceledOrderCount(bad), undefined)
+  }
+})
+
+test('已取消分组同时查询两种支付方式，可按方式缩小范围，导出沿用同一条件', async t => {
+  const calls = []
+  t.mock.method(globalThis, 'fetch', async path => {
+    const url = new URL(path, 'http://localhost')
+    const params = Object.fromEntries(url.searchParams)
+    calls.push([url.pathname, params])
+    if (url.pathname.endsWith('/export')) return Response.json({})
+    const canceled = params.paymentStatus === 'CANCELED'
+    const total = canceled ? 11 : 21
+    return Response.json({ total, page: +params.page, size: +params.size, items: [],
+      stats: { orderCount: total, pendingPaymentOrderCount: canceled ? 0 : 8, paidOrderCount: canceled ? 0 : 2 } })
+  })
+  const tab = { paymentStatus: 'CANCELED' }
+  const path = '/api/admin/v1/trade/orders'
+  for (const base of [{}, { settlementMode: 'CASH' }, { settlementMode: 'CREDIT', displayStatus: 'COMPLETED' }]) {
+    const { tabStats, query } = await getOrderList(base, tab, 2)
+    assert.equal(canceledOrderCount(tabStats), 11)
+    await assert.rejects(exportOrders(query), /订单 Excel/)
+    assert.deepEqual(calls.splice(0), [
+      [path, { ...base, ...tab, page: '2', size: '10' }], [path, { ...base, page: '1', size: '1' }],
+      [path + '/export', { ...base, ...tab }],
+    ])
+  }
+  await getOrderList(tab, tab, 1)
+  assert.deepEqual(calls.splice(0), [[path, { ...tab, page: '1', size: '10' }]])
+  for (const paymentStatus of ['UNPAID', 'PAID']) {
+    await assert.rejects(getOrderList({ paymentStatus }, tab, 1), /筛选条件/)
+  }
+  assert.deepEqual(calls, [])
 })
 
 test('待审核查询、支付分组与导出使用同一范围，末页失效回退，售后单与销售订单分开统计', async t => {
