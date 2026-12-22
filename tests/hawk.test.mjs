@@ -65,3 +65,38 @@ test('台球设备未知、维修、零时长、跨天累计及北京时间边�
   assert.equal(activityResult('CHALLENGE', 'FAILED'), '失败')
   assert.equal(activityResult('TRAINING', null), '—')
 })
+
+test('用户详情按模式整理台球侧实际提供的结果字段', async () => {
+  const {
+    activityResultRows, activitySummary, ballTypeLabel, challengeGradeLabel, modeLabel,
+  } = await import('../src/api/hawk.ts')
+  assert.equal(modeLabel('GRADING'), '等级评定')
+  assert.equal(ballTypeLabel('EIGHT_BALL'), '中式 8 球')
+  assert.equal(ballTypeLabel('UNKNOWN'), 'UNKNOWN')
+  assert.equal(challengeGradeLabel(1), '初级')
+  assert.equal(challengeGradeLabel(3), '高级')
+  assert.equal(challengeGradeLabel(null), '—')
+  const ai = activityResultRows({
+    recordId: '1', mode: 'AI', ballType: 'NINE_BALL', gameScore: 7, gameWin: true, totalFrames: 5,
+    totalFouls: 2, totalShot: 18, potSuccessRate: 68,
+  })
+  assert.deepEqual(activitySummary({ recordId: '1', mode: 'AI', ballType: 'NINE_BALL', gameScore: 7, gameWin: true }),
+    '赛制：中式 9 球 / 得分：7')
+  assert.deepEqual(ai.map(row => row.label), ['赛制', '得分', '胜负', '总对局数', '犯规数', '出杆数', '进球成功率', '记录方式'])
+  assert.equal(ai.find(row => row.label === '胜负')?.value, '胜')
+  assert.equal(ai.find(row => row.label === '进球成功率')?.value, '68%')
+  const challenge = activityResultRows({
+    recordId: '2', mode: 'CHALLENGE', questionName: '清台练习', challengeGrade: 2, challengeStage: 4,
+  })
+  assert.deepEqual(challenge, [
+    { label: '题目', value: '清台练习' }, { label: '关卡等级', value: '中级' }, { label: '题位', value: '4' },
+  ])
+  const grading = activityResultRows({
+    recordId: '3', mode: 'GRADING', totalScore: '88.5', maxScore: '100', examLevel: 3, questionCount: 20, shotCount: 45,
+  })
+  assert.deepEqual(grading.map(row => [row.label, row.value]), [
+    ['总分', '88.5'], ['满分', '100'], ['考试等级', '3'], ['题目数量', '20'], ['杆数', '45'],
+  ])
+  assert.deepEqual(activityResultRows({ recordId: '4', mode: 'ENDGAME' }), [])
+  assert.equal(activitySummary({ recordId: '4', mode: 'ENDGAME' }), '—')
+})
