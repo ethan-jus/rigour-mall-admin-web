@@ -5,6 +5,7 @@ import { statusGroup, type Ledger, type LedgerFilters, type LedgerSummary } from
 import { formatFinanceAmount as money } from '../api/financeMoney'
 import { hasGlobalPermission as can } from '../router'
 import PageTitle from '../components/PageTitle.vue'
+import FinanceToolbar from './FinanceToolbar.vue'
 
 const props = defineProps<{
   kind: Ledger
@@ -41,7 +42,10 @@ const cards = computed(() => {
 </script>
 
 <template>
-  <PageTitle :eyebrow="incoming ? 'MODULE 14 · RECEIVABLES' : 'MODULE 15 · PAYABLES'" />
+  <PageTitle :eyebrow="incoming ? 'MODULE 14 · RECEIVABLES' : 'MODULE 15 · PAYABLES'"
+    :description="incoming
+      ? '按订单确认收款并登记凭证，账期订单自动带出到期日与逾期天数，须一次全额收款。'
+      : '按采购验收单确认付款，自动关联供应商结算方式、账期与发票类型，支持部分付款。'" />
   <div class="stat-grid">
     <button v-for="card in cards" :key="card.color" type="button" :disabled="busy || !summary"
       :title="card.pending ? card.foot : '按当前筛选刷新并返回第一页'"
@@ -54,13 +58,12 @@ const cards = computed(() => {
       <span class="stat-foot" :class="{ 'pending-link': card.pending }">{{ card.foot }}</span>
     </button>
   </div>
-  <section v-if="can(kind + '.export') || can(incoming ? 'receivables.batchConfirm' : 'payables.confirm')" class="panel ledger-toolbar">
-    <span class="eyebrow">OPERATIONS · 操作区</span>
+  <FinanceToolbar v-if="can(kind + '.export') || can(incoming ? 'receivables.batchConfirm' : 'payables.confirm')">
     <button v-if="can(kind + '.export')" class="btn" type="button" :disabled="busy || exporting || !summary" @click="emit('download')">
       {{ exporting ? '导出中…' : incoming ? '⇩ 导出账款台账' : '⇩ 导出付款台账' }}
     </button>
     <slot />
-  </section>
+  </FinanceToolbar>
   <section class="panel">
     <form class="filter-panel filter-row" @submit.prevent="emit('search', draft)">
       <label class="field">
@@ -106,8 +109,6 @@ const cards = computed(() => {
 </template>
 
 <style scoped>
-.ledger-toolbar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 12px 16px; background: var(--surface-2); }
-.ledger-toolbar .eyebrow { margin-right: auto; color: var(--text-3); }
 .stat-value { display: block; overflow-wrap: anywhere; color: var(--text-1); }
 .pending-link { color: var(--brand); }
 </style>

@@ -124,7 +124,7 @@ export interface RiskSettings {
 export interface CheckoutSettings {
   /** 基础折扣须明确启用，不能按已有折数推定。 */
   cashDiscountEnabled: boolean
-  /** 基础现金折数，10 为原价。 */
+  /** 新设基础折扣为 1 至 10 折，步长 0.1。历史折数未改时保留原值。 */
   cashDiscount: number
   /** 单俱乐部新授信默认额度，单位为元。 */
   accountLimit: number
@@ -149,15 +149,21 @@ export function checkoutDraft(saved: CheckoutSettings): CheckoutEditor {
   }
 }
 
-export function checkoutValues(input: CheckoutEditor): CheckoutSettings {
+export function isCashDiscountStep(value: number) {
+  return value >= 1 && value <= 10 && Number.isInteger(value * 10)
+}
+
+export function checkoutValues(input: CheckoutEditor, savedDiscount?: number): CheckoutSettings {
   const { cashDiscountEnabled } = input
   const cashDiscount = Number(input.cashDiscount)
   const accountLimit = Number(input.accountLimit)
   const remindDays = Number(input.remindDays)
   const decimal = /^\d+(?:\.\d{1,2})?$/
   if (typeof cashDiscountEnabled !== 'boolean') throw new Error('请确认基础现金折扣启用状态')
-  if (!decimal.test(input.cashDiscount) || cashDiscount < 0.01 || cashDiscount > 10) {
-    throw new Error('基础现金折扣须为 0.01 至 10 折，最多两位小数')
+  // 只允许和本次读取的旧折数相同的历史值随其他设置原样保存，不向接口提交兼容标志。
+  const unchanged = cashDiscount === savedDiscount && cashDiscount >= 0.01 && cashDiscount <= 10
+  if (!decimal.test(input.cashDiscount) || (!unchanged && !isCashDiscountStep(cashDiscount))) {
+    throw new Error('基础现金折扣须为 1 至 10 折，步长 0.1')
   }
   // 超过 2^46 元时 JS 无法逐分区分相邻金额，须避免已读取金额被静默舍入写回。
   if (!decimal.test(input.accountLimit) || accountLimit >= 2 ** 46) {
@@ -200,9 +206,11 @@ export function getAccountRules(signal?: AbortSignal) {
   return read<AccountRules>(accountRulesPath, signal)
 }
 
-export async function saveAccountRules(version: number, modes: TermOption[], preferred: number, editor?: CheckoutEditor) {
+export async function saveAccountRules(
+  version: number, modes: TermOption[], preferred: number, editor?: CheckoutEditor, savedDiscount?: number,
+) {
   validateTerms(modes, preferred)
-  const body = { version, ...(editor && checkoutValues(editor)), modes: modes.map(({ termCode, name, days, enabled }, index) =>
+  const body = { version, ...(editor && checkoutValues(editor, savedDiscount)), modes: modes.map(({ termCode, name, days, enabled }, index) =>
     ({ termCode, name, days, enabled, preferred: index === preferred })) }
   return (await writeJson(accountRulesPath, 'PUT', body)).json() as Promise<AccountRules>
 }
@@ -330,6 +338,12 @@ export async function publishContractTemplate(template: ContractTemplate, candid
 
 export function getOrderContract(orderNo: string, signal?: AbortSignal) {
   return read<OrderContract>(`${adminPath}/trade/orders/${encodeURIComponent(orderNo)}/contract`, signal)
+}
+
+/** 独立合同缺档时只按原订单追溯模板编码，不根据当前账期配置推断。 */
+export function getOrderContractTemplateReference(orderNo: string, signal?: AbortSignal) {
+  return read<{ orderNo: string, templateCode: string }>(
+    `${adminPath}/trade/orders/${encodeURIComponent(orderNo)}/contract/template-reference`, signal)
 }
 
 /** 按北京时间自然日计算到期差，避免部署主机或浏览器时区影响。 */

@@ -1,4 +1,6 @@
 import { readFinance, type FinanceMoney } from './financeMoney.ts'
+import type { InvoiceStage } from './invoices.ts'
+import type { InvoiceStatus } from './orders.ts'
 import { loadDicts } from './dicts.ts'
 import { uploadFiles } from './media.ts'
 import { safeFileUrl } from './orderDisplay.ts'
@@ -75,9 +77,9 @@ export interface Payable extends Account {
   taxRate: string | null
   /** 供应商开票类型。 */
   invoiceType: string | null
-  /** 关联进项发票状态。 */
-  invoiceStatus: string
-  /** 进项发票关联业务号，使用应付单号查询。 */
+  /** 无进项记录时为 NOT_APPLIED（尚未上传），仅显式待开和已登记记录可进入发票台账。 */
+  invoiceStatus: InvoiceStatus
+  /** 无记录时为空，待开或已登记进项按应付单号反查。 */
   invoiceRequestNo: string | null
   /** 已上传的供应商发票号码。 */
   invoiceNo: string | null
@@ -85,6 +87,13 @@ export interface Payable extends Account {
   invoiceIssuedAt: string | null
   /** 已结清账款能否单独补传凭证。 */
   canSupplement: boolean
+}
+
+/* 无记录的应付可直接登记进项，已有记录必须反查到当前应付。付款与开票状态彼此独立。 */
+export function canUploadPayableInvoice(row: Payable, can: (code: string) => boolean) {
+  if (!can('payables') || !can('payables.invoice') || row.status === 'CLOSED' || !row.payableNo?.trim()) return false
+  if (row.invoiceStatus === 'NOT_APPLIED') return row.invoiceRequestNo == null
+  return (row.invoiceStatus === 'PENDING' || row.invoiceStatus === 'ISSUED') && row.invoiceRequestNo === row.payableNo
 }
 
 export interface LedgerSummary {
@@ -96,7 +105,7 @@ export interface LedgerSummary {
   unpaidAmount: FinanceMoney
   /** 逾期应收订单数。 */
   overdueCount: number
-  /** 当前筛选范围内未登记有效进项票的应付单数。 */
+  /** 当前筛选范围内明确待开票的应付单数，不含尚未上传且无进项记录的账款。 */
   pendingInvoiceCount: number
   /** 待收付笔数。 */
   openCount: number
@@ -117,7 +126,7 @@ export interface LedgerPage<T> {
   page: number
   /** 每页记录数。 */
   size: number
-  /** 金额、逾期和缺票按已提交筛选跨页统计，收付页签数只排除收付状态条件。 */
+  /** 金额、逾期和待开票按已提交筛选跨页统计，收付页签数只排除收付状态条件。 */
   summary: LedgerSummary
 }
 
@@ -161,8 +170,8 @@ export interface LedgerFilters {
   payMode?: string
   /** 应付结算方式。 */
   settlementMode?: string
-  /** 供应商进项票状态，不变更付款和开票业务。 */
-  invoiceStatus?: 'PENDING' | 'ISSUED'
+  /** 进项筛选只支持待开票和已开票，尚未上传仅在详情展示。 */
+  invoiceStatus?: InvoiceStage
 }
 
 export interface Confirmation {

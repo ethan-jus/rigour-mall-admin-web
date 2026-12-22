@@ -15,7 +15,7 @@ import {
   type SaleUnitMode,
 } from '../api/listings'
 import { getSaleableProducts, type SaleableProduct } from '../api/products'
-import { listingChoiceCounts, listingChoices, type ListingChoice } from './listingSelection'
+import { canChangeListingSku, listingChoiceCounts, listingChoices, type ListingChoice } from './listingSelection'
 import { listingProductName } from '../api/listingExport'
 import { productUnitLabel, listingStatusOptions, type ListingLabels } from '../api/listingDisplay'
 import ListingImagePreview from '../components/ListingImagePreview.vue'
@@ -34,9 +34,12 @@ const casePackLimit = 2_147_483_647
 const priceFormat = new Intl.NumberFormat('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 4 })
 type EditorPhoto = ListingImageReference & { fileName?: string }
 
-const keyword = ref('')
-const selectedProduct = ref<ListingChoice | null>(null)
-const product = computed(() => props.listing ?? selectedProduct.value)
+const switchable = computed(() => !!props.listing && can('onSale.edit') && canChangeListingSku(props.listing))
+const originalLabel = props.listing ? listingProductName(props.listing) + ' · ' + props.listing.skuCode : ''
+const keyword = ref(originalLabel)
+const product = ref<ListingChoice | Listing | null>(props.listing)
+const originalSelected = computed(() => !!props.listing && product.value?.skuCode === props.listing.skuCode)
+const selectedLabel = computed(() => product.value && 'value' in product.value ? product.value.value : originalLabel)
 const saleUnitMode = ref<SaleUnitMode>(props.listing?.saleUnitMode ?? 'SINGLE')
 const casePackQty = ref(props.listing ? listingCasePackQty(props.listing) ?? 1 : null)
 const status = ref<ListingStatus>(props.listing?.status ?? 'PENDING')
@@ -63,8 +66,8 @@ let products: SaleableProduct[] = []
 const counts = ref<ReturnType<typeof listingChoiceCounts>>()
 let candidateChoices = new Map<string, ListingChoice>()
 
-// 弹窗关闭即卸载，每次新增只读一次，编辑已有货架直接使用详情。
-if (!props.listing) loadProducts()
+// 已发布或有关联的货架无需查询选品，原绑定的展示信息始终取自当前详情。
+if (!props.listing || switchable.value) loadProducts()
 
 function loadProducts() {
   void loadOptions(async () => {
@@ -75,7 +78,10 @@ function loadProducts() {
 }
 
 function searchProducts(query: string) {
-  const { choices, message, match } = listingChoices(products, selectedProduct.value?.value === query ? '' : query)
+  const { choices, message, match } = listingChoices(
+    products, product.value && selectedLabel.value === query ? '' : query,
+    switchable.value ? props.listing ?? undefined : undefined,
+  )
   matchMessage.value = message
   candidateChoices = new Map(choices.map(option => [option.skuCode, option]))
   if (match && query === keyword.value) selectProduct(match.skuCode)
@@ -84,13 +90,13 @@ function searchProducts(query: string) {
 
 function changeSearch(value: string | number) {
   matchMessage.value = ''
-  const recorded = selectedProduct.value
-  if (!recorded || String(value) === recorded.value) return
+  const recorded = product.value
+  if (!recorded || String(value) === selectedLabel.value) return
   drafts.set(recorded.skuCode, {
     saleUnitMode: saleUnitMode.value, casePackQty: casePackQty.value, status: status.value,
     description: description.value, images: [...images.value],
   })
-  selectedProduct.value = null
+  product.value = null
   saleUnitMode.value = 'SINGLE'
   casePackQty.value = null
   status.value = 'PENDING'
@@ -100,14 +106,25 @@ function changeSearch(value: string | number) {
 
 function selectProduct(skuCode: unknown) {
   const option = typeof skuCode === 'string' ? candidateChoices.get(skuCode) : undefined
-  if (!option || selectedProduct.value?.skuCode === option.skuCode) return
+  if (option) choose(option)
+}
+
+function choose(option: Listing | ListingChoice) {
+  if (props.busy || uploading.value || (props.listing && !switchable.value)) return
+  if (product.value?.skuCode === option.skuCode) return
+  changeSearch('')
   const draft = drafts.get(option.skuCode)
-  selectedProduct.value = option
+  if (props.listing && option.skuCode === props.listing.skuCode) {
+    product.value = props.listing
+    keyword.value = originalLabel
+  } else {
+    product.value = option
+  }
   saleUnitMode.value = draft?.saleUnitMode ?? option.saleUnitMode
   casePackQty.value = draft ? draft.casePackQty : option.defaultPackQty
   status.value = draft?.status ?? 'PENDING'
   description.value = draft?.description ?? option.description ?? ''
-  const image = option.image
+  const image = 'image' in option ? option.image : null
   images.value = draft ? [...draft.images] : image?.file_key && image.url ? [image] : []
 }
 
@@ -148,6 +165,10 @@ function save() {
   const chosen = product.value
   if (!chosen) {
     toast(optionsError.value || matchMessage.value || '请先选择可新增的商品规格。', 'error')
+    return
+  }
+  if (props.listing && !originalSelected.value && !switchable.value) {
+    toast('商品状态或权限已变化，请重新打开编辑。', 'error')
     return
   }
   if (imageRequired.value && !images.value.length) {
@@ -192,9 +213,9 @@ function save() {
   <form id="listing-edit-form" class="sale-editor" @invalid.capture="attempted = true" @submit.prevent="save">
     <section class="sale-section">
       <h3>选择商品并完善信息</h3>
-      <p v-if="listing" class="sale-note">商品编码 {{ listing.productCode }} · SKU 编码 {{ listing.skuCode }}，品类、售价和供应商由商品档案带出。</p>
+      <p v-if="listing" class="sale-note">原商品编码 {{ listing.productCode }} · SKU 编码 {{ listing.skuCode }}，品类、售价和供应商由商品档案带出。</p>
       <p v-else class="sale-note">
-        选中后自动带出商品资料。
+        在商品名称栏搜索并选择规格，自动带出品类、售价、供应商、单位和可用效果图。
         <template v-if="counts">
           可售商品 {{ counts.products }} 款、{{ counts.skus }} 个规格，<strong>可新增 {{ counts.available }} 个</strong>。
           <template v-if="counts.listed">已录入 {{ counts.listed }} 个（含{{ labels.status.PENDING }}和{{ labels.status.OFF_SHELF }}）。</template>
@@ -205,7 +226,7 @@ function save() {
       <div class="sale-grid">
         <label class="sale-field sale-wide" :for="productInputId">
           <span>商品名称<b class="sale-required">*</b></span>
-          <input v-if="listing" :id="productInputId" :value="listingProductName(listing)" readonly />
+          <input v-if="listing && !switchable" :id="productInputId" :value="listingProductName(listing)" readonly />
           <ElAutocomplete
             v-else
             :id="productInputId"
@@ -223,15 +244,18 @@ function save() {
             @select="selectProduct($event.skuCode)"
           />
         </label>
+        <div v-if="listing && switchable && !originalSelected" class="sale-wide">
+          <button type="button" class="btn btn-sm" :disabled="busy || uploading" @click="choose(listing)">选回原规格</button>
+        </div>
         <p v-if="optionsError" class="sale-match sale-wide">
           <button type="button" class="btn btn-sm" @click="loadProducts">重新加载</button>
         </p>
         <p v-else-if="loadingProducts" class="sale-match sale-wide" role="status">正在加载可售商品…</p>
         <p v-else class="sale-match sale-wide" :class="{ 'is-matched': product, 'is-empty': matchMessage, 'is-missing': attempted && !product }" role="status">
           <template v-if="product">
-            {{ listing ? '已绑定' : '已选择' }} {{ product.productName }} · {{ product.skuCode }}，相关信息已自动带出。
-            <template v-if="!listing && !description.trim()">请填写商品描述。</template>
-            <template v-if="!listing && !images.length">请上传效果图。</template>
+            {{ originalSelected ? '已绑定' : '已选择' }} {{ product.productName }} · {{ product.skuCode }}，相关信息已自动带出。
+            <template v-if="!originalSelected && !description.trim()">请填写商品描述。</template>
+            <template v-if="!originalSelected && imageRequired && !images.length">请上传效果图。</template>
           </template>
           <template v-else-if="matchMessage">{{ matchMessage }}</template>
           <template v-else>请选择商品库中的商品及规格。</template>

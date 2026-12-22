@@ -14,7 +14,7 @@ import { hasGlobalPermission as can } from '../router'
 import { useTask } from '../task'
 
 const props = defineProps<{ canEdit: boolean; labels: ListingLabels; templateBusy: boolean }>()
-const canImport = computed(() => can('onSale') && can('onSale.import') && can('onSale.create'))
+const canImport = computed(() => can('onSale') && can('onSale.import'))
 const options = computed(() => listingImportOptions(props.labels, props.canEdit && can('onSale.edit')))
 const emit = defineEmits<{ close: []; imported: []; download: [] }>()
 

@@ -75,7 +75,7 @@ test('基础折扣、额度、到期提醒与支付档位一次提交，明示�
   const draft = checkoutDraft(current)
   const changes = patch => accountChanges(current, modes, 3, risk, undefined, { ...draft, ...patch })
   assert.deepEqual(changes({ cashDiscount: '8.00', accountLimit: '50000.0' }), [])
-  for (const patch of [{ cashDiscountEnabled: true }, { cashDiscount: '7.51' }, { accountLimit: '0' }, { remindDays: '0' }]) {
+  for (const patch of [{ cashDiscountEnabled: true }, { cashDiscount: '7.5' }, { accountLimit: '0' }, { remindDays: '0' }]) {
     assert.deepEqual(changes(patch), ['支付与账期 · 商城规则'])
   }
   const requests = []
@@ -83,20 +83,35 @@ test('基础折扣、额度、到期提醒与支付档位一次提交，明示�
     requests.push(JSON.parse(init.body))
     return Response.json(current)
   })
-  await saveAccountRules(2, modes, 3, { cashDiscountEnabled: true, cashDiscount: '7.51', accountLimit: '60000.29', remindDays: '0' })
+  await saveAccountRules(2, modes, 3, { cashDiscountEnabled: true, cashDiscount: '7.5', accountLimit: '60000.29', remindDays: '0' })
   assert.deepEqual(requests, [{
-    version: 2, cashDiscountEnabled: true, cashDiscount: 7.51, accountLimit: 60000.29, remindDays: 0,
+    version: 2, cashDiscountEnabled: true, cashDiscount: 7.5, accountLimit: 60000.29, remindDays: 0,
     modes: modes.map(({ termCode, name, days, enabled }, i) => ({ termCode, name, days, enabled, preferred: i === 3 })),
   }])
 })
 
 test('商城规则验证边界、空值和精度，不能将无效值写成 0', async () => {
-  const draft = { cashDiscountEnabled: false, cashDiscount: '0.01', accountLimit: '0.00', remindDays: '30' }
-  assert.deepEqual(checkoutValues(draft), { cashDiscountEnabled: false, cashDiscount: 0.01, accountLimit: 0, remindDays: 30 })
+  const draft = { cashDiscountEnabled: false, cashDiscount: '1', accountLimit: '0.00', remindDays: '30' }
+  assert.deepEqual(checkoutValues(draft), { cashDiscountEnabled: false, cashDiscount: 1, accountLimit: 0, remindDays: 30 })
   for (const [key, values] of Object.entries({
-    cashDiscountEnabled: [0, null, 'true'], cashDiscount: ['', '0', '1e0', '0.001', '10.01'],
+    cashDiscountEnabled: [0, null, 'true'], cashDiscount: ['', '0', '1e0', '0.001', '0.01', '0.9', '0.99', '8.27', '9.99', '10.01', '10.1'],
     accountLimit: ['', '-1', '1.005', '70368744177664.01'], remindDays: ['', ' ', '-1', '0.5', '31'],
   })) {
     for (const v of values) await assert.rejects(saveAccountRules(2, modes, 3, { ...draft, [key]: v }), /折扣|额度|提醒/)
   }
+})
+
+test('基础折扣只接受 1 到 10 折的 0.1 步长，旧折数可原样保留但不能套用到新折数', () => {
+  const draft = { cashDiscountEnabled: true, accountLimit: '0.01', remindDays: '0' }
+  const read = (cashDiscount, original) => checkoutValues({ ...draft, cashDiscount }, original).cashDiscount
+  for (let tenths = 10; tenths <= 100; tenths++) {
+    const value = tenths / 10
+    assert.equal(read(value.toFixed(1), 8.27), value)
+  }
+  assert.equal(read('8.20'), 8.2)
+  for (const value of [0.01, 0.99, 8.27, 9.99]) {
+    assert.equal(read(String(value), value), value)
+    assert.throws(() => read(String(value), 7.5), /步长/)
+  }
+  for (const value of [0, 10.01, 8.275]) assert.throws(() => read(String(value), value), /步长/)
 })

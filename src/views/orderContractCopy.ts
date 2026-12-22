@@ -66,7 +66,9 @@ export function contractCopyHtml(orderNo: string, contract: OrderContract, label
   const fields = contractDocumentFacts(contract, labels).map(([name, value]) =>
     '<div><dt>' + name + '</dt><dd>' + escape(value) + '</dd></div>').join('')
   const title = escape(contract.title || '账期采购合同')
-  const missing = contract.unresolvedVariables?.length ? '<p>未留存字段　' + escape(contract.unresolvedVariables.join('、')) + '</p>' : ''
+  const partyA = escape(contract.partyAName || '未留存名称')
+  const partyB = escape(contract.partyBName || '未留存名称')
+  const signer = escape(contract.signerName || '未留存姓名')
   return `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'">
@@ -80,7 +82,9 @@ h1{break-after:avoid}footer{margin-top:2em;border-top:1px solid #ddd;padding-top
 @media print{body{padding:0}}
 </style></head><body>
 <h1>${title}</h1><p>订单合同留存副本，仅供查阅。签名及电子章请以签署原件为准。</p>
-<dl>${fields}</dl>${missing}<article>${escape(contract.content)}</article>
-<footer>甲方手写签名　${signatureEvidence(contract)}。签名及电子章请核对签署原件。</footer>
+<dl>${fields}</dl>
+<p>甲方（采购方）　${partyA}</p><p>乙方（供货方）　${partyB}</p>
+<article>${escape(contract.content)}</article>
+<footer>甲方签署人　${signer}<br>甲方手写签名　${signatureEvidence(contract)}。签名及电子章请核对签署原件。</footer>
 </body></html>`
 }

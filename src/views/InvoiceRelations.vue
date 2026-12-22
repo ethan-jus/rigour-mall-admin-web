@@ -1,10 +1,15 @@
 <script setup lang="ts">
-import type { Invoice } from '../api/invoices'
+import { computed } from 'vue'
+import { invoiceOrderNo, invoiceOrderText, invoicePayableNo, type Invoice } from '../api/invoices'
 import { hasGlobalPermission as can } from '../router'
 
 const props = defineProps<{ row: Invoice; openingOrder: string; detail?: boolean }>()
+const orderNo = computed(() => invoiceOrderNo(props.row))
+const supplier = computed(() => props.row.businessType === 'SUPPLIER_PAYABLE')
+const payableNo = computed(() => invoicePayableNo(props.row))
 function canRead(target: 'payables' | 'orders') {
-  return can(props.row.status === 'ISSUED' ? 'invoiceDone' : 'invoicePending') && can(target)
+  return can(target) && (props.row.status === 'ISSUED' && can('invoiceDone') ||
+    props.row.status === 'PENDING' && can('invoicePending'))
 }
 const emit = defineEmits<{
   order: [no: string, trigger: HTMLElement]
@@ -14,41 +19,41 @@ const emit = defineEmits<{
 
 <template>
   <template v-if="detail">
-    <div v-if="row.payableNo && canRead('payables')" class="detail-actions">
-      <button :data-payable="row.payableNo" type="button" class="btn btn-primary"
-        @click="emit('payable', row.payableNo, $event.currentTarget as HTMLElement)">查看关联账款完整详情 →</button>
+    <div v-if="payableNo && canRead('payables')" class="detail-actions">
+      <button :data-payable="payableNo" type="button" class="btn btn-primary"
+        @click="emit('payable', payableNo, $event.currentTarget as HTMLElement)">查看关联账款完整详情 →</button>
     </div>
-    <div v-else-if="!row.payableNo && row.orderNos?.length && canRead('orders')" class="detail-actions">
-      <button v-for="no in row.orderNos" :key="no" class="btn btn-primary" type="button"
-        :aria-busy="openingOrder === no" :aria-disabled="!!openingOrder"
-        @click="!openingOrder && emit('order', no, $event.currentTarget as HTMLElement)">
-        {{ openingOrder === no ? '正在打开…' : '查看关联订单完整详情' }}{{ row.orderNos.length > 1 ? ' · ' + no : '' }} →
+    <div v-else-if="orderNo && canRead('orders')" class="detail-actions">
+      <button class="btn btn-primary" type="button"
+        :aria-busy="openingOrder === orderNo" :aria-disabled="!!openingOrder"
+        @click="!openingOrder && emit('order', orderNo, $event.currentTarget as HTMLElement)">
+        {{ openingOrder === orderNo ? '正在打开…' : '查看关联订单完整详情' }} →
       </button>
     </div>
   </template>
-  <div v-else-if="row.payableNo" class="related">
+  <div v-else-if="supplier" class="related">
     <small>应付单号</small>
-    <button v-if="canRead('payables')" :data-payable="row.payableNo" type="button" class="link-btn"
-      @click="emit('payable', row.payableNo, $event.currentTarget as HTMLElement)">{{ row.payableNo }}</button>
-    <span v-else>{{ row.payableNo }}</span>
+    <button v-if="payableNo && canRead('payables')" :data-payable="payableNo" type="button" class="link-btn"
+      @click="emit('payable', payableNo, $event.currentTarget as HTMLElement)">{{ payableNo }}</button>
+    <span v-else>{{ row.payableNo || '-' }}</span>
+    <small v-if="!payableNo" class="warning">账款关联异常</small>
   </div>
-  <div v-else-if="row.orderNos?.length" class="related">
-    <template v-for="no in row.orderNos" :key="no">
-      <button v-if="canRead('orders')" class="link-btn" type="button" :aria-disabled="openingOrder === no"
-        :aria-busy="openingOrder === no" @click="emit('order', no, $event.currentTarget as HTMLElement)">
-        {{ no }}<span v-if="openingOrder === no" role="status"> · 正在打开…</span>
-      </button>
-      <span v-else>{{ no }}</span>
-    </template>
+  <div v-else class="related">
+    <button v-if="orderNo && canRead('orders')" class="link-btn" type="button" :aria-disabled="openingOrder === orderNo"
+      :aria-busy="openingOrder === orderNo" @click="openingOrder !== orderNo && emit('order', orderNo, $event.currentTarget as HTMLElement)">
+      {{ orderNo }}<span v-if="openingOrder === orderNo" role="status"> · 正在打开…</span>
+    </button>
+    <span v-else>{{ invoiceOrderText(row.orderNos) }}</span>
+    <small v-if="!orderNo" class="warning">历史关联异常</small>
   </div>
-  <span v-else>-</span>
 </template>
 
 <style scoped>
 .detail-actions { display: flex; gap: 8px; flex-wrap: wrap; justify-content: flex-end; }
 .detail-actions .btn { white-space: normal; height: auto; min-height: 34px; max-width: 100%; overflow-wrap: anywhere; }
-.related { display: grid; gap: 5px; justify-items: start; }
+.related { display: grid; gap: 5px; justify-items: start; white-space: normal; overflow-wrap: anywhere; }
 .link-btn { max-width: 100%; text-align: left; overflow-wrap: anywhere; }
 .link-btn[aria-busy="true"] { cursor: wait; }
 small { font-size: 12px; color: var(--text-3); }
+.warning { color: var(--danger); }
 </style>

@@ -582,6 +582,15 @@ export function pendingReviews(stats?: OrderStats) {
   return { orders, cases }
 }
 
+/** 支付三态互斥。只从同一份授权统计计算，缺项或矛盾时不展示猜测的计数。 */
+export function canceledOrderCount(stats?: OrderStats) {
+  if (!stats) return
+  const { orderCount, pendingPaymentOrderCount, paidOrderCount } = stats
+  if (![orderCount, pendingPaymentOrderCount, paidOrderCount].every(n => Number.isSafeInteger(n) && n >= 0)) return
+  const canceled = orderCount - pendingPaymentOrderCount - paidOrderCount
+  return canceled >= 0 ? canceled : undefined
+}
+
 type PaymentTab = { mode?: SettlementMode; paymentStatus?: OrderPaymentStatus }
 
 /** 基础筛选与支付页签取交集。冲突页签不可选，不能静默覆盖已查询的支付条件。 */
@@ -590,7 +599,7 @@ export function orderTabMatches(filters: OrderFilters, tab: PaymentTab) {
     && (!tab.paymentStatus || !filters.paymentStatus || tab.paymentStatus === filters.paymentStatus)
 }
 
-/** 底部页码只影响明细。五个页签共用未叠加当前分组的统计，不按标签逐个请求。 */
+/** 底部页码只影响明细。六个页签共用未叠加当前分组的统计，不按标签逐个请求。 */
 export async function getOrderList(filters: OrderFilters, tab: PaymentTab, page: number, signal?: AbortSignal, turn?: PageTurn) {
   if (!orderTabMatches(filters, tab)) throw new Error('当前筛选条件与支付分组不一致，请重新查询。')
   const size = 10

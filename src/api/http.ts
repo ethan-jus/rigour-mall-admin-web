@@ -60,8 +60,11 @@ export class ApiError extends Error {
   readonly detail?: string
   readonly errors: readonly FieldViolation[]
   readonly traceId?: string
+  readonly reason?: string
+  readonly reasonCode?: string
 
-  constructor(status: number, detail?: string, code?: string, errors: FieldViolation[] = [], traceId?: string) {
+  constructor(status: number, detail?: string, code?: string, errors: FieldViolation[] = [], traceId?: string,
+    causeInfo?: { reason: string, reasonCode: string }) {
     const messages = [...new Set([...(detail ? [detail] : []), ...errors.map(error => error.message)])]
     // Toast 仅短暂显示，批量校验保留所有错误供表单使用。
     const text = messages.slice(0, 3).join('。').replace(/。+/g, '。')
@@ -71,8 +74,22 @@ export class ApiError extends Error {
     this.detail = detail
     this.errors = errors
     this.traceId = traceId
+    this.reason = causeInfo?.reason
+    this.reasonCode = causeInfo?.reasonCode
   }
 }
+
+// 只显示商城已登记的存储故障提示，不能直接输出存储服务的原文、文件地址或签名。
+const storageNotices = new Map([
+  ['503:OBJECT_STORAGE_UNAVAILABLE:71000216:CONTRACT_ARCHIVE_UNAVAILABLE', '合同归档暂不可用，请稍后再试或更换支付方式'],
+  ['503:OBJECT_STORAGE_UNAVAILABLE:73000028:LISTING_PUBLISH_STORAGE_UNAVAILABLE', '商品图片服务暂不可用，请稍后再发布'],
+  ['503:OBJECT_STORAGE_UNAVAILABLE:73000042:LISTING_IMAGE_SERVICE_UNAVAILABLE', '商品图片服务暂不可用，请稍后重试'],
+  ['503:OBJECT_STORAGE_UNAVAILABLE:73000054:LISTING_UPLOAD_REJECTED', '商品效果图上传暂不可用，请稍后重试'],
+  ['503:OBJECT_STORAGE_UNAVAILABLE:73000055:LISTING_UPLOAD_UNAVAILABLE', '商品效果图上传失败，请稍后重试'],
+  ['502:OBJECT_STORAGE_UPSTREAM_FAILURE:73000056:LISTING_UPLOAD_UPSTREAM_FAILURE', '商品效果图上传失败，请稍后重试'],
+  ['503:OBJECT_STORAGE_UNAVAILABLE:73000057:LISTING_UPLOAD_BUSY', '商品效果图上传繁忙，请稍后重试'],
+  ['503:OBJECT_STORAGE_UNAVAILABLE:73000058:LISTING_PREVIEW_UNAVAILABLE', '商品图片预览地址暂不可用，请稍后重新上传'],
+])
 
 function problemError(status: number, problem: unknown) {
   const data = problem && typeof problem === 'object' ? problem as Record<string, unknown> : {}
@@ -80,7 +97,10 @@ function problemError(status: number, problem: unknown) {
   const traceId = typeof data.traceId === 'string' ? data.traceId : undefined
   // 仅允许预期业务异常和已有的 503 服务不可用提示。500 内部错误一律不展示原文。
   const serviceNotice = status === 503 && code !== 'INTERNAL_ERROR' && !code?.startsWith('OBJECT_STORAGE_')
-  const detail = status < 500 || serviceNotice ? userText(data.detail) : undefined
+  const storageFailure = (status === 502 || status === 503) && code?.startsWith('OBJECT_STORAGE_')
+  const detail = storageFailure && typeof data.reasonCode === 'string' && typeof data.reason === 'string'
+    ? storageNotices.get(`${status}:${code}:${data.reasonCode}:${data.reason}`)
+    : status < 500 || serviceNotice ? userText(data.detail) : undefined
   const errors: FieldViolation[] = []
   if (status < 500 && Array.isArray(data.errors)) {
     for (const error of data.errors) {
@@ -92,7 +112,11 @@ function problemError(status: number, problem: unknown) {
       })
     }
   }
-  return new ApiError(status, detail, code, errors, traceId)
+  // 编号和枚举仅用于定位业务分支。旧服务、认证拦截和意外异常可能没有这两项。
+  const causeInfo = status !== 500 && typeof data.reason === 'string' && /^[A-Z][A-Z0-9_]*$/.test(data.reason)
+    && typeof data.reasonCode === 'string' && /^[0-9]{8}$/.test(data.reasonCode)
+    ? { reason: data.reason, reasonCode: data.reasonCode } : undefined
+  return new ApiError(status, detail, code, errors, traceId, causeInfo)
 }
 
 export async function request(path: string, init?: RequestInit) {

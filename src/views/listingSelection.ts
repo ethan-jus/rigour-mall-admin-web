@@ -1,4 +1,4 @@
-import type { SupplierOption } from '../api/listings.ts'
+import type { Listing, SupplierOption } from '../api/listings.ts'
 import type { SaleableProduct, SaleableSku } from '../api/products.ts'
 import type { PromotionOption } from '../api/promotions.ts'
 
@@ -44,8 +44,14 @@ export function promotionChoices(products: PromotionOption[], keyword: string) {
     .map(product => ({ ...product, value: [product.productName, product.spec, product.skuCode].filter(Boolean).join(' · ') }))
 }
 
-/** 新增货架排除已添加的规格。 */
-export function listingChoices(products: SaleableProduct[], keyword: string) {
+/** 取消发布也会回到待发布。引用关系由服务端核验，旧接口未给换规格权限时只读。 */
+export function canChangeListingSku(listing: Listing) {
+  return listing.status === 'PENDING' && listing.firstPublishedAt === null &&
+    listing.allowedActions.includes('EDIT') && listing.allowedActions.includes('CHANGE_SKU')
+}
+
+/** 排除其他货架占用的规格，编辑时允许选回原绑定。 */
+export function listingChoices(products: SaleableProduct[], keyword: string, original?: Pick<Listing, 'productCode' | 'skuCode'>) {
   const query = keyword.trim().toLowerCase()
   const choices: ListingChoice[] = []
   const unavailable = new Set<string>()
@@ -70,7 +76,7 @@ export function listingChoices(products: SaleableProduct[], keyword: string) {
     const { skus: _, ...master } = product
     for (const sku of skus) {
       const exactSku = sku.skuCode.toLowerCase() === query
-      if (sku.alreadyListed) {
+      if (sku.alreadyListed && !(original?.productCode === product.productCode && original.skuCode === sku.skuCode)) {
         if (exactSku) exactCodeTaken = true
         unavailable.add('匹配的规格已全部添加')
         if (exactSku || exactMaster) exactReason = '该商品的匹配规格已全部添加'

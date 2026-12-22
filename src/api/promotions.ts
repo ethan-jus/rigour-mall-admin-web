@@ -1,5 +1,5 @@
 import { getSaleableProducts } from './products.ts'
-import { query, read, request } from './http.ts'
+import { query, request } from './http.ts'
 import type { CatalogTimestamp } from './catalogTime.ts'
 import type { Listing, SaleUnitMode } from './listings.ts'
 import type { Page } from './system.ts'
@@ -44,7 +44,7 @@ export interface PromotionDraft {
   /** 达到促销资格前需购买的商品及数量。 */
   condition: PromotionItemDraft
   /** 订单金额门槛，单位为人民币元。商品买赠填 0 表示无金额门槛。 */
-  minOrderAmount: number
+  minOrderAmount: PromotionAmount
   /** 命中规则可获得的赠品及数量。 */
   gift: PromotionItemDraft
 }
@@ -54,7 +54,7 @@ export interface DefaultPromotionDraft {
   /** 开启后先进入待生效。关闭后不再参与满额赠。 */
   enabled: boolean
   /** 订单金额门槛，单位为人民币元。开启时应为正数。 */
-  minOrderAmount?: number
+  minOrderAmount?: PromotionAmount
   /** 默认满额赠返还的赠品，关闭时可省略。 */
   gift?: PromotionItemDraft
   /** 当前读取到的规则版本。从未配置时传 0。 */
@@ -70,7 +70,7 @@ export interface PromotionRule {
   /** 商品买赠的购买门槛。默认满额赠没有指定购买 SKU。 */
   condition: PromotionItem | null
   /** 订单金额门槛，单位为人民币元。 */
-  minOrderAmount: number
+  minOrderAmount: PromotionAmount
   /** 命中规则可获得的赠品。尚无赠品配置时为 `null`。 */
   gift: PromotionItem | null
   /** 规则当前的生效状态。 */
@@ -123,20 +123,62 @@ export async function getPromotionProducts(): Promise<PromotionOption[]> {
     }))
 }
 
+/** 门槛为 DECIMAL(21,4)。大额保留原文，避免选择、回显或再次保存时丢失万分位。 */
+export type PromotionAmount = number | string
+const numericLimit = 10 ** 11
+
+export function promotionAmount(input: PromotionAmount): PromotionAmount | null {
+  if (typeof input === 'number' && input >= numericLimit) return null
+  const text = String(input).trim().replace(/^\./, '0.').replace(/^0+(?=\d)/, '')
+  if (!/^\d{1,17}(?:\.\d{1,4})?$/.test(text)) return null
+  if (Number(text) < numericLimit) return Number(text)
+  return text.includes('.') ? text.replace(/0+$/, '').replace(/\.$/, '') : text
+}
+
+export function formatPromotionAmount(value: PromotionAmount) {
+  const [integer, fraction] = String(value).split('.')
+  return integer.replace(/\B(?=(\d{3})+(?!\d))/g, ',') + (fraction ? '.' + fraction : '')
+}
+
+async function readPromotion<T>(path: string): Promise<T> {
+  const body = await (await request(path)).text()
+  return JSON.parse(body, (key: string, value: unknown, context?: { source?: string }) => {
+    if (key !== 'minOrderAmount' || typeof value !== 'number' || value < numericLimit) return value
+    const amount = promotionAmount(context?.source ?? '')
+    if (amount === null) throw new Error('当前浏览器无法准确读取促销金额，请升级浏览器后重试')
+    return amount
+  })
+}
+
+// 接口使用 JSON 数字。缺少原始数字写入能力时阻止提交，避免静默舍入。
+function encodeAmount(key: string, value: unknown) {
+  if (key !== 'minOrderAmount' || value === undefined) return value
+  const amount = typeof value === 'string' || typeof value === 'number' ? promotionAmount(value) : null
+  if (amount === null) throw new Error('促销金额无效，请检查整数位和小数位')
+  if (typeof amount === 'number') return amount
+  const json = JSON as JSON & { rawJSON?: (text: string) => unknown }
+  if (!json.rawJSON) throw new Error('当前浏览器无法准确提交促销金额，请升级浏览器后重试')
+  return json.rawJSON(amount)
+}
+
 const promotions = '/api/admin/v1/promotions'
 const rules = `${promotions}/rules`
 const rulePath = (ruleNo: string) => `${rules}/${encodeURIComponent(ruleNo)}`
 
 export const getPromotionPage = (page: number, size: number, filters: PromotionFilters) =>
-  read<PromotionPage>(`${rules}?${query({ page, size, ...filters })}`)
+  readPromotion<PromotionPage>(`${rules}?${query({ page, size, ...filters })}`)
 
-export const getPromotionRule = (ruleNo: string) => read<PromotionRule>(rulePath(ruleNo))
+export async function getPromotionRule(ruleNo: string) {
+  const result = await readPromotion<PromotionRule>(rulePath(ruleNo))
+  if (!ruleNo?.trim() || result?.ruleNo !== ruleNo) throw new Error('促销规则编号不匹配，请刷新列表。')
+  return result
+}
 
 function writeRule(path: string, method: 'POST' | 'PUT' | 'PATCH', body: unknown, key: string) {
   return request(path, {
     method,
     headers: { 'Content-Type': 'application/json', 'Idempotency-Key': key },
-    body: JSON.stringify(body),
+    body: JSON.stringify(body, encodeAmount),
   })
 }
 

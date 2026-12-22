@@ -1,5 +1,5 @@
 import { formatCatalogTime } from '../api/catalogTime.ts'
-import { formatOrderAmount, formatOrderDiscount, itemPricing, itemSale, paymentModeLabel, shippingWarehouses, statusText, type OrderLabels } from '../api/orderDisplay.ts'
+import { formatDiscountAmount, formatOrderAmount, formatOrderDiscount, itemPricing, itemSale, paymentModeLabel, shippingWarehouses, statusText, type OrderLabels } from '../api/orderDisplay.ts'
 import type { OrderDetail } from '../api/orders.ts'
 
 /** 只选取已保存的订单字段。签名链接、会话信息、编辑草稿和其它订单都不进入打印页。 */
@@ -34,7 +34,7 @@ export function printFields({ order, buyerAndShipping: buyer, items, amounts, lo
       ]
     }),
     totals: [
-      ['商品总额', money(amounts.goodsAmount)], ['优惠金额', money(amounts.discountAmount)],
+      ['商品总额', money(amounts.goodsAmount)], ['优惠金额', formatDiscountAmount(amounts.discountAmount)],
       ['运费', money(amounts.freightAmount)], ['应付金额', money(amounts.payableAmount)],
     ],
   }

@@ -133,6 +133,16 @@ test('打印字段仅含已保存的订单信息，不带签名链接、授权�
   assert.doesNotMatch(JSON.stringify(fields), /secret|960\.00|俱乐部满额/)
 })
 
+test('打印与订单详情的优惠扣减方向一致，零额不加减号，缺金额不补零', () => {
+  const data = { ...order(), items: [] }
+  const discount = () => Object.fromEntries(printFields(data, labels).totals)['优惠金额']
+  assert.match(discount(), /^− [¥￥]200\.00$/)
+  data.amounts.discountAmount = 0
+  assert.match(discount(), /^[¥￥]0\.00$/)
+  data.amounts.discountAmount = null
+  assert.equal(discount(), '—')
+})
+
 test('多页打印预览保留全部订单明细、单位、字典折扣和服务端合计', () => {
   const items = Array.from({ length: 82 }, (_, i) => ({
     productName: '台呢', skuCode: 'SKU' + i, quantity: 1, saleUnitName: '卷', discountRateBps: 10000,

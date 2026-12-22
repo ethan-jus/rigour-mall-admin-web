@@ -3,7 +3,8 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useToastError } from '../toast'
 import { ApiError, saveDownload } from '../api/http'
 import { chipTone, safeFileUrl, statusText, type OrderLabels } from '../api/orderDisplay'
-import { getOrderContract, type OrderContract } from '../api/orderSettings'
+import { getContractTemplates, getOrderContract, getOrderContractTemplateReference, type OrderContract } from '../api/orderSettings'
+import { hasGlobalPermission as can } from '../router'
 import { useOrderRead } from './useOrderRead'
 import OrderSignature from './OrderSignature.vue'
 import EditorDialog from '../components/EditorDialog.vue'
@@ -30,12 +31,79 @@ const printing = ref(false)
 const printLabel = computed(() => printing.value ? '等待打印窗口结束…' : printDocument.value ? '准备打印…' : '打印 / 另存 PDF（副本）')
 let frameTimer: ReturnType<typeof setTimeout> | undefined
 const facts = computed(() => contract.value ? contractFacts(contract.value, props.labels) : [])
+const summary = computed(() => facts.value.slice(1, 4).map(([label, value]) => label + '　' + value).join(' · '))
 const original = computed(() => contract.value && signedOriginal(contract.value))
 let finishPrint: (() => void) | undefined
-const sealUrl = computed(() => !sealFailed.value && safeFileUrl(contract.value?.sealUrl))
+const canViewSeal = computed(() => can('orders') && can('orders.contractTemplates'))
+const sealUrl = computed(() => canViewSeal.value && !sealFailed.value ? safeFileUrl(contract.value?.sealUrl) : '')
+const sealStatus = computed(() => {
+  if (!canViewSeal.value) return '无权单独查看电子章图片'
+  if (sealUrl.value) return '使用合同生成时留存的图片'
+  if (sealFailed.value || contract.value?.sealUrl) return '加载失败，请刷新合同'
+  return '未提供可查看的电子章'
+})
 const signatureStatus = computed(() => statusText(props.labels.contractStatus, contract.value?.status))
 
+// 参考模板与历史合同分别保存。参考内容不参与签署、原件查阅和副本输出。
+const missingArchive = ref(false)
+const needsReference = computed(() => !busy.value && (missingArchive.value || !!contract.value && !contract.value.content?.trim()))
+const referenceBlock = computed(() => {
+  if (!can('orders') || !can('orders.contractTemplates')) return '无权查看当前合同模板。'
+  if (contract.value && !contract.value.templateCode?.trim()) return '历史合同未留存模板编码，无法查阅对应模板。'
+  return ''
+})
+const referenceRead = useOrderRead()
+const reference = ref<{ templateCode: string, title: string, versionNo: number, content: string }>()
+const referenceBusy = ref(false)
+const referenceError = ref('')
+
+function closeReference() {
+  referenceRead.cancel()
+  reference.value = undefined
+  referenceError.value = ''
+  referenceBusy.value = false
+}
+
+async function previewReference() {
+  if (!needsReference.value || referenceBlock.value || referenceBusy.value || reference.value) return
+  const orderNo = props.orderNo
+  const archive = contract.value
+  referenceBusy.value = true
+  referenceError.value = ''
+  try {
+    const result = await referenceRead.load(async signal => {
+      const source = archive ?? await getOrderContractTemplateReference(orderNo, signal)
+      if (signal.aborted || props.orderNo !== orderNo || referenceBlock.value) return
+      if (source?.orderNo !== orderNo || !source.templateCode?.trim()) {
+        return { reason: '未查到与本单匹配的原始模板编码，无法预览。' }
+      }
+      const matches = (await getContractTemplates(signal)).filter(item => item.templateCode === source.templateCode)
+      if (matches.length !== 1) return { reason: '无法唯一确定该订单原关联的合同模板。' }
+      const { templateCode, title, active } = matches[0]
+      if (active?.status !== 'ACTIVE' || !active.content?.trim() || !Number.isInteger(active.versionNo) || active.versionNo < 1) {
+        return { reason: '该模板暂无可预览的生效版本。' }
+      }
+      return { preview: { templateCode, title, versionNo: active.versionNo, content: active.content } }
+    })
+    if (!result || props.orderNo !== orderNo || referenceBlock.value) return
+    referenceBusy.value = false
+    if (result.reason) referenceError.value = result.reason
+    else reference.value = result.preview
+  } catch (cause) {
+    referenceBusy.value = false
+    if (cause instanceof ApiError && cause.status === 404) referenceError.value = '未查到该订单原关联的合同模板。'
+    else if (cause instanceof ApiError && cause.status === 403) referenceError.value = '无权查看当前合同模板。'
+    else referenceError.value = '合同模板读取失败，请重试。'
+  }
+}
+
+watch(referenceBlock, reason => {
+  if (reason) closeReference()
+})
+
 async function load() {
+  closeReference()
+  missingArchive.value = false
   const sequence = ++requested
   const orderNo = props.orderNo
   busy.value = true
@@ -54,6 +122,7 @@ async function load() {
   } catch (cause) {
     if (sequence !== requested) return
     if (cause instanceof ApiError) {
+      missingArchive.value = cause.status === 404
       error.value = cause.status === 404 && !cause.detail ? '未查到该订单的独立合同，请核对订单编号或合同权限。' : cause.message
     } else {
       error.value = cause instanceof TypeError ? '网络连接失败，请检查网络后重试。' : '合同读取失败，请重试。'
@@ -71,6 +140,7 @@ function open() {
 }
 
 function close() {
+  closeReference()
   modalOpen.value = false
   if (busy.value) {
     requested++
@@ -83,7 +153,7 @@ function close() {
 }
 
 function output(action: 'download' | 'print') {
-  if (!props.allowExport || !contract.value || (action === 'print' && printDocument.value)) return
+  if (!props.allowExport || reference.value || !contract.value?.content?.trim() || (action === 'print' && printDocument.value)) return
   outputError.value = ''
   try {
     const html = contractCopyHtml(props.orderNo, contract.value, props.labels)
@@ -162,24 +232,34 @@ onMounted(load)
       <OrderSignature compact :contract="contract" :buyer-name="buyerName" />
       <div class="contract-actions">
         <button type="button" class="btn btn-soft" @click="open">查看合同</button>
-        <template v-if="allowExport">
-          <button type="button" class="btn" :disabled="!contract.content?.trim()" @click="output('download')">下载合同 HTML（副本）</button>
-          <button type="button" class="btn" :disabled="!contract.content?.trim() || !!printDocument" @click="output('print')">{{ printLabel }}</button>
+        <template v-if="allowExport && contract.content?.trim()">
+          <button type="button" class="btn" @click="output('download')">下载合同 HTML（副本）</button>
+          <button type="button" class="btn" :disabled="!!printDocument" @click="output('print')">{{ printLabel }}</button>
         </template>
       </div>
     </template>
     <button v-else type="button" class="btn btn-sm" @click="load">重新加载合同</button>
+    <div v-if="needsReference && !modalOpen && !reference" class="reference-entry">
+      <span v-if="referenceBlock">{{ referenceBlock }}</span>
+      <template v-else>
+        <span v-if="referenceError" class="contract-error" role="alert">{{ referenceError }}</span>
+        <button type="button" class="btn btn-soft" :disabled="referenceBusy" @click="previewReference">
+          {{ referenceBusy ? '正在读取模板…' : '查看当前模板（仅供参考）' }}
+        </button>
+      </template>
+    </div>
   </section>
 
-  <EditorDialog v-if="modalOpen" :title="contract ? '账期采购合同 · ' + contract.contractNo : '电子合同'"
+  <EditorDialog v-if="modalOpen && !reference" :title="contract ? '账期采购合同 · ' + contract.contractNo : '电子合同'"
     eyebrow="ORDER CONTRACT · 订单独立留存" :description="'关联订单　' + orderNo" size="xl" @close="close">
     <p v-if="busy" role="status">正在读取电子合同…</p>
     <p v-else-if="error" class="contract-error" role="alert">{{ error }} <button type="button" class="btn btn-sm" @click="load">重试</button></p>
     <template v-else-if="contract">
       <div class="contract-notice">
-        <b>订单合同留存副本</b>
-        <p>正文按下单时保存的模板版本展示，签名及电子章请以签署原件为准。</p>
-        <p v-if="contract.unresolvedVariables?.length">未留存字段　{{ contract.unresolvedVariables.join('、') }}</p>
+        <b>订单合同留存副本 · {{ contract.contractNo }}</b>
+        <p>{{ summary }}</p>
+        <p>{{ contract.content?.trim() ? '正文按下单时保存的模板版本展示' : '未留存合同正文' }}，签名及电子章请以签署原件为准。</p>
+        <p>乙方电子章图片　{{ sealStatus }}</p>
         <div class="contract-files">
           <a v-if="original?.url" :href="original.url" class="btn btn-primary btn-sm" target="_blank" rel="noopener noreferrer">查看签署原件 PDF</a>
           <span v-if="original?.url">原件链接限时有效，失效后请刷新合同。</span>
@@ -201,19 +281,43 @@ onMounted(load)
           <div><strong>甲方签署人</strong><p>{{ contract.signerName || '未留存姓名' }}</p></div>
           <div><strong>乙方电子章</strong>
             <img v-if="sealUrl" :src="sealUrl" alt="下单时留存的乙方电子章" referrerpolicy="no-referrer" @error="sealFailed = true">
-            <p v-else>{{ sealFailed ? '加载失败，请刷新合同' : '未提供可查看的电子章' }}</p>
+            <p v-else>{{ sealStatus }}</p>
           </div>
         </div>
       </article>
       <OrderSignature :contract="contract" :buyer-name="buyerName" />
     </template>
+    <div v-if="needsReference" class="reference-entry">
+      <span v-if="referenceBlock">{{ referenceBlock }}</span>
+      <template v-else>
+        <span v-if="referenceError" class="contract-error" role="alert">{{ referenceError }}</span>
+        <button type="button" class="btn btn-soft" :disabled="referenceBusy" @click="previewReference">
+          {{ referenceBusy ? '正在读取模板…' : '查看当前模板（仅供参考）' }}
+        </button>
+      </template>
+    </div>
     <template #footer>
       <small class="contract-note">合同副本仅供查阅，签名及电子章以签署原件为准。</small>
       <button class="btn" type="button" @click="close">{{ embedded ? '返回订单' : '关闭' }}</button>
-      <template v-if="allowExport && contract">
-        <button type="button" class="btn" :disabled="!contract.content?.trim()" @click="output('download')">下载合同 HTML（副本）</button>
-        <button type="button" class="btn btn-primary" :disabled="!contract.content?.trim() || !!printDocument" @click="output('print')">{{ printLabel }}</button>
+      <template v-if="allowExport && contract?.content?.trim()">
+        <button type="button" class="btn" @click="output('download')">下载合同 HTML（副本）</button>
+        <button type="button" class="btn btn-primary" :disabled="!!printDocument" @click="output('print')">{{ printLabel }}</button>
       </template>
+    </template>
+  </EditorDialog>
+  <EditorDialog v-if="reference && !referenceBlock" class="reference-preview" title="当前模板预览 · 仅供参考"
+    eyebrow="ORDER CONTRACT · 当前生效模板" :description="'关联订单　' + orderNo" size="xl" @close="closeReference">
+    <div class="contract-notice">
+      <b>该订单的历史合同正文缺失，以下内容不能作为订单合同或签署凭据。</b>
+      <p>模板 {{ reference.templateCode }} · 当前生效版本 第 {{ reference.versionNo }} 版</p>
+    </div>
+    <article class="contract-document">
+      <h3>{{ reference.title }}</h3>
+      <div class="contract-body">{{ reference.content }}</div>
+    </article>
+    <template #footer>
+      <small class="contract-note">仅供查阅，不生成或补签历史合同。</small>
+      <button class="btn" type="button" @click="closeReference">{{ modalOpen ? '返回合同' : '返回订单' }}</button>
     </template>
   </EditorDialog>
   <iframe v-if="printDocument && allowExport" title="打印合同留存副本" :srcdoc="printDocument"
@@ -239,6 +343,8 @@ onMounted(load)
 .contract-files { justify-content: flex-start; font-size: 12px; }
 .contract-actions { justify-content: flex-end; margin-top: 16px; }
 .contract-actions button { font-size: 11px; }
+.reference-entry { margin-top: 12px; display: flex; align-items: center; flex-wrap: wrap; justify-content: flex-end; gap: 8px; font-size: 12px; color: var(--text-2); }
+@media print { .reference-preview { display: none !important; } }
 .contract-error { color: var(--danger); overflow-wrap: anywhere; }
 .contract-notice { padding: 15px 18px; margin-bottom: 18px; background: var(--brand-soft); border: 1px solid var(--line); border-radius: 8px; overflow-wrap: anywhere; }
 .contract-document { border: 1px solid var(--line); border-radius: 8px; padding: 24px 28px; background: var(--surface); }

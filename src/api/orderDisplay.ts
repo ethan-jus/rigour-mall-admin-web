@@ -81,9 +81,15 @@ export function formatOrderAmount(amount?: number | null) {
   return typeof amount === 'number' && Number.isFinite(amount) ? currency.format(amount) : '—'
 }
 
+export function formatDiscountAmount(amount?: number | null) {
+  const formatted = formatOrderAmount(amount)
+  return amount != null && Number.isFinite(amount) && amount > 0 ? '− ' + formatted : formatted
+}
+
 /** 退款按实际币种逐笔显示，不把未返回币种的历史退款当成人民币。 */
 export function formatRefundAmount(amount: number, code: string) {
   if (!Number.isFinite(amount) || !/^[A-Z]{3}$/.test(code)) return '-'
+  if (code === 'CNY') return formatOrderAmount(amount)
   return new Intl.NumberFormat('zh-CN', { style: 'currency', currency: code, currencyDisplay: 'code' }).format(amount)
 }
 
