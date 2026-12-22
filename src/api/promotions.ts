@@ -168,7 +168,11 @@ const rulePath = (ruleNo: string) => `${rules}/${encodeURIComponent(ruleNo)}`
 export const getPromotionPage = (page: number, size: number, filters: PromotionFilters) =>
   readPromotion<PromotionPage>(`${rules}?${query({ page, size, ...filters })}`)
 
-export const getPromotionRule = (ruleNo: string) => readPromotion<PromotionRule>(rulePath(ruleNo))
+export async function getPromotionRule(ruleNo: string) {
+  const result = await readPromotion<PromotionRule>(rulePath(ruleNo))
+  if (!ruleNo?.trim() || result?.ruleNo !== ruleNo) throw new Error('促销规则编号不匹配，请刷新列表。')
+  return result
+}
 
 function writeRule(path: string, method: 'POST' | 'PUT' | 'PATCH', body: unknown, key: string) {
   return request(path, {

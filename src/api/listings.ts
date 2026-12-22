@@ -227,7 +227,11 @@ const listingPath = (saleProductNo: string) => `${listings}/${encodeURIComponent
 export const getListings = (filters: ListingFilters, page: number, size: number, signal?: AbortSignal) =>
   read<ListingPage>(`${listings}?${query({ ...filters, page, size })}`, signal)
 
-export const getListing = (saleProductNo: string) => read<Listing>(listingPath(saleProductNo))
+export async function getListing(saleProductNo: string) {
+  const result = await read<Listing>(listingPath(saleProductNo))
+  if (!saleProductNo?.trim() || result?.saleProductNo !== saleProductNo) throw new Error('在售商品编号不匹配，请刷新列表。')
+  return result
+}
 
 /** 取货架箱规。兼容尚未返回独立箱规的旧服务。 */
 export function listingCasePackQty(listing: Listing) {

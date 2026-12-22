@@ -53,6 +53,7 @@ test('promotions use canonical rule pagination and optimistic locking across rul
 
   t.mock.method(globalThis, 'fetch', async (path, init) => {
     seen.push([path, init.method ?? 'GET', init.headers.get('Idempotency-Key'), init.body ? JSON.parse(init.body) : null])
+    if (path.endsWith('/' + rule.ruleNo) && (init.method ?? 'GET') === 'GET') return Response.json(rule)
     return init.method === 'DELETE' ? new Response(null, { status: 204 }) : Response.json({})
   })
 

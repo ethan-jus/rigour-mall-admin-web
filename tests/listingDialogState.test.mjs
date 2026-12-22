@@ -149,6 +149,33 @@ test('默认满额赠有修改时不能使旧配置生效，还原后可生效�
 })
 
 for (const listing of [true, false]) {
+  const field = listing ? 'saleProductNo' : 'ruleNo'
+  test((listing ? '在售' : '促销') + '拒绝其他编号或缺少编号的详情，重试仅回填原记录', async t => {
+    const row = { [field]: 'A01', allowedActions: ['VIEW', 'EDIT'] }
+    const responses = [{ ...row, [field]: 'A02' }, { allowedActions: ['EDIT'] }, row]
+    const requests = []
+    t.mock.method(globalThis, 'fetch', async (url, init) => {
+      if (url.endsWith('/A01')) {
+        requests.push(init?.method ?? 'GET')
+        return Response.json(responses.shift())
+      }
+      return Response.json({ items: [], total: 0, size: 10, page: 1 })
+    })
+    const { state } = await mount(t, listing ? 'pages/OnSale' : 'views/PromotionManager', listing ? {} : { labels })
+    if (listing) state.openDialog({ kind: 'edit', row })
+    else state.open({ kind: 'edit', rule: row })
+    for (let i = 0; i < 2; i++) {
+      await setImmediate()
+      assert.equal(state.detail, null)
+      assert.match(state.detailTask.error.value, /编号不匹配，请刷新列表/)
+      state.loadDetail()
+    }
+    await setImmediate()
+    assert.equal(state.detail[field], 'A01')
+    assert.equal(state.detailTask.error.value, '')
+    assert.deepEqual(requests, ['GET', 'GET', 'GET'])
+  })
+
   test((listing ? '在售' : '促销') + '读取详情期间可退出，重开后旧结果及旧错误不干扰新详情', async t => {
     const old = Promise.withResolvers(), stale = Promise.withResolvers()
     let calls = 0, retries = 0
@@ -157,9 +184,9 @@ for (const listing of [true, false]) {
       if (url.endsWith('/STALE')) return stale.promise
       if (url.endsWith('/RETRY')) {
         if (!retries++) throw new TypeError('fetch failed')
-        return Response.json({ name: '重试成功' })
+        return Response.json({ [field]: 'RETRY', name: '重试成功' })
       }
-      if (url.endsWith('/NEW')) return Response.json({ name: '新记录' })
+      if (url.endsWith('/NEW')) return Response.json({ [field]: 'NEW', name: '新记录' })
       return Response.json({ items: [], total: 0, size: 10, page: 1 })
     })
     const { state, toast } = await mount(t, listing ? 'pages/OnSale' : 'views/PromotionManager', listing ? {} : { labels: {} })
@@ -176,7 +203,7 @@ for (const listing of [true, false]) {
     open('NEW')
     await setImmediate()
     assert.equal(state.detail.name, '新记录')
-    old.resolve(Response.json({ name: '旧记录' }))
+    old.resolve(Response.json({ [field]: 'OLD', name: '旧记录' }))
     stale.reject(new TypeError('fetch failed'))
     await setImmediate()
     assert.equal(state.detail.name, '新记录')
