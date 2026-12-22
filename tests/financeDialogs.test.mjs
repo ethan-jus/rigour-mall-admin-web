@@ -245,9 +245,16 @@ test('发票台账按入口渲染详情、编辑、上传和删除，详情只�
   const supplier = await render()
   assert.match(supplier, /申请单号<\/dt><dd[^>]*>-<\/dd>.*关联供应商账款.*AP1.*登记时间.*查看关联账款完整详情.*记录 ID：AP1.*编辑该记录/s)
   assert.doesNotMatch(supplier, /历史关联异常|查看关联订单完整详情|上传人|进项.pdf/)
+  assert.match(supplier, /已上传（无查看权限）/)
   row.actions.push('invoiceDone.preview')
   assert.match(await render(), /进项.pdf.*上传人 - · 上传时间 -/s)
   assert.match(await render('upload'), /type="file".*保存上传发票/s)
+  for (const orderNos of [['DD1'], null]) {
+    row.orderNos = orderNos
+    const mismatch = await render()
+    assert.match(mismatch, /供应商账款关联异常.*发票原件.*已上传/s)
+    assert.doesNotMatch(mismatch, /无查看权限|进项.pdf|编辑该记录|查看关联账款完整详情/)
+  }
 })
 
 test('待开进项仅需本页权限，反查、关闭、重复提交及跨单响应分别校验', async t => {
