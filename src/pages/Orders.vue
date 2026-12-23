@@ -88,12 +88,12 @@ const orderPanel = ref<HTMLElement>()
 const review = ref<{ orderNo: string; overdueDays: number }>()
 const cards = computed(() => {
   const stats = overview.value
-  const { paymentStatus, payMode } = labels.value
+  const { paymentStatus } = labels.value
   return [
     { label: '订单总数', value: stats?.orderCount, unit: '单', tone: 'violet', icon: '▧', foot: paymentStatus.UNPAID ? '含' + paymentStatus.UNPAID : '' },
     { label: '订单总金额', value: stats && formatOrderAmount(stats.totalPayableAmount), unit: '', tone: 'cyan', icon: '¥', foot: '折后应付' },
-    { label: paymentStatus.UNPAID ? paymentStatus.UNPAID + '订单' : '—', value: stats?.pendingPaymentOrderCount, unit: '单', tone: 'orange', icon: '○', foot: Object.values(payMode).join(' / ') },
-    { label: paymentStatus.PAID ? paymentStatus.PAID + '订单' : '—', value: stats?.paidOrderCount, unit: '单', tone: 'green', icon: '✓', foot: '按实际结清统计', ledger: true, url: can('receivables') ? linkFor('receivables') : undefined },
+    { label: paymentStatus.UNPAID ? paymentStatus.UNPAID + '订单' : '—', value: stats?.pendingPaymentOrderCount, unit: '单', tone: 'orange', icon: '○', foot: '现金 / 账期' },
+    { label: paymentStatus.PAID ? paymentStatus.PAID + '订单' : '—', value: stats?.paidOrderCount, unit: '单', tone: 'green', icon: '✓', foot: '进入履约链路', ledger: true, url: can('receivables') ? linkFor('receivables') : undefined },
   ]
 })
 
@@ -424,13 +424,6 @@ onMounted(() => {
         <p v-if="table.items.length" class="order-scroll-hint">左右滚动查看全部列</p>
         <div class="table-wrap" tabindex="0" role="region" aria-label="订单数据表">
           <table class="data-table order-list-table">
-            <colgroup>
-              <col style="width: 32px" /><col style="width: 11.5%" /><col style="width: 6.75%" /><col style="width: 6%" />
-              <col /><col style="width: 7%" /><col style="width: 5%" /><col style="width: 7%" />
-              <col style="width: 6.25%" /><col span="2" style="width: 7%" /><col span="2" style="width: 6%" />
-              <col style="width: 7.5%" />
-              <col style="width: var(--pin-right)" />
-            </colgroup>
             <thead>
               <tr>
                 <th scope="col">序号</th><th scope="col">订单编号</th><th scope="col">下单俱乐部</th>
@@ -458,16 +451,16 @@ onMounted(() => {
                 <td>{{ order.clubName || '—' }}</td>
                 <td>{{ order.buyerName || '—' }}</td>
                 <td class="order-goods">
-                  <strong>{{ order.goods.productName || '—' }}<template v-if="order.goods.lineCount > 1 && order.goods.productName"> 等</template></strong>
+                  {{ order.goods.productName || '—' }}<template v-if="order.goods.lineCount > 1 && order.goods.productName"> 等</template>
                   <small class="order-cell-note">{{ goodsNote(order.goods) }}</small>
                   <button v-if="canRun(order, 'VIEW_ORDER')" type="button" class="link-btn" @click="openDetail(order)">完整明细</button>
                 </td>
                 <td class="money">{{ formatOrderAmount(order.goodsAmount) }}</td>
                 <td class="order-discount-cell">
-                  <b :class="{ 'order-discount': order.discountRateBps != null && order.discountRateBps < 10000 }">
+                  <span :class="{ 'order-discount': order.discountRateBps != null && order.discountRateBps < 10000 }">
                     {{ listDiscount(order) }}
-                  </b>
-                  <small v-if="order.discountSource === 'SALES_OVERRIDE'" class="order-cell-note">{{ statusText(labels.discountSource, order.discountSource) }}</small>
+                  </span>
+                  <small v-if="order.discountSource === 'SALES_OVERRIDE'" class="order-cell-note">销售设置</small>
                 </td>
                 <td class="money">{{ formatOrderAmount(order.payableAmount) }}</td>
                 <td class="order-tags">
@@ -488,7 +481,7 @@ onMounted(() => {
                     <span v-if="warning" class="order-warning" :style="{ '--warning-color': warning.color }" :title="order.dueDate || undefined">
                       <i v-if="warning.color" aria-hidden="true" />{{ warning.label }} <small v-if="warning.days">{{ warning.days }}</small>
                     </span>
-                    <span v-else class="order-warning">—</span>
+                    <span v-else class="order-warning order-warning-na">—</span>
                     <small v-if="warning?.days && order.dueDate" class="order-cell-note">{{ order.dueDate }} 到期</small>
                     <small v-if="warning?.note" class="order-cell-note">{{ warning.note }}</small>
                     <button v-if="warning?.overdueDays && canRun(order, 'VIEW_ORDER')" type="button" class="link-btn review-link"
@@ -551,30 +544,29 @@ onMounted(() => {
 @container (width < 950px) {
   .order-scroll-hint { display: block; }
 }
-/* 仅固定操作列，三列状态随表格连续滚动，商品明细吸收余量。 */
-.order-list-table { min-width: 950px; table-layout: fixed; --pin-right: max(68px, 7cqi); }
-.order-list-table th, .order-list-table td { padding-inline: 4px; white-space: normal; overflow-wrap: anywhere; }
-.order-list-table .money, .order-number strong, .order-discount-cell b { font-size: clamp(11px, 1cqi, 12px); letter-spacing: -.15px; }
-.order-number strong { display: block; word-break: break-all; text-wrap: balance; }
-.order-list-table .order-discount-cell { padding-inline: 2px; }
-.order-list-table .chip { max-width: 100%; padding-inline: 4px; gap: 3px; white-space: normal; word-break: keep-all; }
-.order-list-table .chip::before { flex-shrink: 0; }
-.order-list-table .op-cell { position: sticky; }
+/* 与原型 8 的数据表一致。由内容决定列宽，滚动容器只固定操作列。 */
+.order-list-table { table-layout: auto; }
+.order-list-table th, .order-list-table td { padding: 11px 12px; white-space: nowrap; }
+.order-list-table .op-cell { position: sticky; right: 0; }
 .order-list-table .empty-state { position: sticky; left: 0; width: fit-content; }
-.order-list-table:not(:has(.order-row-actions > button:nth-child(2))) { --pin-right: max(46px, 4cqi); }
-.order-toolbar, .order-toolbar-buttons, .order-row-actions { display: flex; flex-wrap: wrap; gap: 7px; }
+.order-row-actions { display: flex; align-items: center; flex-wrap: nowrap; gap: 5px; }
+.order-toolbar, .order-toolbar-buttons { display: flex; flex-wrap: wrap; gap: 7px; }
 .order-toolbar { align-items: center; justify-content: space-between; padding: 12px 16px; background: var(--surface-2); }
 .tab-count { margin-left: 4px; padding: 2px 6px; border-radius: 99px; background: var(--brand-soft); color: var(--brand-ink); font-size: 10px; }
 .order-row-actions .link-btn { white-space: nowrap; }
-.order-warning { display: inline-block; max-width: 100%; margin-top: 3px; padding: 3px 4px; border: 1px solid var(--line); border-left: 3px solid var(--warning-color, var(--line)); border-radius: 12px; font-size: 11px; }
-.order-warning i { display: inline-block; width: 7px; height: 7px; margin-right: 3px; border-radius: 50%; background: var(--warning-color); }
-.order-warning small { display: block; color: var(--text-3); }
-.order-danger { color: var(--danger); }
-.order-cell-note { display: block; margin-top: 3px; color: var(--text-3); font-size: 11px; }
-.order-list-table .link-btn { max-width: 100%; margin-top: 2px; overflow-wrap: anywhere; text-align: left; }
-.order-discount { color: var(--danger); }
-.order-tags .chip { display: flex; width: fit-content; border-radius: 6px; font-size: 10px; }
+.order-warning {
+  display: inline-flex; align-items: center; gap: 6px; padding: 3px 9px 3px 7px;
+  border-radius: 20px; border: 1px solid var(--line); border-left: 3px solid var(--warning-color, var(--text-3));
+  background: var(--surface-2); color: var(--text-1); font-size: 10.5px; line-height: 1.4; font-weight: 700;
+}
+.order-warning i { width: 8px; height: 8px; border-radius: 50%; background: var(--warning-color); box-shadow: 0 0 0 2px var(--surface); }
+.order-warning small { color: var(--text-3); font-size: 10px; font-weight: 400; }
+.order-warning-na { border-left-color: var(--line-strong); color: var(--text-3); background: transparent; font-weight: 400; }
+.order-danger, .order-discount { color: var(--danger); }
+.order-discount { font-weight: 700; }
+.order-cell-note { display: block; margin-top: 3px; color: var(--text-3); font-size: 10.5px; }
+.order-tags .chip { padding: 2px 7px; border-radius: 6px; font-size: 10px; }
 .order-tags .chip::before { content: none; }
-.order-tags .chip + .chip { margin-top: 4px; }
+.order-tags .chip + .chip { margin-left: 4px; }
 .order-list-feedback { display: flex; align-items: center; justify-content: center; gap: 10px; padding: 32px 16px; color: var(--danger); }
 </style>

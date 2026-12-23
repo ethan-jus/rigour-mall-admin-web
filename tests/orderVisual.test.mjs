@@ -119,6 +119,10 @@ test('订单列表按原型排列六个分组和十五列，支付方式只展�
     ['序号', '订单编号', '下单俱乐部', '下单用户', '商品明细', '订单金额', '折扣', '应付金额', '发货仓',
       '订单状态', '支付方式', '支付状态', '发票', '账期预警', '操作'])
   const data = cells(html, /<td\b[^>]*>(.*?)<\/td>/gs)
+  assert.doesNotMatch(html, /<colgroup\b/)
+  assert.match(html, /<table[^>]*order-list-table/)
+  assert.doesNotMatch(html, /<td class="order-goods"[^>]*>\s*<strong/)
+  assert.match(html, /<td class="order-discount-cell"[^>]*>\s*<span class="order-discount"/)
   assert.equal(data.length, 30)
   assert.deepEqual(data.slice(6, 15), ['8.55 折', '¥85.50', '总部仓', '已完成', '账期支付', '已支付', '已开票', '已结清', '查看'])
   assert.equal(data[21], '8.0 折')
@@ -198,6 +202,7 @@ test('实际订单弹窗结构、合同操作与页脚按交易类型、单据�
   }
   const grants = { orders: 'ALL', 'orders.export': 'ALL' }
   const html = await render(grants)
+  assert.match(html, /<dialog[^>]*class="[^"]*order-detail-modal/)
   assert.match(html, /class="order-detail-chips"[^>]*><span[^>]*>已完成<\/span><span[^>]*>账期支付<\/span><span[^>]*>已支付<\/span>/)
   assert.match(html, /账期支付 · 15天/)
   assert.match(html, /<dialog[^>]*订单详情.*<section class="detail-section timeline-section".*已下单.*支付状态.*商品出库.*WL001.*签收时间.*service-nodes.*售后状态.*样本商品 × 2.*待审核.*开票状态.*FP001.*已开票.*<section class="contract-card".*ORDER CREDIT CONTRACT.*账期合同.*HT120001.*CT-15.*第 2 版.*账期天数.*15 天.*合同记录状态.*甲方手写签名.*手签已留档.*test-signature.*referrerpolicy="no-referrer".*查看合同.*下载合同 HTML.*打印 \/ 另存 PDF.*买家与收货信息/s)
