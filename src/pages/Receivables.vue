@@ -55,9 +55,9 @@ function saved(message: string) {
     <LedgerHeader kind="receivables" :labels="labels" :summary="table?.summary" :applied="query" :busy="busy"
       :exporting="exporting" @search="load(1, $event)" @download="downloadList">
       <template v-if="canBatch">
-        <span v-if="table" class="batch-hint">{{ available.length ? '仅选本页可收款的账期单' : '本页暂无可确认的账期单' }}</span>
-        <span class="batch-total" role="status">本页已选 {{ selected.length }} 笔 · 合计 {{ money(total) }}</span>
-        <button class="btn btn-primary" type="button" :disabled="busy || !selected.length" @click="batch = true">
+        <span v-if="available.length" class="batch-hint">仅选本页可收款的账期单</span>
+        <span v-if="available.length" class="batch-total" role="status">本页已选 {{ selected.length }} 笔 · 合计 {{ money(total) }}</span>
+        <button class="btn btn-primary" type="button" :title="table && !available.length ? '本页暂无可确认的账期单' : undefined" :disabled="busy || !selected.length" @click="batch = true">
           ✓ 批量确认收款
         </button>
       </template>
@@ -68,20 +68,14 @@ function saved(message: string) {
         <nav v-if="tabs.length" class="tabs" aria-label="收款状态">
           <button v-for="tab in tabs" :key="tab.code || 'all'" type="button" class="tab" :class="{ 'is-active': query.status === tab.code }"
             :aria-pressed="query.status === tab.code" @click="load(1, { ...query, status: tab.code })">
-            {{ tab.label }} <span class="tab-count">{{ tab.count }}</span>
+            {{ tab.label }}<span class="tab-count">{{ tab.count }}</span>
           </button>
         </nav>
       </template>
       <template v-if="table">
-        <colgroup>
-          <col v-if="canBatch" style="width: 30px" /><col style="width: 34px" />
-          <col span="2" /><col span="2" style="width: 6%" /><col style="width: 6.8%" />
-          <col span="3" style="width: 6.8%" /><col style="width: 80px" /><col style="width: 54px" />
-          <col style="width: 6.8%" /><col style="width: 82px" /><col style="width: var(--pin-right)" />
-        </colgroup>
         <thead><tr>
-          <th v-if="canBatch" class="selection" scope="col" :title="available.length ? '全选本页可确认的账期订单' : '本页暂无可确认的账期订单'">
-            <input type="checkbox" aria-label="全选本页可确认的账期订单" :disabled="!available.length"
+          <th v-if="canBatch && available.length" class="selection" scope="col" title="全选本页可确认的账期订单">
+            <input type="checkbox" aria-label="全选本页可确认的账期订单"
               :checked="available.length > 0 && selected.length === available.length"
               :indeterminate="selected.length > 0 && selected.length < available.length"
               @change="chosen = selected.length === available.length ? [] : available.map(row => row.receivableNo)" />
@@ -92,9 +86,9 @@ function saved(message: string) {
           <th scope="col" title="最近一次收款确认时间">付款时间</th><th scope="col" class="op-cell">操作</th>
         </tr></thead>
         <tbody>
-          <tr v-if="!table.items.length"><td :colspan="canBatch ? 15 : 14"><div class="empty-state" role="status">暂无符合条件的账款</div></td></tr>
+          <tr v-if="!table.items.length"><td :colspan="canBatch && available.length ? 15 : 14"><div class="empty-state" role="status"><span class="empty-icon" aria-hidden="true">▤</span>暂无符合条件的数据，请调整筛选条件</div></td></tr>
           <tr v-for="(row, index) in table.items" :key="row.receivableNo">
-            <td v-if="canBatch" class="selection">
+            <td v-if="canBatch && available.length" class="selection">
               <input v-model="chosen" type="checkbox" :disabled="!canCollect(row)" :value="row.receivableNo"
                 :aria-label="canCollect(row) ? '选择 ' + row.receivableNo : row.receivableNo" />
             </td>
@@ -110,15 +104,17 @@ function saved(message: string) {
               </button>
               <span v-else>{{ row.orderNo }}</span>
             </td>
-            <td class="wrap-cell">{{ row.clubName || '—' }}</td><td>{{ row.buyerName || '—' }}</td>
+            <td>{{ row.clubName || '—' }}</td><td>{{ row.buyerName || '—' }}</td>
             <td><span v-if="row.payMode" class="chip" :class="row.payMode === 'CASH' ? 'chip-info' : 'chip-warn'">{{ dictLabel(labels, 'trade_order_pay_mode', row.payMode) }}</span><span v-else>—</span></td>
             <td class="money">{{ money(row.amount) }}</td><td class="money">{{ money(row.paidAmount) }}</td><td class="money">{{ money(row.unpaidAmount) }}</td>
             <td>{{ row.dueDate || '—' }}</td><td><b v-if="receivableOverdueDays(row)" class="overdue">{{ row.overdueDays }} 天</b><span v-else>—</span></td>
             <td><span class="chip" :class="row.status === 'PAID' ? 'chip-success' : row.status === 'CLOSED' ? 'chip-muted' : 'chip-warn'">{{ dictLabel(labels, group, row.status) }}</span></td>
             <td class="confirmed-at">{{ formatCatalogTime(row.confirmedAt) }}</td>
             <td class="op-cell">
-              <button type="button" class="link-btn" @click="dialog = { no: row.receivableNo, mode: 'view' }">查看</button>
-              <button v-if="can('receivables.confirm') && canCollect(row)" type="button" class="link-btn" @click="dialog = { no: row.receivableNo, mode: 'confirm' }">确认收款</button>
+              <div class="op-group">
+                <button type="button" class="op-btn" @click="dialog = { no: row.receivableNo, mode: 'view' }">查看</button>
+                <button v-if="can('receivables.confirm') && canCollect(row)" type="button" class="op-btn" @click="dialog = { no: row.receivableNo, mode: 'confirm' }">确认收款</button>
+              </div>
             </td>
           </tr>
         </tbody>

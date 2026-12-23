@@ -443,3 +443,39 @@ test('供应商账款按授权读取原件和上传人，只读反查不可写�
   assert.doesNotMatch(await render(), /上传发票/)
   assert.equal(reads, before)
 })
+
+test('待开进项按应付单号查询，申请列留空、关联列可反查，专票选项在前', async t => {
+  const { vite, permissions } = await invoiceComponents(t)
+  const { default: List } = await vite.ssrLoadModule('/src/views/InvoiceList.vue')
+  permissions.add('invoicePending')
+  permissions.add('payables')
+  const payableNo = 'AP-TEST-01'
+  const businessType = 'SUPPLIER_PAYABLE'
+  const row = { payableNo, requestNo: payableNo, orderNos: [], businessType, status: 'PENDING', totalAmount: 115,
+    taxRate: '13%', invoiceType: 'VAT_NORMAL', actions: [], applicant: '示例供应商', title: '示例抬头' }
+  const query = t.mock.method(globalThis, 'fetch', async url => {
+    const q = new URL(String(url), 'https://example.invalid').searchParams
+    assert.deepEqual([q.get('status'), q.get('keyword'), q.get('businessType')], ['PENDING', payableNo, businessType])
+    return Response.json({ page: 1, size: 10, total: 1, items: [row],
+      stats: { orderCount: 0, supplierCount: 1, totalAmount: 115, taxRates: [{ taxRate: '13%', count: 1 }] } })
+  })
+  const app = createSSRApp(List, { status: 'PENDING' }).provide(routeLocationKey, { meta: {} })
+  app.mixin({ async serverPrefetch() {
+    if (this.$options.__name !== 'InvoiceList') return
+    const state = this.$.setupState
+    state.labels = { ...state.labels, business: { SUPPLIER_PAYABLE: '供应商账款' },
+      type: { VAT_NORMAL: '增值税普通发票', VAT_SPECIAL: '增值税专用发票' }, status: { PENDING: '待开票' } }
+    state.ready = true
+    await state.load(1, { keyword: ' ' + payableNo + ' ', businessType })
+  } })
+  const html = await renderToString(app)
+  assert.equal(query.mock.callCount(), 1)
+  assert.match(html, /增值税专用发票.*增值税普通发票/s)
+  const cells = [...html.matchAll(/<td\b[^>]*>(.*?)<\/td>/gs)].map(m => m[1].replace(/<[^>]*>/g, '').trim())
+  assert.equal(cells.length, 13)
+  assert.deepEqual(cells.slice(1, 4), ['-', '供应商账款', '示例供应商'])
+  assert.match(cells[4], /应付单号.*AP-TEST-01/s)
+  assert.equal(cells[7], '¥115.00')
+  assert.equal(cells[11], '待开票')
+  assert.equal(cells[12], '查看')
+})

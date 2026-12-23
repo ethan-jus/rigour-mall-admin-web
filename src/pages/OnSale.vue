@@ -94,7 +94,8 @@ const cards = computed(() => {
   return [
     { label: '品类数量', value: stats?.publishedCategoryCount, unit: '个', tone: 'violet', icon: '▣', foot: '已发布品类', categories: true, url: can('categories') ? linkFor('categories') : undefined },
     { label: '商品数量', value: stats?.totalCount, unit: '个', tone: 'cyan', icon: '◈', foot: '已引入在售池' },
-    { label: '在售商品数量', value: stats?.onSaleCount, unit: '个', tone: 'green', icon: '↗', foot: stats?.visibleCount == null ? '按货架状态统计' : '小程序可见 ' + stats.visibleCount + ' 个' },
+    { label: '在售商品数量', value: stats?.onSaleCount, unit: '个', tone: 'green', icon: '↗', foot: stats?.visibleCount == null ? '按货架状态统计'
+      : stats.visibleCount === stats.onSaleCount ? '小程序可见' : '小程序可见 ' + stats.visibleCount + ' 个' },
     { label: '停售商品数量', value: stats ? stats.offShelfCount + stats.pendingCount : undefined, unit: '个', tone: 'orange', icon: '○', foot: '停售 / 待发布' },
   ]
 })
@@ -359,7 +360,7 @@ onMounted(() => {
       </div>
     </section>
     <section class="panel">
-      <form class="filter-panel filter-row" @submit.prevent="search">
+      <form class="filter-panel filter-row commerce-filters" @submit.prevent="search">
         <label class="field">
           <span>商品名称</span>
           <input v-model="filters.productName" type="search" placeholder="请输入商品名称" maxlength="100" />
@@ -411,12 +412,6 @@ onMounted(() => {
       </div>
       <div class="table-wrap listing-table-wrap" role="region" aria-label="在售商品表格" tabindex="0">
         <table class="data-table listing-table">
-          <colgroup>
-            <col style="width: 4%" /><col style="width: 5%" /><col style="width: 14%" />
-            <col style="width: 7.5%" /><col style="width: 9%" /><col style="width: 7.5%" />
-            <col style="width: 8%" /><col style="width: 7.5%" /><col style="width: 4%" />
-            <col style="width: 6.5%" /><col span="2" style="width: 6%" /><col style="width: 15%" />
-          </colgroup>
           <thead>
             <tr>
               <th scope="col" class="listing-index">序号</th>
@@ -448,7 +443,7 @@ onMounted(() => {
                 <span class="listing-sku-context">{{ listingSkuContext(row) }}</span>
               </td>
               <td>{{ row.categoryName }}</td>
-              <td class="money">{{ currency.format(row.baseSalePrice) }} / {{ productUnitLabel(labels.productUnit, row.baseUnit) || '—' }}</td>
+              <td class="money" :title="productUnitLabel(labels.productUnit, row.baseUnit)">{{ currency.format(row.baseSalePrice) }}</td>
               <td class="money">{{ row.costPrice == null ? '—' : currency.format(row.costPrice) }}</td>
               <td>{{ listingUnit(row, labels.unit.CASE, labels.productUnit) }}</td>
               <td :title="row.supplierName || undefined">{{ (row.supplierCode && supplierNames.get(row.supplierCode)) || row.supplierName || '—' }}</td>
@@ -493,7 +488,7 @@ onMounted(() => {
         <button type="button" class="btn btn-sm" @click="loadPage(requested.page, requested.filters, false, requested.turn)">重试</button>
       </p>
       <p v-else-if="loading" class="empty-state" role="status">正在加载在售商品…</p>
-      <p v-else-if="!table?.items.length" class="empty-state">没有符合条件的在售商品。</p>
+      <p v-else-if="!table?.items.length" class="empty-state"><span class="empty-icon" aria-hidden="true">▤</span>暂无符合条件的数据，请调整筛选条件</p>
       <Pager
         v-if="table && !listError" numbered aria-label="在售商品分页"
         :page="table.page" :size="table.size" :total="table.total" :busy="loading" @change="turnPage"
@@ -567,25 +562,16 @@ onMounted(() => {
 @media (min-width: 1051px) and (max-width: 1500px) {
   .page-heading, .stat-grid, .panel { margin-inline: -8px; }
 }
-.listing-toolbar { border-bottom: 0; }
+.listing-toolbar { border-bottom: 0; border-radius: 15px; }
 .listing-toolbar .toolbar-title { font-size: 10.5px; letter-spacing: .14em; color: var(--text-3); }
 .listing-toolbar .btn { display: inline-flex; gap: 6px; align-items: center; }
-/* 让长名称、供应商和操作组在各自的列内换行，避免挤压相邻表头。 */
-.listing-table-wrap { container-type: inline-size; }
-.listing-table { min-width: 950px; table-layout: fixed; }
-.listing-table th, .listing-table td {
-  padding: 12px clamp(4px, 2cqi - 15px, 12px);
-  white-space: normal;
-  overflow-wrap: anywhere;
-}
-.listing-table .listing-photo, .listing-table td:nth-child(2) { padding-inline: 4px; }
-.listing-table .chip { gap: 3px; padding-inline: 5px; max-width: 100%; white-space: normal; }
-.listing-table .op-group { flex-wrap: wrap; gap: 2px; }
-.listing-table th { padding-block: 11px; }
-.listing-table .op-btn { padding-inline: 4px; }
-.listing-table .state-cell { --pin-right: 15%; }
+.listing-table { --pin-right: 212px; }
+.listing-table .op-cell { width: var(--pin-right); min-width: var(--pin-right); }
+.listing-table .listing-index { width: 56px; }
+.listing-table .listing-name { max-width: 300px; white-space: normal; overflow-wrap: anywhere; }
+.listing-table .listing-name .muted { white-space: nowrap; }
 .listing-sku-context { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
-@container (width < 950px) {
+@media (max-width: 800px) {
   .listing-table .state-cell, .listing-table .op-cell { position: static; box-shadow: none; }
 }
 .listing-stock-low { color: var(--danger); }

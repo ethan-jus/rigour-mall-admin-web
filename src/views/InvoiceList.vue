@@ -47,10 +47,12 @@ const cards = computed(() => {
   return [
     { tone: 'violet', label: statusText(groups.business, 'MERCHANT_ORDER'), icon: '▧', value: counts?.orderCount, unit: '张', foot: '销项发票' },
     { tone: 'cyan', label: statusText(groups.business, 'SUPPLIER_PAYABLE'), icon: '◈', value: counts?.supplierCount, unit: '张', foot: '进项发票' },
-    { tone: 'green', label: '发票金额合计', icon: '¥', value: formatFinanceAmount(data?.totalAmount), foot: '当前筛选的含税金额' },
-    { tone: 'orange', label: '税率分布', icon: '%', ...invoiceTaxSummary(groups.taxHistory, data?.taxRates) },
+    { tone: 'green', label: '发票金额合计', icon: '¥', value: formatFinanceAmount(data?.totalAmount), foot: '含税金额' },
+    { tone: 'orange', label: '税率分布', icon: '%', ...invoiceTaxSummary(groups.taxHistory, data?.taxRates), foot: '按商品与供应商' },
   ]
 })
+const invoiceTypes = computed(() => Object.entries(labels.value.type)
+  .sort(([a], [b]) => Number(b === 'VAT_SPECIAL') - Number(a === 'VAT_SPECIAL')))
 const tabs = computed(() => {
   const data = stats.value
   return [
@@ -189,7 +191,7 @@ onMounted(() => load())
     </FinanceToolbar>
 
     <section class="panel">
-      <form class="filter-panel filter-row" aria-label="筛选发票" @submit.prevent="load(1, filters)">
+      <form class="filter-panel filter-row commerce-filters" aria-label="筛选发票" @submit.prevent="load(1, filters)">
         <label class="field">
           <span>抬头 / 单号</span>
           <input v-model="filters.keyword" type="search" maxlength="128" placeholder="请输入发票抬头或单号" />
@@ -205,7 +207,7 @@ onMounted(() => load())
           <span>发票类型</span>
           <select v-model="filters.invoiceType">
             <option :value="undefined">全部类型</option>
-            <option v-for="(label, code) in labels.type" :key="code" :value="code">{{ label }}</option>
+            <option v-for="[code, label] in invoiceTypes" :key="code" :value="code">{{ label }}</option>
           </select>
         </label>
         <div class="filter-actions">
@@ -238,11 +240,6 @@ onMounted(() => load())
         <p v-if="table.items.length" class="scroll-hint">左右滚动查看全部列</p>
         <div class="table-wrap" tabindex="0" role="region" :aria-label="pending ? '待开票清单' : '已开票清单'">
           <table class="data-table invoice-table">
-            <colgroup>
-              <col style="width: 38px" /><col /><col style="width: 86px" /><col span="4" />
-              <col style="width: 86px" /><col style="width: 96px" /><col style="width: 54px" />
-              <col /><col style="width: 70px" /><col style="width: var(--pin-right)" />
-            </colgroup>
             <thead>
               <tr>
                 <th scope="col">序号</th><th scope="col">发票申请单</th><th scope="col">业务类型</th>
@@ -253,7 +250,7 @@ onMounted(() => load())
               </tr>
             </thead>
             <tbody>
-              <tr v-if="!table.items.length"><td colspan="13"><div class="empty-state" role="status">暂无符合条件的发票。</div></td></tr>
+              <tr v-if="!table.items.length"><td colspan="13"><div class="empty-state" role="status"><span class="empty-icon" aria-hidden="true">▤</span>暂无符合条件的数据，请调整筛选条件</div></td></tr>
               <tr v-for="(row, index) in table.items" :key="row.requestNo">
                 <td class="idx">{{ (table.page - 1) * table.size + index + 1 }}</td>
                 <td v-if="row.businessType === 'SUPPLIER_PAYABLE'">
@@ -267,7 +264,7 @@ onMounted(() => load())
                 <td>
                   <InvoiceRelations :row="row" :opening-order="openingOrder" @order="openOrder" @payable="openPayable" />
                 </td>
-                <td class="wrap-cell">{{ invoiceText(row.title) }}</td>
+                <td>{{ invoiceText(row.title) }}</td>
                 <td>{{ invoiceText(row.taxNo) }}</td>
                 <td class="money">{{ invoiceText(formatFinanceAmount(row.totalAmount)) }}</td>
                 <td>{{ invoiceText(statusText(labels.type, row.invoiceType)) }}</td>
@@ -317,12 +314,9 @@ onMounted(() => load())
 @container (width < 950px) {
   .scroll-hint { display: block; }
 }
-.invoice-table { min-width: 950px; --pin-right: 134px; table-layout: fixed; }
-.invoice-table th, .invoice-table td { padding-inline: 5px; white-space: normal; overflow-wrap: anywhere; }
-.invoice-table .chip { padding-inline: 5px; white-space: normal; }
-.invoice-table .wrap-cell { min-width: 0; }
-.invoice-table .op-cell { width: var(--pin-right); min-width: var(--pin-right); max-width: var(--pin-right); }
-.invoice-table .op-group { flex-wrap: wrap; gap: 2px; }
+.invoice-table { --pin-right: 212px; }
+.invoice-table .op-cell { width: var(--pin-right); min-width: var(--pin-right); }
+.invoice-table :deep(.related .link-btn) { white-space: nowrap; }
 @media (max-width: 800px) {
   .invoice-table .state-cell { position: static; box-shadow: none; }
 }

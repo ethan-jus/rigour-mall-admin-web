@@ -48,43 +48,40 @@ function saved(message: string) {
       :exporting="exporting" @search="load(1, $event)" @download="downloadList">
       <span v-if="can('payables.confirm') && registrationHint" id="payment-hint" role="status" class="payment-hint">{{ registrationHint }}</span>
       <button v-if="can('payables.confirm')" class="btn btn-primary" type="button" :disabled="busy || !payableRows.length"
-        :aria-describedby="registrationHint ? 'payment-hint' : undefined" @click="choosing = true">
+        :title="registrationHint || undefined" :aria-describedby="registrationHint ? 'payment-hint' : undefined" @click="choosing = true">
         ＋ 登记付款
       </button>
     </LedgerHeader>
     <LedgerList kind="payables" :table="table" :busy="busy" :error="error" :exporting="exporting"
       @retry="load()" @page="load($event)" @download="downloadList">
       <template v-if="table">
-        <colgroup>
-          <col style="width: 38px" /><col /><col /><col />
-          <col span="3" style="width: 84px" /><col style="width: 80px" /><col style="width: 88px" />
-          <col style="width: 62px" /><col style="width: 80px" /><col style="width: var(--pin-right)" />
-        </colgroup>
         <thead><tr>
           <th scope="col">序号</th><th scope="col">账款编号</th><th scope="col">供应商</th><th scope="col">采购商品</th>
           <th scope="col">应付金额</th><th scope="col">已付金额</th><th scope="col">未付金额</th><th scope="col">结算方式</th>
           <th scope="col">付款到期日</th><th scope="col">税率</th><th scope="col" class="state-cell">付款状态</th><th scope="col" class="op-cell">操作</th>
         </tr></thead>
         <tbody>
-          <tr v-if="!table.items.length"><td colspan="12"><div class="empty-state" role="status">暂无符合条件的账款</div></td></tr>
+          <tr v-if="!table.items.length"><td colspan="12"><div class="empty-state" role="status"><span class="empty-icon" aria-hidden="true">▤</span>暂无符合条件的数据，请调整筛选条件</div></td></tr>
           <tr v-for="(row, index) in table.items" :key="row.payableNo">
             <td class="idx">{{ (table.page - 1) * table.size + index + 1 }}</td>
             <td><strong>{{ row.payableNo }}</strong><small v-if="row.purchaseNo">采购验收单号 {{ row.purchaseNo }}</small></td>
-            <td class="wrap-cell"><strong>{{ row.supplierShortName || row.supplierName || row.supplierCode }}</strong>
+            <td><strong>{{ row.supplierShortName || row.supplierName || row.supplierCode }}</strong>
               <small v-if="row.supplierShortName && row.supplierName && row.supplierShortName !== row.supplierName">{{ row.supplierName || row.supplierCode }}</small>
             </td>
-            <td class="wrap-cell">{{ row.goods || '—' }}</td>
+            <td>{{ row.goods || '—' }}</td>
             <td class="money">{{ money(row.amount) }}</td><td class="money">{{ money(row.paidAmount) }}</td><td class="money">{{ money(row.unpaidAmount) }}</td>
             <td>{{ dictLabel(labels, 'settlement_mode', row.settlementMode) || '—' }}</td><td>{{ row.dueDate || '—' }}</td>
             <td>{{ invoiceTaxLabel(labels.tax_rate, row.taxRate) }}</td>
             <td class="state-cell"><span class="chip" :class="row.status === 'PAID' ? 'chip-success' : row.status === 'CLOSED' ? 'chip-muted' : 'chip-warn'">{{ dictLabel(labels, statusGroup.payables, row.status) }}</span></td>
             <td class="op-cell">
-              <button type="button" class="link-btn" @click="dialog = { no: row.payableNo, mode: 'view' }">查看</button>
-              <button v-if="can('payables.confirm') && row.canConfirm" type="button" class="link-btn" @click="openPayment(row)">确认付款</button>
-              <button v-if="can('payables.supplement') && row.canSupplement" type="button" class="link-btn" @click="dialog = { no: row.payableNo, mode: 'supplement' }">补传付款凭证</button>
-              <button v-if="canUploadPayableInvoice(row, can)" type="button" class="link-btn" @click="invoice = row">
-                {{ row.invoiceStatus === 'ISSUED' ? '重新上传发票' : '上传发票' }}
-              </button>
+              <div class="op-group">
+                <button type="button" class="op-btn" @click="dialog = { no: row.payableNo, mode: 'view' }">查看</button>
+                <button v-if="can('payables.confirm') && row.canConfirm" type="button" class="op-btn" @click="openPayment(row)">确认付款</button>
+                <button v-if="can('payables.supplement') && row.canSupplement" type="button" class="op-btn" @click="dialog = { no: row.payableNo, mode: 'supplement' }">补传付款凭证</button>
+                <button v-if="canUploadPayableInvoice(row, can)" type="button" class="op-btn" @click="invoice = row">
+                  {{ row.invoiceStatus === 'ISSUED' ? '重新上传发票' : '上传发票' }}
+                </button>
+              </div>
             </td>
           </tr>
         </tbody>
@@ -112,7 +109,7 @@ function saved(message: string) {
 </template>
 
 <style scoped>
-.payment-hint { font-size: 12px; color: var(--text-2); }
+.payment-hint { position: absolute; clip-path: inset(50%); width: 1px; height: 1px; overflow: hidden; }
 .payment-picker { min-width: 0; width: 100%; table-layout: fixed; }
 .payment-picker th, .payment-picker td { white-space: normal; overflow-wrap: anywhere; }
 .payment-picker th:last-child { width: 64px; }
