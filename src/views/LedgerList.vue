@@ -37,23 +37,17 @@ const emit = defineEmits<{ retry: []; page: [value: number]; download: [] }>()
 
 <style scoped>
 .data-table :deep(td .empty-state) { position: sticky; left: 0; width: fit-content; }
-.data-table :deep(td small) { display: block; margin-top: 4px; max-width: 220px; white-space: normal; overflow-wrap: anywhere; color: var(--text-3); }
+.data-table :deep(td small) { display: block; margin-top: 4px; font-size: 10.5px; color: var(--text-3); }
 .ledger-panel { container-type: inline-size; }
 .scroll-hint { display: none; font-size: 12px; color: var(--text-2); margin: 0 16px 8px; }
 @container (width < 950px) {
   .scroll-hint { display: block; }
 }
-.data-table { --pin-right: 100px; table-layout: fixed; min-width: 950px; }
-.data-table.payables { --pin-right: 166px; }
-.data-table :deep(th), .data-table :deep(td) { padding-inline: 4px; white-space: normal; overflow-wrap: anywhere; }
-.data-table :deep(.chip) { padding-inline: 4px; gap: 3px; white-space: nowrap; }
-.data-table :deep(.op-cell small) { text-wrap: balance; color: var(--text-2); }
-.data-table :deep(.link-btn) { max-width: 100%; text-align: left; overflow-wrap: anywhere; }
-.data-table :deep(.op-cell .link-btn) { white-space: nowrap; }
-.data-table :deep(.op-cell) { width: var(--pin-right); min-width: var(--pin-right); max-width: var(--pin-right); white-space: normal; }
+.data-table.receivables :deep(.op-cell) { width: 168px; }
+.data-table.payables { --pin-right: 280px; }
+.data-table.payables :deep(.op-cell) { width: var(--pin-right); min-width: var(--pin-right); }
+.data-table :deep(.confirmed-at) { width: 172px; }
 @media (max-width: 800px) {
   .data-table :deep(.state-cell) { position: static; box-shadow: none; }
 }
-.data-table :deep(.link-btn + .link-btn) { margin-left: 8px; }
-.data-table :deep(.wrap-cell) { min-width: 0; }
 </style>

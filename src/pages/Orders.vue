@@ -9,6 +9,7 @@ import { canceledOrderCount, deleteOrder, exportOrders, getOrderView, orderTabMa
 import { daysUntilDue, getAccountRules, riskStage, type AccountRules } from '../api/orderSettings'
 import { useOrderRead } from '../views/useOrderRead'
 import EditorDialog from '../components/EditorDialog.vue'
+import ListToolbar from '../views/FinanceToolbar.vue'
 import PageTitle from '../components/PageTitle.vue'
 import Pager from '../components/Pager.vue'
 import { hasGlobalPermission as can, linkFor } from '../router'
@@ -314,7 +315,8 @@ onMounted(() => {
 
 <template>
   <div v-if="can('orders')" class="orders-page">
-    <PageTitle eyebrow="MODULE 11 · ORDER CENTER" />
+    <PageTitle eyebrow="MODULE 11 · ORDER CENTER"
+      description="小程序订单统一归集，支持现金即时支付、货到付款及可新增或删除的 1 至 30 天账期。历史订单按原签订规则保留。" />
 
     <div class="stat-grid">
       <component
@@ -332,22 +334,26 @@ onMounted(() => {
       </component>
     </div>
 
-    <section v-if="can('orders.export') || can('orders.cashRules') || can('orders.accountRules') || can('orders.contractTemplates')"
-      class="panel order-toolbar" aria-label="订单操作">
-      <span class="eyebrow">OPERATIONS · 操作区</span>
-      <div class="order-toolbar-buttons">
-        <button v-if="can('orders.export')" class="btn" type="button" title="按当前查询条件导出全部匹配订单" :disabled="!canExportList" @click="downloadList">
-          {{ exporting ? '正在导出…' : '⇩ 导出订单' }}
-        </button>
-        <button v-if="can('orders.cashRules')" class="btn btn-soft" type="button" @click="settings = 'cash'">现金折扣定期配置</button>
-        <button v-if="can('orders.accountRules') || can('orders.contractTemplates')" class="btn btn-soft" type="button" @click="settings = 'account'">账期规则和合同模块配置</button>
-      </div>
-    </section>
+    <p v-if="can('orders.priceAdjust')" class="sales-tip">
+      符合当前有效规则的待支付现金订单会显示“销售折扣”按钮，可选折扣以当前授权档位为准。未满足金额、地区或交易状态条件的订单不显示该按钮。
+    </p>
+    <ListToolbar v-if="can('orders.export') || can('orders.cashRules') || can('orders.accountRules') || can('orders.contractTemplates')"
+      aria-label="订单操作">
+      <button v-if="can('orders.export')" class="btn" type="button" title="按当前查询条件导出全部匹配订单" :disabled="!canExportList" @click="downloadList">
+        <span aria-hidden="true">⇩</span> {{ exporting ? '正在导出…' : '导出订单' }}
+      </button>
+      <button v-if="can('orders.cashRules')" class="btn btn-soft" type="button" @click="settings = 'cash'">
+        <span aria-hidden="true">🎁</span> 现金折扣定期配置
+      </button>
+      <button v-if="can('orders.accountRules') || can('orders.contractTemplates')" class="btn btn-soft" type="button" @click="settings = 'account'">
+        <span aria-hidden="true">⚙</span> 账期规则和合同模块配置
+      </button>
+    </ListToolbar>
 
     <section class="panel">
       <button v-if="accountTask.error.value" class="btn btn-sm" type="button" @click="loadRules">重新加载账期预警规则</button>
       <button v-if="dictTask.error.value" class="btn btn-sm" type="button" @click="loadLabels">重新加载订单字典</button>
-      <form class="filter-panel filter-row" aria-label="筛选订单" @submit.prevent="applyFilters">
+      <form class="filter-panel filter-row commerce-filters" aria-label="筛选订单" @submit.prevent="applyFilters">
         <label class="field">
           <span>订单号 / 俱乐部 / 用户</span>
           <input v-model="filters.keyword" type="search" placeholder="请输入订单号或客户" maxlength="100" />
@@ -377,7 +383,8 @@ onMounted(() => {
           <span>下单日期</span>
           <input v-model="filters.orderDate" type="date" />
         </label>
-        <label v-if="pendingSummary" class="field">
+        <!-- 无待审记录时保持原型的五项筛选。应用筛选后即使切到空分组也能取消。 -->
+        <label v-if="pendingSummary && (pendingSummary.orders || filters.afterSalePendingReview || applied.afterSalePendingReview)" class="field">
           <span>售后审核</span>
           <select v-model="filters.afterSalePendingReview">
             <option :value="undefined">全部订单</option>
@@ -436,7 +443,7 @@ onMounted(() => {
             </thead>
             <tbody>
               <tr v-if="!table.items.length">
-                <td colspan="15"><div class="empty-state" role="status">暂无符合条件的订单。</div></td>
+                <td colspan="15"><div class="empty-state" role="status"><span class="empty-icon" aria-hidden="true">▤</span>暂无符合条件的数据，请调整筛选条件</div></td>
               </tr>
               <tr v-for="(order, index) in table.items" :key="order.orderNo">
                 <td class="idx">{{ (table.page - 1) * table.size + index + 1 }}</td>
@@ -478,7 +485,7 @@ onMounted(() => {
                 <td class="order-warning-cell">
                   <template v-for="warning in [creditWarning(order)]" :key="order.orderNo">
                     <small v-if="warning?.term" class="order-cell-note">{{ warning.term }}</small>
-                    <span v-if="warning" class="order-warning" :style="{ '--warning-color': warning.color }" :title="order.dueDate || undefined">
+                    <span v-if="warning" class="order-warning" :class="{ 'order-warning-na': !warning.color }" :style="{ '--warning-color': warning.color }" :title="order.dueDate || undefined">
                       <i v-if="warning.color" aria-hidden="true" />{{ warning.label }} <small v-if="warning.days">{{ warning.days }}</small>
                     </span>
                     <span v-else class="order-warning order-warning-na">—</span>
@@ -491,11 +498,11 @@ onMounted(() => {
                   </template>
                 </td>
                 <td class="op-cell">
-                  <div class="order-row-actions">
-                    <button v-if="canRun(order, 'VIEW_ORDER')" type="button" class="link-btn" @click="openDetail(order)">查看</button>
-                    <button v-if="canOpenOrder('edit', order.allowedActions, can)" type="button" class="link-btn" @click="openDetail(order, 'edit')">编辑</button>
-                    <button v-if="canRun(order, 'DELETE_ORDER', 'orders.delete')" type="button" class="link-btn order-danger" @click="startDelete(order)">删除</button>
-                    <button v-if="canOpenOrder('discount', order.allowedActions, can)" type="button" class="link-btn" @click="openDetail(order, 'discount')">销售折扣</button>
+                  <div class="op-group order-row-actions">
+                    <button v-if="canRun(order, 'VIEW_ORDER')" type="button" class="op-btn" @click="openDetail(order)">查看</button>
+                    <button v-if="canOpenOrder('edit', order.allowedActions, can)" type="button" class="op-btn" @click="openDetail(order, 'edit')">编辑</button>
+                    <button v-if="canRun(order, 'DELETE_ORDER', 'orders.delete')" type="button" class="op-btn danger" @click="startDelete(order)">删除</button>
+                    <button v-if="canOpenOrder('discount', order.allowedActions, can)" type="button" class="op-btn" @click="openDetail(order, 'discount')">销售折扣</button>
                   </div>
                 </td>
               </tr>
@@ -537,6 +544,11 @@ onMounted(() => {
 .order-panel { scroll-margin-top: 76px; container-type: inline-size; }
 .stat-value, .review-link { display: block; }
 .review-link { margin-top: 4px; }
+.sales-tip {
+  margin: 0 0 14px; padding: 11px 14px; border-radius: 10px;
+  border: 1px solid var(--warn); background: var(--warn-soft); color: var(--warn);
+  font-size: 11.8px; line-height: 1.7;
+}
 .review-notice { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; padding: 10px 18px; font-size: 12px; background: var(--warn-soft); }
 .stat-value { overflow-wrap: anywhere; }
 @media (max-width: 1120px) { .stat-card.tone-cyan .stat-value { font-size: 20px; } }
@@ -547,13 +559,9 @@ onMounted(() => {
 /* 与原型 8 的数据表一致。由内容决定列宽，滚动容器只固定操作列。 */
 .order-list-table { table-layout: auto; }
 .order-list-table th, .order-list-table td { padding: 11px 12px; white-space: nowrap; }
-.order-list-table .op-cell { position: sticky; right: 0; }
+.order-list-table th:first-child { width: 56px; }
+.order-list-table .op-cell { width: 238px; }
 .order-list-table .empty-state { position: sticky; left: 0; width: fit-content; }
-.order-row-actions { display: flex; align-items: center; flex-wrap: nowrap; gap: 5px; }
-.order-toolbar, .order-toolbar-buttons { display: flex; flex-wrap: wrap; gap: 7px; }
-.order-toolbar { align-items: center; justify-content: space-between; padding: 12px 16px; background: var(--surface-2); }
-.tab-count { margin-left: 4px; padding: 2px 6px; border-radius: 99px; background: var(--brand-soft); color: var(--brand-ink); font-size: 10px; }
-.order-row-actions .link-btn { white-space: nowrap; }
 .order-warning {
   display: inline-flex; align-items: center; gap: 6px; padding: 3px 9px 3px 7px;
   border-radius: 20px; border: 1px solid var(--line); border-left: 3px solid var(--warning-color, var(--text-3));
@@ -562,8 +570,7 @@ onMounted(() => {
 .order-warning i { width: 8px; height: 8px; border-radius: 50%; background: var(--warning-color); box-shadow: 0 0 0 2px var(--surface); }
 .order-warning small { color: var(--text-3); font-size: 10px; font-weight: 400; }
 .order-warning-na { border-left-color: var(--line-strong); color: var(--text-3); background: transparent; font-weight: 400; }
-.order-danger, .order-discount { color: var(--danger); }
-.order-discount { font-weight: 700; }
+.order-discount { color: var(--danger); font-weight: 700; }
 .order-cell-note { display: block; margin-top: 3px; color: var(--text-3); font-size: 10.5px; }
 .order-tags .chip { padding: 2px 7px; border-radius: 6px; font-size: 10px; }
 .order-tags .chip::before { content: none; }

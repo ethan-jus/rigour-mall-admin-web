@@ -29,10 +29,12 @@ function showPendingInvoices() {
 
 const cards = computed(() => {
   const s = props.summary
+  const filtered = Object.values(props.applied).some(Boolean)
+  const scope = filtered ? '当前筛选的' : '全部'
   return [
-    { name: incoming ? '应收总额' : '应付总额', value: money(s?.totalAmount), color: 'violet', icon: '¥', foot: incoming ? '当前筛选的应收金额' : '当前筛选的采购应付' },
+    { name: incoming ? '应收总额' : '应付总额', value: money(s?.totalAmount), color: 'violet', icon: '¥', foot: scope + (incoming ? '应收' : '采购应付') },
     { name: incoming ? '已收款' : '已付款', value: money(s?.paidAmount), color: 'green', icon: '✓', foot: incoming ? '已确认到账' : '已确认付款' },
-    { name: incoming ? '未收款（账期）' : '待付款', value: money(s?.unpaidAmount), color: 'orange', icon: '○', foot: incoming ? '账期订单全额确认' : '按账期排期' },
+    { name: incoming ? '未收款（账期）' : '待付款', value: money(s?.unpaidAmount), color: 'orange', icon: '○', foot: incoming ? '含部分收款' : '按账期排期' },
     incoming ? { name: '逾期订单', value: s?.overdueCount, color: 'red', icon: '⚠', unit: '单', foot: '建议催缴' }
       : { name: '待开票', value: s?.pendingInvoiceCount, color: 'cyan', icon: '◈', unit: '单',
         foot: '进项发票', pending: true },
@@ -65,7 +67,7 @@ const cards = computed(() => {
     <slot />
   </FinanceToolbar>
   <section class="panel">
-    <form class="filter-panel filter-row" @submit.prevent="emit('search', draft)">
+    <form class="filter-panel filter-row commerce-filters" @submit.prevent="emit('search', draft)">
       <label class="field">
         <span>{{ incoming ? '订单号 / 俱乐部' : '供应商 / 采购单号' }}</span>
         <input v-model.trim="draft.keyword" :title="incoming ? undefined : '按供应商或采购验收单号查询'" type="search" :placeholder="incoming ? '请输入订单号或俱乐部' : '请输入供应商或单号'" maxlength="100" />
