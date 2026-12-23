@@ -368,7 +368,7 @@ onMounted(loadDetail)
 </script>
 
 <template>
-  <EditorDialog :title="title + ' · ' + orderNo"
+  <EditorDialog class="order-detail-modal" :title="title + ' · ' + orderNo"
     eyebrow="ORDER DETAIL · 电商后台视图" size="xl" @close="close">
     <p v-if="busy" class="empty-state" role="status">正在加载订单详情…</p>
     <div v-else-if="error" class="order-detail-error" role="alert">
@@ -685,6 +685,9 @@ onMounted(loadDetail)
 </template>
 
 <style scoped>
+/* 原生对话框仅阻止背景点击。锁定底页并隔离正文滚动，避免触底时模糊背景跟着列表跳动。 */
+:global(html:has(dialog.order-detail-modal[open])) { overflow: hidden; overscroll-behavior: none; }
+.order-detail-modal :deep(.reference-dialog-body) { overscroll-behavior-y: contain; }
 .order-detail { display: grid; gap: 14px; min-width: 0; }
 .order-detail-footnote {
   display: flex;

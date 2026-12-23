@@ -19,13 +19,12 @@ const emit = defineEmits<{ search: [filters: LedgerFilters]; download: [] }>()
 const incoming = props.kind === 'receivables'
 const draft = ref<LedgerFilters>({})
 watch(() => props.applied, value => { draft.value = { ...value } })
-const invoiceStates = computed(() => choices(props.labels, 'finance_invoice_status')
-  .filter(item => item.code === 'PENDING' || item.code === 'ISSUED'))
+const statuses = computed(() => choices(props.labels, statusGroup[props.kind]).filter(item => item.code !== 'CLOSED'))
 
 function showPendingInvoices() {
   if (incoming || props.busy || !props.summary || !can('payables')) return
   // 只切换进项票状态，保留已查询的付款状态、关键词和结算方式。
-  emit('search', { ...props.applied, invoiceStatus: 'PENDING' })
+  emit('search', { ...props.applied, invoiceStatus: props.applied.invoiceStatus === 'PENDING' ? undefined : 'PENDING' })
 }
 
 const cards = computed(() => {
@@ -49,6 +48,7 @@ const cards = computed(() => {
   <div class="stat-grid">
     <button v-for="card in cards" :key="card.color" type="button" :disabled="busy || !summary"
       :title="card.pending ? card.foot : '按当前筛选刷新并返回第一页'"
+      :aria-pressed="card.pending ? applied.invoiceStatus === 'PENDING' : undefined"
       :class="['stat-card', 'is-clickable', 'tone-' + card.color]"
       @click="card.pending ? showPendingInvoices() : emit('search', applied)">
       <span class="stat-head">
@@ -67,8 +67,8 @@ const cards = computed(() => {
   <section class="panel">
     <form class="filter-panel filter-row" @submit.prevent="emit('search', draft)">
       <label class="field">
-        <span>{{ incoming ? '订单号 / 俱乐部' : '供应商 / 采购验收单号' }}</span>
-        <input v-model.trim="draft.keyword" type="search" :placeholder="incoming ? '请输入订单号或俱乐部' : '请输入供应商或单号'" maxlength="100" />
+        <span>{{ incoming ? '订单号 / 俱乐部' : '供应商 / 采购单号' }}</span>
+        <input v-model.trim="draft.keyword" :title="incoming ? undefined : '按供应商或采购验收单号查询'" type="search" :placeholder="incoming ? '请输入订单号或俱乐部' : '请输入供应商或单号'" maxlength="100" />
       </label>
       <label v-if="incoming" class="field">
         <span>支付方式</span>
@@ -81,7 +81,7 @@ const cards = computed(() => {
         <span>{{ incoming ? '收款状态' : '付款状态' }}</span>
         <select v-model="draft.status">
           <option :value="undefined">全部状态</option>
-          <option v-for="item in choices(labels, statusGroup[kind])" :key="item.code" :value="item.code">{{ item.label }}</option>
+          <option v-for="item in statuses" :key="item.code" :value="item.code">{{ item.label }}</option>
         </select>
       </label>
       <label v-if="!incoming" class="field">
@@ -89,15 +89,6 @@ const cards = computed(() => {
         <select v-model="draft.settlementMode">
           <option :value="undefined">全部方式</option>
           <option v-for="item in choices(labels, 'settlement_mode')" :key="item.code" :value="item.code">{{ item.label }}</option>
-        </select>
-      </label>
-      <label v-if="!incoming" class="field">
-        <span>进项票状态</span>
-        <select v-model="draft.invoiceStatus">
-          <option :value="undefined">全部状态</option>
-          <option v-for="item in invoiceStates" :key="item.code" :value="item.code">
-            {{ item.label }}
-          </option>
         </select>
       </label>
       <div class="filter-actions">
@@ -110,5 +101,6 @@ const cards = computed(() => {
 
 <style scoped>
 .stat-value { display: block; overflow-wrap: anywhere; color: var(--text-1); }
+.stat-card[aria-pressed="true"] { border-color: var(--brand); }
 .pending-link { color: var(--brand); }
 </style>

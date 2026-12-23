@@ -1199,16 +1199,20 @@ test('供应商账款待开票按原型显示，点击只切换已提交筛选�
   const queries = []
   const { state, inputs, session } = await dialog(t, 'LedgerHeader', {
     kind: 'payables', applied, summary: { pendingInvoiceCount: 2 }, busy: false, exporting: false,
-    labels: { finance_invoice_status: [{ code: 'NOT_APPLIED', label: '未申请' },
-      { code: 'PENDING', label: '待开票' }, { code: 'ISSUED', label: '已开票' }] },
+    labels: { finance_payable_status: [{ code: 'OPEN', label: '待付款' },
+      { code: 'PAID', label: '已付款' }, { code: 'CLOSED', label: '已关闭' }] },
     onSearch: filters => queries.push(filters),
   }, { payables: 'ALL' })
   const card = state.cards.at(-1)
   assert.deepEqual([card.name, card.foot, card.value, card.unit], ['待开票', '进项发票', 2, '单'])
-  assert.deepEqual(state.invoiceStates.map(i => i.label), ['待开票', '已开票'])
+  assert.deepEqual(state.statuses.map(item => item.code), ['OPEN', 'PAID'])
   state.draft.keyword = '未提交'
   state.showPendingInvoices()
   assert.deepEqual(queries, [{ ...applied, invoiceStatus: 'PENDING' }])
+  inputs.applied = queries[0]
+  await nextTick()
+  state.showPendingInvoices()
+  assert.deepEqual(queries[1], { ...applied, invoiceStatus: undefined })
   inputs.busy = true
   await nextTick()
   state.showPendingInvoices()
@@ -1216,7 +1220,7 @@ test('供应商账款待开票按原型显示，点击只切换已提交筛选�
   session.staff.value.permissions = {}
   await nextTick()
   state.showPendingInvoices()
-  assert.equal(queries.length, 1)
+  assert.equal(queries.length, 2)
 })
 
 const templateAccess = { orders: 'ALL', 'orders.contractTemplates': 'ALL' }

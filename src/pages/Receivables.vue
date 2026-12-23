@@ -33,7 +33,7 @@ const tabs = computed(() => {
   }
   const all = Object.values(counts).reduce((total, n) => total + n, 0)
   return [{ code: undefined, label: '全部', count: all },
-    ...choices(labels.value, group).map(({ code, label }) => {
+    ...choices(labels.value, group).filter(item => item.code !== 'CLOSED').map(({ code, label }) => {
       const status = code as LedgerStatus
       return { code: status, label, count: counts[status] }
     })]

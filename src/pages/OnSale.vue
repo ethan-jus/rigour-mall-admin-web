@@ -406,7 +406,7 @@ onMounted(() => {
         <div><span class="eyebrow">DATA LIST</span><h2>在售商品清单</h2></div>
         <div class="right">
           <span class="count-badge">共 {{ loading || listError ? '—' : table?.total ?? '—' }} 条</span>
-          <button v-if="can('onSale.export')" class="btn btn-sm" type="button" title="导出全部在售商品，不受当前筛选条件限制" :disabled="exportBusy" @click="downloadExport">{{ exportBusy ? '正在导出…' : '导出全部' }}</button>
+          <button v-if="can('onSale.export')" class="btn btn-sm" type="button" title="导出全部在售商品，不受当前筛选条件限制" :disabled="exportBusy" @click="downloadExport">{{ exportBusy ? '正在导出…' : '导出列表' }}</button>
         </div>
       </div>
       <div class="table-wrap listing-table-wrap" role="region" aria-label="在售商品表格" tabindex="0">
