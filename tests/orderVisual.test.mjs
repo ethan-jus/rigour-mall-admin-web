@@ -121,6 +121,8 @@ test('订单列表按原型排列六个分组和十五列，支付方式只展�
   const data = cells(html, /<td\b[^>]*>(.*?)<\/td>/gs)
   assert.doesNotMatch(html, /<colgroup\b/)
   assert.match(html, /<table[^>]*order-list-table/)
+  assert.doesNotMatch(html, /<td class="order-goods"[^>]*>\s*<strong/)
+  assert.match(html, /<td class="order-discount-cell"[^>]*>\s*<span class="order-discount"/)
   assert.equal(data.length, 30)
   assert.deepEqual(data.slice(6, 15), ['8.55 折', '¥85.50', '总部仓', '已完成', '账期支付', '已支付', '已开票', '已结清', '查看'])
   assert.equal(data[21], '8.0 折')

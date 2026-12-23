@@ -451,15 +451,15 @@ onMounted(() => {
                 <td>{{ order.clubName || '—' }}</td>
                 <td>{{ order.buyerName || '—' }}</td>
                 <td class="order-goods">
-                  <strong>{{ order.goods.productName || '—' }}<template v-if="order.goods.lineCount > 1 && order.goods.productName"> 等</template></strong>
+                  {{ order.goods.productName || '—' }}<template v-if="order.goods.lineCount > 1 && order.goods.productName"> 等</template>
                   <small class="order-cell-note">{{ goodsNote(order.goods) }}</small>
                   <button v-if="canRun(order, 'VIEW_ORDER')" type="button" class="link-btn" @click="openDetail(order)">完整明细</button>
                 </td>
                 <td class="money">{{ formatOrderAmount(order.goodsAmount) }}</td>
                 <td class="order-discount-cell">
-                  <b :class="{ 'order-discount': order.discountRateBps != null && order.discountRateBps < 10000 }">
+                  <span :class="{ 'order-discount': order.discountRateBps != null && order.discountRateBps < 10000 }">
                     {{ listDiscount(order) }}
-                  </b>
+                  </span>
                   <small v-if="order.discountSource === 'SALES_OVERRIDE'" class="order-cell-note">销售设置</small>
                 </td>
                 <td class="money">{{ formatOrderAmount(order.payableAmount) }}</td>
@@ -563,6 +563,7 @@ onMounted(() => {
 .order-warning small { color: var(--text-3); font-size: 10px; font-weight: 400; }
 .order-warning-na { border-left-color: var(--line-strong); color: var(--text-3); background: transparent; font-weight: 400; }
 .order-danger, .order-discount { color: var(--danger); }
+.order-discount { font-weight: 700; }
 .order-cell-note { display: block; margin-top: 3px; color: var(--text-3); font-size: 10.5px; }
 .order-tags .chip { padding: 2px 7px; border-radius: 6px; font-size: 10px; }
 .order-tags .chip::before { content: none; }
