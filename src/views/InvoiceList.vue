@@ -40,6 +40,7 @@ const selected = ref<{ requestNo: string; businessType: Invoice['businessType'];
 const reversal = shallowRef<{ row?: Invoice }>()
 const payableNo = ref('')
 const listPanel = ref<HTMLElement>()
+const loadingHeight = ref<number>()
 const canReadReversals = computed(() => !pending && can('invoiceDone')
   && ['invoiceDone.reverse', 'invoiceDone.reopen', 'invoiceDone.preview'].some(code => can(code)))
 const canExport = computed(() => can(menu) && can(menu + '.export'))
@@ -84,6 +85,11 @@ function load(page = 1, draft = applied.value, turn?: PageTurn) {
   if (!can(menu) || listing.busy.value) return
   const search = { ...draft, keyword: draft.keyword?.trim() }
   requested = { page, filters: search, turn }
+  // 仅保留布局高度，列表、统计与操作必须来自同一轮查询。
+  loadingHeight.value = listPanel.value?.offsetHeight
+  table.value = undefined
+  summary.value = undefined
+  applied.value = search
   return listing.run(async () => {
     const [result, dict, overall] = await Promise.all([
       getInvoices(props.status, search, page),
@@ -94,7 +100,6 @@ function load(page = 1, draft = applied.value, turn?: PageTurn) {
     summary.value = (overall ?? table.value).stats
     labels.value = dict
     ready.value = true
-    applied.value = search
   })
 }
 
@@ -224,7 +229,8 @@ onMounted(() => load())
       </form>
     </section>
 
-    <section ref="listPanel" class="panel invoice-panel" tabindex="-1" :aria-busy="listing.busy.value">
+    <section ref="listPanel" class="panel invoice-panel" tabindex="-1" :aria-busy="listing.busy.value"
+      :style="{ minHeight: listing.busy.value && loadingHeight ? loadingHeight + 'px' : undefined }">
       <nav class="tabs" aria-label="发票业务分组">
         <button v-for="tab in tabs" :key="tab.code ?? 'all'" class="tab" type="button"
           :class="{ 'is-active': applied.businessType === tab.code }" :aria-pressed="applied.businessType === tab.code"
@@ -235,16 +241,12 @@ onMounted(() => load())
       <div class="panel-heading">
         <div><span class="eyebrow">DATA LIST</span><h2>{{ statusText(labels.status, status) }}列表清单</h2></div>
         <div class="right">
-          <span class="count-badge">共 {{ listing.error.value ? '-' : table?.total ?? '-' }} 条</span>
+          <span class="count-badge">共 {{ table?.total ?? '-' }} 条</span>
           <button v-if="canExport" class="btn btn-sm" type="button" :disabled="blocked" @click="download">导出列表</button>
         </div>
       </div>
-      <p v-if="listing.busy.value" class="empty-state" role="status">正在加载发票…</p>
-      <div v-else-if="listing.error.value" class="empty-state" role="alert">
-        <button class="btn btn-sm" type="button" @click="load(requested.page, requested.filters, requested.turn)">重试</button>
-      </div>
-      <template v-else-if="table">
-        <p v-if="table.items.length" class="scroll-hint">左右滚动查看全部列</p>
+      <template v-if="can(menu)">
+        <p v-if="listing.busy.value || table?.items.length" class="scroll-hint">左右滚动查看全部列</p>
         <div class="table-wrap" tabindex="0" role="region" :aria-label="pending ? '待开票清单' : '已开票清单'">
           <table class="data-table invoice-table">
             <colgroup>
@@ -259,7 +261,17 @@ onMounted(() => load())
                 <th scope="col" class="op-cell">操作</th>
               </tr>
             </thead>
-            <tbody>
+            <tbody v-if="listing.busy.value">
+              <tr><td colspan="13"><div class="empty-state" role="status">正在加载发票…</div></td></tr>
+            </tbody>
+            <tbody v-else-if="listing.error.value">
+              <tr><td colspan="13">
+                <div class="empty-state" role="alert">
+                  <button class="btn btn-sm" type="button" @click="load(requested.page, requested.filters, requested.turn)">重试</button>
+                </div>
+              </td></tr>
+            </tbody>
+            <tbody v-else-if="table">
               <tr v-if="!table.items.length"><td colspan="13"><div class="empty-state" role="status"><span class="empty-icon" aria-hidden="true">▤</span>暂无符合条件的数据，请调整筛选条件</div></td></tr>
               <tr v-for="(row, index) in table.items" :key="row.requestNo">
                 <td class="idx">{{ (table.page - 1) * table.size + index + 1 }}</td>
@@ -313,7 +325,7 @@ onMounted(() => load())
             </tbody>
           </table>
         </div>
-        <Pager numbered :busy="listing.busy.value" :page="table.page" :size="table.size" :total="table.total" @change="turnPage" />
+        <Pager v-if="table" numbered :busy="listing.busy.value" :page="table.page" :size="table.size" :total="table.total" @change="turnPage" />
       </template>
     </section>
 

@@ -506,3 +506,46 @@ test('待开进项按应付单号查询，申请列留空、关联列可反查�
   assert.equal(cells[11], '待开票')
   assert.equal(cells[12], '查看')
 })
+
+test('两个发票列表每次查询立即清空旧行和统计，保留表头，成功后只展示本次结果', async t => {
+  const { vite, permissions } = await invoiceComponents(t)
+  const { default: List } = await vite.ssrLoadModule('/src/views/InvoiceList.vue')
+  const page = no => ({ page: 1, size: 10, total: 1, stats: { orderCount: 1, supplierCount: 0, totalAmount: 115 },
+    items: [{ requestNo: no, orderNos: ['DD100'], businessType: 'MERCHANT_ORDER', actions: [] }] })
+  const query = t.mock.method(globalThis, 'fetch', async () => Response.json(page('KP-NEW')))
+  for (const [menu, status] of [['invoicePending', 'PENDING'], ['invoiceDone', 'ISSUED']]) {
+    permissions.add(menu)
+    const app = createSSRApp(List, { status }).provide(routeLocationKey, { meta: {} })
+    app.mixin({ async serverPrefetch() {
+      if (this.$options.__name !== 'InvoiceList') return
+      const state = this.$.setupState
+      state.ready = true
+      state.table = page('KP-OLD')
+      state.summary = state.table.stats
+      const result = state.load(1, { businessType: 'MERCHANT_ORDER' })
+      assert.equal(state.table, undefined)
+      assert.equal(state.summary, undefined)
+      assert.equal(state.applied.businessType, 'MERCHANT_ORDER')
+      assert.equal(state.listing.busy.value, true)
+      await state.load(1) // 列表请求期间重复触发不重复拉取
+      await result
+    } })
+    const html = await renderToString(app)
+    assert.match(html, /KP-NEW/)
+    assert.doesNotMatch(html, /KP-OLD|正在加载发票/)
+    for (const busy of [true, false]) {
+      const pending = createSSRApp(List, { status }).provide(routeLocationKey, { meta: {} })
+      pending.mixin({ serverPrefetch() {
+        if (this.$options.__name !== 'InvoiceList') return
+        const state = this.$.setupState
+        state.listing.busy.value = busy
+        state.listing.error.value = busy ? '' : '读取失败'
+      } })
+      const view = await renderToString(pending)
+      assert.equal((view.match(/<th scope="col"/g) ?? []).length, 13)
+      assert.match(view, busy ? /正在加载发票/ : /重试/)
+      assert.doesNotMatch(view, /KP-OLD|暂无符合条件的数据/)
+    }
+  }
+  assert.equal(query.mock.callCount(), 4) // 每个列表各读取一次筛选结果及一次全局统计
+})
