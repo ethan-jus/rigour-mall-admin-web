@@ -239,13 +239,13 @@ onMounted(() => load())
           <button v-if="canExport" class="btn btn-sm" type="button" :disabled="blocked" @click="download">导出列表</button>
         </div>
       </div>
-      <p v-if="listing.busy.value" class="empty-state" role="status">正在加载发票…</p>
+      <p v-if="listing.busy.value && !table" class="empty-state" role="status">正在加载发票…</p>
       <div v-else-if="listing.error.value" class="empty-state" role="alert">
         <button class="btn btn-sm" type="button" @click="load(requested.page, requested.filters, requested.turn)">重试</button>
       </div>
-      <template v-else-if="table">
+      <template v-else-if="table && can(menu)">
         <p v-if="table.items.length" class="scroll-hint">左右滚动查看全部列</p>
-        <div class="table-wrap" tabindex="0" role="region" :aria-label="pending ? '待开票清单' : '已开票清单'">
+        <div class="table-wrap" :inert="listing.busy.value" tabindex="0" role="region" :aria-label="pending ? '待开票清单' : '已开票清单'">
           <table class="data-table invoice-table">
             <colgroup>
               <col v-for="(width, i) in [4, 9, 8, 6, 7, 12, 8, 8, 8, 4, 8, 6, 12]" :key="i" :style="{ width: width + '%' }">

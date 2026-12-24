@@ -506,3 +506,33 @@ test('待开进项按应付单号查询，申请列留空、关联列可反查�
   assert.equal(cells[11], '待开票')
   assert.equal(cells[12], '查看')
 })
+
+test('切换发票分组时保留原表且禁止操作，首次加载和失败时不展示旧单据', async t => {
+  const { vite, permissions } = await invoiceComponents(t)
+  const { default: List } = await vite.ssrLoadModule('/src/views/InvoiceList.vue')
+  for (const [menu, status] of [['invoicePending', 'PENDING'], ['invoiceDone', 'ISSUED']]) {
+    permissions.add(menu)
+    const render = (hasTable, busy, error = '') => {
+      const app = createSSRApp(List, { status }).provide(routeLocationKey, { meta: {} })
+      app.mixin({ serverPrefetch() {
+        if (this.$options.__name !== 'InvoiceList') return
+        const state = this.$.setupState
+        if (hasTable) state.table = { page: 1, total: 1, size: 10, stats: { orderCount: 1, supplierCount: 0 },
+          items: [{ requestNo: 'KP100', orderNos: ['DD100'], businessType: 'MERCHANT_ORDER', status, actions: [] }] }
+        state.listing.busy.value = busy
+        state.listing.error.value = error
+      } })
+      return renderToString(app)
+    }
+    assert.match(await render(false, true), /正在加载发票/)
+    const switching = await render(true, true)
+    assert.match(switching, /aria-busy="true".*class="table-wrap"[^>]* inert.*KP100/s)
+    assert.doesNotMatch(switching, /正在加载发票/)
+    const loaded = await render(true, false)
+    assert.match(loaded, /KP100/)
+    assert.doesNotMatch(loaded, /class="table-wrap"[^>]* inert/)
+    const failed = await render(true, false, '读取失败')
+    assert.match(failed, /重试/)
+    assert.doesNotMatch(failed, /KP100/)
+  }
+})
