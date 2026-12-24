@@ -43,7 +43,8 @@ const emit = defineEmits<{ retry: []; page: [value: number]; download: [] }>()
 @container (width < 950px) {
   .scroll-hint { display: block; }
 }
-.data-table.receivables :deep(.op-cell) { width: 168px; }
+.data-table :deep(.op-group) { flex-wrap: wrap; gap: 3px; }
+.data-table.receivables :deep(.op-cell) { width: 228px; min-width: 228px; }
 .data-table.payables { --pin-right: 280px; }
 .data-table.payables :deep(.op-cell) { width: var(--pin-right); min-width: var(--pin-right); }
 .data-table :deep(.confirmed-at) { width: 172px; }

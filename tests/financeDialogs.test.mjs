@@ -28,6 +28,17 @@ test('财务对话框按各自权限渲染，供应商换件回填实际票面�
     const { default: view } = await vite.ssrLoadModule('/src/views/' + component + '.vue')
     return renderToString(createSSRApp(view, props))
   }
+  for (const permission of ['receivables.edit', 'receivables.delete', 'payables.edit', 'payables.delete', 'invoiceDone.delete']) {
+    const label = permission.endsWith('.delete') ? '删除' : '编辑'
+    const reason = '必须保留原单'
+    const props = { permission, label, reason }
+    const menu = permission.split('.')[0]
+    assert.doesNotMatch(await render('UnavailableAction', props, [menu]), /<button/)
+    const html = await render('UnavailableAction', props, [menu, permission])
+    assert.match(html, /<button[^>]* disabled/)
+    assert.ok(html.includes('title="' + reason + '"') && html.includes('>' + label + '</button>'))
+    assert.match(html, /tabindex="0"/)
+  }
   const account = { receivableNo: 'AR01', payMode: 'CREDIT', status: 'OPEN', canConfirm: true, paidAmount: 0, unpaidAmount: 180 }
   const batch = { items: [account], labels: {} }
   const permissions = ['receivables', 'receivables.batchConfirm']

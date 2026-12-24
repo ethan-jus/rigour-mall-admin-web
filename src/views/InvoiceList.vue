@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import UnavailableAction from './UnavailableAction.vue'
 import { computed, nextTick, onMounted, ref, shallowRef, watch } from 'vue'
 import { formatCatalogTime } from '../api/catalogTime'
 import {
@@ -47,7 +48,7 @@ const stats = computed(() => table.value?.stats)
 const summary = shallowRef<InvoicePage['stats']>()
 const cards = computed(() => {
   const groups = labels.value
-  const data = summary.value
+  const data = listing.error.value ? undefined : summary.value
   return [
     { tone: 'violet', label: statusText(groups.business, 'MERCHANT_ORDER'), icon: '▧', value: data?.orderCount, unit: '张', foot: '销项发票' },
     { tone: 'cyan', label: statusText(groups.business, 'SUPPLIER_PAYABLE'), icon: '◈', value: data?.supplierCount, unit: '张', foot: '进项发票' },
@@ -81,7 +82,6 @@ function turnPage(page: number) {
 
 function load(page = 1, draft = applied.value, turn?: PageTurn) {
   if (!can(menu) || listing.busy.value) return
-  summary.value = undefined
   const search = { ...draft, keyword: draft.keyword?.trim() }
   requested = { page, filters: search, turn }
   return listing.run(async () => {
@@ -284,16 +284,29 @@ onMounted(() => load())
                 <td class="op-cell">
                   <div class="op-group">
                     <button v-if="can(menu)" class="op-btn" type="button" @click="showDetail(row, 'view', $event.currentTarget as HTMLElement)">查看</button>
-                    <button v-if="canOperateInvoice(row, 'invoicePending.edit', can)" class="op-btn" type="button"
-                      @click="showDetail(row, 'edit', $event.currentTarget as HTMLElement)">编辑</button>
-                    <button v-if="canOperateInvoice(row, 'invoicePending.delete', can)" class="op-btn danger" type="button"
-                      @click="showDetail(row, 'delete', $event.currentTarget as HTMLElement)">删除</button>
-                    <button v-if="canOperateInvoice(row, pending ? 'invoicePending.issue' : 'invoiceDone.replace', can)" class="op-btn" type="button"
-                      :title="pending || !row.hasFile ? undefined : '编辑发票资料并替换原件'"
-                      @click="showDetail(row, 'upload', $event.currentTarget as HTMLElement)">{{ pending || !row.hasFile ? '上传发票' : '编辑' }}</button>
+                    <template v-if="pending">
+                      <button v-if="canOperateInvoice(row, 'invoicePending.edit', can)" class="op-btn" type="button"
+                        @click="showDetail(row, 'edit', $event.currentTarget as HTMLElement)">编辑</button>
+                      <UnavailableAction v-else permission="invoicePending.edit" label="编辑"
+                        :reason="row.payableNo ? '供应商账款没有独立开票申请，不能编辑。' : '该申请不符合编辑条件，请核对关联订单。'" />
+                      <button v-if="canOperateInvoice(row, 'invoicePending.delete', can)" class="op-btn danger" type="button"
+                        @click="showDetail(row, 'delete', $event.currentTarget as HTMLElement)">删除</button>
+                      <UnavailableAction v-else permission="invoicePending.delete" label="删除"
+                        :reason="row.payableNo ? '供应商账款没有独立开票申请，不能删除。' : '当前申请不能撤销。'" />
+                      <button v-if="canOperateInvoice(row, 'invoicePending.issue', can)" class="op-btn" type="button"
+                        @click="showDetail(row, 'upload', $event.currentTarget as HTMLElement)">上传发票</button>
+                      <UnavailableAction v-else permission="invoicePending.issue" label="上传发票" reason="当前单据不符合开票条件，请核对单据状态。" />
+                    </template>
+                    <template v-else>
+                      <button v-if="canOperateInvoice(row, 'invoiceDone.replace', can)" class="op-btn" type="button"
+                        title="编辑发票资料并替换原件" @click="showDetail(row, 'upload', $event.currentTarget as HTMLElement)">{{ row.hasFile ? '编辑' : '上传发票' }}</button>
+                      <UnavailableAction v-else permission="invoiceDone.replace" label="编辑" reason="当前发票不能更正原件，请核对单据及红冲记录。" />
+                      <UnavailableAction permission="invoiceDone.delete" label="删除" reason="已开票记录及原件须保留，不能删除。" />
+                    </template>
                     <button v-if="!pending && canOperateInvoice(row, 'invoiceDone.reverse', can)" class="op-btn danger" type="button"
                       @click="reversal = { row }">红冲</button>
                     <InvoiceFileActions v-if="row.hasFile && canOperateInvoice(row, 'invoiceDone.preview', can)" :request-no="row.requestNo" preview-only />
+                    <UnavailableAction v-else-if="!pending" permission="invoiceDone.preview" label="发票查看" reason="暂无可查看的发票原件。" />
                   </div>
                 </td>
               </tr>
