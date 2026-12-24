@@ -243,6 +243,7 @@ function authorized(next: Dialog) {
 }
 
 function openDialog(next: Dialog) {
+  if (dialog.value?.kind === 'detail' && next.kind !== 'detail') return
   if (dialogBusy.value || editorUploading.value || !authorized(next)) return
   detailTask.value = undefined
   detail.value = null
@@ -528,10 +529,6 @@ onMounted(() => {
       <template #footer>
         <template v-if="dialog.kind === 'detail'">
           <button type="button" class="btn" @click="closeDialog">关闭</button>
-          <button
-            v-if="detail && can('onSale.edit') && detail.allowedActions.includes('EDIT')"
-            type="button" class="btn btn-primary" @click="openDialog({ kind: 'edit', row: detail })"
-          >编辑</button>
         </template>
         <template v-else-if="dialog.kind === 'delete'">
           <button type="button" class="btn" :disabled="dialogBusy" @click="closeDialog">取消</button>

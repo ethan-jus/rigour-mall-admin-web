@@ -13,7 +13,7 @@ const props = defineProps<{
   writable: boolean
   pending: boolean
 }>()
-const emit = defineEmits<{ save: [body: OrderPriceAdjustment]; configure: [] }>()
+const emit = defineEmits<{ save: [body: OrderPriceAdjustment] }>()
 const discount = computed(() => props.detail.salesDiscount)
 const choices = computed(() => salesChoices(props.detail))
 const current = computed(() => discount.value?.currentRateBps)
@@ -83,9 +83,6 @@ defineExpose({ canSubmit })
       </template>
     </p>
     <p v-else class="sales-block" role="status">{{ discount?.reason || '暂无可用于本单的销售折扣规则。' }}</p>
-    <button v-if="!editing && writable" class="btn btn-soft" type="button" :disabled="pending" @click="emit('configure')">
-      设置销售折扣
-    </button>
     <details v-if="history.length" class="sales-history">
       <summary>折扣设置记录（最近{{ history.length }}次）</summary>
       <p v-for="(record, index) in history" :key="index">

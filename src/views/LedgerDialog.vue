@@ -3,7 +3,7 @@ import { computed, onMounted, ref, shallowRef } from 'vue'
 import { formatCatalogTime } from '../api/catalogTime'
 import { dictLabel, type DictMap } from '../api/dicts'
 import { invoiceTaxLabel, invoiceText } from '../api/invoices'
-import { canUploadPayableInvoice, getLedgerDetail, ledgerDicts, ledgerWriter, statusGroup, type LedgerDetail } from '../api/ledgers'
+import { getLedgerDetail, ledgerDicts, ledgerWriter, statusGroup, type LedgerDetail } from '../api/ledgers'
 import { formatFinanceAmount as money } from '../api/financeMoney'
 import EditorDialog from '../components/EditorDialog.vue'
 import { hasGlobalPermission as can } from '../router'
@@ -39,7 +39,7 @@ const description = supplement ? '补传只保存附件与上传记录，不新�
   : editing ? '核对本次金额并登记凭证，确认后保留每笔' + verb + '记录。' : undefined
 const detail = shallowRef<LedgerDetail>()
 const labels = shallowRef<DictMap>({})
-const invoice = ref<'view' | 'upload'>()
+const invoice = ref<'view'>()
 const fields = ref<HTMLFieldSetElement>()
 const voucherMissing = ref(false)
 const form = ref<LedgerForm>()
@@ -130,12 +130,6 @@ const { order, openingOrder, showOrder, closeOrder } = useFinanceOrder(() =>
   can(kind) && can('orders') && !blocked.value && !action.busy.value,
 )
 
-function invoiceSaved() {
-  invoice.value = undefined
-  load()
-  emit('saved', '供应商发票已保存。')
-}
-
 function close() {
   if (action.busy.value || uploading.value) return
   closeOrder()
@@ -193,9 +187,6 @@ onMounted(load)
       <section v-if="pay && !editing" class="entry">
         <div class="head">
           <h3>供应商发票 <small>每条账款 1 份当前发票</small></h3>
-          <button v-if="!readonly && canUploadPayableInvoice(pay, can)" class="btn btn-soft" type="button" @click="invoice = 'upload'">
-            {{ pay.invoiceStatus === 'ISSUED' ? '重新上传发票' : '上传发票' }}
-          </button>
         </div>
         <dl class="facts invoice-facts">
           <div><dt>关联账款</dt><dd>{{ pay.payableNo }}</dd></div>
@@ -235,7 +226,6 @@ onMounted(load)
     </template>
   </EditorDialog>
   <OrderDetailDialog v-if="order && can('orders')" :order-no="order.no" :labels="order.labels" @close="closeOrder" @saved="load" />
-  <InvoiceDialog v-if="!readonly && invoice === 'upload' && pay && can('payables.invoice')" mode="upload" :payable="pay" @close="invoice = undefined" @saved="invoiceSaved" />
   <InvoiceDialog v-if="invoice === 'view' && pay && canViewInvoice" mode="view" :request-no="pay.payableNo"
     stage="ISSUED" business-type="SUPPLIER_PAYABLE" @close="invoice = undefined" />
 </template>

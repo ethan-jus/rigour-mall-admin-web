@@ -4,7 +4,7 @@ import { toast } from '../toast'
 import { formatCatalogTime } from '../api/catalogTime'
 import { ApiError, newRequestKey } from '../api/http'
 import { invoiceText, type InvoiceStage } from '../api/invoices'
-import { actionLabels, options as saleOptions, type Action, type SaleTarget } from '../api/afterSale'
+import { type SaleTarget } from '../api/afterSale'
 import AfterSaleDialog from './AfterSaleDialog.vue'
 import { orderSaleActions } from './orderAfterSales'
 import {
@@ -51,11 +51,10 @@ const { busy, error, run } = useTask()
 const action = useTask()
 const readOnly = computed(() => props.readonly || !!props.source)
 const sourceOrder = readOnly.value ? useSourceOrder(props.orderNo) : undefined
-const mode = ref<OrderMode>(readOnly.value ? 'view' : props.mode ?? 'view')
+const mode = computed<OrderMode>(() => readOnly.value ? 'view' : props.mode ?? 'view')
 const focus = computed(() => detail.value && props.source ? locateSource(detail.value, props.source) : undefined)
 const detailBody = ref<HTMLElement>()
-const savedAfterSaleNo = ref<string>()
-const focusedSale = computed(() => savedAfterSaleNo.value ?? props.focusAfterSaleNo)
+const focusedSale = computed(() => props.focusAfterSaleNo)
 const revealAfterSales = ref(props.focusPendingReview)
 watch(detailBody, element => {
   if (element && props.source) scrollToSource(element)
@@ -81,8 +80,8 @@ const stale = ref(false)
 const contractCard = ref<InstanceType<typeof OrderContractDialog>>()
 let saveAttempt: { payload: string; key: string } | undefined
 
-const nodeTones: Readonly<Record<string, string>> = { DONE: 'done', CURRENT: 'current', PROCESSING: 'processing', BLOCKED: 'processing', REJECTED: 'rejected' }
-const nodeIcons: Readonly<Record<string, string>> = { DONE: '✓', CURRENT: '•', PROCESSING: '!', BLOCKED: '!', REJECTED: '×' }
+const nodeTones: Readonly<Record<string, string>> = { DONE: 'done', CURRENT: 'current', PROCESSING: 'processing', BLOCKED: 'waiting', REJECTED: 'rejected' }
+const nodeIcons: Readonly<Record<string, string>> = { DONE: '✓', CURRENT: '•', PROCESSING: '!', BLOCKED: '—', REJECTED: '×' }
 
 const deferred = computed(() => detail.value?.order.settlementMode === 'CREDIT' && can('orders'))
 const payMode = computed(() => {
@@ -171,106 +170,37 @@ const printable = computed(() => previewOpen.value && canExport.value && !stale.
 watch([canExport, stale, detail], () => { previewOpen.value = false })
 const downloading = ref(false)
 const showSales = computed(() => !readOnly.value && can('orders.priceAdjust') && !!detail.value?.salesDiscount)
-const writable = computed(() => !readOnly.value && !stale.value && !!detail.value?.salesDiscount &&
+const writable = computed(() => editing.value && !stale.value && !!detail.value?.salesDiscount &&
   (detail.value.salesDiscount.eligible || detail.value.salesDiscount.canRestore) &&
   canOpenOrder(mode.value === 'edit' ? 'edit' : 'discount', actions.value, can))
 
-// 售后处理仅在订单查看入口开放，避免刷新时覆盖销售折扣草稿或给其他反查入口增加操作。
+// 订单侧只提供售后查询。即使同时持有仓库、审核或改价权限，也不能从本窗口办理售后。
 const saleTarget = shallowRef<SaleTarget>()
-const manageSales = computed(() => afterSaleAccess.value && !editing.value && !stale.value)
-// 一单可以分批签收。仅用订单进度排除不可能签收的单据，可申请余量由公共售后按实签批次计算。
-const applySource = computed(() => {
-  const current = detail.value
-  if (!manageSales.value || !can('orders.afterSaleApply') || !current || current.order.closedAt ||
-      current.order.paymentStatus === 'CANCELED') return null
-  switch (current.order.displayStatus) {
-    case 'PARTIAL_OUTBOUND':
-    case 'PENDING_SIGN':
-    case 'COMPLETED': return current
-    default: return null
+const readSales = computed(() => afterSaleAccess.value && !stale.value && mode.value === 'view')
+const saleDetails = computed(() => {
+  const numbers = new Set<string>()
+  if (readSales.value) {
+    for (const [no, ops] of orderSaleActions(visibleAfterSales.value, can, () => false)) {
+      if (ops.includes('DETAIL')) numbers.add(no)
+    }
   }
+  return numbers
 })
-// 公共售后会在弹窗打开时重查，入口只核对本次订单和实签候选，不用订单总量推算可退件数。
-const checkedSource = shallowRef<OrderDetail | null>(null)
-const checkingSale = ref(false)
-const applyNotice = ref('')
-const applyError = ref(false)
-watch(applySource, async (source, _, onCleanup) => {
-  checkedSource.value = null
-  checkingSale.value = !!source
-  applyNotice.value = ''
-  applyError.value = false
-  if (!source) return
-  let expired = false
-  onCleanup(() => { expired = true })
-  try {
-    const { goods } = await saleOptions({ orderNo: source.order.orderNo, action: 'APPLY' })
-    if (expired) return
-    if (goods.some(item => !item.receiptId?.trim() || !['SALE', 'GIFT'].includes(item.itemKind) ||
-      !Number.isSafeInteger(item.available) || !Number.isSafeInteger(item.signedQty) || item.available > item.signedQty) ||
-      new Set(goods.map(item => item.receiptId)).size !== goods.length) {
-      applyError.value = true
-      applyNotice.value = '可申请的签收明细不完整或重复，请刷新进度后核对。'
-      return
-    }
-    if (goods.some(item => item.itemKind === 'GIFT')) {
-      applyNotice.value = goods.some(item => item.itemKind === 'SALE')
-        ? '退货退款请选择已实签的实购商品。赠品不能单独退款，换货按实签余量办理。'
-        : '当前仅有赠品可申请售后。请在申请时选择换货，赠品不能单独退货退款。'
-    }
-    checkedSource.value = source
-  } catch (cause) {
-    if (expired) return
-    // 公共 options 对空余量和订单关联变化均不返回候选，不能据此认定整单已退完。
-    if (cause instanceof Error && cause.constructor === Error) {
-      applyNotice.value = '未找到本单可申请的实签商品，请刷新进度后核对。'
-    } else {
-      applyError.value = true
-      applyNotice.value = cause instanceof ApiError ? cause.message : '无法加载可申请的实签商品，请重试。'
-    }
-  } finally {
-    if (!expired) checkingSale.value = false
-  }
-})
-const canApply = computed(() => !!applySource.value && checkedSource.value === applySource.value)
-const saleActions = computed(() => manageSales.value
-  ? orderSaleActions(visibleAfterSales.value, can, code => !!staff.value?.permissions[code])
-  : new Map<string, Action[]>())
 
-function saleAllowed(op: Action, no?: string) {
-  return op === 'APPLY' ? canApply.value && !no : !!no && saleActions.value.get(no)?.includes(op)
+function viewSale(no: string) {
+  if (busy.value || action.busy.value || saleTarget.value || !saleDetails.value.has(no)) return
+  saleTarget.value = { orderNo: props.orderNo, action: 'DETAIL', afterSaleNo: no }
 }
 
-function openSale(op: Action, no?: string) {
-  if (busy.value || action.busy.value || saleTarget.value || !saleAllowed(op, no)) return
-  saleTarget.value = { orderNo: props.orderNo, action: op, afterSaleNo: no }
-}
-
-function proceedSale(action: Action) {
-  const target = saleTarget.value
-  if (target?.action === 'DETAIL' && saleAllowed(action, target.afterSaleNo)) saleTarget.value = { ...target, action }
-}
-
-watch(() => saleTarget.value && !saleAllowed(saleTarget.value.action, saleTarget.value.afterSaleNo), revoked => {
-  if (revoked) {
+watch(saleDetails, numbers => {
+  if (saleTarget.value && !numbers.has(saleTarget.value.afterSaleNo ?? '')) {
     saleTarget.value = undefined
     toast('售后权限或进度已变化，请刷新后核对。', 'error')
   }
 })
 
-function saleSaved(no: string) {
-  const target = saleTarget.value
-  if (!target || target.action === 'DETAIL' || !no || !saleAllowed(target.action, target.afterSaleNo) ||
-    (target.afterSaleNo && target.afterSaleNo !== no)) return
-  saleTarget.value = undefined
-  savedAfterSaleNo.value = no
-  toast(`售后单 ${no} 已保存。`)
-  emit('saved')
-  void loadDetail()
-}
-
 function refreshAfterSales() {
-  if (!manageSales.value || saleTarget.value || busy.value || action.busy.value || checkingSale.value) return
+  if (!readSales.value || saleTarget.value || busy.value || action.busy.value) return
   revealAfterSales.value = true
   emit('refresh')
   void loadDetail()
@@ -317,12 +247,6 @@ function loadDetail() {
     detail.value = current
     stale.value = false
   })
-}
-
-function configureDiscount() {
-  if (editing.value || !writable.value || action.busy.value) return
-  mode.value = 'discount'
-  void loadDetail()
 }
 
 function save(body: OrderPriceAdjustment) {
@@ -509,10 +433,8 @@ onMounted(loadDetail)
           <OrderLogisticsPanel :logistics="detail.logistics" :fulfillment="detail.fulfillment"
             :after-sales="visibleAfterSales" :labels="props.labels" :supply="supply">
             <template #review="{ number }">
-              <button v-if="saleAllowed('REVIEW', number)" class="link-btn" type="button"
-                :disabled="action.busy.value" @click="openSale('REVIEW', number)">销售确认处理（整张售后单）</button>
-              <button v-if="saleAllowed('DETAIL', number)" class="link-btn" type="button"
-                :disabled="action.busy.value" @click="openSale('DETAIL', number)">售后详情</button>
+              <button v-if="saleDetails.has(number)" class="link-btn" type="button"
+                :disabled="action.busy.value" @click="viewSale(number)">售后详情</button>
             </template>
           </OrderLogisticsPanel>
           <OrderFulfillmentPanel :supply="supply" :progress="detail.fulfillment" :status="detail.order.displayStatus"
@@ -552,13 +474,17 @@ onMounted(loadDetail)
           <dl class="detail-facts finance-facts">
             <div>
               <dt>发票状态</dt>
-              <dd><span class="chip" :class="chipTone(detail.invoice?.status)">{{ invoiceText(statusText(props.labels.invoiceStatus, invoiceStatusCode(detail.invoice?.status))) }}</span></dd>
+              <dd><span class="chip" :class="chipTone(detail.invoice?.status)">{{ detail.invoice?.fullyReversed ? '已全额红冲' : invoiceText(statusText(props.labels.invoiceStatus, invoiceStatusCode(detail.invoice?.status))) }}</span></dd>
             </div>
+            <div v-if="detail.invoice?.fullyReversed"><dt>重开情况</dt>
+              <dd>{{ detail.invoice.noReissueNeeded ? '可开票金额为 ¥0.00，无需重开' : '待财务确认是否重开' }}</dd>
+            </div>
+            <div v-if="detail.invoice?.status === 'PENDING' && detail.invoice.requestNo"><dt>发票申请单</dt><dd>{{ detail.invoice.requestNo }}</dd></div>
             <div><dt>申请时间</dt><dd>{{ invoiceText(formatCatalogTime(detail.invoice?.appliedAt)) }}</dd></div>
             <div><dt>开票时间</dt><dd>{{ invoiceText(formatCatalogTime(detail.invoice?.issuedAt)) }}</dd></div>
             <div>
               <dt>发票查看</dt>
-              <dd v-if="!readonly && detail.invoice?.status === 'ISSUED' && detail.invoice.requestNo && detail.invoice.hasFile
+              <dd v-if="!readonly && !detail.invoice?.fullyReversed && detail.invoice?.status === 'ISSUED' && detail.invoice.requestNo && detail.invoice.hasFile
                 && can('invoiceDone') && can('invoiceDone.preview')" class="invoice-links">
                 <InvoiceFileActions :request-no="detail.invoice.requestNo" />
               </dd>
@@ -595,17 +521,12 @@ onMounted(loadDetail)
         <section class="detail-section after-sales">
           <h3>
             <span class="section-index" aria-hidden="true">05</span>售后信息
-            <span v-if="manageSales" class="sale-actions">
-              <button class="btn btn-sm" type="button" :disabled="action.busy.value || checkingSale" @click="refreshAfterSales">
-                {{ applyError ? '重试刷新进度' : '刷新进度' }}
+            <span v-if="readSales" class="sale-actions">
+              <button class="btn btn-sm" type="button" :disabled="action.busy.value" @click="refreshAfterSales">
+                刷新进度
               </button>
-              <button v-if="canApply" class="btn btn-sm btn-soft" type="button" :disabled="action.busy.value"
-                @click="openSale('APPLY')">代申请售后</button>
             </span>
           </h3>
-          <p v-if="applySource && (checkingSale || applyNotice)" class="sale-notice" :role="applyError ? 'alert' : 'status'">
-            {{ checkingSale ? '正在核对可申请的实签商品…' : applyNotice }}
-          </p>
           <section v-if="afterSaleAccess && (detail.giftReviews?.length || detail.items.some(item => item.itemKind === 'GIFT'))"
             class="gift-note" aria-label="赠品回收核对">
             <p>赠品单独核对，不计入退款金额。实购商品按原成交明细自动清算，无需等待赠品核对。</p>
@@ -637,10 +558,9 @@ onMounted(loadDetail)
                   <div v-if="row.logistics"><dt>售后快递单号</dt><dd>{{ row.logistics }}</dd></div>
                   <div v-if="row.taskNo"><dt>关联履约单</dt><dd>{{ row.taskNo }}</dd></div>
                 </dl>
-                <div v-if="saleActions.get(row.afterSaleNo)?.length" class="sale-actions">
-                  <button v-for="op in saleActions.get(row.afterSaleNo)" :key="op" class="btn btn-sm" type="button"
-                    :class="{ 'btn-soft': op !== 'DETAIL' }" :disabled="action.busy.value"
-                    @click="openSale(op, row.afterSaleNo)">{{ actionLabels[op] }}</button>
+                <div v-if="saleDetails.has(row.afterSaleNo)" class="sale-actions">
+                  <button class="btn btn-sm" type="button" :disabled="action.busy.value"
+                    @click="viewSale(row.afterSaleNo)">售后详情</button>
                 </div>
               </li>
             </ul>
@@ -649,8 +569,8 @@ onMounted(loadDetail)
         </section>
       </div>
       <OrderSalesPanel :labels="props.labels"
-        v-if="mode !== 'discount' && showSales" ref="salesPanel" :detail="detail" :editing="editing"
-        :writable="writable" :pending="action.busy.value" @save="save" @configure="configureDiscount"
+        v-if="mode !== 'discount' && showSales" ref="salesPanel" :detail="detail" :editing="writable"
+        :writable="writable" :pending="action.busy.value" @save="save"
       />
       <div class="order-detail-footnote">
         <span aria-hidden="true">i</span>
@@ -661,7 +581,7 @@ onMounted(loadDetail)
       </div>
     </div>
     <template #footer>
-      <small v-if="editing" class="order-detail-id">仅保存本单销售设置，不修改订单商品、原价或历史状态。</small>
+      <small v-if="editing && writable" class="order-detail-id">仅保存本单销售设置，不修改订单商品、原价或历史状态。</small>
       <small v-else class="order-detail-id">订单编号 {{ orderNo }}</small>
       <template v-if="editing">
         <button class="btn" type="button" :disabled="action.busy.value" @click="close">取消</button>
@@ -680,8 +600,7 @@ onMounted(loadDetail)
     @close="closePlan" />
   <OrderPrintPreview v-if="printable" :fields="printable" @close="previewOpen = false" />
   <AfterSaleDialog v-if="saleTarget" :key="saleTarget.action" :target="saleTarget" :order-items="detail?.items"
-    :permitted="saleActions.get(saleTarget.afterSaleNo || '')" @proceed="proceedSale"
-    @close="saleTarget = undefined" @saved="saleSaved" />
+    :permitted="['DETAIL']" @close="saleTarget = undefined" />
 </template>
 
 <style scoped>
@@ -826,8 +745,6 @@ onMounted(loadDetail)
 .detail-list:not(.history) > li.current-after-sale { border-color: var(--brand); }
 .detail-list:not(.history) .current-after-sale header { color: var(--brand); background: var(--brand-soft); }
 .after-sales h3 { flex-wrap: wrap; }
-.sale-notice { margin: 0; padding: 9px 13px; color: var(--text-2); font-size: 12px; line-height: 1.6; overflow-wrap: anywhere; }
-.sale-notice[role="alert"] { color: var(--danger); background: var(--danger-soft); }
 .sale-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; margin-left: auto; }
 .detail-list .sale-actions { padding: 8px 10px; border-top: 1px solid var(--line); }
 .detail-list header > span:not(.chip), .detail-list small { color: var(--text-3); font-size: 10px; }

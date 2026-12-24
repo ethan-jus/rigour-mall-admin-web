@@ -430,7 +430,7 @@ const item = {
   images: [{ file_key: 'main', url: '/main' }, { file_key: 'next', url: '/next' }],
 }
 
-test('在售新增、详情、详情转编辑和二次确认分别使用当前标题与最新授权，取消不发写请求', async t => {
+test('在售新增、只读详情、列表编辑和二次确认分别使用当前标题与最新授权，取消不发写请求', async t => {
   const writes = []
   let allowedActions = item.allowedActions
   t.mock.method(globalThis, 'fetch', async (url, init) => {
@@ -447,6 +447,9 @@ test('在售新增、详情、详情转编辑和二次确认分别使用当前�
   assert.equal(state.dialogTitle, '查看 · 球杆')
   assert.equal(state.dialogDescription, undefined)
   const original = state.detail
+  state.openDialog({ kind: 'edit', row: original })
+  assert.equal(state.dialog.kind, 'detail')
+  state.closeDialog()
   allowedActions = ['VIEW']
   state.openDialog({ kind: 'edit', row: original })
   await setImmediate()

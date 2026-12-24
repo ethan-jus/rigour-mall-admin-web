@@ -195,7 +195,7 @@ onMounted(load)
 
 <template>
   <EditorDialog title="账期规则和合同模块配置" eyebrow="ACCOUNT RULES · CONTRACT CONFIGURATION" size="xl"
-    description="线上支付与账期最长30天，内部风控单独维护。合同正文与电子章确认保存后再生效。" @close="close">
+    :description="'线上支付与账期最长30天，' + (risk ? risk.stageOneDays + '/' + risk.stageTwoDays + '天' : '') + '内部风控单独维护。合同正文与电子章仍需确认后再生效。'" @close="close">
     <nav class="policy-tabs" aria-label="支付、合同与内部风控配置">
       <button v-if="can('orders.accountRules')" class="btn policy-tab" :disabled="locked" :aria-pressed="tab === 'rules'" :class="{ 'is-active': tab === 'rules' }" @click="tab = 'rules'">支付与账期</button>
       <button v-if="can('orders.contractTemplates')" class="btn policy-tab" :disabled="locked" :aria-pressed="tab === 'contracts'" :class="{ 'is-active': tab === 'contracts' }" @click="tab = 'contracts'">合同模块</button>
@@ -235,7 +235,7 @@ onMounted(load)
           <span class="policy-tag">线上最长30天</span>
         </header>
         <div class="toolbar">
-          <p>信用账期可配置 1–30 天，每个天数保留一个档位。货到付款和信用账期均从北京时间下单日按自然日起算。</p>
+          <p>信用账期可配置1–30天，每个天数保留一个档位。</p>
           <button class="btn btn-primary" :disabled="!!pending || modes.length >= 32" @click="adding = { name: '' }">＋ 新增账期</button>
         </div>
         <form v-if="adding" class="draft" @submit.prevent="addMode">
@@ -276,7 +276,7 @@ onMounted(load)
               <input v-if="mode.termCode === 'COD'" v-model.number="mode.days" type="number" min="1" max="30" aria-label="货到付款天数" />
               <template v-else>{{ mode.days }}</template><small>天</small>
             </div>
-            <p>{{ mode.termCode === 'CASH' ? '下单即时付款，不产生延期应付账期。' : mode.termCode === 'COD' ? '默认7天，可设置1至30天，从下单日起算。' : '信用账期档位，可删除，线上账期最长30天。' }}</p>
+            <p>{{ mode.termCode === 'CASH' ? '下单即时付款，不产生延期应付账期。' : mode.termCode === 'COD' ? '收货后付款，默认7天，可设置1至30天。' : '信用账期档位，可删除，线上账期最长30天。' }}</p>
             <label><input v-model="mode.enabled" type="checkbox" :disabled="!!pending || (!mode.enabled && missingContract(mode))" @change="!modes[preferred]?.enabled && (preferred = modes.findIndex(canPrefer))" />在小程序提供此选项</label>
             <label><input v-model="preferred" type="radio" :value="i" name="ptDefault" :disabled="!!pending || !canPrefer(mode)" />设为默认选项</label>
             <div class="contract-state">
@@ -296,10 +296,10 @@ onMounted(load)
               <i /><div><strong>{{ title(row) }}</strong><small>{{ paymentPreview(row) }}</small></div>
             </div>
           </div>
-          <p>实际可选项还需核对下单资格、授信及已签合同版本。个人用户仅支持微信即时支付。</p>
+          <p>按本窗口设置即时预览，保存后生效。非现金方式需对应合同生效后才能生成新合同。货到付款和信用账期均从北京时间下单日按自然日起算。</p>
         </section>
-        <section v-if="pricing" class="preview">
-          <h4>补充设置</h4>
+        <details v-if="pricing" class="additional">
+          <summary>补充设置</summary>
           <div class="reference">
             <article>
               <label><input v-model="pricing.cashDiscountEnabled" type="checkbox" />启用基础现金折扣</label>
@@ -315,7 +315,7 @@ onMounted(load)
             · 新增授信默认额度 {{ formatOrderAmount(preview.values.accountLimit) }}
             · {{ preview.values.remindDays ? '到期前' + preview.values.remindDays + '天' : '到期当天' }}提醒
           </p>
-        </section>
+        </details>
       </fieldset>
       <fieldset v-if="saved && risk && tab === 'risk'" class="policy" :disabled="locked">
         <header class="intro"><div><h3>内部风控</h3><p>用于内部风险关注与人工处置，不延长合同期限。</p></div><span class="chip chip-brand">不进入小程序账期选项</span></header>
@@ -344,7 +344,7 @@ onMounted(load)
       <p v-if="saved" class="status">当前生效配置 · 版本 {{ saved.version }}{{ tab === 'risk' && !risk?.basisConfirmed ? ' · 计算口径待业务确认' : '' }}</p>
     </template>
     <template #footer>
-      <span class="hint">{{ tab === 'risk' ? '风险配置不延长账期' : tab === 'rules' ? '保存不改历史成交价和已授信额度' : contracts?.hint }}</span>
+      <span class="hint" :class="{ payment: tab === 'rules' }">{{ tab === 'risk' ? '风险配置不延长账期' : tab === 'rules' ? '保存后生效 · 历史订单不追改' : contracts?.hint }}</span>
       <button class="btn" :disabled="locked" @click="close">{{ tab === 'contracts' ? '关闭' : '取消' }}</button>
       <template v-if="tab === 'contracts' && can('orders.contractTemplates')">
         <button class="btn btn-soft" :disabled="!contracts?.canConfirm" @click="contracts?.confirmTemplate()">{{ contracts?.saving === 'confirm' ? '正在确认…' : '确认（保存待生效）' }}</button>
@@ -374,6 +374,8 @@ h4 { font-size: 15px; line-height: 1.6; overflow-wrap: anywhere; }
 p, small, .status, .hint, .contract-state { color: var(--text-3); line-height: 1.85; font-size: 12px; }
 header, .toolbar, .reference, .options, .options > div, label { display: flex; align-items: center; gap: 8px; }
 header, .toolbar { justify-content: space-between; }
+.policy .toolbar { padding: 0; border: 0; background: transparent; }
+.policy .preview > p { margin-top: 10px; }
 header > :last-child { flex-shrink: 0; }
 .intro, .draft, .preview, article { padding: 18px; border: 1px solid var(--line); border-radius: 13px; background: var(--surface-2); }
 .mall-rules { display: grid; gap: 14px; margin: 0 0 20px; padding: 19px; border: 1px solid var(--brand-soft); border-radius: 12px; background: var(--brand-soft); }
@@ -409,25 +411,32 @@ article p { font-size: 11px; min-height: 42px; }
 .pair { grid-template-columns: minmax(0,1fr) minmax(140px,.5fr); gap: 16px; margin: 0; }
 .basis, .draft label { display: grid; max-width: 510px; }
 input[type="checkbox"], input[type="radio"] { width: 15px; height: 15px; margin: 0; accent-color: var(--brand); }
-.options, .reference { flex-wrap: wrap; gap: 10px 24px; margin-top: 10px; }
+.cards:not(.risk) article header small { border-radius: 4px; padding: 3px 6px; font-size: 10px; background: var(--brand-soft); }
+.cards:not(.risk) article { grid-template-rows: auto 44px minmax(42px,auto) auto auto 1fr; }
+.cards:not(.risk) .contract-state { align-content: start; }
+.cards:not(.risk) .days input { font-weight: 700; color: var(--brand-ink); border-radius: 2px; }
+.additional summary { cursor: pointer; font-size: 11px; color: var(--text-2); }
+.options, .reference { flex-wrap: wrap; gap: 10px; margin-top: 10px; }
 .reference { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 270px), 1fr)); align-items: stretch; gap: 12px; }
 .reference article { display: flex; flex-direction: column; justify-content: center; gap: 10px; }
 .reference label { flex-wrap: wrap; }
 .reference input:not([type=checkbox]) { flex: 1; min-width: 75px; width: 110px; max-width: 178px; padding: 7px 8px; color: inherit; border: 1px solid var(--line-strong); border-radius: 8px; background: var(--surface); }
-.options > div { padding: 10px 12px; border-radius: 10px; min-width: 145px; border: 1px solid var(--line); background: var(--surface); overflow-wrap: anywhere; }
+.options > div { padding: 10px 12px; border-radius: 10px; min-width: 145px; min-height: 60px; border: 1px solid var(--line); background: var(--surface); overflow-wrap: anywhere; }
 .options i { width: 12px; height: 12px; flex: none; border: 1px solid var(--line-strong); border-radius: 50%; }
 .options .active { background: var(--brand-soft); border-color: var(--brand); }
 .active i { border: 4px solid var(--brand); }
-.options small { display: block; }
+.options small { display: block; margin-top: 5px; font-size: 10px; }
 .legal { border-color: var(--danger); }
 .risk-flow { display: flex; flex-wrap: wrap; align-items: center; gap: 9px; padding: 15px 18px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); color: var(--text-2); font-size: 12px; }
 .risk-flow span { padding: 7px 10px; background: var(--surface-2); border-radius: 7px; }
 .risk-flow .legal-step { color: var(--danger); }
 .hint { margin-right: auto; }
+.status { font-size: 11px; margin: 16px 0; }
+.hint.payment { font-size: 12px; }
 .changes { padding-left: 20px; font-size: 13px; line-height: 1.9; overflow-wrap: anywhere; }
 button:disabled { cursor: not-allowed; opacity: .6; }
 .danger, [role="alert"] { color: var(--danger); }
 [role="status"] { color: var(--success); }
-@media (max-width:1200px) { .cards { grid-template-columns: repeat(2,minmax(0,1fr)); } .legal { grid-column: 1/-1; } }
-@media (max-width:650px) { .cards, .pair, .mall-rule-grid { grid-template-columns: 1fr; } .policy-tab { min-width: 0; padding-inline: 3px; font-size: 11px; white-space: normal; } .policy-tabs { width: 100%; gap: 2px; } .intro, .toolbar { flex-wrap: wrap; } .hint { display: none; } }
+@media (max-width:1000px) { .cards { grid-template-columns: repeat(2,minmax(0,1fr)); } .legal { grid-column: 1/-1; } }
+@media (max-width:650px) { .cards, .pair, .mall-rule-grid { grid-template-columns: 1fr; } .policy-tab { min-width: 0; padding-inline: 3px; font-size: 11px; white-space: normal; } .policy-tabs { width: 100%; gap: 2px; } .intro, .toolbar { flex-wrap: wrap; } .hint:not(.payment) { display: none; } .hint.payment { font-size: 11px; line-height: 1.4; min-width: 0; } }
 </style>

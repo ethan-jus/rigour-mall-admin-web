@@ -1,17 +1,16 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { canOperateInvoice, invoiceOrderNo, invoiceOrderText, invoicePayableNo, supplierInvoiceVersions, validInvoiceOrders, exportInvoices, getInvoices, invoiceCardCounts, invoiceLabels, invoiceOriginal, invoiceTaxLabel, invoiceTaxOptions, invoiceTaxSummary, invoiceText, invoiceWriter, loadInvoiceLabels } from '../src/api/invoices.ts'
+import { canOperateInvoice, invoiceOrderNo, invoiceOrderText, invoicePayableNo, supplierInvoiceVersions, validInvoiceOrders, exportInvoices, getInvoices, invoiceSummaryQuery, invoiceLabels, invoiceOriginal, invoiceTaxLabel, invoiceTaxOptions, invoiceTaxSummary, invoiceText, invoiceWriter, loadInvoiceLabels } from '../src/api/invoices.ts'
 import { checkInvoiceFile, invoiceAccept } from '../src/views/invoiceFile.ts'
 
-test('待开与已开票的卡片数量按已选业务过滤，保留其他页签计数，未加载不显示零张', () => {
-  const stats = Object.freeze({ orderCount: 31, supplierCount: 4 })
-  assert.equal(invoiceCardCounts(undefined, 'MERCHANT_ORDER'), undefined)
-  assert.deepEqual(invoiceCardCounts(stats), stats)
-  assert.deepEqual(invoiceCardCounts(stats, ''), stats)
-  assert.deepEqual(invoiceCardCounts(stats, 'MERCHANT_ORDER'), { orderCount: 31, supplierCount: 0 })
-  assert.deepEqual(invoiceCardCounts(stats, 'SUPPLIER_PAYABLE'), { orderCount: 0, supplierCount: 4 })
-  assert.deepEqual(invoiceCardCounts({ ...stats, orderCount: 0 }, 'MERCHANT_ORDER'), { orderCount: 0, supplierCount: 0 })
-  assert.deepEqual(invoiceCardCounts(stats), { orderCount: 31, supplierCount: 4 })
+test('发票顶部按阶段汇总，切换业务、查询抬头和票种均需读取不带筛选的统计', () => {
+  for (const businessType of ['MERCHANT_ORDER', 'SUPPLIER_PAYABLE']) {
+    assert.equal(invoiceSummaryQuery({ businessType }), true)
+  }
+  assert.equal(invoiceSummaryQuery({ keyword: 'KP1' }), true)
+  assert.equal(invoiceSummaryQuery({ invoiceType: 'VAT_SPECIAL' }), true)
+  assert.equal(invoiceSummaryQuery({ keyword: '  ' }), false)
+  assert.equal(invoiceSummaryQuery({}), false)
 })
 
 const pdf = (value = '%PDF-1.7\n%%EOF\n', name = '发票.PDF') => new File([value], name, { type: 'application/pdf' })
@@ -362,4 +361,15 @@ test('编辑税率保留未填写原值，字典没有 0% 时不能新增该值�
   assert.deepEqual(invoiceTaxOptions(labels, 'OLD')[1], { code: 'OLD', label: '9%（原值）', disabled: true })
   const active = invoiceLabels({ tax_rate: [{ code: '0%', label: '0%' }] })
   assert.deepEqual(invoiceTaxOptions(active, null).map(o => o.code), [null, '0%'])
+})
+
+test('仅最后一笔全冲记录可以重开，新申请待开、已开或撤销均不会重启旧申请', async () => {
+  const { canReopen } = await import('../src/api/invoices.ts')
+  const row = { latest: true, reopenAmount: 17.8, noReissueNeeded: false, credited: '18.80', totalAmount: 18.8, reopenedRequestNo: null, reopenedStatus: null }
+  assert.equal(canReopen(row, () => true), true)
+  assert.equal(canReopen(row, code => code !== 'invoiceDone.reopen'), false)
+  for (const patch of [{ latest: false }, { noReissueNeeded: true }, { reopenAmount: null }, { credited: '18.79' }, { credited: '18.81' }, { reopenedRequestNo: 'KP1' },
+    ...['PENDING', 'ISSUED', 'CANCELLED'].map(reopenedStatus => ({ reopenedStatus }))]) {
+    assert.equal(canReopen({ ...row, ...patch }, () => true), false)
+  }
 })

@@ -535,6 +535,10 @@ export interface OrderDetail {
     requestNo?: string | null
     /** 当前已开票记录是否存在原件。 */
     hasFile?: boolean
+    /** 原票全冲，尚未转入重开申请。 */
+    fullyReversed?: boolean
+    /** 经财务核实净额为零。 */
+    noReissueNeeded?: boolean
     /** 无有效申请为未申请，有效申请待开票，已开有效蓝票为已开票。 */
     status?: InvoiceStatus | null
     /** 订单下有效发票对应的业务来源。 */

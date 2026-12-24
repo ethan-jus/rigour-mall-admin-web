@@ -159,6 +159,8 @@ test('支付与账期顶部是折扣和提醒两项，补充设置保留开关�
   assert.match(html, /当前商城规则.*<h3[^>]*>支付与账期.*小程序支付选项预览.*补充设置.*启用基础现金折扣.*单俱乐部账期额度.*保存支付与账期/s)
   assert.match(html, /<input[^>]*type="checkbox"[^>]*>在小程序提供此选项<\/label>.*设为默认选项/s)
   assert.equal(html.match(/保存支付与账期/g).length, 1)
+  assert.match(html, /当前生效配置 · 版本 3.*保存后生效 · 历史订单不追改.*取消.*保存支付与账期/s)
+  assert.doesNotMatch(html, /仅当前离线会话/)
   assert.match(card, /折扣未启用。仅修改折数不会生效/)
   rules.cashDiscountEnabled = true
   assert.doesNotMatch(await render(), /仅修改折数不会生效/)
@@ -207,13 +209,31 @@ test('实际订单弹窗结构、合同操作与页脚按交易类型、单据�
   assert.match(html, /账期支付 · 15天/)
   assert.match(html, /<dialog[^>]*订单详情.*<section class="detail-section timeline-section".*已下单.*支付状态.*商品出库.*WL001.*签收时间.*service-nodes.*售后状态.*样本商品 × 2.*待审核.*开票状态.*FP001.*已开票.*<section class="contract-card".*ORDER CREDIT CONTRACT.*账期合同.*HT120001.*CT-15.*第 2 版.*账期天数.*15 天.*合同记录状态.*甲方手写签名.*手签已留档.*test-signature.*referrerpolicy="no-referrer".*查看合同.*下载合同 HTML.*打印 \/ 另存 PDF.*买家与收货信息/s)
   assert.match(html, /<footer class="reference-dialog-footer"[^>]*><small[^>]*>订单编号 DD120001<\/small><button[^>]*>关闭<\/button><button[^>]*>电子合同<\/button><\/footer>/)
-  assert.doesNotMatch(html, /模拟客户手签/)
+  assert.doesNotMatch(html, /模拟客户手签|模拟手签已留存|演示时间|演示版本/)
+  assert.match(html, /签署信息以本订单留存的合同原件为准/)
+  for (const hasSignature of [false, null, undefined]) {
+    snapshot = { ...contract, hasSignature, contractFile: { url: 'https://example.invalid/original.pdf' } }
+    const noInk = await render(grants)
+    assert.match(noInk, /查看签署原件 PDF.*合同编号.*查看合同.*下载合同 HTML/s)
+    assert.doesNotMatch(noInk, /模拟客户手签|甲方手写签名|未提供独立手签|test-signature/)
+  }
+  snapshot = { ...contract, status: 'PENDING_SIGN' }
+  assert.doesNotMatch(await render(grants), /甲方手写签名|test-signature|查看签署原件 PDF/)
   snapshot = { ...contract, signatureUrl: null }
   const withoutExport = await render({ orders: 'ALL' })
   assert.match(withoutExport, /手签已留档.*手签图片暂不可用.*查看合同/s)
   assert.doesNotMatch(withoutExport, /下载合同 HTML|打印 \/ 另存 PDF|导出明细|打印订单/)
   current = { ...detail, order: { ...detail.order, allowedActions: ['VIEW_ORDER'] } }
   assert.doesNotMatch(await render(grants), /下载合同 HTML|打印 \/ 另存 PDF|导出明细|打印订单/)
+  for (const noReissueNeeded of [false, true]) {
+    current = { ...detail, invoice: { status: 'ISSUED', requestNo: 'KP-OLD', hasFile: true, fullyReversed: true, noReissueNeeded } }
+    const reversed = await render({ ...grants, invoiceDone: 'ALL', 'invoiceDone.preview': 'ALL' })
+    assert.match(reversed, /已全额红冲/)
+    assert.match(reversed, noReissueNeeded ? /可开票金额为 ¥0\.00，无需重开/ : /待财务确认是否重开/)
+    assert.doesNotMatch(reversed, /下载原件|>重开<|>红冲</)
+  }
+  current = { ...detail, invoice: { status: 'PENDING', requestNo: 'KP-NEW' } }
+  assert.match(await render(grants), /发票申请单.*KP-NEW/s)
   current = { ...detail, payment: { ...detail.payment, refundStatus: 'PROCESSING', refunds: [
     { refundNo: 'TK002', amount: 18.8, currency: 'CNY', status: 'PROCESSING' },
     { refundNo: 'TK001', amount: 3.5, currency: 'CNY', status: 'SUCCESS', refundedAt: createdAt },

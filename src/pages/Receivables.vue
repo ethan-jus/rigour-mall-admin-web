@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import UnavailableAction from '../views/UnavailableAction.vue'
 import { computed, ref, watch } from 'vue'
 import { formatCatalogTime } from '../api/catalogTime'
 import { choices, dictLabel } from '../api/dicts'
@@ -113,7 +114,10 @@ function saved(message: string) {
             <td class="op-cell">
               <div class="op-group">
                 <button type="button" class="op-btn" @click="dialog = { no: row.receivableNo, mode: 'view' }">查看</button>
+                <UnavailableAction permission="receivables.edit" label="编辑" reason="订单账款由订单生成，金额不能直接修改。" />
+                <UnavailableAction permission="receivables.delete" label="删除" reason="订单账款关联订单和应收记录，不能删除。" />
                 <button v-if="can('receivables.confirm') && canCollect(row)" type="button" class="op-btn" @click="dialog = { no: row.receivableNo, mode: 'confirm' }">确认收款</button>
+                <UnavailableAction v-else permission="receivables.confirm" label="确认收款" reason="当前账款没有可确认的收款，请核对收款状态。" />
               </div>
             </td>
           </tr>

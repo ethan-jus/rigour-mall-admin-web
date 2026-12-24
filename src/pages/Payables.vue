@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import UnavailableAction from '../views/UnavailableAction.vue'
 import { computed, ref, shallowRef } from 'vue'
 import { dictLabel } from '../api/dicts'
 import { invoiceTaxLabel } from '../api/invoices'
@@ -28,6 +29,13 @@ const registrationHint = computed(() => {
   return '本页无可登记的账款，请检查付款状态或调整筛选'
 })
 
+function registerPayment() {
+  if (busy.value || !can('payables.confirm')) return
+  const rows = payableRows.value
+  if (rows.length === 1) openPayment(rows[0]!)
+  else if (rows.length > 1) choosing.value = true
+}
+
 function openPayment(row: Payable) {
   if (can('payables.confirm') && row.canConfirm) {
     choosing.value = false
@@ -48,7 +56,7 @@ function saved(message: string) {
       :exporting="exporting" @search="load(1, $event)" @download="downloadList">
       <span v-if="can('payables.confirm') && registrationHint" id="payment-hint" role="status" class="payment-hint">{{ registrationHint }}</span>
       <button v-if="can('payables.confirm')" class="btn btn-primary" type="button" :disabled="busy || !payableRows.length"
-        :title="registrationHint || undefined" :aria-describedby="registrationHint ? 'payment-hint' : undefined" @click="choosing = true">
+        :title="registrationHint || undefined" :aria-describedby="registrationHint ? 'payment-hint' : undefined" @click="registerPayment">
         ＋ 登记付款
       </button>
     </LedgerHeader>
@@ -64,7 +72,7 @@ function saved(message: string) {
           <tr v-if="!table.items.length"><td colspan="12"><div class="empty-state" role="status"><span class="empty-icon" aria-hidden="true">▤</span>暂无符合条件的数据，请调整筛选条件</div></td></tr>
           <tr v-for="(row, index) in table.items" :key="row.payableNo">
             <td class="idx">{{ (table.page - 1) * table.size + index + 1 }}</td>
-            <td><strong>{{ row.payableNo }}</strong><small v-if="row.purchaseNo">采购验收单号 {{ row.purchaseNo }}</small></td>
+            <td><strong>{{ row.payableNo }}</strong></td>
             <td><strong>{{ row.supplierShortName || row.supplierName || row.supplierCode }}</strong>
               <small v-if="row.supplierShortName && row.supplierName && row.supplierShortName !== row.supplierName">{{ row.supplierName || row.supplierCode }}</small>
             </td>
@@ -76,11 +84,15 @@ function saved(message: string) {
             <td class="op-cell">
               <div class="op-group">
                 <button type="button" class="op-btn" @click="dialog = { no: row.payableNo, mode: 'view' }">查看</button>
+                <UnavailableAction permission="payables.edit" label="编辑" reason="供应商账款由结算确认生成，金额不能直接修改。" />
+                <UnavailableAction permission="payables.delete" label="删除" reason="供应商账款关联结算记录，不能删除。" />
                 <button v-if="can('payables.confirm') && row.canConfirm" type="button" class="op-btn" @click="openPayment(row)">确认付款</button>
+                <UnavailableAction v-else permission="payables.confirm" label="确认付款" reason="当前账款没有可确认的付款，请核对付款状态。" />
                 <button v-if="can('payables.supplement') && row.canSupplement" type="button" class="op-btn" @click="dialog = { no: row.payableNo, mode: 'supplement' }">补传付款凭证</button>
                 <button v-if="canUploadPayableInvoice(row, can)" type="button" class="op-btn" @click="invoice = row">
                   {{ row.invoiceStatus === 'ISSUED' ? '重新上传发票' : '上传发票' }}
                 </button>
+                <UnavailableAction v-else permission="payables.invoice" label="上传发票" reason="当前账款不能上传发票，请核对付款状态和关联票据。" />
               </div>
             </td>
           </tr>
