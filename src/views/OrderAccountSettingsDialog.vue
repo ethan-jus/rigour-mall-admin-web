@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
 import { toast } from '../toast'
-import { formatOrderAmount, statusText, type OrderLabels } from '../api/orderDisplay'
+import { statusText, type OrderLabels } from '../api/orderDisplay'
 import {
   baseTerm, checkoutDraft, checkoutValues, getAccountRules, isCashDiscountStep, saveAccountRules, saveRisk, validateTerms,
   type AccountRules, type CheckoutEditor, type RiskSettings, type TermOption,
@@ -215,7 +215,7 @@ onMounted(load)
                 :step="keepingLegacyDiscount ? 'any' : '0.1'" required :value="pricing.cashDiscount"
                 aria-describedby="ptCashNote" @input="pricing.cashDiscount = ($event.target as HTMLInputElement).value" />
               <small id="ptCashNote">现金支付到手价折扣，1至10折，步长0.1。账期订单不叠加现金折扣。<template v-if="pricing.cashDiscountEnabled">改动随底部保存生效。</template>
-                <strong v-else>折扣未启用。仅修改折数不会生效，请在下方补充设置中开启并保存。</strong>
+                <strong v-else>折扣未启用。仅修改折数不会生效，请勾选「启用基础现金折扣」并保存。</strong>
                 <span v-if="keepingLegacyDiscount">当前保留历史折扣 {{ saved.cashDiscount }} 折，修改其他设置不会改变此值。</span>
               </small>
             </div>
@@ -225,6 +225,17 @@ onMounted(load)
                 :value="pricing.remindDays" aria-describedby="ptRemindNote"
                 @input="pricing.remindDays = ($event.target as HTMLInputElement).value" />
               <small id="ptRemindNote">账期到期前提醒天数，0表示不提前提醒，最长30天。改动随底部保存生效。</small>
+            </div>
+          </div>
+          <div class="reference mall-rule-grid">
+            <div class="form-item">
+              <label><input v-model="pricing.cashDiscountEnabled" type="checkbox" />启用基础现金折扣</label>
+              <small>10 折为原价。启用后与俱乐部等级优惠择优，不叠加。</small>
+            </div>
+            <div class="form-item">
+              <label for="ptAccountLimit">单俱乐部账期额度（元）</label>
+              <input id="ptAccountLimit" v-model="pricing.accountLimit" inputmode="decimal" aria-label="单俱乐部账期额度" />
+              <small>仅用于新增授信的默认额度，不自动授信，已有授信保持不变。</small>
             </div>
           </div>
           <p v-if="preview.error" role="alert">{{ preview.error }}</p>
@@ -281,41 +292,22 @@ onMounted(load)
             <label><input v-model="preferred" type="radio" :value="i" name="ptDefault" :disabled="!!pending || !canPrefer(mode)" />设为默认选项</label>
             <div class="contract-state">
               <small :class="{ pending: missingContract(mode) }">{{ templateState(mode) }}</small>
-              <small v-if="missingContract(mode) && (verifiedTemplates || !mode.templateCode || (!can('orders.contractTemplates') && saved?.contractReadyTerms))" class="pending">{{ mode.enabled ? '无生效合同，小程序暂不可选' : '合同生效后可启用' }}</small>
               <button v-if="mode.templateCode && templateFor(mode)" class="btn btn-sm btn-soft" @click="openTemplate(mode.templateCode)">
                 {{ missingContract(mode) ? '去配置' : '查看配置' }}
               </button>
             </div>
           </article>
         </div>
-        <section class="preview">
-          <h4>小程序支付选项预览</h4>
+        <section class="preview" aria-labelledby="payment-preview-title">
+          <h4 id="payment-preview-title">小程序支付选项预览</h4>
           <p v-if="!enabled.length">当前没有启用选项，保存前至少启用一种支付方式。</p>
-          <div v-else class="options">
-            <div v-for="row in enabled" :key="row.termCode || 'draft-' + row.days" :class="{ active: modes[preferred] === row && canPrefer(row) }">
-              <i /><div><strong>{{ title(row) }}</strong><small>{{ paymentPreview(row) }}</small></div>
+          <div v-else class="options" aria-live="polite">
+            <div v-for="row in enabled" :key="row.termCode || 'draft-' + row.days" :class="{ active: modes[preferred] === row }">
+              <i aria-hidden="true" /><div><strong>{{ title(row) }}</strong><small>{{ paymentPreview(row) }}</small></div>
             </div>
           </div>
-          <p>按本窗口设置即时预览，保存后生效。非现金方式需对应合同生效后才能生成新合同。货到付款和信用账期均从北京时间下单日按自然日起算。</p>
+          <p>按本窗口设置即时预览，保存后生效。非现金方式还需对应合同生效后才能生成新合同。</p>
         </section>
-        <details v-if="pricing" class="additional">
-          <summary>补充设置</summary>
-          <div class="reference">
-            <article>
-              <label><input v-model="pricing.cashDiscountEnabled" type="checkbox" />启用基础现金折扣</label>
-              <small>10 折为原价。启用后与俱乐部等级优惠择优，不叠加。保存不改变已下单金额。</small>
-            </article>
-            <article>
-              <label>单俱乐部账期额度<input v-model="pricing.accountLimit" inputmode="decimal" aria-label="单俱乐部账期额度" />元</label>
-              <small>作为新增授信的默认额度，不自动授信，已有授信保持不变。</small>
-            </article>
-          </div>
-          <p v-if="preview.values" aria-live="polite">
-            当前设置 · 基础现金折扣{{ preview.values.cashDiscountEnabled ? preview.values.cashDiscount + '折' : '未启用' }}
-            · 新增授信默认额度 {{ formatOrderAmount(preview.values.accountLimit) }}
-            · {{ preview.values.remindDays ? '到期前' + preview.values.remindDays + '天' : '到期当天' }}提醒
-          </p>
-        </details>
       </fieldset>
       <fieldset v-if="saved && risk && tab === 'risk'" class="policy" :disabled="locked">
         <header class="intro"><div><h3>内部风控</h3><p>用于内部风险关注与人工处置，不延长合同期限。</p></div><span class="chip chip-brand">不进入小程序账期选项</span></header>
@@ -372,10 +364,10 @@ h3, h4, p { margin: 0; }
 h3 { font-size: 17px; }
 h4 { font-size: 15px; line-height: 1.6; overflow-wrap: anywhere; }
 p, small, .status, .hint, .contract-state { color: var(--text-3); line-height: 1.85; font-size: 12px; }
-header, .toolbar, .reference, .options, .options > div, label { display: flex; align-items: center; gap: 8px; }
+header, .toolbar, .options, .options > div, label { display: flex; align-items: center; gap: 8px; }
 header, .toolbar { justify-content: space-between; }
 .policy .toolbar { padding: 0; border: 0; background: transparent; }
-.policy .preview > p { margin-top: 10px; }
+.policy .preview > p { margin: 8px 0 0; font-size: 11px; line-height: 1.85; }
 header > :last-child { flex-shrink: 0; }
 .intro, .draft, .preview, article { padding: 18px; border: 1px solid var(--line); border-radius: 13px; background: var(--surface-2); }
 .mall-rules { display: grid; gap: 14px; margin: 0 0 20px; padding: 19px; border: 1px solid var(--brand-soft); border-radius: 12px; background: var(--brand-soft); }
@@ -383,14 +375,16 @@ header > :last-child { flex-shrink: 0; }
 .mall-rules h4::before { content: ''; width: 4px; height: 15px; border-radius: 4px; background: var(--brand); }
 .mall-rule-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px; }
 .mall-rule-grid .form-item { align-content: start; }
-.mall-rule-grid input { font-size: 14px; max-width: 220px; }
+.mall-rule-grid input:not([type=checkbox]) { font-size: 14px; max-width: 220px; }
 .mall-rule-grid small { margin-top: 9px; }
 .mall-rule-grid small span { display: block; color: var(--brand-ink); }
 .intro { align-items: flex-start; gap: 22px; padding: 18px 20px; margin-bottom: 18px; }
 .intro h3 { line-height: 1.5; margin-bottom: 8px; }
 .intro p { line-height: 1.9; }
 .policy-tag { white-space: nowrap; border: 1px solid var(--line-strong); padding: 5px 9px; border-radius: 99px; color: var(--brand-ink); font-size: 11px; background: var(--brand-soft); }
-.toolbar, .preview, .basis, .status { margin: 16px 0; }
+.toolbar, .basis { margin: 16px 0; }
+.preview { padding: 19px; border-radius: 12px; margin: 18px 0; }
+.preview h4 { font-size: 14px; margin: 0 0 10px; }
 .cards, .pair { display: grid; grid-template-columns: repeat(4, minmax(0,1fr)); gap: 13px; margin: 18px 0; }
 .risk { grid-template-columns: repeat(3,minmax(0,1fr)); }
 article { display: grid; gap: 13px; min-width: 0; align-content: start; background: var(--surface); }
@@ -413,30 +407,29 @@ article p { font-size: 11px; min-height: 42px; }
 input[type="checkbox"], input[type="radio"] { width: 15px; height: 15px; margin: 0; accent-color: var(--brand); }
 .cards:not(.risk) article header small { border-radius: 4px; padding: 3px 6px; font-size: 10px; background: var(--brand-soft); }
 .cards:not(.risk) article { grid-template-rows: auto 44px minmax(42px,auto) auto auto 1fr; }
-.cards:not(.risk) .contract-state { align-content: start; }
+.cards:not(.risk) .contract-state { align-content: start; align-self: end; }
+.contract-state small { font-size: 10px; line-height: 1.8; }
+.contract-state .btn { font-size: 10px; padding: 5px 8px; }
 .cards:not(.risk) .days input { font-weight: 700; color: var(--brand-ink); border-radius: 2px; }
-.additional summary { cursor: pointer; font-size: 11px; color: var(--text-2); }
-.options, .reference { flex-wrap: wrap; gap: 10px; margin-top: 10px; }
-.reference { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 270px), 1fr)); align-items: stretch; gap: 12px; }
-.reference article { display: flex; flex-direction: column; justify-content: center; gap: 10px; }
-.reference label { flex-wrap: wrap; }
-.reference input:not([type=checkbox]) { flex: 1; min-width: 75px; width: 110px; max-width: 178px; padding: 7px 8px; color: inherit; border: 1px solid var(--line-strong); border-radius: 8px; background: var(--surface); }
-.options > div { padding: 10px 12px; border-radius: 10px; min-width: 145px; min-height: 60px; border: 1px solid var(--line); background: var(--surface); overflow-wrap: anywhere; }
-.options i { width: 12px; height: 12px; flex: none; border: 1px solid var(--line-strong); border-radius: 50%; }
+.options { flex-wrap: wrap; gap: 9px; }
+.options > div { padding: 11px 13px; border-radius: 10px; min-width: min(145px, 100%); max-width: 100%; border: 1px solid var(--line); background: var(--surface); overflow-wrap: anywhere; }
+.options i { width: 12px; height: 12px; flex: 0 0 12px; border: 1.5px solid var(--line-strong); border-radius: 50%; }
 .options .active { background: var(--brand-soft); border-color: var(--brand); }
 .active i { border: 4px solid var(--brand); }
-.options small { display: block; margin-top: 5px; font-size: 10px; }
+.options strong { font-size: 12px; font-weight: 600; }
+.options small { display: block; margin-top: 3px; font-size: 10px; line-height: 1.5; }
+@media (max-width: 540px) { .options > div { width: 100%; } }
 .legal { border-color: var(--danger); }
 .risk-flow { display: flex; flex-wrap: wrap; align-items: center; gap: 9px; padding: 15px 18px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); color: var(--text-2); font-size: 12px; }
 .risk-flow span { padding: 7px 10px; background: var(--surface-2); border-radius: 7px; }
 .risk-flow .legal-step { color: var(--danger); }
 .hint { margin-right: auto; }
-.status { font-size: 11px; margin: 16px 0; }
+.status { font-size: 11px; margin: 0; padding: 10px 0 0; }
 .hint.payment { font-size: 12px; }
 .changes { padding-left: 20px; font-size: 13px; line-height: 1.9; overflow-wrap: anywhere; }
 button:disabled { cursor: not-allowed; opacity: .6; }
 .danger, [role="alert"] { color: var(--danger); }
 [role="status"] { color: var(--success); }
-@media (max-width:1000px) { .cards { grid-template-columns: repeat(2,minmax(0,1fr)); } .legal { grid-column: 1/-1; } }
+@media (max-width:1200px) { .cards { grid-template-columns: repeat(2,minmax(0,1fr)); } .legal { grid-column: 1/-1; } }
 @media (max-width:650px) { .cards, .pair, .mall-rule-grid { grid-template-columns: 1fr; } .policy-tab { min-width: 0; padding-inline: 3px; font-size: 11px; white-space: normal; } .policy-tabs { width: 100%; gap: 2px; } .intro, .toolbar { flex-wrap: wrap; } .hint:not(.payment) { display: none; } .hint.payment { font-size: 11px; line-height: 1.4; min-width: 0; } }
 </style>

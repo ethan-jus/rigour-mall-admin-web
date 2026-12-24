@@ -133,7 +133,7 @@ test('订单列表按原型排列六个分组和十五列，支付方式只展�
   assert.deepEqual(data.slice(24), ['—', '现金支付', '已取消', '未申请', '查看', '—'])
 })
 
-test('支付与账期顶部是折扣和提醒两项，补充设置保留开关与默认额度且只用底部保存', async t => {
+test('支付与账期顶部保留开关和默认额度，预览直接衔接当前版本并仅从底部保存', async t => {
   const { vite, staff } = await orderViews(t)
   const { default: Settings } = await vite.ssrLoadModule('/src/views/OrderAccountSettingsDialog.vue')
   const rules = { version: 3, defaultTermCode: 'CASH', cashDiscount: 9.9, remindDays: 0,
@@ -151,12 +151,14 @@ test('支付与账期顶部是折扣和提醒两项，补充设置保留开关�
   }
   const html = await render()
   const card = html.match(/<section class="mall-rules".*?<\/section>/s)[0]
-  assert.deepEqual([...card.matchAll(/<label[^>]*>([^<]*)<\/label>/g)].map(m => m[1]), ['基础现金折扣（折）', '到期提醒（天）'])
+  assert.deepEqual([...card.matchAll(/<label[^>]*>([^<]*)<\/label>/g)].map(m => m[1]), ['基础现金折扣（折）', '到期提醒（天）', '单俱乐部账期额度（元）'])
   assert.match(card, /id="ptCashDiscount"[^>]*min="1" max="10" step="0.1"[^>]*value="9.9"/)
   assert.match(card, /id="ptRemindDays"[^>]*min="0" max="30" step="1"[^>]*value="0"/)
   assert.match(card, /0表示不提前提醒/)
-  assert.doesNotMatch(card, /单俱乐部账期额度|启用基础现金折扣|<button/)
-  assert.match(html, /当前商城规则.*<h3[^>]*>支付与账期.*小程序支付选项预览.*补充设置.*启用基础现金折扣.*单俱乐部账期额度.*保存支付与账期/s)
+  assert.doesNotMatch(card, /<button/)
+  assert.doesNotMatch(html, /补充设置/)
+  assert.match(card, /启用基础现金折扣.*单俱乐部账期额度.*value="1000"/s)
+  assert.match(html, /当前商城规则.*<h3[^>]*>支付与账期.*小程序支付选项预览.*当前生效配置.*保存支付与账期/s)
   assert.match(html, /<input[^>]*type="checkbox"[^>]*>在小程序提供此选项<\/label>.*设为默认选项/s)
   assert.equal(html.match(/保存支付与账期/g).length, 1)
   assert.match(html, /当前生效配置 · 版本 3.*保存后生效 · 历史订单不追改.*取消.*保存支付与账期/s)
@@ -166,8 +168,15 @@ test('支付与账期顶部是折扣和提醒两项，补充设置保留开关�
   assert.doesNotMatch(await render(), /仅修改折数不会生效/)
   rules.cashDiscount = 8.27
   assert.match(await render(), /value="8.27".*保留历史折扣 8.27 折/s)
+  rules.modes.push({ name: '30天账期', termCode: 'CREDIT30', days: 30, enabled: true, templateCode: 'T30' })
+  rules.contractReadyTerms = []
+  rules.defaultTermCode = 'CREDIT30'
+  const pending = await render()
+  assert.match(pending, /class="active"[^>]*>[^]*?30天账期<[^]*?30天 · 默认 · 待合同生效/)
+  assert.match(pending, /对应合同：尚未生效/)
+  assert.doesNotMatch(pending, /当前离线|真实小程序|模拟客户手签/)
   delete staff.value.permissions['orders.accountRules']
-  assert.doesNotMatch(await render(), /当前商城规则|保存支付与账期|补充设置/)
+  assert.doesNotMatch(await render(), /当前商城规则|保存支付与账期|单俱乐部账期额度/)
 })
 
 test('实际订单弹窗结构、合同操作与页脚按交易类型、单据许可和导出权限呈现', async t => {
