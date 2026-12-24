@@ -225,6 +225,15 @@ test('实际订单弹窗结构、合同操作与页脚按交易类型、单据�
   assert.doesNotMatch(withoutExport, /下载合同 HTML|打印 \/ 另存 PDF|导出明细|打印订单/)
   current = { ...detail, order: { ...detail.order, allowedActions: ['VIEW_ORDER'] } }
   assert.doesNotMatch(await render(grants), /下载合同 HTML|打印 \/ 另存 PDF|导出明细|打印订单/)
+  for (const noReissueNeeded of [false, true]) {
+    current = { ...detail, invoice: { status: 'ISSUED', requestNo: 'KP-OLD', hasFile: true, fullyReversed: true, noReissueNeeded } }
+    const reversed = await render({ ...grants, invoiceDone: 'ALL', 'invoiceDone.preview': 'ALL' })
+    assert.match(reversed, /已全额红冲/)
+    assert.match(reversed, noReissueNeeded ? /可开票金额为 ¥0\.00，无需重开/ : /待财务确认是否重开/)
+    assert.doesNotMatch(reversed, /下载原件|>重开<|>红冲</)
+  }
+  current = { ...detail, invoice: { status: 'PENDING', requestNo: 'KP-NEW' } }
+  assert.match(await render(grants), /发票申请单.*KP-NEW/s)
   current = { ...detail, payment: { ...detail.payment, refundStatus: 'PROCESSING', refunds: [
     { refundNo: 'TK002', amount: 18.8, currency: 'CNY', status: 'PROCESSING' },
     { refundNo: 'TK001', amount: 3.5, currency: 'CNY', status: 'SUCCESS', refundedAt: createdAt },

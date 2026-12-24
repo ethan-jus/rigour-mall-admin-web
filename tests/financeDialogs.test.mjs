@@ -233,7 +233,10 @@ test('发票台账按入口渲染详情、编辑、上传和删除，详情仅�
   for (const code of ['invoicePending', ...row.actions]) permissions.add(code)
   assert.match(await render(), /RECORD DETAIL · 待开票列表.*关闭/s)
   assert.doesNotMatch(await render(), /编辑该记录|<input|确认删除|保存修改|保存上传发票/)
-  assert.match(await render('edit'), /EDIT RECORD.*编辑 · 待开票列表.*记录 ID：KP001.*保存修改/s)
+  const editing = await render('edit')
+  assert.match(editing, /EDIT RECORD.*编辑 · 待开票列表.*记录 ID：KP001.*保存修改/s)
+  assert.match(editing, /待开票列表信息.*发票申请单.*业务类型.*申请方.*关联单号.*发票抬头.*纳税人识别号.*开票金额.*发票类型.*税率.*发票号码.*状态/s)
+  assert.equal(editing.match(/<input readonly/g)?.length, 7)
   assert.match(await render('delete'), /DELETE CONFIRMATION.*删除确认.*示例抬头.*取消.*确认删除/s)
   assert.match(await render('upload'), /INVOICE ORIGINAL.*申请单号.*申请类型.*关联商户订单.*申请方.*保存上传发票/s)
   for (const numbers of [null, [], 'DD1', ['DD1', 'DD2'], ['DD1', 'DD1'], ['DD1', null], [null], ['DD/1'], ['D'.repeat(33)],

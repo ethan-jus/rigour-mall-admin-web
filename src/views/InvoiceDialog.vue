@@ -221,7 +221,7 @@ onMounted(readDetail)
         <h4>删除确认</h4>
         <p>确定删除「{{ row.title || row.requestNo }}」的开票申请 {{ row.requestNo }} 吗？删除后该记录将从列表移除，操作不可恢复。</p>
       </section>
-      <dl v-else class="invoice-meta">
+      <dl v-else-if="mode !== 'edit'" class="invoice-meta">
         <div v-for="[label, value] in facts" :key="label ?? ''"><dt>{{ label }}</dt><dd>{{ invoiceText(value) }}</dd></div>
         <template v-if="row && viewing">
           <div>
@@ -240,10 +240,15 @@ onMounted(readDetail)
         </template>
       </dl>
       <slot v-if="row && viewing" name="related" :row="row" />
-      <fieldset v-if="mode === 'edit' && edit" class="form-grid" :disabled="action.busy.value || stale">
+      <fieldset v-if="mode === 'edit' && edit && row" class="form-grid" :disabled="action.busy.value || stale">
+        <legend>待开票列表信息</legend>
+        <label class="field"><span>发票申请单</span><input readonly :value="row.requestNo" /></label>
+        <label class="field"><span>业务类型</span><input readonly :value="statusText(labels.business, row.businessType)" /></label>
+        <label class="field"><span>申请方</span><input readonly :value="invoiceText(row.applicant)" /></label>
+        <label class="field"><span>关联单号</span><input readonly :value="invoiceOrderText(row.orderNos)" /></label>
         <label class="field"><span>发票抬头</span><input v-model="edit.title" maxlength="100" required /></label>
         <label class="field"><span>纳税人识别号</span><input v-model="edit.taxNo" maxlength="32" pattern="[a-zA-Z0-9]{8,32}" title="8 到 32 位数字或字母" :required="edit.invoiceType === 'VAT_SPECIAL'" /></label>
-        <label class="field"><span>接收邮箱</span><input v-model="edit.receiveEmail" type="email" maxlength="120" pattern="[^@ ]+@[^@ ]+[.][^@ ]+" /></label>
+        <label class="field"><span>开票金额</span><input readonly :value="formatFinanceAmount(row.totalAmount)" /></label>
         <label class="field"><span>发票类型</span><select v-model="edit.invoiceType" required>
           <option v-for="(label, code) in labels.type" :key="code" :value="code">{{ label }}</option>
         </select></label>
@@ -251,6 +256,9 @@ onMounted(readDetail)
           <option v-for="option in invoiceTaxOptions(labels, edit.taxRate)" :key="option.code ?? ''"
             :value="option.code" :disabled="option.disabled">{{ option.label }}</option>
         </select></label>
+        <label class="field"><span>发票号码</span><input readonly :value="invoiceText(row.invoiceNo)" /></label>
+        <label class="field"><span>状态</span><input readonly :value="statusText(labels.status, row.status)" /></label>
+        <label class="field"><span>接收邮箱</span><input v-model="edit.receiveEmail" type="email" maxlength="120" pattern="[^@ ]+@[^@ ]+[.][^@ ]+" /></label>
       </fieldset>
       <template v-if="mode === 'upload'">
         <p v-if="payable" class="note">发票与付款凭证分别保存。上传发票不改变已付金额、付款状态或付款历史。重新上传将替换当前附件并保留旧版本。登记金额沿用关联账款金额，开票信息以附件原件为准。</p>
@@ -314,6 +322,8 @@ dd { margin: 6px 0 0; line-height: 1.8; overflow-wrap: anywhere; }
 .supplier .note { color: var(--text-2); }
 .existing { padding: 10px 12px; border-radius: 8px; background: var(--brand-soft); }
 .footer-note { margin-right: auto; }
+legend { font-weight: 700; margin-bottom: 14px; }
+.form-grid input[readonly] { background: var(--surface-2); color: var(--text-2); }
 fieldset { min-width: 0; border: 0; padding: 0; margin: 0; }
 .field { min-width: 0; }
 .attachments { font-size: 13px; }

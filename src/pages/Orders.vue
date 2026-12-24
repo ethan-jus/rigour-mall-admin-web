@@ -12,13 +12,12 @@ import EditorDialog from '../components/EditorDialog.vue'
 import ListToolbar from '../views/FinanceToolbar.vue'
 import PageTitle from '../components/PageTitle.vue'
 import Pager from '../components/Pager.vue'
-import { hasGlobalPermission as can, linkFor, staff } from '../router'
+import { hasGlobalPermission as can, linkFor } from '../router'
 import { pageTurnFrom, useListTask } from '../views/useListTask'
 import { useTask } from '../task'
 import { type PageTurn } from '../api/listPage'
 import { toast } from '../toast'
 import OrderDetailDialog from '../views/OrderDetailDialog.vue'
-import { permittedOperations } from '../views/orderAfterSales'
 import { canOpenOrder, type OrderMode } from '../views/orderSales'
 import OrderAccountSettingsDialog from '../views/OrderAccountSettingsDialog.vue'
 import CashDiscountDialog from '../views/CashDiscountDialog.vue'
@@ -60,7 +59,7 @@ function loadLabels() {
 
 const filters = ref<OrderFilters>({})
 const activeTab = shallowRef<OrderTab>(allOrders)
-const selectedOrder = ref<{ row: OrderSummary; mode: OrderMode; focusPendingReview: boolean }>()
+const selectedOrder = ref<{ orderNo: string; mode: OrderMode; allowedActions: string[]; focusPendingReview: boolean }>()
 const removing = ref<{ orderNo: string; version: number; key: string }>()
 const settings = ref<'cash' | 'account'>()
 const accountRules = ref<AccountRules>()
@@ -202,19 +201,9 @@ function canRun(order: OrderSummary, action: string, permission = 'orders') {
   return canOpenOrder('view', order.allowedActions, can) && can(permission) && order.allowedActions.includes(action)
 }
 
-// 售后权限不授予销售改价。进入编辑后仍以单据和明细返回的可用操作为准。
-function canEnter(order: OrderSummary, mode: OrderMode) {
-  if (canOpenOrder(mode, order.allowedActions, can)) return true
-  if (mode !== 'edit' || !canOpenOrder('view', order.allowedActions, can) || !canReadAfterSales.value ||
-      order.paymentStatus === 'CANCELED') return false
-  if (!order.pendingReviewCount && !['PARTIAL_OUTBOUND', 'PENDING_SIGN', 'COMPLETED'].includes(order.displayStatus ?? '')) return false
-  return can('orders.afterSaleApply') ||
-    permittedOperations(can, code => !!staff.value?.permissions[code]).some(op => op !== 'DETAIL')
-}
-
 function openDetail(order: OrderSummary, mode: OrderMode = 'view', focusPendingReview = false) {
-  if (!canEnter(order, mode)) return
-  selectedOrder.value = { row: order, mode, focusPendingReview }
+  if (!canOpenOrder(mode, order.allowedActions, can)) return
+  selectedOrder.value = { orderNo: order.orderNo, mode, allowedActions: order.allowedActions, focusPendingReview }
 }
 
 function startDelete(order: OrderSummary) {
@@ -461,7 +450,7 @@ onMounted(() => {
                   <strong>{{ order.orderNo }}</strong><small class="order-cell-note">{{ formatCatalogTime(order.createdAt) }}</small>
                   <button v-if="pendingSummary && (order.pendingReviewCount ?? 0) > 0 && canRun(order, 'VIEW_ORDER') &&
                     (can('orders.afterSaleReview') || applied.afterSalePendingReview)"
-                    type="button" class="link-btn" @click="openDetail(order, can('orders.afterSaleReview') && canEnter(order, 'edit') ? 'edit' : 'view', true)">
+                    type="button" class="link-btn" @click="openDetail(order, 'view', true)">
                     售后待审核 {{ order.pendingReviewCount }} 张
                   </button>
                 </td>
@@ -495,7 +484,7 @@ onMounted(() => {
                 <td class="op-cell">
                   <div class="op-group order-row-actions">
                     <button v-if="canRun(order, 'VIEW_ORDER')" type="button" class="op-btn" @click="openDetail(order)">查看</button>
-                    <button v-if="canEnter(order, 'edit')" type="button" class="op-btn" @click="openDetail(order, 'edit')">编辑</button>
+                    <button v-if="canOpenOrder('edit', order.allowedActions, can)" type="button" class="op-btn" @click="openDetail(order, 'edit')">编辑</button>
                     <button v-if="canRun(order, 'DELETE_ORDER', 'orders.delete')" type="button" class="op-btn danger" @click="startDelete(order)">删除</button>
                     <button v-if="canOpenOrder('discount', order.allowedActions, can)" type="button" class="op-btn" @click="openDetail(order, 'discount')">销售折扣</button>
                   </div>
@@ -530,7 +519,7 @@ onMounted(() => {
       </template>
     </EditorDialog>
     <OrderDetailDialog
-      v-if="selectedOrder && canEnter(selectedOrder.row, selectedOrder.mode)" :key="selectedOrder.row.orderNo" :order-no="selectedOrder.row.orderNo" :mode="selectedOrder.mode" :labels="labels"
+      v-if="selectedOrder && canOpenOrder(selectedOrder.mode, selectedOrder.allowedActions, can)" :key="selectedOrder.orderNo" :order-no="selectedOrder.orderNo" :mode="selectedOrder.mode" :labels="labels"
       manage-after-sales :focus-pending-review="selectedOrder.focusPendingReview"
       @close="selectedOrder = undefined" @saved="refreshOrders" @refresh="refreshOrders"
     />

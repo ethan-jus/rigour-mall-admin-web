@@ -339,7 +339,10 @@ onMounted(() => load())
   .scroll-hint { display: block; }
 }
 .invoice-table { table-layout: fixed; min-width: 1140px; }
-.invoice-table :is(th,td) { padding-inline: 6px; width: auto; min-width: 0; white-space: normal; overflow-wrap: anywhere; }
+.invoice-table :is(th,td) { padding-inline: 12px; width: auto; min-width: 0; white-space: normal; overflow-wrap: anywhere; }
+@container (width < 1450px) {
+  .invoice-table :is(th,td) { padding-inline: 6px; }
+}
 .invoice-table :is(.op-cell,.state-cell) { position: static; box-shadow: none; }
 .invoice-table :deep(.related .link-btn), .invoice-table .cell-sub { white-space: normal; overflow-wrap: anywhere; }
 .invoice-table .op-group { flex-wrap: wrap; gap: 3px 6px; }

@@ -103,6 +103,7 @@ function reopen() {
             {{ item.reopenedStatus === 'ISSUED' ? '已开票' : item.reopenedStatus === 'PENDING' ? '待开票' :
               item.reopenedStatus === 'CANCELLED' ? '已撤销' : '关联申请' }} · {{ item.reopenedRequestNo }}
           </span>
+          <span v-else-if="item.latest && item.reopenAmount != null">待财务确认是否重开</span>
           <template v-if="can('invoiceDone.preview')">
             <button class="op-btn" :disabled="busy" @click="task.run(() => reversalFile(item.redNo, true))">下载原蓝票</button>
             <button v-if="item.hasFile" class="op-btn" :disabled="busy" @click="task.run(() => reversalFile(item.redNo, false))">下载红字发票</button>
