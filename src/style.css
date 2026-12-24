@@ -117,6 +117,13 @@ body {
 .workspace { margin-left: 252px; flex: 1; min-width: 0; transition: margin-left .22s ease; }
 .sidebar.is-collapsed + .workspace { margin-left: 74px; }
 .topbar { height: 66px; position: sticky; top: 0; z-index: 20; display: flex; align-items: center; gap: 18px; padding: 0 28px; background: var(--topbar-bg); backdrop-filter: blur(14px); border-bottom: 1px solid var(--line); }
+/* 交易页面滚动时，固定栏和弹窗不再逐帧采样后方的表格。 */
+.workspace:has(.commerce-filters) > .topbar { background: var(--sidebar-bg); backdrop-filter: none; }
+html:has(.commerce-filters) { scrollbar-gutter: stable; overscroll-behavior-y: none; }
+html:has(.commerce-filters):has(.workspace dialog[open]) { overflow: hidden; overscroll-behavior: none; }
+.workspace:has(.commerce-filters) dialog.editor-dialog::backdrop { backdrop-filter: none; }
+.workspace:has(.commerce-filters) :is(dialog.editor-dialog, .reference-dialog-body) { overscroll-behavior: contain; }
+
 .breadcrumb { display: flex; align-items: center; gap: 9px; font-size: 12px; color: var(--text-3); }
 .breadcrumb strong { color: var(--text-1); font-size: 13px; font-weight: 700; }
 .breadcrumb .slash { color: var(--line-strong); }

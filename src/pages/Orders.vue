@@ -284,17 +284,16 @@ function creditWarning(order: OrderSummary) {
   const age = -daysUntilDue(ordered)
   const risk = accountRules.value?.risk
   const stage = riskStage(risk, remaining, age)
-  const reminder = remaining >= 0 && remaining <= (accountRules.value?.remindDays ?? -1)
   const badge = dueBadge(term, remaining)
   const metricDays = risk?.basis === 'AGING' ? age : -remaining
   const control = stage === 'FOLLOW_UP' || stage === 'CONTROL'
   return {
     term: (term > 30 ? '历史留存 · ' : '') + term + ' 天',
     label: badge.label ?? statusText(dueStatus, 'OVERDUE'),
-    note: control ? `内部风控 · ${statusText(dueStatus, stage)}（${metricDays}天）` : reminder && stage === 'NOT_DUE' ? '到期提醒' : undefined,
+    note: control ? `内部风控 · ${statusText(dueStatus, stage)}（${metricDays}天）` : undefined,
     overdueDays: stage === 'LEGAL_REVIEW' ? -remaining : undefined,
     color: badge.color,
-    days: remaining < 0 ? `逾期 ${Math.abs(remaining)} 天` : remaining === 0 ? '今日到期' : `剩 ${remaining} 天`,
+    days: remaining < 0 ? `逾期 ${Math.abs(remaining)} 天` : remaining > term ? `超账期 · 按 ${term} 天计` : `剩 ${remaining} 天`,
   }
 }
 
@@ -437,8 +436,8 @@ onMounted(() => {
                 <th scope="col">下单用户</th><th scope="col">商品明细</th><th scope="col">订单金额</th>
                 <th scope="col">折扣</th><th scope="col">应付金额</th><th scope="col">发货仓</th>
                 <th scope="col">订单状态</th><th scope="col">支付方式</th><th scope="col">支付状态</th>
-                <th scope="col">发票</th><th scope="col" :title="accountTask.error.value">账期预警</th>
-                <th scope="col" class="op-cell">操作</th>
+                <th scope="col">发票</th><th scope="col" class="op-cell">操作</th>
+                <th scope="col" :title="accountTask.error.value">账期预警</th>
               </tr>
             </thead>
             <tbody>
@@ -482,21 +481,6 @@ onMounted(() => {
                 <td>
                   <span class="chip" :class="invoiceStatusCode(order.invoiceStatus) === 'NOT_APPLIED' ? 'chip-info' : chipTone(order.invoiceStatus)">{{ statusText(labels.invoiceStatus, invoiceStatusCode(order.invoiceStatus)) }}</span>
                 </td>
-                <td class="order-warning-cell">
-                  <template v-for="warning in [creditWarning(order)]" :key="order.orderNo">
-                    <small v-if="warning?.term" class="order-cell-note">{{ warning.term }}</small>
-                    <span v-if="warning" class="order-warning" :class="{ 'order-warning-na': !warning.color }" :style="{ '--warning-color': warning.color }" :title="order.dueDate || undefined">
-                      <i v-if="warning.color" aria-hidden="true" />{{ warning.label }} <small v-if="warning.days">{{ warning.days }}</small>
-                    </span>
-                    <span v-else class="order-warning order-warning-na">—</span>
-                    <small v-if="warning?.days && order.dueDate" class="order-cell-note">{{ order.dueDate }} 到期</small>
-                    <small v-if="warning?.note" class="order-cell-note">{{ warning.note }}</small>
-                    <button v-if="warning?.overdueDays && canRun(order, 'VIEW_ORDER')" type="button" class="link-btn review-link"
-                      @click="review = { orderNo: order.orderNo, overdueDays: warning.overdueDays }">
-                      内部 · 逾期90天人工法务评估
-                    </button>
-                  </template>
-                </td>
                 <td class="op-cell">
                   <div class="op-group order-row-actions">
                     <button v-if="canRun(order, 'VIEW_ORDER')" type="button" class="op-btn" @click="openDetail(order)">查看</button>
@@ -504,6 +488,20 @@ onMounted(() => {
                     <button v-if="canRun(order, 'DELETE_ORDER', 'orders.delete')" type="button" class="op-btn danger" @click="startDelete(order)">删除</button>
                     <button v-if="canOpenOrder('discount', order.allowedActions, can)" type="button" class="op-btn" @click="openDetail(order, 'discount')">销售折扣</button>
                   </div>
+                </td>
+                <td class="order-warning-cell">
+                  <span v-for="warning in [creditWarning(order)]" :key="order.orderNo" class="order-warning-stack">
+                    <small v-if="warning?.term" class="order-warning-term">{{ warning.term }}</small>
+                    <span v-if="warning" class="order-warning" :class="{ 'order-warning-na': !warning.color }" :style="{ '--warning-color': warning.color }" :title="order.dueDate || undefined">
+                      <i v-if="warning.color" aria-hidden="true" />{{ warning.label }} <small v-if="warning.days">{{ warning.days }}</small>
+                    </span>
+                    <span v-else class="order-warning order-warning-na">—</span>
+                    <small v-if="warning?.note" class="order-cell-note">{{ warning.note }}</small>
+                    <button v-if="warning?.overdueDays && canRun(order, 'VIEW_ORDER')" type="button" class="link-btn review-link"
+                      @click="review = { orderNo: order.orderNo, overdueDays: warning.overdueDays }">
+                      内部 · 逾期90天人工法务评估
+                    </button>
+                  </span>
                 </td>
               </tr>
             </tbody>
@@ -560,14 +558,15 @@ onMounted(() => {
 .order-list-table { table-layout: auto; }
 .order-list-table th, .order-list-table td { padding: 11px 12px; white-space: nowrap; }
 .order-list-table th:first-child { width: 56px; }
-.order-list-table .op-cell { width: 238px; }
 .order-list-table .empty-state { position: sticky; left: 0; width: fit-content; }
+.order-warning-stack { display: inline-flex; flex-direction: column; gap: 3px; align-items: flex-start; }
+.order-warning-term { font-size: 10px; color: var(--text-3); letter-spacing: .3px; }
 .order-warning {
   display: inline-flex; align-items: center; gap: 6px; padding: 3px 9px 3px 7px;
   border-radius: 20px; border: 1px solid var(--line); border-left: 3px solid var(--warning-color, var(--text-3));
   background: var(--surface-2); color: var(--text-1); font-size: 10.5px; line-height: 1.4; font-weight: 700;
 }
-.order-warning i { width: 8px; height: 8px; border-radius: 50%; background: var(--warning-color); box-shadow: 0 0 0 2px var(--surface); }
+.order-warning i { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--warning-color); box-shadow: 0 0 0 2px var(--surface); }
 .order-warning small { color: var(--text-3); font-size: 10px; font-weight: 400; }
 .order-warning-na { border-left-color: var(--line-strong); color: var(--text-3); background: transparent; font-weight: 400; }
 .order-discount { color: var(--danger); font-weight: 700; }
