@@ -81,8 +81,8 @@ const stale = ref(false)
 const contractCard = ref<InstanceType<typeof OrderContractDialog>>()
 let saveAttempt: { payload: string; key: string } | undefined
 
-const nodeTones: Readonly<Record<string, string>> = { DONE: 'done', CURRENT: 'current', PROCESSING: 'processing', BLOCKED: 'processing', REJECTED: 'rejected' }
-const nodeIcons: Readonly<Record<string, string>> = { DONE: '✓', CURRENT: '•', PROCESSING: '!', BLOCKED: '!', REJECTED: '×' }
+const nodeTones: Readonly<Record<string, string>> = { DONE: 'done', CURRENT: 'current', PROCESSING: 'processing', BLOCKED: 'waiting', REJECTED: 'rejected' }
+const nodeIcons: Readonly<Record<string, string>> = { DONE: '✓', CURRENT: '•', PROCESSING: '!', BLOCKED: '—', REJECTED: '×' }
 
 const deferred = computed(() => detail.value?.order.settlementMode === 'CREDIT' && can('orders'))
 const payMode = computed(() => {
@@ -552,8 +552,10 @@ onMounted(loadDetail)
           <dl class="detail-facts finance-facts">
             <div>
               <dt>发票状态</dt>
-              <dd><span class="chip" :class="chipTone(detail.invoice?.status)">{{ invoiceText(statusText(props.labels.invoiceStatus, invoiceStatusCode(detail.invoice?.status))) }}</span></dd>
+              <dd><span class="chip" :class="chipTone(detail.invoice?.status)">{{ detail.invoice?.fullyReversed ? '已全额红冲' : invoiceText(statusText(props.labels.invoiceStatus, invoiceStatusCode(detail.invoice?.status))) }}</span></dd>
             </div>
+            <div v-if="detail.invoice?.fullyReversed && detail.invoice.noReissueNeeded"><dt>重开情况</dt><dd>可开票金额为 ¥0.00，无需重开</dd></div>
+            <div v-if="detail.invoice?.status === 'PENDING' && detail.invoice.requestNo"><dt>发票申请单</dt><dd>{{ detail.invoice.requestNo }}</dd></div>
             <div><dt>申请时间</dt><dd>{{ invoiceText(formatCatalogTime(detail.invoice?.appliedAt)) }}</dd></div>
             <div><dt>开票时间</dt><dd>{{ invoiceText(formatCatalogTime(detail.invoice?.issuedAt)) }}</dd></div>
             <div>

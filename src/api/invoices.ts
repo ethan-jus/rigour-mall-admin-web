@@ -1,4 +1,4 @@
-import { readFinance, type FinanceMoney } from './financeMoney.ts'
+import { positiveCents, readFinance, type FinanceMoney } from './financeMoney.ts'
 import { dictLabels, loadDicts, type DictMap } from './dicts.ts'
 import { downloadFile, newRequestKey, query, request } from './http.ts'
 import type { Page } from './system.ts'
@@ -98,13 +98,9 @@ export interface InvoicePage extends Page<Invoice> {
   }
 }
 
-/** 业务页签保留两类数量，卡片只统计已提交条件命中的类别，跨页计数不从当前页推算。 */
-export function invoiceCardCounts(stats: InvoicePage['stats'] | undefined, businessType?: string) {
-  if (!stats) return undefined
-  return {
-    orderCount: businessType === 'SUPPLIER_PAYABLE' ? 0 : stats.orderCount,
-    supplierCount: businessType === 'MERCHANT_ORDER' ? 0 : stats.supplierCount,
-  }
+/** 原型的顶部卡片按开票阶段汇总，筛选条件只改变下方清单及其导出。 */
+export function invoiceSummaryQuery(filters: InvoiceFilters) {
+  return !!(filters.businessType || filters.invoiceType || filters.keyword?.trim())
 }
 
 /** 只处理发票只读字段，空白和通用格式化器返回的长横线均显示半角短横线。 */
@@ -184,13 +180,13 @@ export interface InvoiceDetail extends Invoice {
 const base = '/api/admin/v1/finance/invoices'
 const invoicePath = (no: string) => base + '/' + encodeURIComponent(no)
 
-function params(status: InvoiceStage, filters: InvoiceFilters, page?: number) {
+function params(status: InvoiceStage, filters: InvoiceFilters, page?: number, size = 10) {
   return query({ status, keyword: filters.keyword?.trim(), businessType: filters.businessType,
-    invoiceType: filters.invoiceType, page, size: page ? 10 : undefined })
+    invoiceType: filters.invoiceType, page, size: page ? size : undefined })
 }
 
-export function getInvoices(status: InvoiceStage, filters: InvoiceFilters, page: number) {
-  return readFinance<InvoicePage>(base + '?' + params(status, filters, page))
+export function getInvoices(status: InvoiceStage, filters: InvoiceFilters, page: number, size = 10) {
+  return readFinance<InvoicePage>(base + '?' + params(status, filters, page, size))
 }
 
 export function exportInvoices(status: InvoiceStage, filters: InvoiceFilters) {
@@ -248,6 +244,8 @@ export function canOperateInvoice(row: Invoice, code: string, can: (permission: 
       return row.businessType === 'SUPPLIER_PAYABLE' ? !row.hasFile : !!invoiceOrderNo(row)
     case 'invoiceDone.replace': return row.businessType === 'SUPPLIER_PAYABLE' || !!invoiceOrderNo(row)
     case 'invoicePending.delete': return row.businessType === 'MERCHANT_ORDER'
+    case 'invoiceDone.reverse': return row.businessType === 'MERCHANT_ORDER' && !!invoiceOrderNo(row)
+      && row.hasFile && !!row.invoiceNo?.trim() && !!row.issuedAt
     case 'invoiceDone.preview': return true
     default: return false
   }
@@ -279,6 +277,10 @@ export function invoiceWriter() {
   }
 
   return {
+    reverse: (row: Invoice, file: File, invoiceNo: string, issuedAt: string, amount: string, reason: string) =>
+      send(invoicePath(row.requestNo) + '/reversals', 'POST', { version: row.version, printedNo: row.invoiceNo,
+        invoiceNo: invoiceNo.trim(), issuedAt, amount, reason: reason.trim() }, file),
+    reopen: (redNo: string) => send(base + '/reversals/' + encodeURIComponent(redNo) + '/reopen', 'POST'),
     edit: (no: string, data: InvoiceEdit) => send(invoicePath(no), 'PUT', data),
     remove: (no: string, version: number) => send(invoicePath(no) + '?' + query({ version }), 'DELETE'),
     issue: (no: string, version: number, file: File, invoiceNo: string, issuedAt: string) =>
@@ -330,4 +332,37 @@ export async function invoiceOriginal(no: string, versionNo?: number, payableNo?
   }
   const body = await getInvoiceFile(no, file.versionNo)
   return { body, file }
+}
+
+/** 仅财务历史查询使用。票面号码保留前导零。 */
+export interface ReversalRecord {
+  requestNo: string
+  orderNo: string
+  printedNo: string
+  redNo: string
+  receiptNo: string
+  issuedOn: string
+  amount: FinanceMoney
+  totalAmount: FinanceMoney
+  credited: FinanceMoney
+  reason: string | null
+  hasFile: boolean
+  reopenedRequestNo: string | null
+  reopenedStatus: string | null
+  latest: boolean
+}
+
+export function reversalHistory(keyword: string, page: number) {
+  return readFinance<ReversalRecord[]>(base + '/reversals?' + query({ keyword: keyword.trim(), page }))
+}
+
+export function reversalFile(redNo: string, original: boolean) {
+  return downloadFile(base + '/reversals/' + encodeURIComponent(redNo) + '/file?original=' + original,
+    original ? '原蓝票' : '红字发票')
+}
+
+export function canReopen(record: ReversalRecord, can: (code: string) => boolean) {
+  return can('invoiceDone') && can('invoiceDone.reopen') && record.latest === true
+    && record.reopenedRequestNo == null && !record.reopenedStatus
+    && positiveCents(record.credited) === positiveCents(record.totalAmount)
 }

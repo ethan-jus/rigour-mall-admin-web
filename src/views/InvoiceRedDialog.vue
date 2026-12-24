@@ -1,0 +1,137 @@
+<script setup lang="ts">
+import { computed, onMounted, ref, shallowRef } from 'vue'
+import { canOperateInvoice, canReopen, invoiceWriter, reversalFile, reversalHistory,
+  type Invoice, type ReversalRecord } from '../api/invoices'
+import { formatFinanceAmount as money, fromCents, positiveCents } from '../api/financeMoney'
+import EditorDialog from '../components/EditorDialog.vue'
+import InvoiceFilePicker from './InvoiceFilePicker.vue'
+import { hasGlobalPermission as can } from '../router'
+import { useTask } from '../task'
+import { toast } from '../toast'
+
+const props = defineProps<{ row?: Invoice }>()
+const emit = defineEmits<{ close: []; changed: [] }>()
+const task = useTask()
+const busy = task.busy
+const writer = invoiceWriter()
+const file = shallowRef<File>()
+const invoiceNo = ref('')
+const issuedAt = ref('')
+const amount = ref('')
+const reason = ref('')
+const keyword = ref(props.row?.requestNo ?? '')
+const page = ref(1)
+const history = shallowRef<ReversalRecord[]>()
+const selected = shallowRef<ReversalRecord>()
+const posted = ref(false)
+const registering = computed(() => !!props.row && !posted.value)
+const remaining = computed(() => {
+  if (!props.row || !history.value) return
+  const prior = history.value.find(r => r.requestNo === props.row?.requestNo)
+  return positiveCents(props.row.totalAmount) - (prior ? positiveCents(prior.credited) : 0n)
+})
+
+async function refresh(target = 1) {
+  history.value = undefined
+  history.value = await reversalHistory(keyword.value, target)
+  page.value = target
+}
+const load = (target = 1) => task.run(() => refresh(target))
+onMounted(() => load())
+
+function close() {
+  if (busy.value) return
+  if (selected.value) selected.value = undefined
+  else emit('close')
+}
+
+function register() {
+  return task.run(async () => {
+    const row = props.row
+    if (!row || !canOperateInvoice(row, 'invoiceDone.reverse', can)) throw new Error('无权登记该发票的红冲')
+    if (!file.value || !invoiceNo.value.trim() || !issuedAt.value || !reason.value.trim()) throw new Error('请填写完整的红冲资料并上传红字发票')
+    if (remaining.value == null || positiveCents(amount.value) > remaining.value) throw new Error('红冲金额超过原票剩余可冲金额')
+    await writer.reverse(row, file.value, invoiceNo.value, issuedAt.value, amount.value, reason.value)
+    posted.value = true
+    emit('changed')
+    toast('已登记红字发票')
+    await refresh()
+  })
+}
+
+function reopen() {
+  return task.run(async () => {
+    const entry = selected.value
+    if (!entry || !canReopen(entry, can)) throw new Error('请刷新红冲记录后重试')
+    const result = await writer.reopen(entry.redNo)
+    selected.value = undefined
+    emit('changed')
+    toast('关联申请单 ' + result.requestNo)
+    await refresh(page.value)
+  })
+}
+</script>
+
+<template>
+  <EditorDialog :title="registering ? '登记红冲' : selected ? '确认重开' : '红冲记录'" eyebrow="FINANCE · 商户订单"
+    :size="registering || selected ? 'lg' : 'xl'" @close="close">
+    <form v-if="registering && row" id="red-form" class="red-form" @submit.prevent="register">
+      <div class="summary">原发票号码 {{ row.invoiceNo }}　原票金额 {{ money(row.totalAmount) }}　
+        剩余可冲金额 {{ remaining == null ? '—' : money(fromCents(remaining)) }}</div>
+      <label class="field">红字发票号码<input v-model.trim="invoiceNo" required maxlength="64" :disabled="busy"></label>
+      <label class="field">红字发票开票日期<input v-model="issuedAt" type="date" required :disabled="busy"></label>
+      <label class="field">红冲金额（元）<input v-model.trim="amount" required inputmode="decimal" maxlength="19" placeholder="请输入正数金额" :disabled="busy"></label>
+      <label class="field">红冲原因<input v-model.trim="reason" required maxlength="300" :disabled="busy"></label>
+      <div class="span"><InvoiceFilePicker v-model="file" :images-only="false" :disabled="busy" /></div>
+    </form>
+    <div v-else-if="selected" class="summary">
+      订单 {{ selected.orderNo }} 的原发票 {{ selected.printedNo }} 已全额红冲。确认按当前可开票净额生成待开票申请？
+    </div>
+    <template v-else>
+      <form class="search" @submit.prevent="load()">
+        <input v-model.trim="keyword" type="search" aria-label="查询红冲记录" placeholder="完整订单号、申请单号或发票号码" maxlength="100" :disabled="busy">
+        <button type="submit" class="btn btn-primary" :disabled="busy">查询</button>
+      </form>
+      <p v-if="history?.length === 0">暂无红冲记录</p>
+      <article v-for="item in history" :key="item.redNo" class="record">
+        <header><b>红字发票 {{ item.receiptNo }}</b><span>{{ item.issuedOn }}</span><strong>红冲金额 {{ money(item.amount) }}</strong></header>
+        <p>订单号 {{ item.orderNo }}　原申请单 {{ item.requestNo }}　原发票 {{ item.printedNo }}</p>
+        <p>累计红冲 {{ money(item.credited) }} / {{ money(item.totalAmount) }}　红冲原因 {{ item.reason || '—' }}</p>
+        <footer>
+          <span v-if="item.reopenedRequestNo">
+            {{ item.reopenedStatus === 'ISSUED' ? '已开票' : item.reopenedStatus === 'PENDING' ? '待开票' :
+              item.reopenedStatus === 'CANCELLED' ? '已撤销' : '关联申请' }} · {{ item.reopenedRequestNo }}
+          </span>
+          <template v-if="can('invoiceDone.preview')">
+            <button class="op-btn" :disabled="busy" @click="task.run(() => reversalFile(item.redNo, true))">下载原蓝票</button>
+            <button v-if="item.hasFile" class="op-btn" :disabled="busy" @click="task.run(() => reversalFile(item.redNo, false))">下载红字发票</button>
+          </template>
+          <button v-if="canReopen(item, can)" type="button" class="btn btn-primary" :disabled="busy" @click="selected = item">重开</button>
+        </footer>
+      </article>
+    </template>
+    <template #footer>
+      <template v-if="!selected && !registering && (page > 1 || history?.length === 20)">
+        <button class="btn" :disabled="busy || page <= 1" @click="load(page - 1)">上一页</button>
+        <span>第 {{ page }} 页</span>
+        <button class="btn" :disabled="busy || history?.length !== 20" @click="load(page + 1)">下一页</button>
+      </template>
+      <button type="button" class="btn" :disabled="busy" @click="close">{{ selected || registering ? '取消' : '关闭' }}</button>
+      <button v-if="registering" form="red-form" type="submit" class="btn btn-primary" :disabled="busy || !remaining">确认登记</button>
+      <button v-if="selected" class="btn btn-primary" :disabled="busy" @click="reopen">确认重开</button>
+    </template>
+  </EditorDialog>
+</template>
+
+<style scoped>
+.red-form { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(250px, 100%), 1fr)); gap: 18px; }
+.summary, .span { grid-column: 1/-1; }
+.summary, .record { background: var(--soft, #f8f6ff); border: 1px solid var(--line, #eae4ff); padding: 16px; border-radius: 12px; overflow-wrap: anywhere; line-height: 1.75; }
+.record { margin-top: 14px; }
+.record p { margin: 4px 0; }
+.search, .record header, .record footer { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; }
+.search input { flex: 1; min-width: 0; }
+.record strong { margin-left: auto; }
+.record footer { justify-content: end; }
+.record footer span { margin-right: auto; }
+</style>

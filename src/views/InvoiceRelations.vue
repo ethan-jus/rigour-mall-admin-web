@@ -31,8 +31,7 @@ const emit = defineEmits<{
       </button>
     </div>
   </template>
-  <div v-else-if="supplier" class="related">
-    <small>应付单号</small>
+  <div v-else-if="supplier" class="related" title="应付单号">
     <button v-if="payableNo && canRead('payables')" :data-payable="payableNo" type="button" class="link-btn"
       @click="emit('payable', payableNo, $event.currentTarget as HTMLElement)">{{ payableNo }}</button>
     <span v-else>{{ row.payableNo || '-' }}</span>

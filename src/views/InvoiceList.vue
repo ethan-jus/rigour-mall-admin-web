@@ -2,7 +2,7 @@
 import { computed, nextTick, onMounted, ref, shallowRef, watch } from 'vue'
 import { formatCatalogTime } from '../api/catalogTime'
 import {
-  canOperateInvoice, exportInvoices, getInvoices, invoiceCardCounts, invoiceLabels, invoiceTaxLabel, invoiceTaxSummary, invoiceText, loadInvoiceLabels,
+  canOperateInvoice, exportInvoices, getInvoices, invoiceSummaryQuery, invoiceLabels, invoiceTaxLabel, invoiceTaxSummary, invoiceText, loadInvoiceLabels,
   type Invoice, type InvoiceFilters, type InvoicePage, type InvoiceStage,
 } from '../api/invoices'
 import { chipTone, statusText } from '../api/orderDisplay'
@@ -15,6 +15,7 @@ import { pageTurnFrom, useListTask } from './useListTask'
 import { useTask } from '../task'
 import { resolveListPage, type PageTurn } from '../api/listPage'
 import { toast } from '../toast'
+import InvoiceRedDialog from './InvoiceRedDialog.vue'
 import InvoiceDialog from './InvoiceDialog.vue'
 import InvoiceRelations from './InvoiceRelations.vue'
 import InvoiceFileActions from './InvoiceFileActions.vue'
@@ -35,18 +36,21 @@ const listing = useListTask()
 const action = useTask()
 type Mode = 'view' | 'edit' | 'upload' | 'delete'
 const selected = ref<{ requestNo: string; businessType: Invoice['businessType']; mode: Mode }>()
+const reversal = shallowRef<{ row?: Invoice }>()
 const payableNo = ref('')
 const listPanel = ref<HTMLElement>()
+const canReadReversals = computed(() => !pending && can('invoiceDone')
+  && ['invoiceDone.reverse', 'invoiceDone.reopen', 'invoiceDone.preview'].some(code => can(code)))
 const canExport = computed(() => can(menu) && can(menu + '.export'))
 const blocked = computed(() => !table.value || listing.busy.value || !!listing.error.value || action.busy.value)
 const stats = computed(() => table.value?.stats)
+const summary = shallowRef<InvoicePage['stats']>()
 const cards = computed(() => {
   const groups = labels.value
-  const data = stats.value
-  const counts = invoiceCardCounts(data, applied.value.businessType)
+  const data = summary.value
   return [
-    { tone: 'violet', label: statusText(groups.business, 'MERCHANT_ORDER'), icon: '▧', value: counts?.orderCount, unit: '张', foot: '销项发票' },
-    { tone: 'cyan', label: statusText(groups.business, 'SUPPLIER_PAYABLE'), icon: '◈', value: counts?.supplierCount, unit: '张', foot: '进项发票' },
+    { tone: 'violet', label: statusText(groups.business, 'MERCHANT_ORDER'), icon: '▧', value: data?.orderCount, unit: '张', foot: '销项发票' },
+    { tone: 'cyan', label: statusText(groups.business, 'SUPPLIER_PAYABLE'), icon: '◈', value: data?.supplierCount, unit: '张', foot: '进项发票' },
     { tone: 'green', label: '发票金额合计', icon: '¥', value: formatFinanceAmount(data?.totalAmount), foot: '含税金额' },
     { tone: 'orange', label: '税率分布', icon: '%', ...invoiceTaxSummary(groups.taxHistory, data?.taxRates), foot: '按商品与供应商' },
   ]
@@ -77,15 +81,17 @@ function turnPage(page: number) {
 
 function load(page = 1, draft = applied.value, turn?: PageTurn) {
   if (!can(menu) || listing.busy.value) return
-  table.value = undefined
+  summary.value = undefined
   const search = { ...draft, keyword: draft.keyword?.trim() }
   requested = { page, filters: search, turn }
   return listing.run(async () => {
-    const [result, dict] = await Promise.all([
+    const [result, dict, overall] = await Promise.all([
       getInvoices(props.status, search, page),
       ready.value ? labels.value : loadInvoiceLabels(),
+      invoiceSummaryQuery(search) ? getInvoices(props.status, {}, 1, 1) : undefined,
     ])
     table.value = await resolveListPage(page, result, target => getInvoices(props.status, search, target), turn)
+    summary.value = (overall ?? table.value).stats
     labels.value = dict
     ready.value = true
     applied.value = search
@@ -98,8 +104,8 @@ function reset() {
 }
 
 function changeTab(businessType?: string) {
-  filters.value = { ...applied.value, businessType }
-  void load(1, filters.value)
+  filters.value = { ...applied.value, businessType: undefined }
+  void load(1, { ...filters.value, businessType })
 }
 
 const { order, openingOrder, showOrder, closeOrder } = useFinanceOrder(() =>
@@ -186,8 +192,9 @@ onMounted(() => load())
         <span class="stat-foot">{{ card.foot }}</span>
       </button>
     </div>
-    <FinanceToolbar v-if="canExport">
-      <button class="btn" type="button" :disabled="blocked" @click="download">{{ action.busy.value ? '正在导出…' : '⇩ 导出发票台账' }}</button>
+    <FinanceToolbar v-if="canExport || canReadReversals">
+      <button v-if="canReadReversals" type="button" class="btn" :disabled="blocked" @click="reversal = {}">红冲记录</button>
+      <button v-if="canExport" class="btn" type="button" :disabled="blocked" @click="download">{{ action.busy.value ? '正在导出…' : '⇩ 导出发票台账' }}</button>
     </FinanceToolbar>
 
     <section class="panel">
@@ -240,6 +247,9 @@ onMounted(() => load())
         <p v-if="table.items.length" class="scroll-hint">左右滚动查看全部列</p>
         <div class="table-wrap" tabindex="0" role="region" :aria-label="pending ? '待开票清单' : '已开票清单'">
           <table class="data-table invoice-table">
+            <colgroup>
+              <col v-for="(width, i) in [4, 9, 8, 6, 7, 12, 8, 8, 8, 4, 8, 6, 12]" :key="i" :style="{ width: width + '%' }">
+            </colgroup>
             <thead>
               <tr>
                 <th scope="col">序号</th><th scope="col">发票申请单</th><th scope="col">业务类型</th>
@@ -269,10 +279,7 @@ onMounted(() => load())
                 <td class="money">{{ invoiceText(formatFinanceAmount(row.totalAmount)) }}</td>
                 <td>{{ invoiceText(statusText(labels.type, row.invoiceType)) }}</td>
                 <td>{{ invoiceTaxLabel(labels.taxHistory, row.taxRate) }}</td>
-                <td>
-                  {{ invoiceText(row.invoiceNo) }}
-                  <small v-if="!pending && row.issuedAt" class="cell-sub">开票日期 {{ invoiceText(formatCatalogTime(row.issuedAt).slice(0, 10)) }}</small>
-                </td>
+                <td>{{ invoiceText(row.invoiceNo) }}</td>
                 <td class="state-cell"><span class="chip" :class="chipTone(row.status)">{{ invoiceText(statusText(labels.status, row.status)) }}</span></td>
                 <td class="op-cell">
                   <div class="op-group">
@@ -282,7 +289,10 @@ onMounted(() => load())
                     <button v-if="canOperateInvoice(row, 'invoicePending.delete', can)" class="op-btn danger" type="button"
                       @click="showDetail(row, 'delete', $event.currentTarget as HTMLElement)">删除</button>
                     <button v-if="canOperateInvoice(row, pending ? 'invoicePending.issue' : 'invoiceDone.replace', can)" class="op-btn" type="button"
-                      @click="showDetail(row, 'upload', $event.currentTarget as HTMLElement)">{{ pending || !row.hasFile ? '上传发票' : '替换原件' }}</button>
+                      :title="pending || !row.hasFile ? undefined : '编辑发票资料并替换原件'"
+                      @click="showDetail(row, 'upload', $event.currentTarget as HTMLElement)">{{ pending || !row.hasFile ? '上传发票' : '编辑' }}</button>
+                    <button v-if="!pending && canOperateInvoice(row, 'invoiceDone.reverse', can)" class="op-btn danger" type="button"
+                      @click="reversal = { row }">红冲</button>
                     <InvoiceFileActions v-if="row.hasFile && canOperateInvoice(row, 'invoiceDone.preview', can)" :request-no="row.requestNo" preview-only />
                   </div>
                 </td>
@@ -294,6 +304,8 @@ onMounted(() => load())
       </template>
     </section>
 
+    <InvoiceRedDialog v-if="reversal && canReadReversals" :row="reversal.row" @close="reversal = undefined"
+      @changed="load(table?.page)" />
     <InvoiceDialog v-if="selected" :key="selected.requestNo + ':' + selected.mode" v-bind="selected" allow-change
       @change="selected = { ...selected, mode: $event }" :stage="status" :labels="labels" @saved="saved" @close="closeDetail">
       <template #related="{ row }">
@@ -311,15 +323,17 @@ onMounted(() => load())
 [role='alert'] { color: var(--danger); }
 .invoice-panel { container-type: inline-size; }
 .scroll-hint { display: none; font-size: 12px; color: var(--text-2); margin: 0 16px 8px; }
-@container (width < 950px) {
+@container (width < 1140px) {
   .scroll-hint { display: block; }
 }
-.invoice-table { --pin-right: 212px; }
-.invoice-table .op-cell { width: var(--pin-right); min-width: var(--pin-right); }
-.invoice-table :deep(.related .link-btn) { white-space: nowrap; }
-@media (max-width: 800px) {
-  .invoice-table .state-cell { position: static; box-shadow: none; }
-}
+.invoice-table { table-layout: fixed; min-width: 1140px; }
+.invoice-table :is(th,td) { padding-inline: 6px; width: auto; min-width: 0; white-space: normal; overflow-wrap: anywhere; }
+.invoice-table :is(.op-cell,.state-cell) { position: static; box-shadow: none; }
+.invoice-table :deep(.related .link-btn), .invoice-table .cell-sub { white-space: normal; overflow-wrap: anywhere; }
+.invoice-table .op-group { flex-wrap: wrap; gap: 3px 6px; }
+.invoice-table :deep(.op-btn) { padding-inline: 3px; }
+.invoice-table .chip { padding-inline: 6px; }
+.invoice-table .money { font-variant-numeric: tabular-nums; }
 .invoice-table .empty-state { position: sticky; left: 0; width: fit-content; }
 .tone-orange .stat-value { font-size: clamp(18px, 1.55vw, 27px); }
 .stat-value { display: block; color: var(--text-1); overflow-wrap: anywhere; }

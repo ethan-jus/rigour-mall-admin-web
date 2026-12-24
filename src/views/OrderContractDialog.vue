@@ -2,13 +2,13 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useToastError } from '../toast'
 import { ApiError, saveDownload } from '../api/http'
-import { chipTone, safeFileUrl, statusText, type OrderLabels } from '../api/orderDisplay'
+import { safeFileUrl, type OrderLabels } from '../api/orderDisplay'
 import { getContractTemplates, getOrderContract, getOrderContractTemplateReference, type OrderContract } from '../api/orderSettings'
 import { hasGlobalPermission as can } from '../router'
 import { useOrderRead } from './useOrderRead'
 import OrderSignature from './OrderSignature.vue'
 import EditorDialog from '../components/EditorDialog.vue'
-import { contractCopyHtml, contractDocumentFacts, contractFacts, printContractCopy, signedOriginal } from './orderContractCopy'
+import { contractCopyHtml, contractDocumentFacts, contractFacts, printContractCopy, signatureEvidence, signedOriginal } from './orderContractCopy'
 
 const props = defineProps<{
   orderNo: string
@@ -28,7 +28,7 @@ const sealFailed = ref(false)
 const printDocument = ref('')
 const outputError = useToastError()
 const printing = ref(false)
-const printLabel = computed(() => printing.value ? '等待打印窗口结束…' : printDocument.value ? '准备打印…' : '打印 / 另存 PDF（副本）')
+const printLabel = computed(() => printing.value ? '等待打印窗口结束…' : printDocument.value ? '准备打印…' : '打印 / 另存 PDF')
 let frameTimer: ReturnType<typeof setTimeout> | undefined
 const facts = computed(() => contract.value ? contractFacts(contract.value, props.labels) : [])
 const summary = computed(() => facts.value.slice(1, 4).map(([label, value]) => label + '　' + value).join(' · '))
@@ -42,7 +42,6 @@ const sealStatus = computed(() => {
   if (sealFailed.value || contract.value?.sealUrl) return '加载失败，请刷新合同'
   return '未提供可查看的电子章'
 })
-const signatureStatus = computed(() => statusText(props.labels.contractStatus, contract.value?.status))
 
 // 参考模板与历史合同分别保存。参考内容不参与签署、原件查阅和副本输出。
 const missingArchive = ref(false)
@@ -221,7 +220,7 @@ onMounted(load)
         <h3>账期合同</h3>
         <p>查看与编辑共用此订单的独立合同记录</p>
       </div>
-      <span v-if="contract" class="chip" :class="chipTone(contract.status)">{{ signatureStatus }}</span>
+      <span v-if="contract" class="signature-badge">{{ signatureEvidence(contract) }} · {{ original?.url ? '签署原件可查看' : '签署原件不可用' }}</span>
     </header>
     <p v-if="busy" role="status">正在读取账期合同…</p>
     <p v-else-if="error" class="contract-error" role="alert">{{ error }} <button type="button" class="btn btn-sm" @click="load">重试</button></p>
@@ -233,8 +232,8 @@ onMounted(load)
       <div class="contract-actions">
         <button type="button" class="btn btn-soft" @click="open">查看合同</button>
         <template v-if="allowExport && contract.content?.trim()">
-          <button type="button" class="btn" @click="output('download')">下载合同 HTML（副本）</button>
-          <button type="button" class="btn" :disabled="!!printDocument" @click="output('print')">{{ printLabel }}</button>
+          <button type="button" class="btn" title="下载合同副本，签名与电子章请核对签署原件" @click="output('download')">下载合同 HTML</button>
+          <button type="button" class="btn" title="打印合同副本" :disabled="!!printDocument" @click="output('print')">{{ printLabel }}</button>
         </template>
       </div>
     </template>
@@ -329,7 +328,7 @@ onMounted(load)
 .contract-card header, .contract-actions, .contract-files { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; justify-content: space-between; }
 .contract-card header { align-items: flex-start; gap: 16px; }
 .contract-card header p { color: var(--text-3); font-size: 11px; margin: 0; line-height: 1.8; }
-.contract-card header .chip { font-size: 11px; padding: 5px 9px; border-radius: 6px; }
+.signature-badge { font-size: 11px; padding: 7px 9px; border-radius: 6px; border: 1px solid var(--line-strong); color: var(--brand); background: var(--brand-soft); font-weight: 600; }
 .contract-card h3 { margin: 5px 0; font-size: 17px; }
 .contract-card .eyebrow { font-size: 10px; color: var(--brand); letter-spacing: .16em; }
 .contract-facts { display: grid; grid-template-columns: 1.2fr 1.5fr .65fr .9fr; gap: 14px; margin: 20px 0 0; padding: 15px 0; border-block: 1px solid var(--line); }

@@ -455,6 +455,12 @@ test('待开进项按应付单号查询，申请列留空、关联列可反查�
     taxRate: '13%', invoiceType: 'VAT_NORMAL', actions: [], applicant: '示例供应商', title: '示例抬头' }
   const query = t.mock.method(globalThis, 'fetch', async url => {
     const q = new URL(String(url), 'https://example.invalid').searchParams
+    if (!q.has('businessType')) {
+      assert.equal(q.get('status'), 'PENDING')
+      assert.equal(q.has('keyword'), false)
+      return Response.json({ page: 1, size: 10, total: 3, items: [],
+        stats: { orderCount: 2, supplierCount: 1, totalAmount: 375, taxRates: [{ taxRate: '13%', count: 3 }] } })
+    }
     assert.deepEqual([q.get('status'), q.get('keyword'), q.get('businessType')], ['PENDING', payableNo, businessType])
     return Response.json({ page: 1, size: 10, total: 1, items: [row],
       stats: { orderCount: 0, supplierCount: 1, totalAmount: 115, taxRates: [{ taxRate: '13%', count: 1 }] } })
@@ -469,12 +475,13 @@ test('待开进项按应付单号查询，申请列留空、关联列可反查�
     await state.load(1, { keyword: ' ' + payableNo + ' ', businessType })
   } })
   const html = await renderToString(app)
-  assert.equal(query.mock.callCount(), 1)
+  assert.equal(query.mock.callCount(), 2)
+  assert.match(html, /¥375.00/)
   assert.match(html, /增值税专用发票.*增值税普通发票/s)
   const cells = [...html.matchAll(/<td\b[^>]*>(.*?)<\/td>/gs)].map(m => m[1].replace(/<[^>]*>/g, '').trim())
   assert.equal(cells.length, 13)
   assert.deepEqual(cells.slice(1, 4), ['-', '供应商账款', '示例供应商'])
-  assert.match(cells[4], /应付单号.*AP-TEST-01/s)
+  assert.equal(cells[4], payableNo)
   assert.equal(cells[7], '¥115.00')
   assert.equal(cells[11], '待开票')
   assert.equal(cells[12], '查看')
