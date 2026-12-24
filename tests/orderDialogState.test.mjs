@@ -1263,3 +1263,46 @@ test('模板参考须同时有全局订单和模板权限，撤权、关闭、�
   assert.equal(state.referenceError, '')
   assert(calls.at(-1).url.endsWith('/B/contract'))
 })
+
+test('停用的旧折数按 10 折回显，直接保存及仅改提醒不改变优惠，按输入折数同步启用状态', async t => {
+  const current = { version: 9, defaultTermCode: 'CASH', cashDiscountEnabled: false, cashDiscount: 8,
+    accountLimit: 50000, remindDays: 3, risk: {}, modes: [{ termCode: 'CASH', name: '现金支付', days: 0, enabled: true }] }
+  const writes = []
+  t.mock.method(globalThis, 'fetch', async (url, init) => {
+    assert.match(url, /credit\/account-rules$/)
+    if (init.method === 'PUT') {
+      const body = JSON.parse(init.body)
+      writes.push(body)
+      Object.assign(current, body, { version: body.version + 1 })
+    }
+    return Response.json(current)
+  })
+  const { state } = await dialog(t, 'OrderAccountSettingsDialog', { labels: {} },
+    { orders: 'ALL', 'orders.accountRules': 'ALL' })
+  await setImmediate()
+  async function save(rate, enabled, days) {
+    const count = writes.length
+    state.save()
+    await setImmediate()
+    assert.equal(writes.length, count + 1)
+    const body = writes[count]
+    assert.deepEqual([body.version, body.cashDiscount, body.cashDiscountEnabled, body.remindDays, body.accountLimit],
+      [9 + count, rate, enabled, days, 50000])
+    assert.equal(state.pricing.cashDiscount, String(rate))
+  }
+  assert.equal(state.pricing.cashDiscount, '10')
+  assert.deepEqual(state.changes, [])
+  await save(10, false, 3)
+  state.pricing.remindDays = '0'
+  await save(10, false, 0)
+  for (const rate of [8, 9, 1, 2.1, 2, 9.9, 10]) {
+    state.pricing.cashDiscount = String(rate)
+    assert.ok(state.changes.length)
+    await save(rate, rate < 10, 0)
+  }
+  state.saved = { ...current, cashDiscount: 8.27, cashDiscountEnabled: false }
+  state.resetModes(state.saved)
+  assert.equal(state.pricing.cashDiscount, '10')
+  state.pricing.cashDiscount = '8.27'
+  assert.match(state.preview.error, /步长/)
+})

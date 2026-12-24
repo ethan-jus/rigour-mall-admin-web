@@ -1,4 +1,4 @@
-import type { AccountRules, CheckoutEditor, ContractTemplate, RiskSettings, TermOption } from '../api/orderSettings.ts'
+import { effectiveCashDiscount, type AccountRules, type CheckoutEditor, type ContractTemplate, type RiskSettings, type TermOption } from '../api/orderSettings.ts'
 
 /** 仅比较可提交的字段。浏览模板、展开新增/删除面板、切换页签都不修改配置。 */
 export function accountChanges(
@@ -6,8 +6,8 @@ export function accountChanges(
   adding?: { name: string; days?: number }, pricing?: CheckoutEditor,
 ) {
   const changes: string[] = []
-  if (pricing && (pricing.cashDiscountEnabled !== saved.cashDiscountEnabled ||
-    (['cashDiscount', 'accountLimit', 'remindDays'] as const).some(key =>
+  if (pricing && (Number(pricing.cashDiscount) !== effectiveCashDiscount(saved) ||
+    (['accountLimit', 'remindDays'] as const).some(key =>
       !pricing[key] || Number(pricing[key]) !== saved[key]))) changes.push('支付与账期 · 商城规则')
   const original = saved.modes.findIndex(m => m.termCode === saved.defaultTermCode)
   if (preferred < 0 ? original >= 0 : modes[preferred]?.termCode !== saved.defaultTermCode) changes.push('支付与账期 · 默认支付方式')

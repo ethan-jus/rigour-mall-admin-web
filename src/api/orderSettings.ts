@@ -134,16 +134,19 @@ export interface CheckoutSettings {
 
 /** 文本框保留用户输入，提交前统一校验精度与范围。 */
 export interface CheckoutEditor {
-  cashDiscountEnabled: boolean
   cashDiscount: string
   accountLimit: string
   remindDays: string
 }
 
+/** 旧接口可能保留未启用的历史折数，回显和变更检测均取实际基础折数。 */
+export function effectiveCashDiscount(saved: CheckoutSettings) {
+  return saved.cashDiscountEnabled === false ? 10 : saved.cashDiscount
+}
+
 export function checkoutDraft(saved: CheckoutSettings): CheckoutEditor {
   return {
-    cashDiscountEnabled: saved.cashDiscountEnabled,
-    cashDiscount: String(saved.cashDiscount ?? ''),
+    cashDiscount: String(effectiveCashDiscount(saved) ?? ''),
     accountLimit: String(saved.accountLimit ?? ''),
     remindDays: String(saved.remindDays ?? ''),
   }
@@ -154,12 +157,10 @@ export function isCashDiscountStep(value: number) {
 }
 
 export function checkoutValues(input: CheckoutEditor, savedDiscount?: number): CheckoutSettings {
-  const { cashDiscountEnabled } = input
   const cashDiscount = Number(input.cashDiscount)
   const accountLimit = Number(input.accountLimit)
   const remindDays = Number(input.remindDays)
   const decimal = /^\d+(?:\.\d{1,2})?$/
-  if (typeof cashDiscountEnabled !== 'boolean') throw new Error('请确认基础现金折扣启用状态')
   // 只允许和本次读取的旧折数相同的历史值随其他设置原样保存，不向接口提交兼容标志。
   const unchanged = cashDiscount === savedDiscount && cashDiscount >= 0.01 && cashDiscount <= 10
   if (!decimal.test(input.cashDiscount) || (!unchanged && !isCashDiscountStep(cashDiscount))) {
@@ -170,7 +171,7 @@ export function checkoutValues(input: CheckoutEditor, savedDiscount?: number): C
     throw new Error('账期额度须为非负金额，最多两位小数，且小于 70,368,744,177,664 元')
   }
   if (!/^\d+$/.test(input.remindDays) || remindDays > 30) throw new Error('到期提醒须为 0 至 30 的整数')
-  return { cashDiscountEnabled, cashDiscount, accountLimit, remindDays }
+  return { cashDiscountEnabled: cashDiscount < 10, cashDiscount, accountLimit, remindDays }
 }
 
 export interface AccountRules extends CheckoutSettings {
