@@ -507,32 +507,45 @@ test('待开进项按应付单号查询，申请列留空、关联列可反查�
   assert.equal(cells[12], '查看')
 })
 
-test('切换发票分组时保留原表且禁止操作，首次加载和失败时不展示旧单据', async t => {
+test('两个发票列表每次查询立即清空旧行和统计，保留表头，成功后只展示本次结果', async t => {
   const { vite, permissions } = await invoiceComponents(t)
   const { default: List } = await vite.ssrLoadModule('/src/views/InvoiceList.vue')
+  const page = no => ({ page: 1, size: 10, total: 1, stats: { orderCount: 1, supplierCount: 0, totalAmount: 115 },
+    items: [{ requestNo: no, orderNos: ['DD100'], businessType: 'MERCHANT_ORDER', actions: [] }] })
+  const query = t.mock.method(globalThis, 'fetch', async () => Response.json(page('KP-NEW')))
   for (const [menu, status] of [['invoicePending', 'PENDING'], ['invoiceDone', 'ISSUED']]) {
     permissions.add(menu)
-    const render = (hasTable, busy, error = '') => {
-      const app = createSSRApp(List, { status }).provide(routeLocationKey, { meta: {} })
-      app.mixin({ serverPrefetch() {
+    const app = createSSRApp(List, { status }).provide(routeLocationKey, { meta: {} })
+    app.mixin({ async serverPrefetch() {
+      if (this.$options.__name !== 'InvoiceList') return
+      const state = this.$.setupState
+      state.ready = true
+      state.table = page('KP-OLD')
+      state.summary = state.table.stats
+      const result = state.load(1, { businessType: 'MERCHANT_ORDER' })
+      assert.equal(state.table, undefined)
+      assert.equal(state.summary, undefined)
+      assert.equal(state.applied.businessType, 'MERCHANT_ORDER')
+      assert.equal(state.listing.busy.value, true)
+      await state.load(1) // 列表请求期间重复触发不重复拉取
+      await result
+    } })
+    const html = await renderToString(app)
+    assert.match(html, /KP-NEW/)
+    assert.doesNotMatch(html, /KP-OLD|正在加载发票/)
+    for (const busy of [true, false]) {
+      const pending = createSSRApp(List, { status }).provide(routeLocationKey, { meta: {} })
+      pending.mixin({ serverPrefetch() {
         if (this.$options.__name !== 'InvoiceList') return
         const state = this.$.setupState
-        if (hasTable) state.table = { page: 1, total: 1, size: 10, stats: { orderCount: 1, supplierCount: 0 },
-          items: [{ requestNo: 'KP100', orderNos: ['DD100'], businessType: 'MERCHANT_ORDER', status, actions: [] }] }
         state.listing.busy.value = busy
-        state.listing.error.value = error
+        state.listing.error.value = busy ? '' : '读取失败'
       } })
-      return renderToString(app)
+      const view = await renderToString(pending)
+      assert.equal((view.match(/<th scope="col"/g) ?? []).length, 13)
+      assert.match(view, busy ? /正在加载发票/ : /重试/)
+      assert.doesNotMatch(view, /KP-OLD|暂无符合条件的数据/)
     }
-    assert.match(await render(false, true), /正在加载发票/)
-    const switching = await render(true, true)
-    assert.match(switching, /aria-busy="true".*class="table-wrap"[^>]* inert.*KP100/s)
-    assert.doesNotMatch(switching, /正在加载发票/)
-    const loaded = await render(true, false)
-    assert.match(loaded, /KP100/)
-    assert.doesNotMatch(loaded, /class="table-wrap"[^>]* inert/)
-    const failed = await render(true, false, '读取失败')
-    assert.match(failed, /重试/)
-    assert.doesNotMatch(failed, /KP100/)
   }
+  assert.equal(query.mock.callCount(), 4) // 每个列表各读取一次筛选结果及一次全局统计
 })
