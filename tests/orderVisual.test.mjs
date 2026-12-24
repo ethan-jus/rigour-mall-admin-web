@@ -152,7 +152,7 @@ test('原型8当前商城规则只有基础现金折扣和到期提醒，预览�
   const html = await render()
   const card = html.match(/<section class="mall-rules".*?<\/section>/s)[0]
   assert.deepEqual([...card.matchAll(/<label[^>]*>([^<]*)<\/label>/g)].map(m => m[1]), ['基础现金折扣（折）', '到期提醒（天）'])
-  assert.match(card, /id="ptCashDiscount"[^>]*min="1" max="10" step="0.1"[^>]*value="9.9"/)
+  assert.match(card, /id="ptCashDiscount"[^>]*min="1" max="10" step="0.1"[^>]*value="10"/)
   assert.match(card, /id="ptRemindDays"[^>]*min="0" max="30" step="1"[^>]*value="0"/)
   assert.match(card, /0表示不提前提醒/)
   assert.doesNotMatch(card, /<button/)
@@ -164,9 +164,9 @@ test('原型8当前商城规则只有基础现金折扣和到期提醒，预览�
   assert.equal(html.match(/保存支付与账期/g).length, 1)
   assert.match(html, /当前生效配置 · 版本 3.*保存后生效 · 历史订单不追改.*取消.*保存支付与账期/s)
   assert.doesNotMatch(html, /仅当前离线会话/)
-  assert.match(card, /当前未启用，重新输入折数并保存后生效/)
+  assert.match(card, /10折不打折/)
   rules.cashDiscountEnabled = true
-  assert.doesNotMatch(await render(), /重新输入折数并保存后生效/)
+  assert.match(await render(), /id="ptCashDiscount"[^>]*value="9.9"/)
   rules.cashDiscount = 8.27
   assert.match(await render(), /value="8.27".*保留历史折扣 8.27 折/s)
   rules.modes.push({ name: '30天账期', termCode: 'CREDIT30', days: 30, enabled: true, templateCode: 'T30' })

@@ -1264,7 +1264,7 @@ test('模板参考须同时有全局订单和模板权限，撤权、关闭、�
   assert(calls.at(-1).url.endsWith('/B/contract'))
 })
 
-test('支付与账期仅在主动输入折数后同步基础折扣，旧值关闭时单改提醒不会启用', async t => {
+test('停用的旧折数按 10 折回显，直接保存及仅改提醒不改变优惠，按输入折数同步启用状态', async t => {
   const current = { version: 9, defaultTermCode: 'CASH', cashDiscountEnabled: false, cashDiscount: 8,
     accountLimit: 50000, remindDays: 3, risk: {}, modes: [{ termCode: 'CASH', name: '现金支付', days: 0, enabled: true }] }
   const writes = []
@@ -1288,22 +1288,21 @@ test('支付与账期仅在主动输入折数后同步基础折扣，旧值关�
     const body = writes[count]
     assert.deepEqual([body.version, body.cashDiscount, body.cashDiscountEnabled, body.remindDays, body.accountLimit],
       [9 + count, rate, enabled, days, 50000])
-    assert.equal(state.pricing.cashDiscountEnabled, enabled)
+    assert.equal(state.pricing.cashDiscount, String(rate))
   }
-  state.pricing.remindDays = '0'
-  await save(8, false, 0)
-  state.editCashDiscount('8')
-  assert.ok(state.changes.length)
-  await save(8, true, 0)
-  state.pricing.remindDays = '3'
-  await save(8, true, 3)
-  state.editCashDiscount('10')
+  assert.equal(state.pricing.cashDiscount, '10')
+  assert.deepEqual(state.changes, [])
   await save(10, false, 3)
-  state.editCashDiscount('8.3')
-  await save(8.3, true, 3)
-  state.resetModes({ ...current, cashDiscount: 8.27, cashDiscountEnabled: false })
+  state.pricing.remindDays = '0'
+  await save(10, false, 0)
+  for (const rate of [8, 9, 1, 2.1, 2, 9.9, 10]) {
+    state.pricing.cashDiscount = String(rate)
+    assert.ok(state.changes.length)
+    await save(rate, rate < 10, 0)
+  }
   state.saved = { ...current, cashDiscount: 8.27, cashDiscountEnabled: false }
-  state.editCashDiscount('8.2')
-  state.editCashDiscount('8.27')
-  await save(8.27, false, 3)
+  state.resetModes(state.saved)
+  assert.equal(state.pricing.cashDiscount, '10')
+  state.pricing.cashDiscount = '8.27'
+  assert.match(state.preview.error, /步长/)
 })

@@ -3,7 +3,7 @@ import { computed, onMounted, ref } from 'vue'
 import { toast } from '../toast'
 import { statusText, type OrderLabels } from '../api/orderDisplay'
 import {
-  baseTerm, checkoutDraft, checkoutValues, getAccountRules, isCashDiscountStep, saveAccountRules, saveRisk, validateTerms,
+  baseTerm, checkoutDraft, checkoutValues, effectiveCashDiscount, getAccountRules, isCashDiscountStep, saveAccountRules, saveRisk, validateTerms,
   type AccountRules, type CheckoutEditor, type RiskSettings, type TermOption,
 } from '../api/orderSettings'
 import { useOrderRead } from './useOrderRead'
@@ -22,13 +22,14 @@ const { run, busy } = useTask()
 const confirmDiscard = ref(false)
 const saved = ref<AccountRules>()
 const pricing = ref<CheckoutEditor>()
+const savedDiscount = computed(() => saved.value && effectiveCashDiscount(saved.value))
 const preview = computed(() => {
   if (!pricing.value) return {}
-  try { return { values: checkoutValues(pricing.value, saved.value?.cashDiscount) } }
+  try { return { values: checkoutValues(pricing.value, savedDiscount.value) } }
   catch (cause) { return { error: (cause as Error).message } }
 })
 const keepingLegacyDiscount = computed(() => {
-  const original = saved.value?.cashDiscount
+  const original = savedDiscount.value
   return original != null && !isCashDiscountStep(original) && Number(pricing.value?.cashDiscount) === original
 })
 const modes = ref<TermOption[]>([])
@@ -59,15 +60,6 @@ function resetModes(value: AccountRules) {
   pricing.value = typeof value.cashDiscountEnabled === 'boolean' ? checkoutDraft(value) : undefined
   modes.value = value.modes.map(item => ({ ...item }))
   preferred.value = modes.value.findIndex(row => row.termCode === value.defaultTermCode)
-}
-
-// 只有主动输入折数才设置基础优惠。回显、修改提醒和保存其他档位不能启用历史折扣。
-function editCashDiscount(value: string) {
-  const draft = pricing.value
-  if (!draft || !saved.value) return
-  draft.cashDiscount = value
-  const rate = Number(value)
-  draft.cashDiscountEnabled = isCashDiscountStep(rate) ? rate < 10 : saved.value.cashDiscountEnabled
 }
 
 function title(mode: TermOption) {
@@ -188,7 +180,7 @@ function save() {
   }
   void run(async () => {
     const next = isRisk ? await saveRisk(current.version, risk.value!)
-      : await saveAccountRules(current.version, modes.value, preferred.value, pricing.value, current.cashDiscount)
+      : await saveAccountRules(current.version, modes.value, preferred.value, pricing.value, savedDiscount.value)
     saved.value = next
     if (isRisk) risk.value = { ...next.risk }
     else {
@@ -222,10 +214,8 @@ onMounted(load)
               <label for="ptCashDiscount">基础现金折扣（折）</label>
               <input id="ptCashDiscount" type="number" inputmode="decimal" :min="keepingLegacyDiscount ? 0.01 : 1" max="10"
                 :step="keepingLegacyDiscount ? 'any' : '0.1'" required :value="pricing.cashDiscount"
-                aria-describedby="ptCashNote" @input="editCashDiscount(($event.target as HTMLInputElement).value)" />
-              <small id="ptCashNote">现金支付到手价折扣，1至10折，10折不打折。账期订单不叠加现金折扣。
-                <strong v-if="!pricing.cashDiscountEnabled && Number(pricing.cashDiscount) < 10 && !keepingLegacyDiscount">当前未启用，重新输入折数并保存后生效。</strong>
-                <template v-else>改动随底部保存生效。</template>
+                aria-describedby="ptCashNote" @input="pricing.cashDiscount = ($event.target as HTMLInputElement).value" />
+              <small id="ptCashNote">现金支付到手价折扣，1至10折，10折不打折。账期订单不叠加现金折扣。改动随底部保存生效。
                 <span v-if="keepingLegacyDiscount">当前保留历史折扣 {{ saved.cashDiscount }} 折，修改其他设置不会改变此值。</span>
               </small>
             </div>
