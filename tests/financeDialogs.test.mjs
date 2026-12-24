@@ -187,7 +187,7 @@ test('财务四页说明区分整笔收款、部分付款与发票处理，无�
   }
 })
 
-test('发票台账按入口渲染详情、编辑、上传和删除，详情只按当前权限与有效动作提供入口', async t => {
+test('发票台账按入口渲染详情、编辑、上传和删除，详情仅保留有权限的反查和原件预览', async t => {
   const { Dialog, Relations, h, permissions } = await invoiceComponents(t)
   const row = { status: 'ISSUED', requestNo: 'KP001', title: '示例抬头', orderNos: ['DD1', 'DD2'],
     businessType: 'MERCHANT_ORDER', applicant: '申请人', totalAmount: 108.05, version: 1,
@@ -198,7 +198,7 @@ test('发票台账按入口渲染详情、编辑、上传和删除，详情只�
   t.mock.method(globalThis, 'fetch', async () => Response.json(row))
   async function render(mode = 'view') {
     const app = createSSRApp({ render: () => h(Dialog, { requestNo: row.requestNo, stage: row.status,
-      mode, labels, allowChange: true }, { related: ({ row }) => h(Relations, { row, detail: true, openingOrder: '' }) }) })
+      mode, labels }, { related: ({ row }) => h(Relations, { row, detail: true, openingOrder: '' }) }) })
     app.mixin({ async serverPrefetch() {
       if (this.$options.__name === 'InvoiceDialog') await this.$.setupState.readDetail()
     } })
@@ -217,7 +217,8 @@ test('发票台账按入口渲染详情、编辑、上传和删除，详情只�
   assert.doesNotMatch(refused, /type="file"|保存上传发票/)
   row.orderNos = ['DD1']
   const issued = await render()
-  assert.match(issued, /测试原件.pdf.*查看关联订单完整详情 →.*编辑该记录/s)
+  assert.match(issued, /测试原件.pdf.*查看关联订单完整详情 →.*关闭/s)
+  assert.doesNotMatch(issued, /编辑该记录|<input|确认删除|保存修改|保存上传发票/)
   assert.equal(issued.match(/查看关联订单完整详情/g)?.length, 1)
   assert.doesNotMatch(issued, /历史关联异常/)
   assert.match(issued, /当前原件 · V2 · 测试原件.pdf.*上传人 换件员 · 上传时间.*历史原件 · V1 · 初版.pdf.*上传人 初传员 · 上传时间/s)
@@ -230,7 +231,8 @@ test('发票台账按入口渲染详情、编辑、上传和删除，详情只�
   assert.doesNotMatch(await render(), /测试原件.pdf|编辑该记录/)
   Object.assign(row, { status: 'PENDING', hasFile: false, files: [], actions: ['invoicePending.edit', 'invoicePending.issue', 'invoicePending.delete'] })
   for (const code of ['invoicePending', ...row.actions]) permissions.add(code)
-  assert.match(await render(), /RECORD DETAIL · 待开票列表.*编辑该记录/s)
+  assert.match(await render(), /RECORD DETAIL · 待开票列表.*关闭/s)
+  assert.doesNotMatch(await render(), /编辑该记录|<input|确认删除|保存修改|保存上传发票/)
   assert.match(await render('edit'), /EDIT RECORD.*编辑 · 待开票列表.*记录 ID：KP001.*保存修改/s)
   assert.match(await render('delete'), /DELETE CONFIRMATION.*删除确认.*示例抬头.*取消.*确认删除/s)
   assert.match(await render('upload'), /INVOICE ORIGINAL.*申请单号.*申请类型.*关联商户订单.*申请方.*保存上传发票/s)
@@ -254,7 +256,8 @@ test('发票台账按入口渲染详情、编辑、上传和删除，详情只�
     actions: ['invoiceDone.replace'] })
   permissions.add('payables')
   const supplier = await render()
-  assert.match(supplier, /申请单号<\/dt><dd[^>]*>-<\/dd>.*关联供应商账款.*AP1.*登记时间.*查看关联账款完整详情.*记录 ID：AP1.*编辑该记录/s)
+  assert.match(supplier, /申请单号<\/dt><dd[^>]*>-<\/dd>.*关联供应商账款.*AP1.*登记时间.*查看关联账款完整详情.*记录 ID：AP1.*关闭/s)
+  assert.doesNotMatch(supplier, /编辑该记录|<input|确认删除|保存修改|保存上传发票/)
   assert.doesNotMatch(supplier, /历史关联异常|查看关联订单完整详情|上传人|进项.pdf/)
   assert.match(supplier, /已上传（无查看权限）/)
   row.actions.push('invoiceDone.preview')
@@ -293,7 +296,7 @@ test('待开进项仅需本页权限，反查、关闭、重复提交及跨单�
     let state
     const app = createSSRApp({ render: () => h(Dialog, {
       requestNo: supplier.requestNo, businessType: supplier.businessType, stage: 'PENDING', labels, mode,
-      allowChange: true, onSaved: () => { saved++ }, onClose: () => { closed++ },
+      onSaved: () => { saved++ }, onClose: () => { closed++ },
     }, { related: ({ row }) => h(Relations, { row, detail: true, openingOrder: '' }) }) })
     app.mixin({ async serverPrefetch() {
       if (this.$options.__name !== 'InvoiceDialog') return
@@ -417,7 +420,8 @@ test('供应商账款按授权读取原件和上传人，只读反查不可写�
   const visible = await render()
   assert.match(visible, /当前文件 新版.pdf 发票查看 下载原件 上传人 上传员工 上传时间 2026-12-21 00:17:45 附件记录版本 V2/)
   assert.match(visible, /发票附件与登记历史（1 条） 原文件 · V1 · 旧版.png 原发票号码 007 .*上传人 - · 上传时间 - 替换时间 2026-12-21 00:17:45 · 操作人 上传员工 发票查看 下载原件/)
-  assert.match(visible, /重新上传发票.*发票状态 已开票/)
+  assert.match(visible, /发票状态 已开票/)
+  assert.doesNotMatch(visible, /上传发票|确认付款|补传付款凭证/)
   const linked = await render(true)
   assert.match(linked, /当前文件 新版.pdf/)
   assert.doesNotMatch(linked, /重新上传发票|确认付款|补传付款凭证|查看发票/)
@@ -443,11 +447,13 @@ test('供应商账款按授权读取原件和上传人，只读反查不可写�
   assert.doesNotMatch(await render(), /重新上传发票/)
   account.invoiceStatus = 'PENDING'
   account.invoiceRequestNo = account.payableNo
-  assert.match(await render(), /上传发票.*发票状态 待开票.*当前文件 未上传/)
+  assert.doesNotMatch(await render(), /上传发票/)
+  assert.match(await render(), /发票状态 待开票.*当前文件 未上传/)
   account.invoiceStatus = 'NOT_APPLIED'
   account.invoiceRequestNo = null
   const none = await render()
-  assert.match(none, /上传发票.*发票状态 尚未上传 发票号码 未登记 开票日期 未登记 当前文件 未上传/)
+  assert.doesNotMatch(none, /上传发票/)
+  assert.match(none, /发票状态 尚未上传 发票号码 未登记 开票日期 未登记 当前文件 未上传/)
   assert.doesNotMatch(none, /未申请|待开票|查看发票|重新上传发票|下载原件/)
   assert.doesNotMatch(await render(true), /上传发票/)
   account.status = 'CLOSED'

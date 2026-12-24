@@ -32,6 +32,7 @@ const printLabel = computed(() => printing.value ? '等待打印窗口结束…'
 let frameTimer: ReturnType<typeof setTimeout> | undefined
 const facts = computed(() => contract.value ? contractFacts(contract.value, props.labels) : [])
 const summary = computed(() => facts.value.slice(1, 4).map(([label, value]) => label + '　' + value).join(' · '))
+const showSignature = computed(() => contract.value?.status === 'SIGNED' && contract.value.hasSignature === true)
 const original = computed(() => contract.value && signedOriginal(contract.value))
 let finishPrint: (() => void) | undefined
 const canViewSeal = computed(() => can('orders') && can('orders.contractTemplates'))
@@ -220,7 +221,9 @@ onMounted(load)
         <h3>账期合同</h3>
         <p>查看与编辑共用此订单的独立合同记录</p>
       </div>
-      <span v-if="contract" class="signature-badge">{{ signatureEvidence(contract) }} · {{ original?.url ? '签署原件可查看' : '签署原件不可用' }}</span>
+      <span v-if="contract && showSignature" class="signature-badge">{{ signatureEvidence(contract) }} · {{ original?.url ? '签署原件可查看' : '签署原件不可用' }}</span>
+      <a v-else-if="original?.url" class="signature-badge" :href="original.url" target="_blank" rel="noopener noreferrer">查看签署原件 PDF</a>
+      <span v-else-if="contract" class="signature-badge">{{ original?.message }}</span>
     </header>
     <p v-if="busy" role="status">正在读取账期合同…</p>
     <p v-else-if="error" class="contract-error" role="alert">{{ error }} <button type="button" class="btn btn-sm" @click="load">重试</button></p>
@@ -228,7 +231,7 @@ onMounted(load)
       <dl class="contract-facts">
         <div v-for="[label, value] in facts.slice(0, 4)" :key="label"><dt>{{ label }}</dt><dd>{{ value }}</dd></div>
       </dl>
-      <OrderSignature compact :contract="contract" :buyer-name="buyerName" />
+      <OrderSignature v-if="showSignature" compact :contract="contract" :buyer-name="buyerName" />
       <div class="contract-actions">
         <button type="button" class="btn btn-soft" @click="open">查看合同</button>
         <template v-if="allowExport && contract.content?.trim()">
@@ -262,6 +265,7 @@ onMounted(load)
         <div class="contract-files">
           <a v-if="original?.url" :href="original.url" class="btn btn-primary btn-sm" target="_blank" rel="noopener noreferrer">查看签署原件 PDF</a>
           <span v-if="original?.url">原件链接限时有效，失效后请刷新合同。</span>
+          <span v-else-if="!showSignature">{{ original?.message }}</span>
           <button type="button" class="btn btn-sm" @click="load">刷新合同</button>
         </div>
       </div>
@@ -284,7 +288,7 @@ onMounted(load)
           </div>
         </div>
       </article>
-      <OrderSignature :contract="contract" :buyer-name="buyerName" />
+      <OrderSignature v-if="showSignature" :contract="contract" :buyer-name="buyerName" />
     </template>
     <div v-if="needsReference" class="reference-entry">
       <span v-if="referenceBlock">{{ referenceBlock }}</span>
@@ -324,11 +328,11 @@ onMounted(load)
 </template>
 
 <style scoped>
-.contract-card { min-width: 0; border-radius: 12px; border: 1px solid var(--line); padding: 20px 22px; background: linear-gradient(115deg,var(--surface),var(--brand-soft)); }
+.contract-card { margin: 4px 0 8px; box-shadow: 0 5px 20px #31306405; min-width: 0; border-radius: 12px; border: 1px solid var(--line); padding: 20px 22px; background: linear-gradient(115deg,var(--surface),var(--brand-soft)); }
 .contract-card header, .contract-actions, .contract-files { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; justify-content: space-between; }
 .contract-card header { align-items: flex-start; gap: 16px; }
 .contract-card header p { color: var(--text-3); font-size: 11px; margin: 0; line-height: 1.8; }
-.signature-badge { font-size: 11px; padding: 7px 9px; border-radius: 6px; border: 1px solid var(--line-strong); color: var(--brand); background: var(--brand-soft); font-weight: 600; }
+.signature-badge { font-size: 11px; padding: 5px 9px; line-height: 1.7; border-radius: 6px; border: 1px solid var(--line-strong); color: var(--brand); background: var(--brand-soft); font-weight: 600; }
 .contract-card h3 { margin: 5px 0; font-size: 17px; }
 .contract-card .eyebrow { font-size: 10px; color: var(--brand); letter-spacing: .16em; }
 .contract-facts { display: grid; grid-template-columns: 1.2fr 1.5fr .65fr .9fr; gap: 14px; margin: 20px 0 0; padding: 15px 0; border-block: 1px solid var(--line); }

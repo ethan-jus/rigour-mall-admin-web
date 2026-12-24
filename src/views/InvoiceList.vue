@@ -319,8 +319,7 @@ onMounted(() => load())
 
     <InvoiceRedDialog v-if="reversal && canReadReversals" :row="reversal.row" @close="reversal = undefined"
       @changed="load(table?.page)" />
-    <InvoiceDialog v-if="selected" :key="selected.requestNo + ':' + selected.mode" v-bind="selected" allow-change
-      @change="selected = { ...selected, mode: $event }" :stage="status" :labels="labels" @saved="saved" @close="closeDetail">
+    <InvoiceDialog v-if="selected" :key="selected.requestNo + ':' + selected.mode" v-bind="selected" :stage="status" :labels="labels" @saved="saved" @close="closeDetail">
       <template #related="{ row }">
         <InvoiceRelations detail :row="row" :opening-order="openingOrder" @order="openOrder" @payable="openPayable" />
       </template>

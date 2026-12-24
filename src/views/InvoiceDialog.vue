@@ -23,10 +23,9 @@ const props = withDefaults(defineProps<{
   stage?: InvoiceStage
   labels?: InvoiceLabels
   payable?: Payable
-  allowChange?: boolean
   mode?: 'view' | 'edit' | 'upload' | 'delete'
 }>(), { mode: 'view' })
-const emit = defineEmits<{ close: []; saved: []; change: [mode: 'edit' | 'upload'] }>()
+const emit = defineEmits<{ close: []; saved: [] }>()
 const labels = shallowRef(props.labels ?? invoiceLabels({}))
 const row = shallowRef<InvoiceDetail>()
 const edit = ref<InvoiceEdit>()
@@ -78,12 +77,6 @@ const canPreview = computed(() => canReadFiles.value && !!row.value?.files?.leng
 const currentFile = computed(() => {
   const current = canPreview.value ? row.value?.files.filter(item => item.current) : undefined
   return current?.length === 1 ? current[0] : undefined
-})
-const changeMode = computed(() => {
-  const entry = row.value
-  if (!viewing.value || !props.allowChange || !entry) return
-  if (canOperateInvoice(entry, 'invoicePending.edit', can)) return 'edit'
-  if (canOperateInvoice(entry, 'invoiceDone.replace', can)) return 'upload'
 })
 const heading = computed(() => {
   const entry = row.value
@@ -292,8 +285,6 @@ onMounted(readDetail)
       <span v-if="(viewing || mode === 'edit') && allowed && row" class="note footer-note">记录 ID：{{ row.requestNo }}</span>
       <span v-if="mode === 'upload' && allowed" class="note footer-note">{{ payable ? '发票号码与开票日期以原件为准，未填写时不自动生成。' : '不生成虚构票号、日期或附件' }}</span>
       <button class="btn" type="button" :disabled="action.busy.value" @click="close">{{ mode === 'view' ? '关闭' : '取消' }}</button>
-      <button v-if="changeMode && allowed" class="btn btn-primary" type="button"
-        :title="changeMode === 'upload' ? '替换发票原件，保留旧版本' : '编辑发票申请'" @click="emit('change', changeMode)">编辑该记录</button>
       <button v-if="mode !== 'view' && allowed && !load.error.value" class="btn" type="submit" form="invoice-form"
         :class="mode === 'delete' ? 'btn-danger' : 'btn-primary'"
         :disabled="action.busy.value || stale || (mode === 'upload' && !file)">

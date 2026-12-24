@@ -51,7 +51,7 @@ const { busy, error, run } = useTask()
 const action = useTask()
 const readOnly = computed(() => props.readonly || !!props.source)
 const sourceOrder = readOnly.value ? useSourceOrder(props.orderNo) : undefined
-const mode = ref<OrderMode>(readOnly.value ? 'view' : props.mode ?? 'view')
+const mode = computed<OrderMode>(() => readOnly.value ? 'view' : props.mode ?? 'view')
 const focus = computed(() => detail.value && props.source ? locateSource(detail.value, props.source) : undefined)
 const detailBody = ref<HTMLElement>()
 const savedAfterSaleNo = ref<string>()
@@ -171,13 +171,14 @@ const printable = computed(() => previewOpen.value && canExport.value && !stale.
 watch([canExport, stale, detail], () => { previewOpen.value = false })
 const downloading = ref(false)
 const showSales = computed(() => !readOnly.value && can('orders.priceAdjust') && !!detail.value?.salesDiscount)
-const writable = computed(() => !readOnly.value && !stale.value && !!detail.value?.salesDiscount &&
+const writable = computed(() => editing.value && !stale.value && !!detail.value?.salesDiscount &&
   (detail.value.salesDiscount.eligible || detail.value.salesDiscount.canRestore) &&
   canOpenOrder(mode.value === 'edit' ? 'edit' : 'discount', actions.value, can))
 
-// 售后处理仅在订单查看入口开放，避免刷新时覆盖销售折扣草稿或给其他反查入口增加操作。
+// 详情只读。售后操作复用列表编辑入口，逐项校验原售后权限，和销售调价互斥。
 const saleTarget = shallowRef<SaleTarget>()
-const manageSales = computed(() => afterSaleAccess.value && !editing.value && !stale.value)
+const readSales = computed(() => afterSaleAccess.value && !stale.value && mode.value !== 'discount' && !writable.value)
+const manageSales = computed(() => readSales.value && mode.value === 'edit')
 // 一单可以分批签收。仅用订单进度排除不可能签收的单据，可申请余量由公共售后按实签批次计算。
 const applySource = computed(() => {
   const current = detail.value
@@ -233,9 +234,14 @@ watch(applySource, async (source, _, onCleanup) => {
   }
 })
 const canApply = computed(() => !!applySource.value && checkedSource.value === applySource.value)
-const saleActions = computed(() => manageSales.value
-  ? orderSaleActions(visibleAfterSales.value, can, code => !!staff.value?.permissions[code])
-  : new Map<string, Action[]>())
+const saleActions = computed(() => {
+  if (!readSales.value) return new Map<string, Action[]>()
+  const permitted = orderSaleActions(visibleAfterSales.value, can, code => !!staff.value?.permissions[code])
+  if (!manageSales.value) {
+    for (const [number, ops] of permitted) permitted.set(number, ops.filter(op => op === 'DETAIL'))
+  }
+  return permitted
+})
 
 function saleAllowed(op: Action, no?: string) {
   return op === 'APPLY' ? canApply.value && !no : !!no && saleActions.value.get(no)?.includes(op)
@@ -244,11 +250,6 @@ function saleAllowed(op: Action, no?: string) {
 function openSale(op: Action, no?: string) {
   if (busy.value || action.busy.value || saleTarget.value || !saleAllowed(op, no)) return
   saleTarget.value = { orderNo: props.orderNo, action: op, afterSaleNo: no }
-}
-
-function proceedSale(action: Action) {
-  const target = saleTarget.value
-  if (target?.action === 'DETAIL' && saleAllowed(action, target.afterSaleNo)) saleTarget.value = { ...target, action }
 }
 
 watch(() => saleTarget.value && !saleAllowed(saleTarget.value.action, saleTarget.value.afterSaleNo), revoked => {
@@ -270,7 +271,7 @@ function saleSaved(no: string) {
 }
 
 function refreshAfterSales() {
-  if (!manageSales.value || saleTarget.value || busy.value || action.busy.value || checkingSale.value) return
+  if (!readSales.value || saleTarget.value || busy.value || action.busy.value || checkingSale.value) return
   revealAfterSales.value = true
   emit('refresh')
   void loadDetail()
@@ -317,12 +318,6 @@ function loadDetail() {
     detail.value = current
     stale.value = false
   })
-}
-
-function configureDiscount() {
-  if (editing.value || !writable.value || action.busy.value) return
-  mode.value = 'discount'
-  void loadDetail()
 }
 
 function save(body: OrderPriceAdjustment) {
@@ -597,7 +592,7 @@ onMounted(loadDetail)
         <section class="detail-section after-sales">
           <h3>
             <span class="section-index" aria-hidden="true">05</span>售后信息
-            <span v-if="manageSales" class="sale-actions">
+            <span v-if="readSales" class="sale-actions">
               <button class="btn btn-sm" type="button" :disabled="action.busy.value || checkingSale" @click="refreshAfterSales">
                 {{ applyError ? '重试刷新进度' : '刷新进度' }}
               </button>
@@ -651,8 +646,8 @@ onMounted(loadDetail)
         </section>
       </div>
       <OrderSalesPanel :labels="props.labels"
-        v-if="mode !== 'discount' && showSales" ref="salesPanel" :detail="detail" :editing="editing"
-        :writable="writable" :pending="action.busy.value" @save="save" @configure="configureDiscount"
+        v-if="mode !== 'discount' && showSales" ref="salesPanel" :detail="detail" :editing="writable"
+        :writable="writable" :pending="action.busy.value" @save="save"
       />
       <div class="order-detail-footnote">
         <span aria-hidden="true">i</span>
@@ -663,7 +658,7 @@ onMounted(loadDetail)
       </div>
     </div>
     <template #footer>
-      <small v-if="editing" class="order-detail-id">仅保存本单销售设置，不修改订单商品、原价或历史状态。</small>
+      <small v-if="editing && writable" class="order-detail-id">仅保存本单销售设置，不修改订单商品、原价或历史状态。</small>
       <small v-else class="order-detail-id">订单编号 {{ orderNo }}</small>
       <template v-if="editing">
         <button class="btn" type="button" :disabled="action.busy.value" @click="close">取消</button>
@@ -682,7 +677,7 @@ onMounted(loadDetail)
     @close="closePlan" />
   <OrderPrintPreview v-if="printable" :fields="printable" @close="previewOpen = false" />
   <AfterSaleDialog v-if="saleTarget" :key="saleTarget.action" :target="saleTarget" :order-items="detail?.items"
-    :permitted="saleActions.get(saleTarget.afterSaleNo || '')" @proceed="proceedSale"
+    :permitted="saleTarget.action === 'DETAIL' ? ['DETAIL'] : saleActions.get(saleTarget.afterSaleNo || '')"
     @close="saleTarget = undefined" @saved="saleSaved" />
 </template>
 

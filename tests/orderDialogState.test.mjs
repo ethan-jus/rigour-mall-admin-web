@@ -288,6 +288,30 @@ const salePermissions = {
   'warehouseDetail.afterSaleCheck': 'UNIT', 'warehouseDetail.afterSaleShip': 'UNIT',
 }
 
+test('订单查看即使有全部操作权限也不改价、不预查代申请，售后仅能读取详情', async t => {
+  const calls = []
+  t.mock.method(globalThis, 'fetch', async (url, init) => {
+    calls.push([String(url), init.method ?? 'GET'])
+    return Response.json({
+      order: { orderNo: 'DD1', version: 1, displayStatus: 'COMPLETED', allowedActions: ['VIEW_ORDER', 'EDIT_ORDER', 'SET_SALES_DISCOUNT'] },
+      salesDiscount: { eligible: true },
+      afterSales: [{ afterSaleNo: 'A', allowedActions: ['DETAIL', 'REVIEW', 'WAREHOUSE_CHECK'] }],
+    })
+  })
+  const { state } = await dialog(t, 'OrderDetailDialog', { orderNo: 'DD1', labels: {}, manageAfterSales: true },
+    { ...salePermissions, 'orders.priceAdjust': 'ALL' })
+  await setImmediate()
+  assert(!state.writable && !state.canApply)
+  assert.deepEqual(state.saleActions.get('A'), ['DETAIL'])
+  state.save({ version: 1 })
+  state.openSale('REVIEW', 'A')
+  state.openSale('APPLY')
+  assert.equal(state.saleTarget, undefined)
+  state.openSale('DETAIL', 'A')
+  assert.equal(state.saleTarget.action, 'DETAIL')
+  assert.deepEqual(calls, [['/api/admin/v1/trade/orders/DD1', 'GET']])
+})
+
 test('单仓刷新会话时按员工与实际权限范围销毁旧售后弹窗，无关权限变更保留现场', async t => {
   const signed = { no: 'PS1', orderNo: 'DD1', lineId: '2', status: 'UNVERIFIED', qty: 2, signedQty: 2, applicableQty: 1 }
   const record = { no: 'A1', orderNo: 'DD1', lineId: '3', status: 'AFTERSALE', afterSale: { allowedActions: ['DETAIL'] } }
@@ -368,7 +392,7 @@ test('单仓刷新会话时按员工与实际权限范围销毁旧售后弹窗�
   assert.equal(count, 7)
 })
 
-test('仅订单查看入口接入售后。旧接口、非唯一单号和缺失权限不得按订单状态推断办理动作', async t => {
+test('订单查看只查售后，编辑逐单校验权限，旧接口和非唯一单号均不允许操作', async t => {
   const afterSales = [
     { afterSaleNo: 'A', status: 'PENDING_REVIEW' },
     { afterSaleNo: 'B', allowedActions: ['DETAIL', 'APPLY', 'CLOSE', 'RETURN_SHIP', 'REVIEW', 'REVIEW'] },
@@ -387,6 +411,11 @@ test('仅订单查看入口接入售后。旧接口、非唯一单号和缺失�
   inputs.manageAfterSales = true
   await nextTick()
   assert.deepEqual(state.refunds, refunds)
+  assert.deepEqual(Object.fromEntries(state.saleActions), { A: [], B: ['DETAIL'], C: ['DETAIL'], D: [] })
+  state.openSale('REVIEW', 'B')
+  assert.equal(state.saleTarget, undefined)
+  inputs.mode = 'edit'
+  await nextTick()
   assert.deepEqual(Object.fromEntries(state.saleActions), {
     A: [], B: ['DETAIL', 'REVIEW'], C: ['DETAIL', 'WAREHOUSE_CHECK', 'EXCHANGE_SHIP'], D: [],
   })
@@ -410,10 +439,12 @@ test('仅订单查看入口接入售后。旧接口、非唯一单号和缺失�
     inputs[flag] = false
   }
   await nextTick()
-  state.mode = 'edit'
+  inputs.mode = 'discount'
+  await nextTick()
   assert(!state.canApply)
   assert.equal(state.saleActions.size, 0)
-  state.mode = 'view'
+  inputs.mode = 'view'
+  await nextTick()
   session.staff.value.permissions['orders.afterSale'] = 'UNIT'
   assert(!state.canApply)
   assert.equal(state.saleActions.size, 0)
@@ -430,7 +461,7 @@ test('未放行、已取消、待出库、无权限和无实签余量均不显�
     return Response.json({ orderNo: 'DD1', items: [{ receiptId: '1', itemKind: 'SALE', signedQty: 1, available }] })
   })
   const { state, session } = await dialog(t, 'OrderDetailDialog', {
-    orderNo: 'DD1', manageAfterSales: true, labels: {},
+    orderNo: 'DD1', manageAfterSales: true, mode: 'edit', labels: {},
   }, { ...salePermissions })
   await setImmediate()
   const order = state.detail.order
@@ -470,7 +501,7 @@ test('权限撤回后旧的实签余量不能重新开放代申请，刷新失�
     throw new TypeError('fetch failed')
   })
   const { state, session } = await dialog(t, 'OrderDetailDialog', {
-    orderNo: 'DD1', manageAfterSales: true, labels: {},
+    orderNo: 'DD1', manageAfterSales: true, mode: 'edit', labels: {},
   }, { ...salePermissions })
   await setImmediate()
   delete session.staff.value.permissions['orders.afterSaleApply']
@@ -501,7 +532,7 @@ test('订单售后预查区分空余量、临时错误和可办理，重复刷�
   t.mock.method(globalThis, 'fetch', async path => path.endsWith('/options')
     ? replies[options++]() : Response.json(current))
   const { state } = await dialog(t, 'OrderDetailDialog', {
-    orderNo: 'DD1', manageAfterSales: true, labels: {}, onRefresh: () => refreshed++,
+    orderNo: 'DD1', manageAfterSales: true, mode: 'edit', labels: {}, onRefresh: () => refreshed++,
   }, { ...salePermissions })
   await setImmediate()
   assert.match(state.applyNotice, /未找到本单可申请/)
@@ -545,7 +576,7 @@ test('订单代申请防止缺失、超量和重复的签收行，已打开的�
   t.mock.method(globalThis, 'fetch', async path => Response.json(path.endsWith('/options')
     ? { orderNo: 'DD1', items } : { order: { orderNo: 'DD1', displayStatus: 'COMPLETED', allowedActions: ['VIEW_ORDER'] } }))
   const { state, session } = await dialog(t, 'OrderDetailDialog', {
-    orderNo: 'DD1', manageAfterSales: true, labels: {}, onClose: () => closed++, onSaved: () => saved++,
+    orderNo: 'DD1', manageAfterSales: true, mode: 'edit', labels: {}, onClose: () => closed++, onSaved: () => saved++,
   }, { ...salePermissions })
   await setImmediate()
   assert(!state.canApply && state.applyError)
@@ -602,7 +633,7 @@ test('订单代申请仅用可申请实签批次，赠品换货连点只申请�
     })
   })
   const { state } = await dialog(t, 'OrderDetailDialog', {
-    orderNo: 'DD1', labels: {}, manageAfterSales: true, onSaved: () => saved++,
+    orderNo: 'DD1', labels: {}, manageAfterSales: true, mode: 'edit', onSaved: () => saved++,
   }, salePermissions)
   await setImmediate()
   state.openSale('APPLY')
@@ -756,7 +787,7 @@ test('审核冲突锁定旧表单，不自动重试或触发成功；关闭后�
     })
   })
   const { state } = await dialog(t, 'OrderDetailDialog', {
-    orderNo: 'DD1', labels: {}, manageAfterSales: true, focusPendingReview: true,
+    orderNo: 'DD1', labels: {}, manageAfterSales: true, mode: 'edit', focusPendingReview: true,
     onRefresh: () => refreshed++, onSaved: () => saved++,
   }, salePermissions)
   await setImmediate()

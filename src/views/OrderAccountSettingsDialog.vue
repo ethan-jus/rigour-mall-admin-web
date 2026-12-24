@@ -344,7 +344,7 @@ onMounted(load)
       <p v-if="saved" class="status">当前生效配置 · 版本 {{ saved.version }}{{ tab === 'risk' && !risk?.basisConfirmed ? ' · 计算口径待业务确认' : '' }}</p>
     </template>
     <template #footer>
-      <span class="hint">{{ tab === 'risk' ? '风险配置不延长账期' : tab === 'rules' ? '保存不改历史成交价和已授信额度' : contracts?.hint }}</span>
+      <span class="hint" :class="{ payment: tab === 'rules' }">{{ tab === 'risk' ? '风险配置不延长账期' : tab === 'rules' ? '保存后生效 · 历史订单不追改' : contracts?.hint }}</span>
       <button class="btn" :disabled="locked" @click="close">{{ tab === 'contracts' ? '关闭' : '取消' }}</button>
       <template v-if="tab === 'contracts' && can('orders.contractTemplates')">
         <button class="btn btn-soft" :disabled="!contracts?.canConfirm" @click="contracts?.confirmTemplate()">{{ contracts?.saving === 'confirm' ? '正在确认…' : '确认（保存待生效）' }}</button>
@@ -431,10 +431,12 @@ input[type="checkbox"], input[type="radio"] { width: 15px; height: 15px; margin:
 .risk-flow span { padding: 7px 10px; background: var(--surface-2); border-radius: 7px; }
 .risk-flow .legal-step { color: var(--danger); }
 .hint { margin-right: auto; }
+.status { font-size: 11px; margin: 16px 0; }
+.hint.payment { font-size: 12px; }
 .changes { padding-left: 20px; font-size: 13px; line-height: 1.9; overflow-wrap: anywhere; }
 button:disabled { cursor: not-allowed; opacity: .6; }
 .danger, [role="alert"] { color: var(--danger); }
 [role="status"] { color: var(--success); }
 @media (max-width:1000px) { .cards { grid-template-columns: repeat(2,minmax(0,1fr)); } .legal { grid-column: 1/-1; } }
-@media (max-width:650px) { .cards, .pair, .mall-rule-grid { grid-template-columns: 1fr; } .policy-tab { min-width: 0; padding-inline: 3px; font-size: 11px; white-space: normal; } .policy-tabs { width: 100%; gap: 2px; } .intro, .toolbar { flex-wrap: wrap; } .hint { display: none; } }
+@media (max-width:650px) { .cards, .pair, .mall-rule-grid { grid-template-columns: 1fr; } .policy-tab { min-width: 0; padding-inline: 3px; font-size: 11px; white-space: normal; } .policy-tabs { width: 100%; gap: 2px; } .intro, .toolbar { flex-wrap: wrap; } .hint:not(.payment) { display: none; } .hint.payment { font-size: 11px; line-height: 1.4; min-width: 0; } }
 </style>
