@@ -214,8 +214,8 @@ onMounted(load)
               <input id="ptCashDiscount" type="number" inputmode="decimal" :min="keepingLegacyDiscount ? 0.01 : 1" max="10"
                 :step="keepingLegacyDiscount ? 'any' : '0.1'" required :value="pricing.cashDiscount"
                 aria-describedby="ptCashNote" @input="pricing.cashDiscount = ($event.target as HTMLInputElement).value" />
-              <small id="ptCashNote">现金支付到手价折扣，1至10折，步长0.1。账期订单不叠加现金折扣。<template v-if="pricing.cashDiscountEnabled">改动随底部保存生效。</template>
-                <strong v-else>折扣未启用。仅修改折数不会生效，请勾选「启用基础现金折扣」并保存。</strong>
+              <small id="ptCashNote">现金支付到手价折扣，1至10折。账期订单不叠加现金折扣。<template v-if="pricing.cashDiscountEnabled">改动随底部保存生效。</template>
+                <strong v-else>当前未启用基础现金折扣，保存折数不会自动启用。</strong>
                 <span v-if="keepingLegacyDiscount">当前保留历史折扣 {{ saved.cashDiscount }} 折，修改其他设置不会改变此值。</span>
               </small>
             </div>
@@ -225,17 +225,6 @@ onMounted(load)
                 :value="pricing.remindDays" aria-describedby="ptRemindNote"
                 @input="pricing.remindDays = ($event.target as HTMLInputElement).value" />
               <small id="ptRemindNote">账期到期前提醒天数，0表示不提前提醒，最长30天。改动随底部保存生效。</small>
-            </div>
-          </div>
-          <div class="reference mall-rule-grid">
-            <div class="form-item">
-              <label><input v-model="pricing.cashDiscountEnabled" type="checkbox" />启用基础现金折扣</label>
-              <small>10 折为原价。启用后与俱乐部等级优惠择优，不叠加。</small>
-            </div>
-            <div class="form-item">
-              <label for="ptAccountLimit">单俱乐部账期额度（元）</label>
-              <input id="ptAccountLimit" v-model="pricing.accountLimit" inputmode="decimal" aria-label="单俱乐部账期额度" />
-              <small>仅用于新增授信的默认额度，不自动授信，已有授信保持不变。</small>
             </div>
           </div>
           <p v-if="preview.error" role="alert">{{ preview.error }}</p>
@@ -375,7 +364,7 @@ header > :last-child { flex-shrink: 0; }
 .mall-rules h4::before { content: ''; width: 4px; height: 15px; border-radius: 4px; background: var(--brand); }
 .mall-rule-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px; }
 .mall-rule-grid .form-item { align-content: start; }
-.mall-rule-grid input:not([type=checkbox]) { font-size: 14px; max-width: 220px; }
+.mall-rule-grid input { font-size: 14px; max-width: 220px; }
 .mall-rule-grid small { margin-top: 9px; }
 .mall-rule-grid small span { display: block; color: var(--brand-ink); }
 .intro { align-items: flex-start; gap: 22px; padding: 18px 20px; margin-bottom: 18px; }
