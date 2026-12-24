@@ -164,9 +164,9 @@ test('原型8当前商城规则只有基础现金折扣和到期提醒，预览�
   assert.equal(html.match(/保存支付与账期/g).length, 1)
   assert.match(html, /当前生效配置 · 版本 3.*保存后生效 · 历史订单不追改.*取消.*保存支付与账期/s)
   assert.doesNotMatch(html, /仅当前离线会话/)
-  assert.match(card, /当前未启用基础现金折扣，保存折数不会自动启用/)
+  assert.match(card, /当前未启用，重新输入折数并保存后生效/)
   rules.cashDiscountEnabled = true
-  assert.doesNotMatch(await render(), /保存折数不会自动启用/)
+  assert.doesNotMatch(await render(), /重新输入折数并保存后生效/)
   rules.cashDiscount = 8.27
   assert.match(await render(), /value="8.27".*保留历史折扣 8.27 折/s)
   rules.modes.push({ name: '30天账期', termCode: 'CREDIT30', days: 30, enabled: true, templateCode: 'T30' })

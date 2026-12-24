@@ -1263,3 +1263,47 @@ test('模板参考须同时有全局订单和模板权限，撤权、关闭、�
   assert.equal(state.referenceError, '')
   assert(calls.at(-1).url.endsWith('/B/contract'))
 })
+
+test('支付与账期仅在主动输入折数后同步基础折扣，旧值关闭时单改提醒不会启用', async t => {
+  const current = { version: 9, defaultTermCode: 'CASH', cashDiscountEnabled: false, cashDiscount: 8,
+    accountLimit: 50000, remindDays: 3, risk: {}, modes: [{ termCode: 'CASH', name: '现金支付', days: 0, enabled: true }] }
+  const writes = []
+  t.mock.method(globalThis, 'fetch', async (url, init) => {
+    assert.match(url, /credit\/account-rules$/)
+    if (init.method === 'PUT') {
+      const body = JSON.parse(init.body)
+      writes.push(body)
+      Object.assign(current, body, { version: body.version + 1 })
+    }
+    return Response.json(current)
+  })
+  const { state } = await dialog(t, 'OrderAccountSettingsDialog', { labels: {} },
+    { orders: 'ALL', 'orders.accountRules': 'ALL' })
+  await setImmediate()
+  async function save(rate, enabled, days) {
+    const count = writes.length
+    state.save()
+    await setImmediate()
+    assert.equal(writes.length, count + 1)
+    const body = writes[count]
+    assert.deepEqual([body.version, body.cashDiscount, body.cashDiscountEnabled, body.remindDays, body.accountLimit],
+      [9 + count, rate, enabled, days, 50000])
+    assert.equal(state.pricing.cashDiscountEnabled, enabled)
+  }
+  state.pricing.remindDays = '0'
+  await save(8, false, 0)
+  state.editCashDiscount('8')
+  assert.ok(state.changes.length)
+  await save(8, true, 0)
+  state.pricing.remindDays = '3'
+  await save(8, true, 3)
+  state.editCashDiscount('10')
+  await save(10, false, 3)
+  state.editCashDiscount('8.3')
+  await save(8.3, true, 3)
+  state.resetModes({ ...current, cashDiscount: 8.27, cashDiscountEnabled: false })
+  state.saved = { ...current, cashDiscount: 8.27, cashDiscountEnabled: false }
+  state.editCashDiscount('8.2')
+  state.editCashDiscount('8.27')
+  await save(8.27, false, 3)
+})

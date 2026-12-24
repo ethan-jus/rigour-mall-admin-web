@@ -61,6 +61,15 @@ function resetModes(value: AccountRules) {
   preferred.value = modes.value.findIndex(row => row.termCode === value.defaultTermCode)
 }
 
+// 只有主动输入折数才设置基础优惠。回显、修改提醒和保存其他档位不能启用历史折扣。
+function editCashDiscount(value: string) {
+  const draft = pricing.value
+  if (!draft || !saved.value) return
+  draft.cashDiscount = value
+  const rate = Number(value)
+  draft.cashDiscountEnabled = isCashDiscountStep(rate) ? rate < 10 : saved.value.cashDiscountEnabled
+}
+
 function title(mode: TermOption) {
   return baseTerm(mode.termCode) ? props.labels.creditRuleType[mode.termCode!] || mode.name : mode.name
 }
@@ -213,9 +222,10 @@ onMounted(load)
               <label for="ptCashDiscount">基础现金折扣（折）</label>
               <input id="ptCashDiscount" type="number" inputmode="decimal" :min="keepingLegacyDiscount ? 0.01 : 1" max="10"
                 :step="keepingLegacyDiscount ? 'any' : '0.1'" required :value="pricing.cashDiscount"
-                aria-describedby="ptCashNote" @input="pricing.cashDiscount = ($event.target as HTMLInputElement).value" />
-              <small id="ptCashNote">现金支付到手价折扣，1至10折。账期订单不叠加现金折扣。<template v-if="pricing.cashDiscountEnabled">改动随底部保存生效。</template>
-                <strong v-else>当前未启用基础现金折扣，保存折数不会自动启用。</strong>
+                aria-describedby="ptCashNote" @input="editCashDiscount(($event.target as HTMLInputElement).value)" />
+              <small id="ptCashNote">现金支付到手价折扣，1至10折，10折不打折。账期订单不叠加现金折扣。
+                <strong v-if="!pricing.cashDiscountEnabled && Number(pricing.cashDiscount) < 10 && !keepingLegacyDiscount">当前未启用，重新输入折数并保存后生效。</strong>
+                <template v-else>改动随底部保存生效。</template>
                 <span v-if="keepingLegacyDiscount">当前保留历史折扣 {{ saved.cashDiscount }} 折，修改其他设置不会改变此值。</span>
               </small>
             </div>
