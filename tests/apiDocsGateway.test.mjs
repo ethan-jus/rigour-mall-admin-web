@@ -9,10 +9,11 @@ test('开发网关将 Knife4j、Swagger UI 和定义转发到 API，不扩大其
   assert.ok(route)
   const pattern = new RegExp(route[1])
   for (const path of ['/doc.html', '/webjars/knife4j/5/_next/static/chunks/app.js',
-    '/v3/api-docs', '/v3/api-docs/swagger-config', '/swagger-ui.html', '/swagger-ui/index.html']) {
+    '/v3/api-docs', '/v3/api-docs/swagger-config', '/v3/api-docs/admin', '/v3/api-docs/mini',
+    '/swagger-ui.html', '/swagger-ui/index.html']) {
     assert.match(path, pattern)
   }
-  for (const path of ['/doc.html.bak', '/webjars/other/app.js', '/v3/api-docs-extra', '/api/admin/v1/auth/me']) {
+  for (const path of ['/doc.html.bak', '/webjars/other/app.js', '/v3/api-docs-extra', '/v3/api-docs/unknown', '/v3/api-docs/admin/private', '/api/admin/v1/auth/me']) {
     assert.doesNotMatch(path, pattern)
   }
   assert.match(route[2], /proxy_pass http:\/\/mall_api;/)
