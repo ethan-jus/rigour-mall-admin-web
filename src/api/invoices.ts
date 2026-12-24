@@ -350,6 +350,8 @@ export interface ReversalRecord {
   reopenedRequestNo: string | null
   reopenedStatus: string | null
   latest: boolean
+  reopenAmount: FinanceMoney | null
+  noReissueNeeded: boolean
 }
 
 export function reversalHistory(keyword: string, page: number) {
@@ -363,6 +365,7 @@ export function reversalFile(redNo: string, original: boolean) {
 
 export function canReopen(record: ReversalRecord, can: (code: string) => boolean) {
   return can('invoiceDone') && can('invoiceDone.reopen') && record.latest === true
+    && record.reopenAmount != null && !record.noReissueNeeded && positiveCents(record.reopenAmount) <= positiveCents(record.totalAmount)
     && record.reopenedRequestNo == null && !record.reopenedStatus
     && positiveCents(record.credited) === positiveCents(record.totalAmount)
 }

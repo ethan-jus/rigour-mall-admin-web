@@ -365,10 +365,10 @@ test('编辑税率保留未填写原值，字典没有 0% 时不能新增该值�
 
 test('仅最后一笔全冲记录可以重开，新申请待开、已开或撤销均不会重启旧申请', async () => {
   const { canReopen } = await import('../src/api/invoices.ts')
-  const row = { latest: true, credited: '18.80', totalAmount: 18.8, reopenedRequestNo: null, reopenedStatus: null }
+  const row = { latest: true, reopenAmount: 17.8, noReissueNeeded: false, credited: '18.80', totalAmount: 18.8, reopenedRequestNo: null, reopenedStatus: null }
   assert.equal(canReopen(row, () => true), true)
   assert.equal(canReopen(row, code => code !== 'invoiceDone.reopen'), false)
-  for (const patch of [{ latest: false }, { credited: '18.79' }, { credited: '18.81' }, { reopenedRequestNo: 'KP1' },
+  for (const patch of [{ latest: false }, { noReissueNeeded: true }, { reopenAmount: null }, { credited: '18.79' }, { credited: '18.81' }, { reopenedRequestNo: 'KP1' },
     ...['PENDING', 'ISSUED', 'CANCELLED'].map(reopenedStatus => ({ reopenedStatus }))]) {
     assert.equal(canReopen({ ...row, ...patch }, () => true), false)
   }

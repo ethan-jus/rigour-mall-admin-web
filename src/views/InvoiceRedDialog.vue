@@ -85,7 +85,7 @@ function reopen() {
       <div class="span"><InvoiceFilePicker v-model="file" :images-only="false" :disabled="busy" /></div>
     </form>
     <div v-else-if="selected" class="summary">
-      订单 {{ selected.orderNo }} 的原发票 {{ selected.printedNo }} 已全额红冲。确认按当前可开票净额生成待开票申请？
+      订单 {{ selected.orderNo }} 的原发票 {{ selected.printedNo }} 已全额红冲。当前可开票金额 {{ money(selected.reopenAmount) }}，确认生成待开票申请？
     </div>
     <template v-else>
       <form class="search" @submit.prevent="load()">
@@ -98,7 +98,8 @@ function reopen() {
         <p>订单号 {{ item.orderNo }}　原申请单 {{ item.requestNo }}　原发票 {{ item.printedNo }}</p>
         <p>累计红冲 {{ money(item.credited) }} / {{ money(item.totalAmount) }}　红冲原因 {{ item.reason || '—' }}</p>
         <footer>
-          <span v-if="item.reopenedRequestNo">
+          <span v-if="item.noReissueNeeded">可开票金额为 ¥0.00，无需重开</span>
+          <span v-else-if="item.reopenedRequestNo">
             {{ item.reopenedStatus === 'ISSUED' ? '已开票' : item.reopenedStatus === 'PENDING' ? '待开票' :
               item.reopenedStatus === 'CANCELLED' ? '已撤销' : '关联申请' }} · {{ item.reopenedRequestNo }}
           </span>
