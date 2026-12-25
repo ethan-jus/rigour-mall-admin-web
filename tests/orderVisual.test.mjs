@@ -265,6 +265,15 @@ test('实际订单弹窗结构、合同操作与页脚按交易类型、单据�
   current = detail
   const previewGrants = { ...grants, 'orders.contractTemplates': 'ALL' }
   assert.doesNotMatch(await render(previewGrants), /查看当前模板|当前模板预览/)
+  snapshot = { ...contract, sealUrl: 'https://example.invalid/frozen' }
+  const withSeal = await render(previewGrants)
+  assert.match(withSeal, /甲方手写签名.*test-signature.*乙方电子章.*https:\/\/example.invalid\/frozen.*查看合同/s)
+  assert.doesNotMatch(await render(grants), /example.invalid\/frozen/)
+  snapshot = { ...contract, hasSignature: false, signatureUrl: null }
+  const missing = await render(previewGrants)
+  assert.match(missing, /签署原件缺档.*查看当前模板（仅供参考）/s)
+  assert.doesNotMatch(missing, /甲方手写签名|<img[^>]+example.invalid|模拟客户手签/)
+  assert.doesNotMatch(await render(grants), /查看当前模板（仅供参考）/)
   snapshot = null
   const denied = await render(grants)
   assert.match(denied, /合同缺档.*无权查看当前合同模板/s)
@@ -273,7 +282,8 @@ test('实际订单弹窗结构、合同操作与页脚按交易类型、单据�
   const preview = (await render(previewGrants, {}, true)).match(/<dialog[^>]*当前模板预览[\s\S]*?<\/dialog>/)?.[0]
   assert(preview)
   assert.match(preview, /仅供参考.*不能作为订单合同或签署凭据.*CT-OLD.*第 3 版.*原关联模板.*&lt;b&gt;只读正文&lt;\/b&gt; {{orderNo}}.*返回订单/s)
-  assert.doesNotMatch(preview, /签名|手签|下载|打印|签署原件|电子章|test-signature|example.invalid|<a |<img|<iframe/)
+  assert.match(preview, /乙方电子章.*<img[^>]+example.invalid\/seal[^>]+当前模板电子章，仅供参考/s)
+  assert.doesNotMatch(preview, /签名|手签|下载|打印|签署原件|test-signature|<a |<iframe/)
   const reads = contractReads
   assert.doesNotMatch(await render(grants, { readonly: true }), /contract-card|电子合同/)
   current = { ...detail, order: { ...detail.order, settlementMode: 'CASH' } }

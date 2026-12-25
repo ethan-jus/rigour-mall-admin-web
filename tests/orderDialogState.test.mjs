@@ -1120,7 +1120,7 @@ test('合同缺档需显式预览，只按本单留存编码读取唯一生效�
     ['/api/admin/v1/contract/templates', 'GET'],
   ])
   assert.deepEqual({ ...state.reference }, {
-    templateCode: 'CT-OLD', title: '参考模板', versionNo: 7, content: '模板原文 {{orderNo}}',
+    templateCode: 'CT-OLD', title: '参考模板', versionNo: 7, content: '模板原文 {{orderNo}}', sealUrl: activeReference.active.sealUrl, hasSeal: true,
   })
   assert.equal(state.contract, undefined)
   state.output('download')
@@ -1130,6 +1130,44 @@ test('合同缺档需显式预览，只按本单留存编码读取唯一生效�
   state.closeReference()
   assert.equal(state.reference, undefined)
   assert.equal(state.error, '订单未留存独立合同')
+})
+
+test('有签署记录但缺原件和手签时可单独核对当前章，不能替代历史章或输出参考模板', async t => {
+  const archive = { orderNo: 'DD1', contractNo: 'HT1', templateCode: 'CT-OLD', versionNo: 2,
+    status: 'SIGNED', content: '本单原文', hasSignature: false }
+  let current = activeReference.active
+  const requests = []
+  t.mock.method(globalThis, 'fetch', async url => {
+    requests.push(url)
+    return Response.json(url.endsWith('/contract') ? archive : [{ ...activeReference, active: current }])
+  })
+  const { state, session } = await dialog(t, 'OrderContractDialog', {
+    orderNo: 'DD1', embedded: true, labels: {}, allowExport: true,
+  }, templateAccess)
+  await setImmediate()
+  assert.equal(state.missingEvidence, true)
+  assert.equal(requests.length, 1)
+  await state.previewReference()
+  assert.equal(state.reference.sealUrl, activeReference.active.sealUrl)
+  assert.equal(state.sealUrl, '')
+  assert.deepEqual({ ...state.contract }, archive)
+  state.output('print')
+  assert.equal(state.printDocument, '')
+  state.referenceSealFailed = true
+  state.closeReference()
+  current = { ...current, sealUrl: 'http://invalid.test/current' }
+  await state.previewReference()
+  assert.equal(state.referenceSealFailed, false)
+  assert.equal(state.reference.sealUrl, '')
+  assert.equal(state.reference.hasSeal, true)
+  session.staff.value.permissions = { orders: 'ALL' }
+  await nextTick()
+  assert.equal(state.reference, undefined)
+  await state.previewReference()
+  assert.equal(requests.length, 3)
+  archive.contractFile = { url: null }
+  await state.load()
+  assert.equal(state.needsReference, false, '链接不可用并不表示原件缺档')
 })
 
 test('原合同缺少正文时只用其模板编码，完整正文、无留存编码、非缺档错误或跨单响应均不查模板', async t => {
