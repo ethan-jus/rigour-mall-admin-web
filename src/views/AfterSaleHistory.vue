@@ -3,7 +3,7 @@ import { actionLabels, delivery, qualities, type Action, type Detail } from '../
 import { stockTime } from '../api/inventory'
 import AfterSaleImages from './AfterSaleImages.vue'
 
-defineProps<{ detail: Detail; lineLabels: Map<string, string> }>()
+defineProps<{ detail: Detail; renew?: (url: string) => Promise<string>; lineLabels: Map<string, string> }>()
 const photoLabels: Partial<Record<Action, string>> = {
   RETURN_SHIP: '退回凭证', WAREHOUSE_CHECK: '核收凭证', EXCHANGE_SHIP: '新商品照片',
 }
@@ -35,7 +35,7 @@ const pastLabels: Partial<Record<Action, string>> = {
         <p v-if="entry.remark && entry.stage !== 'APPLY'" class="note">{{ entry.remark }}</p>
         <template v-if="entry.stage !== 'APPLY' && entry.photos?.length">
           <p>{{ photoLabels[entry.stage] || '办理凭证' }}</p>
-          <AfterSaleImages :title="photoLabels[entry.stage] || '办理凭证'" :urls="entry.photos" />
+          <AfterSaleImages :title="photoLabels[entry.stage] || '办理凭证'" :urls="entry.photos" :renew="renew" />
         </template>
       </li>
     </ol>

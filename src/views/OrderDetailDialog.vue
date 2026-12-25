@@ -9,7 +9,7 @@ import AfterSaleDialog from './AfterSaleDialog.vue'
 import { orderSaleActions } from './orderAfterSales'
 import {
   chipTone, formatDiscountAmount, formatOrderAmount, formatOrderDiscount, formatRefundAmount, invoiceStatusCode, itemPricing, itemReturn, paymentModeLabel,
-  shippingWarehouses, statusText, type OrderLabels,
+  afterSaleLines, shippingWarehouses, statusText, type OrderLabels,
 } from '../api/orderDisplay'
 import { exportOrders, getOrder, saveOrderPrice, type OrderDetail, type OrderPriceAdjustment } from '../api/orders'
 import InvoiceFileActions from './InvoiceFileActions.vue'
@@ -112,18 +112,6 @@ const visibleItems = computed(() => {
     return { item, pricing: itemPricing(item), returned: itemReturn(item), focused, priority: focused ? 0 : hasService ? 1 : 2 }
   }).sort((a, b) => a.priority - b.priority)
 })
-const moneyRows = computed(() => {
-  const amount = detail.value?.amounts
-  const receivable = detail.value?.receivable
-  return [
-    { label: '商品总额', value: amount?.goodsAmount },
-    { label: '优惠金额', value: amount?.discountAmount, discount: true },
-    { label: '运费', value: amount?.freightAmount },
-    { label: '已收金额', value: receivable?.receivedAmount ?? amount?.receivedAmount },
-    { label: '应付金额', value: amount?.payableAmount, primary: true },
-    { label: '未收金额', value: receivable?.outstandingAmount ?? amount?.outstandingAmount },
-  ]
-})
 // 订单列表及财务反查共用本单只读范围。仓库来源继续按原入口裁剪。
 const orderFacts = computed(() => !props.supply && !props.source && !stale.value && can('orders') &&
   detail.value?.order.orderNo === props.orderNo &&
@@ -133,6 +121,51 @@ const showRefundTotals = computed(() => {
   const payment = detail.value?.payment
   return orderFacts.value && !!payment && (refunds.value.length > 0 || !!payment.refundNo ||
     (!!payment.refundStatus && payment.refundStatus !== 'NOT_REQUIRED'))
+})
+type MoneyRow = { label: string; value?: number | null; discount?: boolean; refund?: boolean; primary?: boolean }
+const moneyRows = computed<MoneyRow[]>(() => {
+  const amount = detail.value?.amounts
+  const receivable = detail.value?.receivable
+  if (!orderFacts.value) return [
+    { label: '商品总额', value: amount?.goodsAmount },
+    { label: '优惠金额', value: amount?.discountAmount, discount: true },
+    { label: '运费', value: amount?.freightAmount },
+    { label: '已收金额', value: receivable?.receivedAmount ?? amount?.receivedAmount },
+    { label: '应付金额', value: amount?.payableAmount, primary: true },
+    { label: '未收金额', value: receivable?.outstandingAmount ?? amount?.outstandingAmount },
+  ]
+  const payment = detail.value?.payment
+  const rows: MoneyRow[] = []
+  const paid = receivable?.receivedAmount ?? amount?.receivedAmount
+  const due = amount?.payableAmount
+  const outstanding = receivable?.outstandingAmount ?? amount?.outstandingAmount
+  const adjusted = receivable?.adjustedAmount
+  const positive = (n?: number | null) => n != null && n > 0
+  if (positive(amount?.discountAmount) || positive(amount?.freightAmount) || amount?.goodsAmount !== due) {
+    rows.push({ label: '商品总额', value: amount?.goodsAmount })
+  }
+  if (positive(amount?.discountAmount)) rows.push({ label: '优惠金额', value: amount?.discountAmount, discount: true })
+  if (positive(amount?.freightAmount)) rows.push({ label: '运费', value: amount?.freightAmount })
+  const payable: MoneyRow = { label: '应付金额', value: due }
+  rows.push(payable)
+  if (paid == null || paid !== due) rows.push({ label: '已收金额', value: paid })
+  if (detail.value?.order.settlementMode === 'CREDIT' && positive(adjusted)) {
+    rows.push({ label: '账期冲减', value: adjusted })
+  }
+  // 只展示后端已核对的退款合计。旧单汇总不明时保留占位，不拿应付或红冲金额推算。
+  const refunded = payment?.refundedAmount
+  const pending = payment?.refundingAmount
+  const showNet = positive(refunded) || (showRefundTotals.value && refunded == null)
+  if (showNet) rows.push({ label: '已退金额', value: refunded, refund: positive(refunded) })
+  if (positive(pending) || (showRefundTotals.value && pending == null && payment?.refundStatus === 'PROCESSING')) {
+    rows.push({ label: '退款中金额', value: pending })
+  }
+  const unpaid = positive(outstanding) && receivable?.status !== 'CLOSED' && detail.value?.order.paymentStatus !== 'CANCELED'
+  if (showNet) rows.push({ label: '净实收', value: payment?.netReceivedAmount, primary: !unpaid })
+  if (unpaid) rows.push({ label: '未收金额', value: outstanding, primary: true })
+  else if (outstanding == null && !showNet && paid == null) rows.push({ label: '未收金额', value: outstanding })
+  payable.primary = !showNet && !unpaid
+  return rows
 })
 const paymentFacts = computed(() => {
   const order = detail.value?.order
@@ -430,7 +463,7 @@ onMounted(loadDetail)
           <dl class="amount-summary" aria-label="金额汇总">
             <div v-for="row in moneyRows" :key="row.label" :class="{ 'summary-total': row.primary }">
               <dt>{{ row.label }}</dt>
-              <dd :class="{ cut: row.discount }">{{ row.discount ? formatDiscountAmount(row.value) : formatOrderAmount(row.value) }}</dd>
+              <dd :class="{ cut: row.discount || row.refund }">{{ row.discount ? formatDiscountAmount(row.value) : formatOrderAmount(row.value) }}</dd>
             </div>
           </dl>
         </div>
@@ -461,11 +494,6 @@ onMounted(loadDetail)
             </div>
             <div v-if="detail.order.paymentWarning?.trim()"><dt>收款说明</dt><dd>{{ detail.order.paymentWarning }}</dd></div>
             <div v-if="deferred"><dt>账期到期日</dt><dd>{{ formatCatalogTime(detail.payment?.dueAt ?? detail.receivable?.dueAt).split(' ')[0] }}</dd></div>
-            <template v-if="showRefundTotals">
-              <div><dt>已退金额</dt><dd>{{ formatOrderAmount(detail.payment?.refundedAmount) }}</dd></div>
-              <div><dt>退款中金额</dt><dd>{{ formatOrderAmount(detail.payment?.refundingAmount) }}</dd></div>
-              <div><dt>净实收</dt><dd>{{ formatOrderAmount(detail.payment?.netReceivedAmount) }}</dd></div>
-            </template>
             <div v-if="detail.payment?.refundNo && !refunds.length"><dt>退款单号</dt><dd>{{ detail.payment.refundNo }}</dd></div>
           </dl>
           <template v-if="refunds.length">
@@ -565,7 +593,7 @@ onMounted(loadDetail)
                   <span class="chip" :class="chipTone(row.status)">{{ statusText(props.labels.afterSaleStatus, row.status) }}</span>
                 </header>
                 <dl class="detail-facts">
-                  <div><dt>售后商品</dt><dd>{{ row.goods || '—' }}<template v-if="row.qty != null"> × {{ row.qty }}</template></dd></div>
+                  <div><dt>售后商品</dt><dd v-for="(line, i) in afterSaleLines(row)" :key="i">{{ line }}</dd></div>
                   <div><dt>售后类型</dt><dd>{{ statusText(props.labels.afterSaleType, row.requestedType) }}</dd></div>
                   <div><dt>售后阶段</dt><dd>{{ statusText(props.labels.afterSaleStage, row.stage) }}</dd></div>
                   <div><dt>处理结果</dt><dd>{{ statusText(props.labels.afterSaleResult, row.result) }}</dd></div>
@@ -748,8 +776,9 @@ onMounted(loadDetail)
 .amount-summary > div { display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 6px 0; font-size: 11px; }
 .amount-summary dt { color: var(--text-2); white-space: nowrap; }
 .amount-summary dd { margin: 0; font-weight: 800; text-align: right; overflow-wrap: anywhere; }
-.amount-summary .summary-total { margin: 8px 0; padding: 10px 0; border-block: 1px dashed var(--line-strong); color: var(--brand-ink); font-size: 19px; }
-.summary-total dt { font-size: 12px; font-weight: 700; }
+.amount-summary .summary-total { margin-top: 8px; padding: 10px 0 2px; border-top: 1px dashed var(--line-strong); color: var(--brand-ink); font-size: 19px; }
+.amount-summary .summary-total:first-child { border-top: 0; margin-top: 0; padding-top: 2px; }
+.amount-summary .summary-total dt { color: var(--brand-ink); font-size: 12px; font-weight: 700; }
 .detail-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; align-items: start; }
 .detail-subheading { margin: 12px 0 6px; padding: 0 10px; border-left: 3px solid var(--brand); font-size: 11px; color: var(--text-2); }
 .detail-list { list-style: none; display: grid; padding: 13px; margin: 0; gap: 8px; }

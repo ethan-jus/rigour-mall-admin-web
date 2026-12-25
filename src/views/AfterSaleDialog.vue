@@ -4,7 +4,7 @@ import { clearRequired } from '../fieldValidation'
 import EditorDialog from '../components/EditorDialog.vue'
 import { ApiError, newRequestKey } from '../api/http'
 import { stockTime } from '../api/inventory'
-import { formatOrderAmount } from '../api/orderDisplay'
+import { formatOrderAmount, safeFileUrl } from '../api/orderDisplay'
 import type { OrderDetail } from '../api/orders'
 import type { Sku } from '../api/supply'
 import {
@@ -175,6 +175,29 @@ async function load() {
 }
 onMounted(load)
 
+// 只在订单查看时重读原单；仓库操作和未上传的本地预览保持原流程。
+let refreshing: Promise<Detail> | undefined
+async function renewPhoto(old: string) {
+  const saved = detail.value
+  if (!saved || disposed || target !== props.target || action !== 'DETAIL' || target.warehouseId || !safeFileUrl(old)) return ''
+  const source = new URL(old)
+  const owner = saved.history.find(event => event.photos?.includes(old))
+  if (!owner) return ''
+  refreshing ??= saleDetail(target).finally(() => { refreshing = undefined })
+  const fresh = await refreshing
+  if (disposed || props.target !== target || saved !== detail.value || fresh.version !== saved.version) return ''
+  for (const event of fresh.history) {
+    if (event.stage !== owner.stage || event.itemId !== owner.itemId || event.time !== owner.time) continue
+    for (const value of event.photos ?? []) {
+      if (!safeFileUrl(value)) continue
+      const next = new URL(value)
+      if (next.origin === source.origin && next.pathname === source.pathname) return value
+    }
+  }
+  return ''
+}
+const photoRefresh = action === 'DETAIL' && !target.warehouseId ? renewPhoto : undefined
+
 async function upload(event: Event) {
   const input = event.target as HTMLInputElement
   const files = Array.from(input.files ?? [])
@@ -305,7 +328,7 @@ async function submit() {
           <p v-if="detail.description" class="note">{{ detail.description }}</p>
           <template v-if="feedback?.photos?.length">
             <p class="muted">问题照片</p>
-            <AfterSaleImages title="问题照片" :urls="feedback.photos" />
+            <AfterSaleImages title="问题照片" :urls="feedback.photos" :renew="photoRefresh" />
           </template>
         </div>
         <div v-if="settlement" class="finance">
@@ -398,7 +421,7 @@ async function submit() {
         </form>
         <template v-if="detail">
           <p v-if="target.warehouseId && action === 'DETAIL'" class="guidance">仅展示本仓可见记录。跨仓售后请从订单查看整单。</p>
-          <AfterSaleHistory :detail="detail" :line-labels="lineLabels" />
+          <AfterSaleHistory :detail="detail" :renew="photoRefresh" :line-labels="lineLabels" />
         </template>
       </section>
     </div>

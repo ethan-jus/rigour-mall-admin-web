@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import { formatCatalogTime } from '../api/catalogTime'
-import { shippingWarehouses, statusText, type OrderLabels } from '../api/orderDisplay'
+import { afterSaleLines, shippingWarehouses, statusText, type OrderLabels } from '../api/orderDisplay'
 import type { OrderDetail } from '../api/orders'
 import SupplyPages from '../components/SupplyPages.vue'
 
@@ -85,7 +85,7 @@ const signed = computed(() => props.logistics?.signStatus === 'SIGNED')
           <header><b>售后商品快递</b><small>共 {{ afterSales.length }} 条售后记录</small></header>
           <div v-for="(row, index) in afterSales" :key="row.afterSaleNo + ':' + index">
             <div class="sale-item">
-              <strong>{{ row.goods || '—' }}<template v-if="row.qty != null"> ×{{ row.qty }}</template></strong>
+              <strong v-for="(line, i) in afterSaleLines(row)" :key="i">{{ line }}</strong>
               <span v-if="row.stage">{{ statusText(labels.afterSaleStage, row.stage) }}</span>
               <b v-if="row.result">{{ statusText(labels.afterSaleResult, row.result) }}</b>
               <slot name="review" :number="row.afterSaleNo" />

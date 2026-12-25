@@ -44,6 +44,7 @@ const sealUrl = computed(() => canViewSeal.value && !sealFailed.value ? safeFile
 const sealStatus = computed(() => {
   if (!canViewSeal.value) return '无权单独查看电子章图片'
   if (sealUrl.value) return '使用合同生成时留存的图片'
+  if (contract.value?.sealUnavailable) return '本单电子章暂不可用，请刷新合同'
   if (sealFailed.value || contract.value?.sealUrl) return '加载失败，请刷新合同'
   return '未提供可查看的电子章'
 })
@@ -122,7 +123,52 @@ watch(referenceBlock, reason => {
   if (reason) closeReference()
 })
 
+const originalRead = useOrderRead()
+let pendingTab: Window | undefined
+function cancelOriginal() {
+  originalRead.cancel()
+  pendingTab?.close()
+  pendingTab = undefined
+}
+
+// 弹窗可能已停留数分钟。点击时重新校验订单权限和原件归属，绝不回退到旧链接。
+async function openOriginal() {
+  const saved = contract.value
+  const key = saved?.contractFile?.file_key
+  if (pendingTab || !saved || saved.status !== 'SIGNED' || !key || saved.orderNo !== props.orderNo || !can('orders')) return
+  const tab = window.open('about:blank', '_blank')
+  if (!tab) {
+    outputError.value = '浏览器阻止了原件预览，请允许打开新窗口后重试。'
+    return
+  }
+  pendingTab = tab
+  try {
+    tab.opener = null
+    const policy = tab.document.createElement('meta')
+    policy.name = 'referrer'
+    policy.content = 'no-referrer'
+    tab.document.head.append(policy)
+    const fresh = await originalRead.load(signal => getOrderContract(saved.orderNo, signal))
+    if (tab.closed || pendingTab !== tab) return
+    if (!fresh || !can('orders') || saved !== contract.value || props.orderNo !== saved.orderNo ||
+      fresh.orderNo !== saved.orderNo || fresh.contractNo !== saved.contractNo ||
+      fresh.templateCode !== saved.templateCode || fresh.versionNo !== saved.versionNo ||
+      fresh.contractFile?.file_key !== key || !signedOriginal(fresh).url) {
+      outputError.value = '签署原件不可用或记录已变化，请刷新合同后重试。'
+      return
+    }
+    tab.location.replace(signedOriginal(fresh).url)
+    pendingTab = undefined
+  } catch {
+    if (pendingTab === tab) outputError.value = '暂时无法读取签署原件，请核对权限后重试。'
+  } finally {
+    if (pendingTab === tab) cancelOriginal()
+  }
+}
+watch(() => can('orders'), granted => { if (!granted) cancelOriginal() })
+
 async function load() {
+  cancelOriginal()
   closeReference()
   missingArchive.value = false
   const sequence = ++requested
@@ -161,6 +207,7 @@ function open() {
 }
 
 function close() {
+  cancelOriginal()
   closeReference()
   modalOpen.value = false
   if (busy.value) {
@@ -227,6 +274,7 @@ watch(() => props.orderNo, () => {
   void load()
 })
 onBeforeUnmount(() => {
+  cancelOriginal()
   requested++
   cancelPrint()
 })
@@ -243,7 +291,7 @@ onMounted(load)
         <p>查看与编辑共用此订单的独立合同记录</p>
       </div>
       <span v-if="contract && showSignature" class="signature-badge">{{ signatureEvidence(contract) }} · {{ original?.url ? '签署原件可查看' : '签署原件不可用' }}</span>
-      <a v-else-if="original?.url" class="signature-badge" :href="original.url" target="_blank" rel="noopener noreferrer">查看签署原件 PDF</a>
+      <button v-else-if="original?.url" type="button" class="signature-badge" @click="openOriginal">查看签署原件 PDF</button>
       <span v-else-if="missingEvidence" class="signature-badge incomplete">签署原件缺档</span>
       <span v-else-if="contract" class="signature-badge">{{ original?.message }}</span>
     </header>
@@ -254,12 +302,13 @@ onMounted(load)
         <div v-for="[label, value] in facts.slice(0, 4)" :key="label"><dt>{{ label }}</dt><dd>{{ value }}</dd></div>
       </dl>
       <div v-if="showSignature || sealUrl" class="contract-evidence" :class="{ paired: showSignature && sealUrl }">
-        <OrderSignature v-if="showSignature" compact :contract="contract" :buyer-name="buyerName" />
+        <OrderSignature v-if="showSignature" @original="openOriginal" compact :contract="contract" :buyer-name="buyerName" />
         <div v-if="sealUrl" class="archived-seal">
           <strong>乙方电子章</strong>
           <img :src="sealUrl" alt="本单留存的乙方电子章" referrerpolicy="no-referrer" @error="sealFailed = true">
         </div>
       </div>
+      <p v-if="canViewSeal && (contract.sealUnavailable || sealFailed)" class="archive-gap">{{ sealStatus }}</p>
       <p v-if="missingEvidence" class="archive-gap">本单有签署记录，未留存签署原件及可核验的手签图片。</p>
       <div class="contract-actions">
         <button type="button" class="btn btn-soft" @click="open">查看合同</button>
@@ -293,8 +342,8 @@ onMounted(load)
         <p v-if="missingEvidence" class="archive-gap">签署原件缺档，本单未留存可核验的手签图片。</p>
         <p>乙方电子章图片　{{ sealStatus }}</p>
         <div class="contract-files">
-          <a v-if="original?.url" :href="original.url" class="btn btn-primary btn-sm" target="_blank" rel="noopener noreferrer">查看签署原件 PDF</a>
-          <span v-if="original?.url">原件链接限时有效，失效后请刷新合同。</span>
+          <button v-if="original?.url" type="button" class="btn btn-primary btn-sm" @click="openOriginal">查看签署原件 PDF</button>
+          <span v-if="original?.url">查看时重新核对本单原件访问权限。</span>
           <span v-else-if="!showSignature && !missingEvidence">{{ original?.message }}</span>
           <button v-if="sealFailed || contract.sealUrl || contract.signatureUrl || showSignature || contract.contractFile" type="button" class="btn btn-sm" @click="load">刷新合同</button>
         </div>
@@ -322,7 +371,7 @@ onMounted(load)
           </div>
         </div>
       </article>
-      <OrderSignature v-if="showSignature" :contract="contract" :buyer-name="buyerName" />
+      <OrderSignature v-if="showSignature" @original="openOriginal" :contract="contract" :buyer-name="buyerName" />
     </template>
     <div v-if="needsReference" class="reference-entry">
       <span v-if="referenceBlock">{{ referenceBlock }}</span>

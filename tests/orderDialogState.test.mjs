@@ -1412,3 +1412,108 @@ test('章待校验或换图失败禁止确认及生效，撤销、重选、切�
   assert.equal(state.sealUrl, saved.candidate.sealUrl)
   assert.deepEqual(requests, ['GET'])
 })
+
+test('点击原件时按本单重新授权，仅打开同版同文件，切单、撤权、缺档和串单均关闭预览', async t => {
+  const stored = { orderNo: 'DD1', contractNo: 'HT1', templateCode: 'CT15', versionNo: 2, status: 'SIGNED',
+    sealUnavailable: true, contractFile: { file_key: 'one.pdf', url: 'https://example.invalid/one.pdf?expired' } }
+  let next = stored
+  t.mock.method(globalThis, 'fetch', async () => Response.json(await next))
+  const opened = []
+  const tabs = []
+  const previous = globalThis.window
+  t.after(() => { if (previous) globalThis.window = previous; else delete globalThis.window })
+  globalThis.window = { open() {
+    const tab = { document: { createElement: () => ({}), head: { append() {} } }, location: { replace: u => opened.push(u) },
+      closed: false, close() { this.closed = true } }
+    tabs.push(tab)
+    return tab
+  } }
+  const { state, inputs, session } = await dialog(t, 'OrderContractDialog', { orderNo: 'DD1', labels: {} }, { ...templateAccess })
+  await setImmediate()
+  assert.match(state.sealStatus, /暂不可用/)
+  const fresh = { ...stored, contractFile: { file_key: 'one.pdf', url: 'https://example.invalid/one.pdf?new' } }
+  next = fresh
+  await state.openOriginal()
+  assert.deepEqual(opened, [fresh.contractFile.url])
+  for (const invalid of [{ orderNo: 'DD2' }, { versionNo: 3 }, { contractNo: 'HT2' }, { status: 'PENDING' },
+    { contractFile: null }, { contractFile: { ...fresh.contractFile, file_key: 'other.pdf' } }]) {
+    next = { ...fresh, ...invalid }
+    await state.openOriginal()
+    assert.ok(tabs.at(-1).closed)
+  }
+  for (const revoke of [true, false]) {
+    const slow = Promise.withResolvers()
+    next = slow.promise
+    const pending = state.openOriginal()
+    if (revoke) session.staff.value.permissions = {}
+    else inputs.orderNo = 'DD2'
+    await nextTick()
+    slow.resolve(stored)
+    await pending
+    assert.ok(tabs.at(-1).closed)
+    session.staff.value.permissions = { ...templateAccess }
+    await nextTick()
+  }
+  assert.deepEqual(opened, [fresh.contractFile.url])
+})
+
+test('售后凭证只从同订单、同申请、同阶段重新获取，拒绝串单及文件替换', async t => {
+  const old = 'https://files.invalid/proof.png?expired'
+  const fresh = 'https://files.invalid/proof.png?renewed'
+  const target = { action: 'DETAIL', orderNo: 'DD1', afterSaleNo: 'A1' }
+  const original = { ...target, version: 8, items: [saleLine],
+    history: [{ stage: 'APPLY', time: '2026-01-02', photos: [old] }] }
+  let result = original
+  const calls = []
+  t.mock.method(globalThis, 'fetch', async (url, init) => {
+    calls.push(url)
+    assert.notEqual(init.method, 'POST')
+    return Response.json(await result)
+  })
+  const { state, inputs } = await dialog(t, 'AfterSaleDialog', { target })
+  await setImmediate()
+  const updated = { ...original, history: [{ ...original.history[0], photos: [fresh] }] }
+  result = updated
+  assert.deepEqual(await Promise.all([state.photoRefresh(old), state.photoRefresh(old)]), [fresh, fresh])
+  assert.equal(calls.length, 2)
+  for (const changed of [{ stage: 'WAREHOUSE_CHECK' }, { itemId: '22' }, { time: '2026-01-03' },
+    { photos: ['https://files.invalid/other.png?renewed'] }, { photos: ['https://other.invalid/proof.png?renewed'] }]) {
+    result = { ...original, history: [{ ...updated.history[0], ...changed }] }
+    assert.equal(await state.photoRefresh(old), '')
+  }
+  result = { ...updated, orderNo: 'DD2' }
+  await assert.rejects(state.photoRefresh(old), /关联已变化/)
+  result = { ...updated, afterSaleNo: 'A2' }
+  await assert.rejects(state.photoRefresh(old), /关联已变化/)
+  result = { ...updated, version: 9 }
+  assert.equal(await state.photoRefresh(old), '')
+  const delayed = Promise.withResolvers()
+  result = delayed.promise
+  const pending = state.photoRefresh(old)
+  inputs.target = { ...target, orderNo: 'DD2' }
+  await nextTick()
+  delayed.resolve(updated)
+  assert.equal(await pending, '')
+  assert.ok(calls.every(url => url === '/api/admin/v1/orders/DD1/after-sales/A1'))
+})
+
+test('售后凭证短链失效后自动重读一次，失败不循环，原位置重试及切换时清理', async t => {
+  const url = 'https://files.invalid/proof.png?old'
+  const renew = t.mock.fn(async () => 'https://files.invalid/proof.png?new')
+  const { state, inputs } = await dialog(t, 'AfterSaleImages', { urls: [url], title: '问题照片', renew })
+  await state.failedImage(url)
+  assert.ok(state.renewed.get(url).endsWith('?new'))
+  await state.failedImage(url)
+  assert.ok(state.failed.has(url))
+  assert.equal(renew.mock.callCount(), 1)
+  renew.mock.mockImplementation(async () => { throw Error('拒绝访问') })
+  await state.show(url)
+  assert.equal(state.preview, '')
+  renew.mock.mockImplementation(async () => 'https://files.invalid/proof.png?again')
+  await state.show(url)
+  assert.ok(state.preview.endsWith('?again'))
+  inputs.urls = []
+  await nextTick()
+  assert.equal(state.preview, '')
+  assert.equal(state.renewed.size, 0)
+})

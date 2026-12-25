@@ -1,5 +1,5 @@
 import { dictLabels, loadDicts, type DictMap } from './dicts.ts'
-import type { OrderDetail } from './orders.ts'
+import type { OrderAfterSale, OrderDetail } from './orders.ts'
 
 /** 订单列表、详情、规则和打印共用一次请求，业务含义不同的同名项独立展示。 */
 const orderDictCodes = {
@@ -155,4 +155,15 @@ export function paymentModeLabel(labels: OrderLabels, mode: string, termCode?: s
   if (mode !== 'CREDIT' || !creditDays) return statusText(labels.payMode, mode)
   const label = termCode === 'COD' ? statusText(labels.creditRuleType, 'COD') : statusText(labels.payMode, mode)
   return label + ' · ' + creditDays + '天'
+}
+
+/** 原申请可以跨仓、跨规格。历史接口的申请合计不代表任何一个商品的实退数量。 */
+export function afterSaleLines(row: OrderAfterSale): string[] {
+  if (!row.lines?.length) return [(row.goods || '—') + (row.qty != null ? ' · 申请合计 ' + row.qty + ' 件' : '')]
+  return row.lines.map(line => {
+    const kind = line.itemKind === 'GIFT' ? '赠品' : line.itemKind === 'SALE' ? '实购' : ''
+    const returned = line.returnedQty != null && line.returnedQty > 0 ? '实退 ' + line.returnedQty + ' 件' : ''
+    return [kind, line.productName || '—', line.skuCode, line.skuSpec,
+      '申请 ' + (line.appliedQty ?? '—') + ' 件', returned].filter(Boolean).join(' · ')
+  })
 }

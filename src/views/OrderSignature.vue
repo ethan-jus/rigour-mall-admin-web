@@ -6,6 +6,7 @@ import type { OrderContract } from '../api/orderSettings'
 import { signatureEvidence, signedOriginal } from './orderContractCopy'
 
 const props = defineProps<{ contract: OrderContract; buyerName?: string | null; compact?: boolean }>()
+const emit = defineEmits<{ original: [] }>()
 const failed = ref(false)
 const original = computed(() => signedOriginal(props.contract))
 const signature = computed(() => props.contract.hasSignature && safeFileUrl(props.contract.signatureUrl))
@@ -22,7 +23,7 @@ watch(() => props.contract, () => { failed.value = false })
     </div>
     <small>
       <template v-if="contract.signedAt">签署时间　{{ formatCatalogTime(contract.signedAt) }}　</template>
-      <a v-if="original.url" :href="original.url" target="_blank" rel="noopener noreferrer">查看签署原件 PDF</a>
+      <button v-if="original.url" class="link-btn" type="button" @click="emit('original')">查看签署原件 PDF</button>
       <template v-else>{{ original.message }}</template>
     </small>
     <small v-if="compact" class="evidence-note">签署信息以本订单留存的合同原件为准。</small>

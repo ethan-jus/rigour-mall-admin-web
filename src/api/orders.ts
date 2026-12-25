@@ -222,7 +222,17 @@ interface OrderDeliveryLeg {
   acceptanceNo?: string | null
 }
 
-interface OrderAfterSale {
+export interface OrderAfterSale {
+  /** 同一张申请按原成交行展示，所有数量均为基础件数。 */
+  lines?: {
+    itemKind: string
+    orderItemId: string
+    productName?: string | null
+    skuCode?: string | null
+    skuSpec?: string | null
+    appliedQty?: number | null
+    returnedQty?: number | null
+  }[]
   /** 缺失时仅展示已有摘要，不推断办理权限。 */
   allowedActions?: AfterSaleAction[]
   /** 售后业务编号。 */
@@ -475,6 +485,8 @@ export interface OrderDetail {
     receivableAmount: number
     /** 已核销金额或已证实的现金款项。 */
     receivedAmount: number
+    /** 本账款已确认的冲减，不属于现金退款。 */
+    adjustedAmount?: number | null
     /** 有数据支撑的剩余待收金额。 */
     outstandingAmount: number
     /** 应收日期或付款期限，以 UTC 时点传递。 */

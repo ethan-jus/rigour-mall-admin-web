@@ -217,7 +217,7 @@ test('实际订单弹窗结构、合同操作与页脚按交易类型、单据�
   assert.match(html, /<dialog[^>]*class="[^"]*order-detail-modal/)
   assert.match(html, /class="order-detail-chips"[^>]*><span[^>]*>已完成<\/span><span[^>]*>账期支付<\/span><span[^>]*>已支付<\/span>/)
   assert.match(html, /账期支付 · 15天/)
-  assert.match(html, /<dialog[^>]*订单详情.*<section class="detail-section timeline-section".*已下单.*支付状态.*商品出库.*WL001.*签收时间.*service-nodes.*售后状态.*样本商品 × 2.*待审核.*开票状态.*FP001.*已开票.*<section class="contract-card".*ORDER CREDIT CONTRACT.*账期合同.*HT120001.*CT-15.*第 2 版.*账期天数.*15 天.*合同记录状态.*甲方手写签名.*手签已留档.*test-signature.*referrerpolicy="no-referrer".*查看合同.*下载合同 HTML.*打印 \/ 另存 PDF.*买家与收货信息/s)
+  assert.match(html, /<dialog[^>]*订单详情.*<section class="detail-section timeline-section".*已下单.*支付状态.*商品出库.*WL001.*签收时间.*service-nodes.*售后状态.*样本商品 · 申请合计 2 件.*待审核.*开票状态.*FP001.*已开票.*<section class="contract-card".*ORDER CREDIT CONTRACT.*账期合同.*HT120001.*CT-15.*第 2 版.*账期天数.*15 天.*合同记录状态.*甲方手写签名.*手签已留档.*test-signature.*referrerpolicy="no-referrer".*查看合同.*下载合同 HTML.*打印 \/ 另存 PDF.*买家与收货信息/s)
   assert.match(html, /<footer class="reference-dialog-footer"[^>]*><small[^>]*>订单编号 DD120001<\/small><button[^>]*>关闭<\/button><button[^>]*>电子合同<\/button><\/footer>/)
   assert.doesNotMatch(html, /模拟客户手签|模拟手签已留存|演示时间|演示版本/)
   assert.match(html, /签署信息以本订单留存的合同原件为准/)
@@ -263,6 +263,39 @@ test('实际订单弹窗结构、合同操作与页脚按交易类型、单据�
   assert.doesNotMatch(await render(grants, { supply: true, readonly: true }), /TK002|TK001|退款记录（最新在前）|净实收/)
   current = { ...detail, payment: { ...detail.payment, refundStatus: 'PROCESSING', refundNo: 'TK-OLD' } }
   assert.match(await render(grants), /已退金额.*?<dd[^>]*>—<\/dd>.*净实收.*?<dd[^>]*>—<\/dd>.*TK-OLD/s)
+  // 同一笔申请含重名实购和赠品。少收且未核实的行只标申请数。
+  const sale = { ...detail.afterSales[0], goods: '同名', qty: 14, lines: [
+    { itemKind: 'SALE', orderItemId: '1', productName: '同名', skuSpec: '标准装', skuCode: 'A', appliedQty: 3, returnedQty: 3 },
+    { itemKind: 'GIFT', orderItemId: '1', productName: '同名', skuSpec: '赠品装', skuCode: 'A', appliedQty: 1 },
+    { itemKind: 'SALE', orderItemId: '2', productName: '同名', skuSpec: '加大装', skuCode: 'B', appliedQty: 10 },
+  ] }
+  const refund = { refundStatus: 'SUCCESS', refundedAmount: 21, refundingAmount: 0, netReceivedAmount: 14 }
+  const amounts = { goodsAmount: 35, discountAmount: 0, freightAmount: 0, payableAmount: 35, receivedAmount: 35, outstandingAmount: 0 }
+  const money = html => html.match(/<dl class="amount-summary"[^>]*>(.*?)<\/dl>/s)[1].replace(/<[^>]*>/g, '').replace(/\s/g, '')
+  current = { ...detail, amounts, payment: refund, afterSales: [sale] }
+  for (const props of [{}, linked]) {
+    const rendered = await render(grants, props)
+    assert.equal(money(rendered), '应付金额¥35.00已退金额¥21.00净实收¥14.00')
+    assert.doesNotMatch(rendered, /同名 ×|加大装 · 申请 10 件 · 实退/)
+    for (const line of ['实购 · 同名 · A · 标准装 · 申请 3 件 · 实退 3 件', '赠品 · 同名 · A · 赠品装 · 申请 1 件', '实购 · 同名 · B · 加大装 · 申请 10 件']) {
+      assert.ok(rendered.split(line).length >= 3, line)
+    }
+  }
+  current = { ...detail, amounts: { ...amounts, goodsAmount: 100, discountAmount: 20, freightAmount: 5, payableAmount: 85, receivedAmount: 85 },
+    payment: { ...refund, refundedAmount: 20, netReceivedAmount: 65 } }
+  assert.equal(money(await render(grants)), '商品总额¥100.00优惠金额−¥20.00运费¥5.00应付金额¥85.00已退金额¥20.00净实收¥65.00')
+  current = { ...detail, amounts: { ...amounts, goodsAmount: 100, payableAmount: 100 },
+    receivable: { receivedAmount: 60, adjustedAmount: 10, outstandingAmount: 30 } }
+  assert.equal(money(await render(grants)), '应付金额¥100.00已收金额¥60.00账期冲减¥10.00未收金额¥30.00')
+  current.receivable = { receivedAmount: 66.67, adjustedAmount: 33.33, outstandingAmount: 0 }
+  current.payment = { ...refund, refundedAmount: 20, netReceivedAmount: 46.67 }
+  assert.equal(money(await render(grants)), '应付金额¥100.00已收金额¥66.67账期冲减¥33.33已退金额¥20.00净实收¥46.67')
+  current = { ...detail, amounts: { ...amounts, receivedAmount: null, outstandingAmount: null }, receivable: null }
+  assert.equal(money(await render(grants)), '应付金额¥35.00已收金额—未收金额—')
+  current = { ...detail, amounts, payment: { refundStatus: 'PROCESSING', refundedAmount: 0, refundingAmount: 21, netReceivedAmount: 35 } }
+  assert.equal(money(await render(grants)), '应付金额¥35.00退款中金额¥21.00')
+  current = { ...detail, amounts }
+  assert.equal(money(await render(grants)), '应付金额¥35.00')
   current = { ...detail, items: [{ itemKind: 'GIFT', orderItemId: '2', productName: '样本赠品' }] }
   assert.match(await render({ ...grants, 'orders.afterSale': 'ALL' }, { manageAfterSales: true }), /赠品单独核对，不计入退款金额.*无需等待赠品核对/)
   assert.match(await render({ ...grants, 'orders.afterSale': 'ALL' }, { manageAfterSales: true }), /暂无赠品回收明细，数量待核实/)
