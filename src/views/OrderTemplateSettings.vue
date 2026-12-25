@@ -5,6 +5,8 @@ import { statusText, type OrderLabels } from '../api/orderDisplay'
 import { formatCatalogTime } from '../api/catalogTime'
 import { contractOptions, sameContractText } from './orderSettingsForm'
 import { baseTerm, confirmContractTemplate, getContractTemplates, publishContractTemplate, type ContractTemplate, type TermOption } from '../api/orderSettings'
+import { checkContractSeal } from './contractSeal'
+import { previewText } from './contractPreview'
 import { useOrderRead } from './useOrderRead'
 import EditorDialog from '../components/EditorDialog.vue'
 import { hasGlobalPermission as can } from '../router'
@@ -51,6 +53,7 @@ const content = computed({
   get: () => draft.value?.text ?? edition.value?.content ?? '',
   set: text => updateDraft({ text }),
 })
+const previewBody = computed(() => previewText(content.value, current.value?.variables, { days: term.value?.days }))
 const sealUrl = computed(() => draft.value?.file === undefined ? edition.value?.sealUrl : draft.value.localUrl)
 const hasSeal = computed(() => draft.value?.file === undefined ? !!edition.value?.sealFileKey : !!draft.value.file)
 const editable = computed(() => can('orders.contractTemplates') && current.value && !current.value.readOnly && !stale.value)
@@ -58,14 +61,18 @@ const unsaved = computed(() => Array.from(drafts.value.keys(), code => {
   const item = templates.value?.find(entry => entry.templateCode === code)
   return '合同模块 · ' + (item ? item.title + '（' + code + '）' : code)
 }))
-const canConfirm = computed(() => !!editable.value && !!draft.value && !!content.value.trim() && !busy.value)
-const canPublish = computed(() => !!editable.value && !draft.value && !!current.value?.candidate && !busy.value)
+// 选章失败时保留原草稿以供核对，必须重选或撤销，不能静默提交上一张章。
+const sealChecks = ref(new Map<string, { pending: boolean; error?: string }>())
+const sealCheck = computed(() => sealChecks.value.get(selected.value))
+const canConfirm = computed(() => !!editable.value && !sealCheck.value && !!draft.value && !!content.value.trim() && !busy.value)
+const canPublish = computed(() => !!editable.value && !sealCheck.value && !draft.value && !!current.value?.candidate && !busy.value)
 const hint = computed(() => {
   if (cash.value) return '现金即时支付无需合同'
   if (loading.value) return '正在加载合同模板…'
   if (!current.value) return '未取得合同模板'
   if (current.value.readOnly) return '历史模板只读'
   if (stale.value) return '请先核对新版合同与草稿'
+  if (sealCheck.value) return sealCheck.value.pending ? '正在读取并校验 PNG 电子章…' : '请重新选择电子章或撤销电子章修改'
   if (canPublish.value) return '已确认，点击生效后用于新合同'
   return draft.value ? '确认后需单独生效' : '修改正文或电子章后可确认'
 })
@@ -75,6 +82,11 @@ const status = computed(() => {
   if (!edition.value) return '编辑预览 · 未生效'
   return statusText(props.labels.templateStatus, edition.value.status)
 })
+
+function discardDraft(code: string) {
+  sealChecks.value.delete(code)
+  clearDraft(code)
+}
 
 function clearDraft(code: string) {
   const url = drafts.value.get(code)?.localUrl
@@ -153,17 +165,36 @@ function publishTemplate() {
   }, '合同版本已生效，已生成的订单合同保留原版本。')
 }
 
-function chooseSeal(event: Event) {
+function resetSeal(remove: boolean) {
+  if (!editable.value || busy.value) return
+  sealChecks.value.delete(selected.value)
+  updateDraft({ file: remove && edition.value?.sealFileKey ? null : undefined, localUrl: undefined })
+  uploadError.value = ''
+}
+
+async function chooseSeal(event: Event) {
   const input = event.target as HTMLInputElement
   const file = input.files?.[0]
   input.value = ''
-  if (!file || !editable.value || busy.value) return
-  if (!file.size || file.type !== 'image/png' || !/\.png$/i.test(file.name) || file.size > 8 * 1024 ** 2) {
-    uploadError.value = '请选择单张不大于 8 MiB 的 PNG 图片。'
-    return
+  if (!file || !editable.value || busy.value || !current.value || sealCheck.value?.pending) return
+  const code = selected.value
+  const version = current.value.version
+  sealChecks.value.set(code, { pending: true })
+  const request = sealChecks.value.get(code)
+  try {
+    await checkContractSeal(file)
+    if (request !== sealChecks.value.get(code)) return
+    if (selected.value !== code || current.value?.version !== version || !editable.value || busy.value) {
+      sealChecks.value.set(code, { pending: false, error: '模板已切换或更新，请重新选择电子章。' })
+      return
+    }
+    updateDraft({ file, localUrl: URL.createObjectURL(file) })
+    sealChecks.value.delete(code)
+    uploadError.value = ''
+  } catch (err) {
+    if (request !== sealChecks.value.get(code)) return
+    sealChecks.value.set(code, { pending: false, error: err instanceof Error ? err.message : '电子章校验失败。' })
   }
-  uploadError.value = ''
-  updateDraft({ file, localUrl: URL.createObjectURL(file) })
 }
 
 function insertVariable(name: string) {
@@ -178,6 +209,7 @@ function insertVariable(name: string) {
 onMounted(refresh)
 onBeforeUnmount(() => {
   reload = false
+  sealChecks.value.clear()
   drafts.value.forEach((_draft, code) => clearDraft(code))
 })
 // 刷新中或刷新失败时保留编辑草稿，但不能用旧版本判定档位可以启用。
@@ -213,7 +245,7 @@ defineExpose({ templates: verifiedTemplates, confirmTemplate, publishTemplate, c
         <template v-if="current" :key="selected">
           <p v-if="!current.readOnly" class="notice">账期按北京时间下单日起算，按自然日计算。生效前请核对起算日和到期日条款。新单签署前无法确定签署时间、签收时间和自动签收小时，正文不能使用这三项。</p>
           <p v-if="current.readOnly" class="notice">历史或已退役账期的模板仅供查阅，保留原条款、版本和电子章。</p>
-          <p v-if="stale" class="alert">模板已更新，请核对当前草稿。<button type="button" class="btn btn-sm" :disabled="busy" @click="clearDraft(selected)">放弃草稿并读取新版</button></p>
+          <p v-if="stale" class="alert">模板已更新，请核对当前草稿。<button type="button" class="btn btn-sm" :disabled="busy" @click="discardDraft(selected)">放弃草稿并读取新版</button></p>
           <div class="version-line"><span class="chip chip-brand">{{ status }}</span><small>配置修订 {{ current.version }}</small>
             <button class="btn btn-sm" type="button" :disabled="busy" @click="refresh">刷新模板和电子章</button>
           </div>
@@ -237,17 +269,19 @@ defineExpose({ templates: verifiedTemplates, confirmTemplate, publishTemplate, c
           <section class="seal">
             <h4>电子章 <small>选填 · 1 张 PNG</small></h4>
             <label v-if="editable" class="upload"><strong>＋ 上传 PNG 电子章</strong>
-              <input type="file" accept="image/png" :disabled="busy" @change="chooseSeal" /><small>保留原图，单张不超过 8 MiB</small>
+              <input type="file" accept="image/png" :disabled="busy || sealCheck?.pending" @change="chooseSeal" /><small>保留原图，单张不超过 8 MiB</small>
             </label>
+            <small v-if="sealCheck?.pending" role="status">正在读取并校验 PNG 电子章…</small>
+            <small v-else-if="sealCheck?.error" class="alert" role="alert">{{ sealCheck.error }}</small>
             <div v-if="hasSeal" class="seal-actions">
               <button v-if="sealUrl" class="thumbnail" type="button" aria-label="预览电子章原图" @click="preview = true">
                 <img :src="sealUrl" referrerpolicy="no-referrer" alt="电子章缩略图" @error="uploadError = '电子章无法预览，请核对图片或刷新链接。'" />
               </button>
               <span v-else>已保存电子章，预览地址暂不可用。</span>
-              <button v-if="editable" class="btn btn-sm" type="button" :disabled="busy" @click="updateDraft({ file: edition?.sealFileKey ? null : undefined, localUrl: undefined }); uploadError = ''">移除电子章</button>
+              <button v-if="editable" class="btn btn-sm" type="button" :disabled="busy || !!sealCheck" @click="resetSeal(true)">移除电子章</button>
             </div>
             <small v-else>{{ draft?.file === null ? '确认后从新版本中移除电子章' : '未配置电子章' }}</small>
-            <button v-if="editable && draft?.file !== undefined" class="btn btn-sm" type="button" :disabled="busy" @click="updateDraft({ file: undefined, localUrl: undefined }); uploadError = ''">撤销电子章修改</button>
+            <button v-if="editable && (draft?.file !== undefined || sealCheck)" class="btn btn-sm" type="button" :disabled="busy" @click="resetSeal(false)">撤销电子章修改</button>
           </section>
         </template>
       </div>
@@ -256,12 +290,12 @@ defineExpose({ templates: verifiedTemplates, confirmTemplate, publishTemplate, c
         <div class="paper">
           <h3>{{ current.title }}</h3>
           <small class="document-ids"><span>合同编号　————</span><span>关联订单　————</span></small>
-          <small class="template-line">模板　{{ current.templateCode }} · {{ edition ? 'V' + edition.versionNo : '待确认' }}{{ term ? ' · 账期 ' + term.days + ' 天' : '' }}</small>
+          <small class="template-line">模板　{{ current.templateCode }} · {{ draft ? '编辑预览' : edition ? 'V' + edition.versionNo : '待确认' }}{{ term ? ' · 账期 ' + term.days + ' 天' : '' }}</small>
           <div class="parties">
             <div><small>甲方（采购方）</small><strong>待下单确认</strong></div>
             <div><small>乙方（供货方）</small><strong>以生效合同为准</strong></div>
           </div>
-          <pre>{{ content || '暂无已配置的合同正文。' }}</pre>
+          <pre>{{ previewBody || '暂无已配置的合同正文。' }}</pre>
           <div class="signature-preview">
             <div><strong>甲方签署</strong><small>签署时间　待签署</small></div>
             <div><strong>乙方电子章</strong>

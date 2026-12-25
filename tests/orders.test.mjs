@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { newRequestKey } from '../src/api/http.ts'
 import {
-  formatOrderAmount, formatOrderDiscount, formatRefundAmount, invoiceStatusCode, itemPricing, loadOrderLabels, orderLabels, shippingWarehouses, statusText,
+  formatOrderAmount, formatOrderDiscount, formatRefundAmount, invoiceStatusCode, itemPricing, itemReturn, loadOrderLabels, orderLabels, shippingWarehouses, statusText,
 } from '../src/api/orderDisplay.ts'
 import { canceledOrderCount, deleteOrder, exportOrders, getOrder, getOrderList, getOrders, orderTabMatches, pendingReviews, saveOrderPrice } from '../src/api/orders.ts'
 import {
@@ -386,4 +386,15 @@ test('列表和明细导出拒绝伪成功的 JSON、空工作簿和错误文件
   await assert.rejects(exportOrders({}, 'DD/01'), /订单 Excel/)
   await assert.rejects(exportOrders({}), /订单 Excel/)
   assert.deepEqual(requests, [{ keyword: '试单', paymentStatus: 'UNPAID' }, { orderNo: 'DD/01' }, {}])
+})
+
+test('退货按成交行核收基础件数，整箱换算，赠品和缺凭据不推断', () => {
+  const item = { itemKind: 'SALE', quantity: 2, saleUnitName: '盒', returnedQty: 1 }
+  assert.deepEqual(itemReturn(item), { label: '部分退货', note: '购买 2 盒 · 已退 1 盒' })
+  assert.equal(itemReturn({ ...item, returnedQty: 2 }).label, '全部退货')
+  for (const returnedQty of [null, undefined, -1, 0, 1.5, 3]) assert.equal(itemReturn({ ...item, returnedQty }), null)
+  assert.equal(itemReturn({ ...item, itemKind: 'GIFT' }), null)
+  const boxes = { ...item, quantity: 24, sale: { unit: 'CASE', unitName: '箱', quantity: 2, packQty: 12, unitPrice: 99 } }
+  assert.equal(itemReturn({ ...boxes, returnedQty: 12 }).note, '购买 2 箱 · 已退 1 箱')
+  assert.equal(itemReturn({ ...boxes, returnedQty: 7 }).note, '购买 2 箱 · 已退 7 盒')
 })

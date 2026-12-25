@@ -400,8 +400,8 @@ test('售后明细必须唯一且单据允许查看，撤权后关闭，重新�
   }))
   const { state, inputs, session } = await dialog(t, 'OrderDetailDialog', { orderNo: 'DD1', labels: {} }, { ...salePermissions })
   await setImmediate()
-  assert.equal(state.saleDetails.size, 0)
-  assert.deepEqual(state.refunds, [])
+  assert.deepEqual([...state.saleDetails], ['B'])
+  assert.deepEqual(state.refunds, refunds)
   inputs.manageAfterSales = true
   await nextTick()
   assert.deepEqual(state.refunds, refunds)
@@ -410,9 +410,12 @@ test('售后明细必须唯一且单据允许查看，撤权后关闭，重新�
   assert.equal(state.saleTarget.action, 'DETAIL')
   session.staff.value.permissions['orders.afterSale'] = 'UNIT'
   await nextTick()
+  assert.equal(state.saleTarget.action, 'DETAIL')
+  session.staff.value.permissions.orders = 'UNIT'
+  await nextTick()
   assert.equal(state.saleTarget, undefined)
   assert.deepEqual(state.refunds, [])
-  session.staff.value.permissions['orders.afterSale'] = 'ALL'
+  session.staff.value.permissions.orders = 'ALL'
   await nextTick()
   assert.equal(state.saleTarget, undefined)
   assert.equal(fetch.mock.callCount(), 1)
@@ -1095,7 +1098,8 @@ test('合同区分无权单独查看电子章、无可用图片和加载失败�
 
 const activeReference = {
   templateCode: 'CT-OLD', title: '参考模板',
-  active: { versionNo: 7, status: 'ACTIVE', content: '模板原文 {{orderNo}}', sealUrl: 'https://example.invalid/seal' },
+  variables: ['账期天数', '订单编号'],
+  active: { versionNo: 7, status: 'ACTIVE', content: '模板原文 {{订单编号}} {{账期天数}}', sealUrl: 'https://example.invalid/seal' },
   candidate: { versionNo: 8, status: 'DRAFT', content: '新版草稿' },
 }
 
@@ -1120,7 +1124,7 @@ test('合同缺档需显式预览，只按本单留存编码读取唯一生效�
     ['/api/admin/v1/contract/templates', 'GET'],
   ])
   assert.deepEqual({ ...state.reference }, {
-    templateCode: 'CT-OLD', title: '参考模板', versionNo: 7, content: '模板原文 {{orderNo}}',
+    templateCode: 'CT-OLD', title: '参考模板', versionNo: 7, content: '模板原文 OLD/A 【账期天数暂无可用信息】', sealUrl: activeReference.active.sealUrl, hasSeal: true,
   })
   assert.equal(state.contract, undefined)
   state.output('download')
@@ -1130,6 +1134,45 @@ test('合同缺档需显式预览，只按本单留存编码读取唯一生效�
   state.closeReference()
   assert.equal(state.reference, undefined)
   assert.equal(state.error, '订单未留存独立合同')
+})
+
+test('有签署记录但缺原件和手签时可单独核对当前章，不能替代历史章或输出参考模板', async t => {
+  const archive = { orderNo: 'DD1', contractNo: 'HT1', templateCode: 'CT-OLD', versionNo: 2,
+    status: 'SIGNED', content: '本单原文 {{订单编号}}', creditDays: 15, hasSignature: false }
+  let current = activeReference.active
+  const requests = []
+  t.mock.method(globalThis, 'fetch', async url => {
+    requests.push(url)
+    return Response.json(url.endsWith('/contract') ? archive : [{ ...activeReference, active: current }])
+  })
+  const { state, session } = await dialog(t, 'OrderContractDialog', {
+    orderNo: 'DD1', embedded: true, labels: {}, allowExport: true,
+  }, templateAccess)
+  await setImmediate()
+  assert.equal(state.missingEvidence, true)
+  assert.equal(requests.length, 1)
+  await state.previewReference()
+  assert.equal(state.reference.content, '模板原文 DD1 15')
+  assert.equal(state.reference.sealUrl, activeReference.active.sealUrl)
+  assert.equal(state.sealUrl, '')
+  assert.deepEqual({ ...state.contract }, archive)
+  state.output('print')
+  assert.equal(state.printDocument, '')
+  state.referenceSealFailed = true
+  state.closeReference()
+  current = { ...current, sealUrl: 'http://invalid.test/current' }
+  await state.previewReference()
+  assert.equal(state.referenceSealFailed, false)
+  assert.equal(state.reference.sealUrl, '')
+  assert.equal(state.reference.hasSeal, true)
+  session.staff.value.permissions = { orders: 'ALL' }
+  await nextTick()
+  assert.equal(state.reference, undefined)
+  await state.previewReference()
+  assert.equal(requests.length, 3)
+  archive.contractFile = { url: null }
+  await state.load()
+  assert.equal(state.needsReference, false, '链接不可用并不表示原件缺档')
 })
 
 test('原合同缺少正文时只用其模板编码，完整正文、无留存编码、非缺档错误或跨单响应均不查模板', async t => {
@@ -1295,4 +1338,77 @@ test('停用的旧折数按 10 折回显，直接保存及仅改提醒不改变�
   assert.equal(state.pricing.cashDiscount, '10')
   state.pricing.cashDiscount = '8.27'
   assert.match(state.preview.error, /步长/)
+})
+
+test('配置随正文即时预览中文变量，保留原文和未授权变量，不递归展开', async t => {
+  t.mock.method(globalThis, 'fetch', async () => Response.json([activeReference]))
+  const { state } = await dialog(t, 'OrderTemplateSettings', {
+    labels: {}, terms: [{ termCode: 'NET15', templateCode: 'CT-OLD', days: 15 }],
+  })
+  await setImmediate()
+  const raw = '<b>{{账期天数}}</b> 天 {{订单编号}} {{其他}}'
+  state.content = raw
+  assert.equal(state.previewBody, '<b>15</b> 天 【订单编号待确认】 {{其他}}')
+  assert.equal(state.content, raw)
+  state.content = '更新正文 {{账期天数}} 天'
+  assert.equal(state.previewBody, '更新正文 15 天')
+  assert.equal(state.edition.content, '新版草稿')
+})
+
+test('章待校验或换图失败禁止确认及生效，撤销、重选、切档和异步回调互不串档', async t => {
+  const png = new File([Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/aL8AAAAASUVORK5CYII=', 'base64')], 'A.png', { type: 'image/png' })
+  const large = new File([new Uint8Array(8 * 1024 * 1024 + 1)], 'B.png', { type: 'image/png' })
+  const corrupt = new File(['坏图'], 'C.png', { type: 'image/png' })
+  const requests = []
+  const saved = { ...activeReference, version: 5,
+    candidate: { ...activeReference.candidate, sealFileKey: 'original', sealUrl: 'https://example.invalid/old' } }
+  t.mock.method(globalThis, 'fetch', async (url, init) => {
+    requests.push(init.method ?? 'GET')
+    return Response.json([saved, { ...saved, templateCode: 'OTHER' }])
+  })
+  const { state } = await dialog(t, 'OrderTemplateSettings', { labels: {} })
+  await setImmediate()
+  const select = file => state.chooseSeal({ target: { files: [file] } })
+  assert.equal(state.canPublish, true)
+  await select(large)
+  assert.equal(state.canPublish, false)
+  await state.publishTemplate()
+  assert.equal(state.sealUrl, saved.candidate.sealUrl)
+  state.selectTemplate('OTHER')
+  assert.equal(state.canPublish, true)
+  state.selectTemplate('CT-OLD')
+  assert.equal(state.canPublish, false)
+  state.resetSeal(false)
+  assert.equal(state.canPublish, true)
+  state.content = '仅改正文'
+  await select(corrupt)
+  assert.equal(state.canConfirm, false)
+  await state.confirmTemplate()
+  const oldImage = globalThis.Image
+  t.after(() => { if (oldImage) globalThis.Image = oldImage; else delete globalThis.Image })
+  const decode = Promise.withResolvers()
+  globalThis.Image = class {
+    naturalWidth = 1
+    naturalHeight = 1
+    decode() { return decode.promise }
+  }
+  const reading = select(png)
+  assert.equal(state.canConfirm, false)
+  await state.confirmTemplate()
+  state.resetSeal(false)
+  decode.resolve()
+  await reading
+  assert.equal(state.sealUrl, saved.candidate.sealUrl)
+  assert.equal(state.content, '仅改正文')
+  await select(png)
+  assert.equal(state.canConfirm, true)
+  assert.equal(state.draft.file.name, 'A.png')
+  await select(large)
+  assert.equal(state.canConfirm, false)
+  await state.confirmTemplate()
+  await select(png)
+  assert.equal(state.canConfirm, true)
+  state.resetSeal(false)
+  assert.equal(state.sealUrl, saved.candidate.sealUrl)
+  assert.deepEqual(requests, ['GET'])
 })

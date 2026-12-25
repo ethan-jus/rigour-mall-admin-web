@@ -105,6 +105,19 @@ export function itemSale(item: OrderDetail['items'][number]) {
   return sale
 }
 
+/** 只用成交时的单位换算。退回数量不足整箱时保留基础件数。 */
+export function itemReturn(item: OrderDetail['items'][number]) {
+  const qty = item.returnedQty
+  if (item.itemKind !== 'SALE' || qty == null || !Number.isSafeInteger(qty) || qty <= 0 ||
+      !Number.isSafeInteger(item.quantity) || qty > item.quantity) return null
+  const sale = itemSale(item)
+  const unit = item.saleUnitName || '件'
+  const bought = sale?.packQty ? itemPricing(item).quantity : `${item.quantity} ${unit}`
+  const returned = sale?.packQty && qty % sale.packQty === 0 && sale.unitName
+    ? `${qty / sale.packQty} ${sale.unitName}` : `${qty} ${unit}`
+  return { label: qty < item.quantity ? '部分退货' : '全部退货', note: `购买 ${bought} · 已退 ${returned}` }
+}
+
 export function itemPricing(item: OrderDetail['items'][number]): {
   quantity: string; note: string; unitPrice: number | null; baseUnitPrice?: number | null
 } {

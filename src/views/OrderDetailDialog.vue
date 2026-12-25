@@ -8,7 +8,7 @@ import { type SaleTarget } from '../api/afterSale'
 import AfterSaleDialog from './AfterSaleDialog.vue'
 import { orderSaleActions } from './orderAfterSales'
 import {
-  chipTone, formatDiscountAmount, formatOrderAmount, formatOrderDiscount, formatRefundAmount, invoiceStatusCode, itemPricing, paymentModeLabel,
+  chipTone, formatDiscountAmount, formatOrderAmount, formatOrderDiscount, formatRefundAmount, invoiceStatusCode, itemPricing, itemReturn, paymentModeLabel,
   shippingWarehouses, statusText, type OrderLabels,
 } from '../api/orderDisplay'
 import { exportOrders, getOrder, saveOrderPrice, type OrderDetail, type OrderPriceAdjustment } from '../api/orders'
@@ -109,7 +109,7 @@ const visibleItems = computed(() => {
   return items.map(item => {
     const focused = (item.itemKind === 'SALE' || (!!props.manageAfterSales && item.itemKind === 'GIFT')) && isCurrentAfterSale(item.afterSaleNo)
     const hasService = !!item.afterSaleStatus || item.itemStatus === 'PENDING_AFTER_SALE' || item.itemStatus === 'AFTER_SALE_COMPLETED'
-    return { item, pricing: itemPricing(item), focused, priority: focused ? 0 : hasService ? 1 : 2 }
+    return { item, pricing: itemPricing(item), returned: itemReturn(item), focused, priority: focused ? 0 : hasService ? 1 : 2 }
   }).sort((a, b) => a.priority - b.priority)
 })
 const moneyRows = computed(() => {
@@ -124,10 +124,16 @@ const moneyRows = computed(() => {
     { label: '未收金额', value: receivable?.outstandingAmount ?? amount?.outstandingAmount },
   ]
 })
-const afterSaleAccess = computed(() => props.manageAfterSales && !props.supply && !readOnly.value &&
-  can('orders') && can('orders.afterSale') && detail.value?.order.orderNo === props.orderNo &&
+// 订单列表及财务反查共用本单只读范围。仓库来源继续按原入口裁剪。
+const orderFacts = computed(() => !props.supply && !props.source && !stale.value && can('orders') &&
+  detail.value?.order.orderNo === props.orderNo &&
   canOpenOrder('view', detail.value.order.allowedActions, can))
-const refunds = computed(() => afterSaleAccess.value ? detail.value?.payment?.refunds ?? [] : [])
+const refunds = computed(() => orderFacts.value ? detail.value?.payment?.refunds ?? [] : [])
+const showRefundTotals = computed(() => {
+  const payment = detail.value?.payment
+  return orderFacts.value && !!payment && (refunds.value.length > 0 || !!payment.refundNo ||
+    (!!payment.refundStatus && payment.refundStatus !== 'NOT_REQUIRED'))
+})
 const paymentFacts = computed(() => {
   const order = detail.value?.order
   const payment = detail.value?.payment
@@ -172,7 +178,7 @@ const writable = computed(() => editing.value && !stale.value && !!detail.value?
 
 // 订单侧只提供售后查询。即使同时持有仓库、审核或改价权限，也不能从本窗口办理售后。
 const saleTarget = shallowRef<SaleTarget>()
-const readSales = computed(() => afterSaleAccess.value && !stale.value && mode.value === 'view')
+const readSales = computed(() => orderFacts.value && mode.value === 'view')
 const saleDetails = computed(() => {
   const numbers = new Set<string>()
   if (readSales.value) {
@@ -221,7 +227,7 @@ const detailRead = useOrderRead()
 
 // 相同授权的另一名员工不能沿用上个会话已打开的办理窗口或签收选项。
 watch(() => staff.value?.username, () => {
-  if (!props.manageAfterSales || readOnly.value || props.supply) return
+  if (props.supply || props.source) return
   saleTarget.value = undefined
   detailRead.cancel()
   detail.value = null
@@ -347,7 +353,7 @@ onMounted(loadDetail)
         <p v-if="!orderTimeline.length" class="detail-placeholder">暂无状态节点。</p>
       </section>
 
-      <OrderContractDialog v-if="canViewContract" ref="contractCard" embedded :order-no="orderNo"
+      <OrderContractDialog v-if="canViewContract" ref="contractCard" embedded :order-no="orderNo" :detail="stale ? undefined : detail"
         :buyer-name="detail.buyerAndShipping?.buyerName" :labels="props.labels" :allow-export="canExport && !stale" />
 
       <section class="detail-section">
@@ -375,7 +381,7 @@ onMounted(loadDetail)
                     </tr>
                   </thead>
                   <tbody>
-                    <tr v-for="({ item, pricing, focused }, index) in part" :key="itemKey(item)"
+                    <tr v-for="({ item, pricing, returned, focused }, index) in part" :key="itemKey(item)"
                       :class="{ 'after-sale-row': item.afterSaleStatus, 'source-row': item === focus?.item }">
                       <td v-if="supply" class="idx">{{ offset + index + 1 }}</td>
                       <td>
@@ -392,10 +398,17 @@ onMounted(loadDetail)
                         <span v-if="item === focus?.item" class="chip chip-warn gift-tag">本次加急商品</span>
                         <span v-if="focused" class="chip chip-brand gift-tag">本次售后</span>
                         <small class="cell-sub">{{ [item.categoryName, item.productCode].filter(Boolean).join(' · ') || '—' }}</small>
-                        <span v-if="item.afterSaleStatus" class="chip" :class="chipTone(item.afterSaleStatus)">{{ statusText(props.labels.afterSaleStatus, item.afterSaleStatus) }}</span>
+                        <span v-if="item.afterSaleStatus && item.afterSaleStatus !== 'RETURNED'" class="chip" :class="chipTone(item.afterSaleStatus)">{{ statusText(props.labels.afterSaleStatus, item.afterSaleStatus) }}</span>
                       </td>
                       <td><b>{{ item.skuCode || '—' }}</b><small class="cell-sub">{{ item.skuSpec || '—' }}</small></td>
-                      <td><span class="chip" :class="chipTone(item.itemStatus)">{{ statusText(props.labels.itemStatus, item.itemStatus) }}</span></td>
+                      <td>
+                        <template v-if="returned">
+                          <span class="chip" :class="chipTone('RETURNED')">{{ returned.label }}</span>
+                          <small class="cell-sub">{{ returned.note }}</small>
+                        </template>
+                        <span v-if="!returned || item.itemStatus === 'PENDING_AFTER_SALE'" class="chip"
+                          :class="chipTone(item.itemStatus)">{{ statusText(props.labels.itemStatus, item.itemStatus) }}</span>
+                      </td>
                       <td class="money">
                         {{ formatOrderAmount(pricing.unitPrice) }}
                         <small v-if="pricing.baseUnitPrice !== undefined" class="cell-sub">基础单价 {{ formatOrderAmount(pricing.baseUnitPrice) }}</small>
@@ -448,6 +461,11 @@ onMounted(loadDetail)
             </div>
             <div v-if="detail.order.paymentWarning?.trim()"><dt>收款说明</dt><dd>{{ detail.order.paymentWarning }}</dd></div>
             <div v-if="deferred"><dt>账期到期日</dt><dd>{{ formatCatalogTime(detail.payment?.dueAt ?? detail.receivable?.dueAt).split(' ')[0] }}</dd></div>
+            <template v-if="showRefundTotals">
+              <div><dt>已退金额</dt><dd>{{ formatOrderAmount(detail.payment?.refundedAmount) }}</dd></div>
+              <div><dt>退款中金额</dt><dd>{{ formatOrderAmount(detail.payment?.refundingAmount) }}</dd></div>
+              <div><dt>净实收</dt><dd>{{ formatOrderAmount(detail.payment?.netReceivedAmount) }}</dd></div>
+            </template>
             <div v-if="detail.payment?.refundNo && !refunds.length"><dt>退款单号</dt><dd>{{ detail.payment.refundNo }}</dd></div>
           </dl>
           <template v-if="refunds.length">
@@ -480,7 +498,7 @@ onMounted(loadDetail)
             <div><dt>开票时间</dt><dd>{{ invoiceText(formatCatalogTime(detail.invoice?.issuedAt)) }}</dd></div>
             <div>
               <dt>发票查看</dt>
-              <dd v-if="!readonly && !detail.invoice?.fullyReversed && detail.invoice?.status === 'ISSUED' && detail.invoice.requestNo && detail.invoice.hasFile
+              <dd v-if="orderFacts && !detail.invoice?.fullyReversed && detail.invoice?.status === 'ISSUED' && detail.invoice.requestNo && detail.invoice.hasFile
                 && can('invoiceDone') && can('invoiceDone.preview')" class="invoice-links">
                 <InvoiceFileActions :request-no="detail.invoice.requestNo" />
               </dd>
@@ -517,13 +535,13 @@ onMounted(loadDetail)
         <section class="detail-section after-sales">
           <h3>
             <span class="section-index" aria-hidden="true">05</span>售后信息
-            <span v-if="readSales" class="sale-actions">
+            <span v-if="readSales && manageAfterSales && !readOnly" class="sale-actions">
               <button class="btn btn-sm" type="button" :disabled="action.busy.value" @click="refreshAfterSales">
                 刷新进度
               </button>
             </span>
           </h3>
-          <section v-if="afterSaleAccess && (detail.giftReviews?.length || detail.items.some(item => item.itemKind === 'GIFT'))"
+          <section v-if="orderFacts && (detail.giftReviews?.length || detail.items.some(item => item.itemKind === 'GIFT'))"
             class="gift-note" aria-label="赠品回收核对">
             <p>赠品单独核对，不计入退款金额。实购商品按原成交明细自动清算，无需等待赠品核对。</p>
             <ul v-if="detail.giftReviews?.length">
@@ -595,7 +613,7 @@ onMounted(loadDetail)
   <StockPlanDetail v-if="linkedPlan" mode="linked" :detail="linkedPlan.detail" :arrivals="linkedPlan.arrivals"
     @close="closePlan" />
   <OrderPrintPreview v-if="printable" :fields="printable" @close="previewOpen = false" />
-  <AfterSaleDialog v-if="saleTarget" :key="saleTarget.action" :target="saleTarget" :order-items="detail?.items"
+  <AfterSaleDialog v-if="saleTarget && readSales" :key="saleTarget.action" :target="saleTarget" :order-items="detail?.items"
     :permitted="['DETAIL']" @close="saleTarget = undefined" />
 </template>
 

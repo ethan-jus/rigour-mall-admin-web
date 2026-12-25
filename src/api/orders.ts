@@ -161,6 +161,8 @@ interface OrderItem {
   unitPrice: number | null
   /** 实购或计划赠送的基础单位数量。 */
   quantity: number
+  /** 按本行累计，核收完成的退货基础件数。未核实时为空。 */
+  returnedQty?: number | null
   /** 当前可追溯的商品计量单位名称。 */
   saleUnitName?: string | null
   /** 仅完整的实购、赠品成交快照提供，数量与单价同属对应的成交单位。 */
@@ -517,13 +519,17 @@ export interface OrderDetail {
     refundStatus?: string | null
     /** 关联退款业务编号。 */
     refundNo?: string | null
-    /** 有售后查看权限时返回的退款记录，最新在前。旧版本仅提供最新退款单号和状态。 */
+    /** 由财务流水核实，未知金额不补零，退款中不扣减净实收。 */
+    refundedAmount?: number | null
+    refundingAmount?: number | null
+    netReceivedAmount?: number | null
+    /** 本单退款记录，最新在前。旧版本可能仅提供最新退款单号和状态。 */
     refunds?: {
       refundNo: string
       afterSaleNo?: string | null
       amount: number
       currency: string
-      status: 'SUCCESS' | 'PROCESSING' | 'FAILED'
+      status: 'SUCCESS' | 'PROCESSING' | 'FAILED' | null
       refundedAt?: string | null
     }[] | null
   } | null

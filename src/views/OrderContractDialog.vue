@@ -1,10 +1,13 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { formatCatalogTime } from '../api/catalogTime'
 import { useToastError } from '../toast'
 import { ApiError, saveDownload } from '../api/http'
 import { safeFileUrl, type OrderLabels } from '../api/orderDisplay'
 import { getContractTemplates, getOrderContract, getOrderContractTemplateReference, type OrderContract } from '../api/orderSettings'
 import { hasGlobalPermission as can } from '../router'
+import type { OrderDetail } from '../api/orders'
+import { previewText } from './contractPreview'
 import { useOrderRead } from './useOrderRead'
 import OrderSignature from './OrderSignature.vue'
 import EditorDialog from '../components/EditorDialog.vue'
@@ -15,6 +18,7 @@ const props = defineProps<{
   labels: OrderLabels
   embedded?: boolean
   buyerName?: string | null
+  detail?: OrderDetail
   allowExport?: boolean
 }>()
 const emit = defineEmits<{ close: [] }>()
@@ -46,20 +50,33 @@ const sealStatus = computed(() => {
 
 // 参考模板与历史合同分别保存。参考内容不参与签署、原件查阅和副本输出。
 const missingArchive = ref(false)
-const needsReference = computed(() => !busy.value && (missingArchive.value || !!contract.value && !contract.value.content?.trim()))
+// 已签状态、签署时间及合同正文均不能证明图片或签署原件已归档。链接失效不等于缺档。
+const missingEvidence = computed(() => contract.value?.status === 'SIGNED' &&
+  contract.value.hasSignature === false && !contract.value.contractFile)
+const needsReference = computed(() => !busy.value && (missingArchive.value || missingEvidence.value ||
+  !!contract.value && !contract.value.content?.trim()))
 const referenceBlock = computed(() => {
   if (!can('orders') || !can('orders.contractTemplates')) return '无权查看当前合同模板。'
   if (contract.value && !contract.value.templateCode?.trim()) return '历史合同未留存模板编码，无法查阅对应模板。'
   return ''
 })
 const referenceRead = useOrderRead()
-const reference = ref<{ templateCode: string, title: string, versionNo: number, content: string }>()
+const reference = ref<{
+  templateCode: string
+  title: string
+  versionNo: number
+  content: string
+  sealUrl: string
+  hasSeal: boolean
+}>()
+const referenceSealFailed = ref(false)
 const referenceBusy = ref(false)
 const referenceError = ref('')
 
 function closeReference() {
   referenceRead.cancel()
   reference.value = undefined
+  referenceSealFailed.value = false
   referenceError.value = ''
   referenceBusy.value = false
 }
@@ -83,7 +100,11 @@ async function previewReference() {
       if (active?.status !== 'ACTIVE' || !active.content?.trim() || !Number.isInteger(active.versionNo) || active.versionNo < 1) {
         return { reason: '该模板暂无可预览的生效版本。' }
       }
-      return { preview: { templateCode, title, versionNo: active.versionNo, content: active.content } }
+      return { preview: {
+        templateCode, title, versionNo: active.versionNo,
+        content: previewText(active.content, matches[0].variables, { orderNo, archive, detail: props.detail }),
+        sealUrl: safeFileUrl(active.sealUrl), hasSeal: !!(active.sealFileKey || active.sealUrl),
+      } }
     })
     if (!result || props.orderNo !== orderNo || referenceBlock.value) return
     referenceBusy.value = false
@@ -223,6 +244,7 @@ onMounted(load)
       </div>
       <span v-if="contract && showSignature" class="signature-badge">{{ signatureEvidence(contract) }} · {{ original?.url ? '签署原件可查看' : '签署原件不可用' }}</span>
       <a v-else-if="original?.url" class="signature-badge" :href="original.url" target="_blank" rel="noopener noreferrer">查看签署原件 PDF</a>
+      <span v-else-if="missingEvidence" class="signature-badge incomplete">签署原件缺档</span>
       <span v-else-if="contract" class="signature-badge">{{ original?.message }}</span>
     </header>
     <p v-if="busy" role="status">正在读取账期合同…</p>
@@ -231,7 +253,14 @@ onMounted(load)
       <dl class="contract-facts">
         <div v-for="[label, value] in facts.slice(0, 4)" :key="label"><dt>{{ label }}</dt><dd>{{ value }}</dd></div>
       </dl>
-      <OrderSignature v-if="showSignature" compact :contract="contract" :buyer-name="buyerName" />
+      <div v-if="showSignature || sealUrl" class="contract-evidence" :class="{ paired: showSignature && sealUrl }">
+        <OrderSignature v-if="showSignature" compact :contract="contract" :buyer-name="buyerName" />
+        <div v-if="sealUrl" class="archived-seal">
+          <strong>乙方电子章</strong>
+          <img :src="sealUrl" alt="本单留存的乙方电子章" referrerpolicy="no-referrer" @error="sealFailed = true">
+        </div>
+      </div>
+      <p v-if="missingEvidence" class="archive-gap">本单有签署记录，未留存签署原件及可核验的手签图片。</p>
       <div class="contract-actions">
         <button type="button" class="btn btn-soft" @click="open">查看合同</button>
         <template v-if="allowExport && contract.content?.trim()">
@@ -258,15 +287,16 @@ onMounted(load)
     <p v-else-if="error" class="contract-error" role="alert">{{ error }} <button type="button" class="btn btn-sm" @click="load">重试</button></p>
     <template v-else-if="contract">
       <div class="contract-notice">
-        <b>订单合同留存副本 · {{ contract.contractNo }}</b>
+        <strong>订单合同留存副本 · {{ contract.contractNo }}</strong>
         <p>{{ summary }}</p>
         <p>{{ contract.content?.trim() ? '正文按下单时保存的模板版本展示' : '未留存合同正文' }}，签名及电子章请以签署原件为准。</p>
+        <p v-if="missingEvidence" class="archive-gap">签署原件缺档，本单未留存可核验的手签图片。</p>
         <p>乙方电子章图片　{{ sealStatus }}</p>
         <div class="contract-files">
           <a v-if="original?.url" :href="original.url" class="btn btn-primary btn-sm" target="_blank" rel="noopener noreferrer">查看签署原件 PDF</a>
           <span v-if="original?.url">原件链接限时有效，失效后请刷新合同。</span>
-          <span v-else-if="!showSignature">{{ original?.message }}</span>
-          <button type="button" class="btn btn-sm" @click="load">刷新合同</button>
+          <span v-else-if="!showSignature && !missingEvidence">{{ original?.message }}</span>
+          <button v-if="sealFailed || contract.sealUrl || contract.signatureUrl || showSignature || contract.contractFile" type="button" class="btn btn-sm" @click="load">刷新合同</button>
         </div>
       </div>
       <article class="contract-document">
@@ -281,7 +311,11 @@ onMounted(load)
         <div v-if="contract.content?.trim()" class="contract-body">{{ contract.content }}</div>
         <p v-else>未留存合同正文。</p>
         <div class="contract-signature">
-          <div><strong>甲方签署人</strong><p>{{ contract.signerName || '未留存姓名' }}</p></div>
+          <div>
+            <strong>甲方签署</strong>
+            <p v-if="contract.signerName">签署人　{{ contract.signerName }}</p>
+            <p>签署时间　{{ formatCatalogTime(contract.signedAt) }}</p>
+          </div>
           <div><strong>乙方电子章</strong>
             <img v-if="sealUrl" :src="sealUrl" alt="下单时留存的乙方电子章" referrerpolicy="no-referrer" @error="sealFailed = true">
             <p v-else>{{ sealStatus }}</p>
@@ -303,20 +337,38 @@ onMounted(load)
       <small class="contract-note">合同副本仅供查阅，签名及电子章以签署原件为准。</small>
       <button class="btn" type="button" @click="close">{{ embedded ? '返回订单' : '关闭' }}</button>
       <template v-if="allowExport && contract?.content?.trim()">
-        <button type="button" class="btn" @click="output('download')">下载合同 HTML（副本）</button>
-        <button type="button" class="btn btn-primary" :disabled="!!printDocument" @click="output('print')">{{ printLabel }}</button>
+        <button type="button" class="btn" @click="output('download')">下载合同 HTML</button>
+        <button type="button" class="btn" :disabled="!!printDocument" @click="output('print')">{{ printLabel }}</button>
       </template>
     </template>
   </EditorDialog>
   <EditorDialog v-if="reference && !referenceBlock" class="reference-preview" title="当前模板预览 · 仅供参考"
     eyebrow="ORDER CONTRACT · 当前生效模板" :description="'关联订单　' + orderNo" size="xl" @close="closeReference">
     <div class="contract-notice">
-      <b>该订单的历史合同正文缺失，以下内容不能作为订单合同或签署凭据。</b>
+      <strong>当前生效模板及电子章仅供参考，不能作为订单合同或签署凭据。</strong>
       <p>模板 {{ reference.templateCode }} · 当前生效版本 第 {{ reference.versionNo }} 版</p>
     </div>
     <article class="contract-document">
       <h3>{{ reference.title }}</h3>
+      <dl class="contract-facts document-facts">
+        <div><dt>原合同编号</dt><dd>{{ contract?.contractNo || '未留存' }}</dd></div>
+        <div><dt>关联订单</dt><dd>{{ orderNo }}</dd></div>
+        <div><dt>模板 / 版本</dt><dd>{{ reference.templateCode }} · V{{ reference.versionNo }}</dd></div>
+        <div><dt>原账期天数</dt><dd>{{ contract?.creditDays ? contract.creditDays + ' 天' : '未留存' }}</dd></div>
+      </dl>
+      <div class="contract-parties">
+        <div><small>甲方（采购方）</small><strong>{{ contract?.partyAName || '未留存名称' }}</strong></div>
+        <div><small>乙方（供货方）</small><strong>{{ contract?.partyBName || '未留存名称' }}</strong></div>
+      </div>
       <div class="contract-body">{{ reference.content }}</div>
+      <div class="contract-signature">
+        <div><strong>甲方签署</strong><p>模板预览</p></div>
+        <div><strong>乙方电子章</strong>
+          <img v-if="reference.sealUrl && !referenceSealFailed" :src="reference.sealUrl"
+            alt="当前模板电子章，仅供参考" referrerpolicy="no-referrer" @error="referenceSealFailed = true">
+          <p v-else>{{ reference.hasSeal ? '已配置，预览暂不可用' : '未配置电子章' }}</p>
+        </div>
+      </div>
     </article>
     <template #footer>
       <small class="contract-note">仅供查阅，不生成或补签历史合同。</small>
@@ -339,10 +391,16 @@ onMounted(load)
 .contract-facts > div { min-width: 0; }
 .contract-facts dt { font-size: 10px; color: var(--text-3); }
 .contract-facts dd { margin: 6px 0 0; overflow-wrap: anywhere; font-size: 12px; line-height: 1.7; }
-.contract-signature { display: grid; grid-template-columns: minmax(0,.8fr) minmax(0,1.5fr); gap: 14px; align-items: center; border: 1px solid var(--line); padding: 13px 15px; background: var(--surface); border-radius: 9px; overflow-wrap: anywhere; }
+.signature-badge.incomplete, .contract-notice .archive-gap, .archive-gap { color: var(--warning-ink, #925309); }
+.signature-badge.incomplete { background: #f6e4be38; border-color: #d4b26f55; }
+.archive-gap { margin: 12px 0 0; font-size: 11px; line-height: 1.9; }
+.contract-evidence.paired { display: grid; grid-template-columns: minmax(0,1fr) minmax(170px,.35fr); gap: 12px; }
+.archived-seal { margin-top: 14px; padding: 13px 15px; background: var(--surface); border: 1px solid var(--line); border-radius: 9px; display: flex; align-items: center; gap: 12px; font-size: 13px; }
+.archived-seal img { width: 96px; height: 96px; object-fit: contain; }
+.contract-signature { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 14px; border-top: 1px dashed var(--line-strong); padding-top: 14px; margin-top: 16px; overflow-wrap: anywhere; }
 .contract-signature p, .contract-notice p { margin: 6px 0; font-size: 11px; color: var(--text-2); }
 
-.contract-signature img { display: block; width: 126px; max-width: 100%; height: 126px; object-fit: contain; }
+.contract-signature img { display: block; width: 140px; max-width: 100%; height: 140px; margin-left: auto; object-fit: contain; }
 .contract-files { justify-content: flex-start; font-size: 12px; }
 .contract-actions { justify-content: flex-end; margin-top: 16px; }
 .contract-actions button { font-size: 11px; }
@@ -350,21 +408,27 @@ onMounted(load)
 @media print { .reference-preview { display: none !important; } }
 .contract-error { color: var(--danger); overflow-wrap: anywhere; }
 .contract-notice { padding: 15px 18px; margin-bottom: 18px; background: var(--brand-soft); border: 1px solid var(--line); border-radius: 8px; overflow-wrap: anywhere; }
-.contract-document { border: 1px solid var(--line); border-radius: 8px; padding: 24px 28px; background: var(--surface); }
+.contract-notice strong { display: block; font-size: 13px; line-height: 1.9; }
+.contract-notice p { line-height: 1.9; }
+.contract-document { border: 1px solid var(--line); border-radius: 8px; padding: 44px 52px; background: var(--surface); color: var(--text-2); font-size: 11.5px; line-height: 1.85; }
+.contract-document strong, .document-facts dd, .contract-document h3 { color: var(--text-1); }
 .contract-note { margin-right: auto; color: var(--text-3); font-size: 11px; }
-.document-facts { grid-template-columns: repeat(2,minmax(0,1fr)); gap: 3px 16px; margin-top: 12px; border-top: 0; border-bottom-width: 2px; }
+.document-facts { grid-template-columns: repeat(2,minmax(0,1fr)); gap: 3px 16px; margin-top: 10px; padding: 0 0 10px; border-top: 0; border-bottom: 2px solid var(--line-strong); }
 .document-facts > div { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; }
 .document-facts dd { margin: 0; font-size: 11px; }
-.contract-parties { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); margin: 16px 0; gap: 12px; }
-.contract-parties > div { display: grid; gap: 4px; font-size: 12.5px; border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; overflow-wrap: anywhere; }
+.contract-parties { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); margin: 12px 0; gap: 12px; }
+.contract-parties > div { background: var(--surface-2); display: grid; gap: 4px; font-size: 12.5px; border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; overflow-wrap: anywhere; }
 .contract-parties small { color: var(--text-3); font-size: 10px; }
 .contract-document h3 { font-size: 16px; line-height: 1.85; text-align: center; margin: 0; overflow-wrap: anywhere; }
 .contract-body { margin: 20px 0; overflow-wrap: anywhere; white-space: pre-wrap; line-height: 1.9; }
 .contract-print { position: fixed; left: -10000px; top: 0; width: 800px; height: 1000px; border: none; pointer-events: none; }
+@media (max-width: 1024px) {
+  .contract-evidence.paired { grid-template-columns: minmax(0,1fr); gap: 0; }
+}
 @media (max-width: 800px) {
   .contract-card, .contract-document { padding: 14px; }
   .contract-facts { grid-template-columns: repeat(2, minmax(0,1fr)); }
-  .contract-signature { grid-template-columns: minmax(0,1fr); }
+  .contract-signature, .contract-evidence.paired { grid-template-columns: minmax(0,1fr); }
   .contract-actions { justify-content: flex-start; }
   .contract-note { flex-basis: 100%; }
 }
