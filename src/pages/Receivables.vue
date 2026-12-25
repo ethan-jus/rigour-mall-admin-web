@@ -12,7 +12,7 @@ import LedgerHeader from '../views/LedgerHeader.vue'
 import LedgerList from '../views/LedgerList.vue'
 import { useFinanceOrder } from '../views/useFinanceOrder'
 import OrderDetailDialog from '../views/OrderDetailDialog.vue'
-import { canCollect, collectionTotal, postedReceiptNo, receivableOverdueDays } from '../views/ledgerForm'
+import { canCollect, collectionTotal, receivableOverdueDays } from '../views/ledgerForm'
 import { useLedger } from '../views/useLedger'
 
 const { table, labels, query, load, busy, error, downloadList, exporting } = useLedger('receivables')
@@ -96,7 +96,6 @@ function saved(message: string) {
             <td class="idx">{{ (table.page - 1) * table.size + index + 1 }}</td>
             <td>
               <strong>{{ row.receivableNo }}</strong>
-              <small v-if="postedReceiptNo(row)">收款单号 {{ row.receiptNo }}</small>
             </td>
             <td>
               <button v-if="can('orders')" class="link-btn" type="button" :disabled="openingOrder === row.orderNo"

@@ -94,9 +94,10 @@ function reopen() {
       </form>
       <p v-if="history?.length === 0">暂无红冲记录</p>
       <article v-for="item in history" :key="item.redNo" class="record">
-        <header><b>红字发票 {{ item.receiptNo }}</b><span>{{ item.issuedOn }}</span><strong>红冲金额 {{ money(item.amount) }}</strong></header>
+        <header><b>红字发票 {{ item.receiptNo }}</b><span>{{ item.issuedOn }}</span><strong>本次红冲 {{ money(item.amount) }}</strong></header>
         <p>订单号 {{ item.orderNo }}　原申请单 {{ item.requestNo }}　原发票 {{ item.printedNo }}</p>
-        <p>累计红冲 {{ money(item.credited) }} / {{ money(item.totalAmount) }}　红冲原因 {{ item.reason || '—' }}</p>
+        <p><template v-if="item.creditedThroughReceipt != null">截至本笔累计红冲 {{ money(item.creditedThroughReceipt) }}</template>
+          <template v-else>原票当前累计红冲 {{ money(item.credited) }}</template> / {{ money(item.totalAmount) }}　红冲原因 {{ item.reason || '—' }}</p>
         <footer>
           <span v-if="item.noReissueNeeded">可开票金额为 ¥0.00，无需重开</span>
           <span v-else-if="item.reopenedRequestNo">

@@ -345,6 +345,7 @@ export interface ReversalRecord {
   amount: FinanceMoney
   totalAmount: FinanceMoney
   credited: FinanceMoney
+  creditedThroughReceipt?: FinanceMoney
   reason: string | null
   hasFile: boolean
   reopenedRequestNo: string | null

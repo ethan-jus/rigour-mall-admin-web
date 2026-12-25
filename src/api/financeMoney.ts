@@ -3,7 +3,7 @@ import { formatOrderAmount } from './orderDisplay.ts'
 
 /** 普通金额兼容原数值，整数超过 13 位时保留十进制原文，避免分值经浮点解析发生变化。 */
 export type FinanceMoney = number | string
-const amountFields = new Set(['amount', 'credited', 'reopenAmount', 'totalAmount', 'paidAmount', 'unpaidAmount', 'transactionAmount'])
+const amountFields = new Set(['amount', 'credited', 'creditedThroughReceipt', 'reopenAmount', 'totalAmount', 'paidAmount', 'unpaidAmount', 'transactionAmount'])
 const numericLimit = 10 ** 13
 
 /** 仅读取财务接口的金额字段。旧浏览器缺少原始数字文本时阻止展示和提交失真大额。 */

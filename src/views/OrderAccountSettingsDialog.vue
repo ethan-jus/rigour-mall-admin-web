@@ -101,16 +101,9 @@ function paymentPreview(mode: TermOption) {
   return label + preferredLabel + (pending ? ' · 待合同生效' : missingContract(mode) ? ' · 生效状态未核实' : '')
 }
 
+// 后台配置与预览允许待生效档位，结算可选项由小程序接口按生效合同和本人资格过滤。
 function canPrefer(mode: TermOption) {
-  return mode.enabled && !missingContract(mode)
-}
-
-// 与支付方式保存接口一致。只复核本次新增启用、修改天数和新设默认的档位，存量未配置合同不影响其他设置。
-function requiresContract(mode: TermOption, index: number) {
-  if (!mode.enabled || !missingContract(mode)) return false
-  const old = saved.value?.modes.find(row => row.termCode === mode.termCode)
-  return !old?.enabled || old.days !== mode.days ||
-    (preferred.value === index && saved.value?.defaultTermCode !== mode.termCode)
+  return mode.enabled
 }
 
 function openTemplate(code: string) {
@@ -145,9 +138,10 @@ function close() {
 
 function addMode() {
   if (!adding.value) return
-  const row = { name: adding.value.name.trim(), days: Number(adding.value.days), enabled: false }
+  const row = { name: adding.value.name.trim(), days: Number(adding.value.days), enabled: true }
   try {
     validateTerms([...modes.value, row], preferred.value < 0 ? modes.value.length : preferred.value)
+    if (preferred.value < 0) preferred.value = modes.value.length
     modes.value.push(row)
     adding.value = undefined
   } catch (e) {
@@ -174,10 +168,6 @@ function save() {
   const current = saved.value
   const isRisk = tab.value === 'risk'
   if (!current || !can('orders') || !can('orders.accountRules') || (!isRisk && (pending.value || preview.value.error)) || locked.value) return
-  if (!isRisk && modes.value.some(requiresContract)) {
-    toast('请先核实对应的生效合同，再启用账期、修改天数或设置默认选项。', 'error')
-    return
-  }
   void run(async () => {
     const next = isRisk ? await saveRisk(current.version, risk.value!)
       : await saveAccountRules(current.version, modes.value, preferred.value, pricing.value, savedDiscount.value)
@@ -240,7 +230,7 @@ onMounted(load)
         </div>
         <form v-if="adding" class="draft" @submit.prevent="addMode">
           <h4>新增信用账期</h4>
-          <p>账期先加入草稿。保存后生成专属模板，合同生效后才可启用。信用账期天数不可重复，货到付款可与信用账期同天。</p>
+          <p>账期先加入草稿。保存后生成专属模板，合同生效后才可用于下单。信用账期天数不可重复，货到付款可与信用账期同天。</p>
           <div class="pair">
             <label><span>账期名称 <b class="danger" aria-hidden="true">*</b></span><input v-model="adding.name" maxlength="30" placeholder="例如：10天信用账期（30字以内）" required /></label>
             <label><span>账期天数 <b class="danger" aria-hidden="true">*</b></span><input v-model.number="adding.days" type="number" min="1" max="30" step="1" required placeholder="1–30天" /></label>
@@ -277,7 +267,7 @@ onMounted(load)
               <template v-else>{{ mode.days }}</template><small>天</small>
             </div>
             <p>{{ mode.termCode === 'CASH' ? '下单即时付款，不产生延期应付账期。' : mode.termCode === 'COD' ? '收货后付款，默认7天，可设置1至30天。' : '信用账期档位，可删除，线上账期最长30天。' }}</p>
-            <label><input v-model="mode.enabled" type="checkbox" :disabled="!!pending || (!mode.enabled && missingContract(mode))" @change="!modes[preferred]?.enabled && (preferred = modes.findIndex(canPrefer))" />在小程序提供此选项</label>
+            <label><input v-model="mode.enabled" type="checkbox" :disabled="!!pending" @change="!modes[preferred]?.enabled && (preferred = modes.findIndex(canPrefer))" />在小程序提供此选项</label>
             <label><input v-model="preferred" type="radio" :value="i" name="ptDefault" :disabled="!!pending || !canPrefer(mode)" />设为默认选项</label>
             <div class="contract-state">
               <small :class="{ pending: missingContract(mode) }">{{ templateState(mode) }}</small>

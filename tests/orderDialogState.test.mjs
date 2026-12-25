@@ -901,7 +901,7 @@ test('仅改到期提醒保留原折数，改成新步长后不能再写旧精�
   assert.equal(writes.length, 2)
 })
 
-test('账期启用和默认选择须有生效合同，权限不足或模板状态未核实时不放行', async t => {
+test('账期可在合同生效前配置及预览，不能把启用误作合同生效', async t => {
   const modes = [
     { termCode: 'CASH', name: '现金支付', days: 0, enabled: true },
     { termCode: 'COD', name: '货到付款', days: 7, enabled: true, templateCode: 'COD_TEMPLATE' },
@@ -921,26 +921,31 @@ test('账期启用和默认选择须有生效合同，权限不足或模板状�
   assert.equal(state.paymentPreview(cash), '即时付款 · 0天 · 默认')
   assert.equal(state.paymentPreview(cod), '7天 · 生效状态未核实')
   assert.equal(state.canPrefer(cash), true)
-  assert.equal(state.canPrefer(cod), false)
+  assert.equal(state.canPrefer(cod), true)
   assert.equal(state.missingContract(credit), true)
   state.adding = { name: '十天', days: 10 }
   state.addMode()
-  assert.equal(state.modes.at(-1).enabled, false)
-  assert.equal(state.missingContract(state.modes.at(-1)), true)
+  const draft = state.modes.at(-1)
+  assert.equal(draft.enabled, true)
+  assert.equal(state.missingContract(draft), true)
+  assert.equal(state.canPrefer(draft), true)
+  state.preferred = state.modes.length - 1
+  assert.equal(state.paymentPreview(draft), '10天 · 默认 · 待合同生效')
   state.save()
   await setImmediate()
-  assert.equal(writes.length, 1, '未变更的历史启用档位不阻塞新增停用账期')
-  assert.equal(writes[0].modes.at(-1).enabled, false)
+  assert.equal(writes.length, 1)
+  assert.equal(writes[0].modes.at(-1).enabled, true)
+  assert.equal(writes[0].modes.at(-1).preferred, true)
+  assert.equal(state.canPrefer(state.modes[2]), false)
   state.modes[1].days = 8
-  state.save()
-  state.modes[1].days = 7
-  state.preferred = 1
-  state.save()
-  state.preferred = 0
   state.modes[2].enabled = true
+  state.preferred = 2
   state.save()
   await setImmediate()
-  assert.equal(writes.length, 1, '调整已启用档位天数、切换默认或新启用均被拦截')
+  assert.equal(writes.length, 2)
+  assert.equal(writes[1].modes[1].days, 8)
+  assert.equal(writes[1].modes[2].preferred, true)
+  state.modes[2].enabled = true
   session.staff.value.permissions['orders.contractTemplates'] = 'ALL'
   assert.equal(state.missingContract(credit), true)
   state.contracts = { templates: [{ templateCode: credit.templateCode, candidate: { status: 'DRAFT' } }] }
@@ -952,7 +957,7 @@ test('账期启用和默认选择须有生效合同，权限不足或模板状�
   const entry = state.contracts.templates[0]
   state.contracts.templates.push({ ...entry })
   assert.equal(state.templateFor(credit), undefined)
-  assert.equal(state.canPrefer(state.modes[2]), false)
+  assert.equal(state.missingContract(state.modes[2]), true)
   state.contracts.templates.pop()
   entry.readOnly = true
   assert.equal(state.templateFor(credit), undefined)
@@ -960,7 +965,7 @@ test('账期启用和默认选择须有生效合同，权限不足或模板状�
   entry.readOnly = false
   assert.equal(state.canPrefer(state.modes[2]), true)
   session.staff.value.permissions['orders.contractTemplates'] = 'NONE'
-  assert.equal(state.canPrefer(state.modes[2]), false)
+  assert.equal(state.missingContract(state.modes[2]), true)
 })
 
 test('仅有账期权限也能读取已生效的档位，不加载合同正文，保存不携带就绪声明', async t => {
