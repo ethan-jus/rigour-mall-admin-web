@@ -6,6 +6,7 @@ import { ApiError, saveDownload } from '../api/http'
 import { safeFileUrl, type OrderLabels } from '../api/orderDisplay'
 import { getContractTemplates, getOrderContract, getOrderContractTemplateReference, type OrderContract } from '../api/orderSettings'
 import { hasGlobalPermission as can } from '../router'
+import { previewText } from './contractPreview'
 import { useOrderRead } from './useOrderRead'
 import OrderSignature from './OrderSignature.vue'
 import EditorDialog from '../components/EditorDialog.vue'
@@ -98,7 +99,8 @@ async function previewReference() {
         return { reason: '该模板暂无可预览的生效版本。' }
       }
       return { preview: {
-        templateCode, title, versionNo: active.versionNo, content: active.content,
+        templateCode, title, versionNo: active.versionNo,
+        content: previewText(active.content, matches[0].variables, { orderNo, archive }),
         sealUrl: safeFileUrl(active.sealUrl), hasSeal: !!(active.sealFileKey || active.sealUrl),
       } }
     })
@@ -346,6 +348,16 @@ onMounted(load)
     </div>
     <article class="contract-document">
       <h3>{{ reference.title }}</h3>
+      <dl class="contract-facts document-facts">
+        <div><dt>原合同编号</dt><dd>{{ contract?.contractNo || '未留存' }}</dd></div>
+        <div><dt>关联订单</dt><dd>{{ orderNo }}</dd></div>
+        <div><dt>模板 / 版本</dt><dd>{{ reference.templateCode }} · V{{ reference.versionNo }}</dd></div>
+        <div><dt>原账期天数</dt><dd>{{ contract?.creditDays ? contract.creditDays + ' 天' : '未留存' }}</dd></div>
+      </dl>
+      <div class="contract-parties">
+        <div><small>甲方（采购方）</small><strong>{{ contract?.partyAName || '未留存名称' }}</strong></div>
+        <div><small>乙方（供货方）</small><strong>{{ contract?.partyBName || '未留存名称' }}</strong></div>
+      </div>
       <div class="contract-body">{{ reference.content }}</div>
       <div class="contract-signature">
         <div><strong>甲方签署</strong><p>模板预览</p></div>

@@ -5,6 +5,7 @@ import { statusText, type OrderLabels } from '../api/orderDisplay'
 import { formatCatalogTime } from '../api/catalogTime'
 import { contractOptions, sameContractText } from './orderSettingsForm'
 import { baseTerm, confirmContractTemplate, getContractTemplates, publishContractTemplate, type ContractTemplate, type TermOption } from '../api/orderSettings'
+import { previewText } from './contractPreview'
 import { useOrderRead } from './useOrderRead'
 import EditorDialog from '../components/EditorDialog.vue'
 import { hasGlobalPermission as can } from '../router'
@@ -51,6 +52,7 @@ const content = computed({
   get: () => draft.value?.text ?? edition.value?.content ?? '',
   set: text => updateDraft({ text }),
 })
+const previewBody = computed(() => previewText(content.value, current.value?.variables, { days: term.value?.days }))
 const sealUrl = computed(() => draft.value?.file === undefined ? edition.value?.sealUrl : draft.value.localUrl)
 const hasSeal = computed(() => draft.value?.file === undefined ? !!edition.value?.sealFileKey : !!draft.value.file)
 const editable = computed(() => can('orders.contractTemplates') && current.value && !current.value.readOnly && !stale.value)
@@ -256,12 +258,12 @@ defineExpose({ templates: verifiedTemplates, confirmTemplate, publishTemplate, c
         <div class="paper">
           <h3>{{ current.title }}</h3>
           <small class="document-ids"><span>合同编号　————</span><span>关联订单　————</span></small>
-          <small class="template-line">模板　{{ current.templateCode }} · {{ edition ? 'V' + edition.versionNo : '待确认' }}{{ term ? ' · 账期 ' + term.days + ' 天' : '' }}</small>
+          <small class="template-line">模板　{{ current.templateCode }} · {{ draft ? '编辑预览' : edition ? 'V' + edition.versionNo : '待确认' }}{{ term ? ' · 账期 ' + term.days + ' 天' : '' }}</small>
           <div class="parties">
             <div><small>甲方（采购方）</small><strong>待下单确认</strong></div>
             <div><small>乙方（供货方）</small><strong>以生效合同为准</strong></div>
           </div>
-          <pre>{{ content || '暂无已配置的合同正文。' }}</pre>
+          <pre>{{ previewBody || '暂无已配置的合同正文。' }}</pre>
           <div class="signature-preview">
             <div><strong>甲方签署</strong><small>签署时间　待签署</small></div>
             <div><strong>乙方电子章</strong>

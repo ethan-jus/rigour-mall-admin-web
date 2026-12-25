@@ -1095,7 +1095,8 @@ test('合同区分无权单独查看电子章、无可用图片和加载失败�
 
 const activeReference = {
   templateCode: 'CT-OLD', title: '参考模板',
-  active: { versionNo: 7, status: 'ACTIVE', content: '模板原文 {{orderNo}}', sealUrl: 'https://example.invalid/seal' },
+  variables: ['账期天数', '订单编号'],
+  active: { versionNo: 7, status: 'ACTIVE', content: '模板原文 {{订单编号}} {{账期天数}}', sealUrl: 'https://example.invalid/seal' },
   candidate: { versionNo: 8, status: 'DRAFT', content: '新版草稿' },
 }
 
@@ -1120,7 +1121,7 @@ test('合同缺档需显式预览，只按本单留存编码读取唯一生效�
     ['/api/admin/v1/contract/templates', 'GET'],
   ])
   assert.deepEqual({ ...state.reference }, {
-    templateCode: 'CT-OLD', title: '参考模板', versionNo: 7, content: '模板原文 {{orderNo}}', sealUrl: activeReference.active.sealUrl, hasSeal: true,
+    templateCode: 'CT-OLD', title: '参考模板', versionNo: 7, content: '模板原文 OLD/A 【账期天数未留存】', sealUrl: activeReference.active.sealUrl, hasSeal: true,
   })
   assert.equal(state.contract, undefined)
   state.output('download')
@@ -1134,7 +1135,7 @@ test('合同缺档需显式预览，只按本单留存编码读取唯一生效�
 
 test('有签署记录但缺原件和手签时可单独核对当前章，不能替代历史章或输出参考模板', async t => {
   const archive = { orderNo: 'DD1', contractNo: 'HT1', templateCode: 'CT-OLD', versionNo: 2,
-    status: 'SIGNED', content: '本单原文', hasSignature: false }
+    status: 'SIGNED', content: '本单原文 {{订单编号}}', creditDays: 15, hasSignature: false }
   let current = activeReference.active
   const requests = []
   t.mock.method(globalThis, 'fetch', async url => {
@@ -1148,6 +1149,7 @@ test('有签署记录但缺原件和手签时可单独核对当前章，不能�
   assert.equal(state.missingEvidence, true)
   assert.equal(requests.length, 1)
   await state.previewReference()
+  assert.equal(state.reference.content, '模板原文 DD1 15')
   assert.equal(state.reference.sealUrl, activeReference.active.sealUrl)
   assert.equal(state.sealUrl, '')
   assert.deepEqual({ ...state.contract }, archive)
@@ -1333,4 +1335,19 @@ test('停用的旧折数按 10 折回显，直接保存及仅改提醒不改变�
   assert.equal(state.pricing.cashDiscount, '10')
   state.pricing.cashDiscount = '8.27'
   assert.match(state.preview.error, /步长/)
+})
+
+test('配置随正文即时预览中文变量，保留原文和未授权变量，不递归展开', async t => {
+  t.mock.method(globalThis, 'fetch', async () => Response.json([activeReference]))
+  const { state } = await dialog(t, 'OrderTemplateSettings', {
+    labels: {}, terms: [{ termCode: 'NET15', templateCode: 'CT-OLD', days: 15 }],
+  })
+  await setImmediate()
+  const raw = '<b>{{账期天数}}</b> 天 {{订单编号}} {{其他}}'
+  state.content = raw
+  assert.equal(state.previewBody, '<b>15</b> 天 【订单编号待确认】 {{其他}}')
+  assert.equal(state.content, raw)
+  state.content = '更新正文 {{账期天数}} 天'
+  assert.equal(state.previewBody, '更新正文 15 天')
+  assert.equal(state.edition.content, '新版草稿')
 })
