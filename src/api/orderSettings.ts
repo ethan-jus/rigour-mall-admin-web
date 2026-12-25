@@ -285,6 +285,8 @@ export interface OrderContract {
   partyBName?: string | null
   /** 已按订单及模板权限核对的原版电子章，未授权则为空。 */
   sealUrl?: string | null
+  /** 本次可见的本单章暂时无法签发，刷新仍须重新鉴权。 */
+  sealUnavailable?: boolean
   /** 原合同中缺少已核实值的变量名。 */
   unresolvedVariables?: string[]
   /** 按本次合同查询授权生成的私有文件引用，未签署时为空。 */

@@ -36,6 +36,9 @@ test('发票权限取页面、动作与单据允许操作的交集，已开票�
   assert.equal(canOperateInvoice(pending, 'invoicePending.edit', can), true)
   assert.equal(canOperateInvoice(pending, 'invoicePending.issue', can), false)
   assert.equal(canOperateInvoice(pending, 'invoicePending.delete', () => true), false)
+  assert.equal(canOperateInvoice(pending, 'invoicePending.issue', () => true), true)
+  const missingBill = { ...pending, actions: ['invoicePending.edit'] }
+  assert.equal(canOperateInvoice(missingBill, 'invoicePending.issue', () => true), false)
   const issued = { status: 'ISSUED', actions: [...pending.actions, 'invoiceDone.preview'] }
   assert.equal(canOperateInvoice(issued, 'invoicePending.edit', can), false)
   assert.equal(canOperateInvoice(issued, 'invoiceDone.preview', can), true)

@@ -1,5 +1,5 @@
 import { formatCatalogTime } from '../api/catalogTime.ts'
-import { paymentModeLabel, statusText, type OrderLabels } from '../api/orderDisplay.ts'
+import { afterSaleLines, paymentModeLabel, statusText, type OrderLabels } from '../api/orderDisplay.ts'
 import type { OrderDetail } from '../api/orders.ts'
 
 interface Step {
@@ -52,7 +52,7 @@ export function orderTimelineGroups(detail: OrderDetail, labels: OrderLabels, fo
     services.push({ title: '售后状态', status: rejected ? 'REJECTED' : done ? 'DONE' : 'PROCESSING',
       badge: statusText(labels.afterSaleStatus, sale.status),
       summary: summary(statusText(labels.afterSaleStage, sale.stage), statusText(labels.afterSaleResult, sale.result),
-        sale.goods ? sale.goods + (sale.qty == null ? '' : ' × ' + sale.qty) : sale.afterSaleNo,
+        sale.lines?.length || sale.goods ? afterSaleLines(sale).join('；') : sale.afterSaleNo,
         afterSales.length > 1 ? '共 ' + afterSales.length + ' 笔' : null) })
   }
   const issued = invoice?.status === 'ISSUED'
