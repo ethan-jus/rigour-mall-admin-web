@@ -1,11 +1,11 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, shallowRef } from 'vue'
 import { formatCatalogTime } from '../api/catalogTime'
 import { ApiError, newRequestKey } from '../api/http'
 import {
   chipTone, formatOrderAmount, formatOrderDiscount, invoiceStatusCode, loadOrderLabels, orderLabels, shippingWarehouses, statusText,
 } from '../api/orderDisplay'
-import { canceledOrderCount, deleteOrder, exportOrders, getOrderView, orderTabMatches, pendingReviews, type OrderFilters, type OrderPage, type OrderSummary, type OrderPaymentStatus, type SettlementMode } from '../api/orders'
+import { canceledOrderCount, deleteOrder, exportOrders, getOrderView, orderTabMatches, type OrderFilters, type OrderPage, type OrderSummary, type OrderPaymentStatus, type SettlementMode } from '../api/orders'
 import { daysUntilDue, getAccountRules, riskStage, type AccountRules } from '../api/orderSettings'
 import { useOrderRead } from '../views/useOrderRead'
 import EditorDialog from '../components/EditorDialog.vue'
@@ -59,7 +59,7 @@ function loadLabels() {
 
 const filters = ref<OrderFilters>({})
 const activeTab = shallowRef<OrderTab>(allOrders)
-const selectedOrder = ref<{ orderNo: string; mode: OrderMode; allowedActions: string[]; focusPendingReview: boolean }>()
+const selectedOrder = ref<{ orderNo: string; mode: OrderMode; allowedActions: string[] }>()
 const removing = ref<{ orderNo: string; version: number; key: string }>()
 const settings = ref<'cash' | 'account'>()
 const accountRules = ref<AccountRules>()
@@ -78,10 +78,8 @@ function rulesSaved(rules: AccountRules) {
 }
 const applied = shallowRef<OrderFilters>({})
 const tabStats = shallowRef<TabStats>()
-const canReadAfterSales = computed(() => can('orders') && can('orders.afterSale'))
-const pendingSummary = computed(() => canReadAfterSales.value ? pendingReviews(table.value?.stats) : undefined)
 const canExportList = computed(() => can('orders') && can('orders.export') && !loading.value && !exporting.value &&
-  !error.value && !!table.value && (!applied.value.afterSalePendingReview || !!pendingSummary.value))
+  !error.value && !!table.value)
 let lastPage = 1
 let exportFilters: OrderFilters = {}
 
@@ -119,7 +117,7 @@ function turnPage(page: number) {
 function loadPage(page = lastPage, refresh = false, turn?: PageTurn) {
   const filters = applied.value
   const key = JSON.stringify([page, activeTab.value.total, filters.keyword || '', filters.settlementMode,
-    filters.paymentStatus, filters.displayStatus, filters.orderDate || '', filters.afterSalePendingReview])
+    filters.paymentStatus, filters.displayStatus, filters.orderDate || ''])
   if (pending && pendingKey === key && !refresh) return
   pageTurn = turn
   pendingKey = key
@@ -157,19 +155,8 @@ function jumpToOrders() {
 }
 
 function applyFilters() {
-  if (filters.value.afterSalePendingReview && !pendingSummary.value) {
-    toast('售后待审核筛选暂不可用，请重置筛选后重试。', 'error')
-    return
-  }
   applied.value = { ...filters.value, keyword: filters.value.keyword?.trim() }
   if (!orderTabMatches(applied.value, activeTab.value)) activeTab.value = allOrders
-  void loadPage(1)
-}
-
-function showPendingReviews() {
-  if (!pendingSummary.value?.orders || !can('orders.afterSaleReview') || loading.value) return
-  filters.value.afterSalePendingReview = true
-  applied.value = { ...applied.value, afterSalePendingReview: true }
   void loadPage(1)
 }
 
@@ -184,26 +171,13 @@ function resetFilters() {
   applyFilters()
 }
 
-// 权限收回时清掉待审条件并让用户重新查询，避免悄悄按更宽的范围导出。
-watch(canReadAfterSales, allowed => {
-  if (allowed) return
-  delete filters.value.afterSalePendingReview
-  if (!applied.value.afterSalePendingReview) return
-  pending?.abort()
-  pending = undefined
-  applied.value = { ...applied.value, afterSalePendingReview: undefined }
-  table.value = null
-  tabStats.value = undefined
-  error.value = '售后查看权限已变化，已清除待审核筛选，请重新查询。'
-})
-
 function canRun(order: OrderSummary, action: string, permission = 'orders') {
   return canOpenOrder('view', order.allowedActions, can) && can(permission) && order.allowedActions.includes(action)
 }
 
-function openDetail(order: OrderSummary, mode: OrderMode = 'view', focusPendingReview = false) {
+function openDetail(order: OrderSummary, mode: OrderMode = 'view') {
   if (!canOpenOrder(mode, order.allowedActions, can)) return
-  selectedOrder.value = { orderNo: order.orderNo, mode, allowedActions: order.allowedActions, focusPendingReview }
+  selectedOrder.value = { orderNo: order.orderNo, mode, allowedActions: order.allowedActions }
 }
 
 function startDelete(order: OrderSummary) {
@@ -382,14 +356,6 @@ onMounted(() => {
           <span>下单日期</span>
           <input v-model="filters.orderDate" type="date" />
         </label>
-        <!-- 无待审记录时保持原型的五项筛选。应用筛选后即使切到空分组也能取消。 -->
-        <label v-if="pendingSummary && (pendingSummary.orders || filters.afterSalePendingReview || applied.afterSalePendingReview)" class="field">
-          <span>售后审核</span>
-          <select v-model="filters.afterSalePendingReview">
-            <option :value="undefined">全部订单</option>
-            <option :value="true">售后待审核</option>
-          </select>
-        </label>
         <div class="filter-actions">
           <button class="btn btn-primary" type="submit" :aria-busy="loading">查询</button>
           <button class="btn" type="button" @click="resetFilters">重置</button>
@@ -409,10 +375,6 @@ onMounted(() => {
           <span v-if="tabStats?.[tab.total] != null" class="tab-count">{{ tabStats[tab.total] }}</span>
         </button>
       </nav>
-      <div v-if="!loading && !error && pendingSummary?.orders && can('orders.afterSaleReview')" class="review-notice" role="status">
-        <span>当前分组有 <b>{{ pendingSummary.orders }}</b> 笔订单，共 <b>{{ pendingSummary.cases }}</b> 张售后单待审核。</span>
-        <button v-if="!applied.afterSalePendingReview" class="link-btn" type="button" @click="showPendingReviews">仅看待审核订单</button>
-      </div>
       <div class="panel-heading">
         <div><span class="eyebrow">DATA LIST</span><h2 id="order-list-title">订单列表清单</h2></div>
         <div class="right">
@@ -448,11 +410,6 @@ onMounted(() => {
                 <td class="idx">{{ (table.page - 1) * table.size + index + 1 }}</td>
                 <td class="order-number">
                   <strong>{{ order.orderNo }}</strong><small class="order-cell-note">{{ formatCatalogTime(order.createdAt) }}</small>
-                  <button v-if="pendingSummary && (order.pendingReviewCount ?? 0) > 0 && canRun(order, 'VIEW_ORDER') &&
-                    (can('orders.afterSaleReview') || applied.afterSalePendingReview)"
-                    type="button" class="link-btn" @click="openDetail(order, 'view', true)">
-                    售后待审核 {{ order.pendingReviewCount }} 张
-                  </button>
                 </td>
                 <td>{{ order.clubName || '—' }}</td>
                 <td>{{ order.buyerName || '—' }}</td>
@@ -520,7 +477,7 @@ onMounted(() => {
     </EditorDialog>
     <OrderDetailDialog
       v-if="selectedOrder && canOpenOrder(selectedOrder.mode, selectedOrder.allowedActions, can)" :key="selectedOrder.orderNo" :order-no="selectedOrder.orderNo" :mode="selectedOrder.mode" :labels="labels"
-      manage-after-sales :focus-pending-review="selectedOrder.focusPendingReview"
+      manage-after-sales
       @close="selectedOrder = undefined" @saved="refreshOrders" @refresh="refreshOrders"
     />
     <CashDiscountDialog :labels="labels" v-if="settings === 'cash' && can('orders.cashRules')" @close="settings = undefined" @changed="loadPage(lastPage, true)" />
@@ -547,7 +504,7 @@ onMounted(() => {
   border: 1px solid var(--warn); background: var(--warn-soft); color: var(--warn);
   font-size: 11.8px; line-height: 1.7;
 }
-.review-notice { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; padding: 10px 18px; font-size: 12px; background: var(--warn-soft); }
+
 .stat-value { overflow-wrap: anywhere; }
 @media (max-width: 1120px) { .stat-card.tone-cyan .stat-value { font-size: 20px; } }
 .order-scroll-hint { display: none; margin: 0 16px 8px; color: var(--text-2); font-size: 12px; }

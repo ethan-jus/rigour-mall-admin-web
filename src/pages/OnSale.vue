@@ -309,9 +309,6 @@ function removeDraft() {
   }, '未发布草稿已删除。')
 }
 
-function listingSkuContext(row: Listing) {
-  return `SKU 编码 ${row.skuCode}${row.spec ? ` · 规格 ${row.spec}` : ''}`
-}
 
 function actionsFor(row: Listing) {
   return listingStatusActions(labels.value, row, can('onSale.status'))
@@ -438,10 +435,9 @@ onMounted(() => {
                   <ListingImagePreview :image="row.coverImage" :alt="`${listingProductName(row)}效果图`" />
                 </div>
               </td>
-              <td class="listing-name" :title="listingSkuContext(row)">
+              <td class="listing-name">
                 <b>{{ listingProductName(row) }}</b><br />
                 <span class="muted">{{ row.saleProductNo }}</span>
-                <span class="listing-sku-context">{{ listingSkuContext(row) }}</span>
               </td>
               <td>{{ row.categoryName }}</td>
               <td class="money" :title="productUnitLabel(labels.productUnit, row.baseUnit)">{{ currency.format(row.baseSalePrice) }}</td>
@@ -452,9 +448,8 @@ onMounted(() => {
                   <b :class="{ 'listing-stock-low': row.stockWarning && row.stockQuantity != null }">{{ listingQuantity(row.stockQuantity) }}</b>
                   <span v-if="row.stockWarning && row.stockQuantity != null" class="listing-stock-low" title="达到或低于安全库存" aria-label="低库存"> ⚠</span>
               </td>
-              <td title="累计销量按进入履约的实购件数统计，净销量扣除已冲减应收或已退款的退货件数">
+              <td title="累计销量按进入履约的实购件数统计">
                 {{ row.totalSalesQuantity == null ? '—' : `${listingQuantity(row.totalSalesQuantity)} ${productUnitLabel(labels.productUnit, row.baseUnit) || ''}` }}
-                <div v-if="row.netSalesQuantity != null" class="muted">净销量 {{ listingQuantity(row.netSalesQuantity) }} {{ productUnitLabel(labels.productUnit, row.baseUnit) }}</div>
               </td>
               <td>
                 <span :class="`chip chip-${listingPublishingStatus(row) === 'PUBLISHED' ? 'success' : 'warn'}`">
@@ -567,7 +562,6 @@ onMounted(() => {
 .listing-table .listing-index { width: 56px; }
 .listing-table .listing-name { max-width: 300px; white-space: normal; overflow-wrap: anywhere; }
 .listing-table .listing-name .muted { white-space: nowrap; }
-.listing-sku-context { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 @media (max-width: 800px) {
   .listing-table .state-cell, .listing-table .op-cell { position: static; box-shadow: none; }
 }

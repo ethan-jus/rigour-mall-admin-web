@@ -373,3 +373,17 @@ test('仅最后一笔全冲记录可以重开，新申请待开、已开或撤�
     assert.equal(canReopen({ ...row, ...patch }, () => true), false)
   }
 })
+
+test('红冲记录保留截至本笔和原票当前累计的分位精度，旧接口缺少逐笔金额时不补算', async t => {
+  const { reversalHistory } = await import('../src/api/invoices.ts')
+  t.mock.method(globalThis, 'fetch', async () => new Response(
+    '[{"amount":10000000000000.01,"creditedThroughReceipt":10000000000000.01,"credited":10000000000000.02},' +
+    '{"amount":6.30,"credited":18.80}]',
+    { headers: { 'Content-Type': 'application/json' } }
+  ))
+  const [first, legacy] = await reversalHistory('KP1', 1)
+  assert.equal(first.creditedThroughReceipt, '10000000000000.01')
+  assert.equal(first.credited, '10000000000000.02')
+  assert.equal(legacy.creditedThroughReceipt, undefined)
+  assert.equal(legacy.credited, 18.80)
+})

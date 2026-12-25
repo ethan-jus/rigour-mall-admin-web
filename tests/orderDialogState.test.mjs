@@ -634,53 +634,38 @@ test('仓库审核冲突锁定旧表单，不自动重试或触发成功', async
   assert.equal(saved, 0)
 })
 
-test('待审核提醒沿用已查询条件，换筛选时取消旧请求，响应缺少统计时关闭筛选和导出', async t => {
+test('有待审售后时订单列表仍按普通筛选查询，切换条件取消旧请求，不注入待审条件', async t => {
   const requests = []
-  let downgrade = false
   t.mock.method(globalThis, 'fetch', async (path, { signal }) => {
     const params = new URL(path, 'http://localhost').searchParams
     if (path.includes('/dicts')) return Response.json(Object.fromEntries(params.get('codes').split(',')
       .map(code => [code, [{ code: 'TEST', label: '测试' }]])))
     if (path.includes('/account-rules')) return Response.json({})
     requests.push({ params, signal })
-    if (params.has('keyword') && !params.has('afterSalePendingReview')) {
+    if (params.get('keyword') === '旧条件') {
       return new Promise((_, reject) => signal.addEventListener('abort', () => reject(signal.reason)))
     }
     return Response.json({ page: 1, total: 1, size: 10, items: [{ pendingReviewCount: 2 }],
-      stats: downgrade ? {} : { pendingReviewOrderCount: 1, pendingReviewCount: 2 } })
+      stats: { pendingReviewOrderCount: 1, pendingReviewCount: 2 } })
   })
   const { state, session } = await dialog(t, 'Orders', {}, { ...salePermissions, 'orders.export': 'ALL' })
   await setImmediate()
-  assert.deepEqual(state.pendingSummary, { orders: 1, cases: 2 })
-  state.showPendingReviews()
-  await setImmediate()
-  assert.equal(requests[1].params.get('afterSalePendingReview'), 'true')
-  state.filters = { keyword: '案例' }
+  state.filters = { keyword: '旧条件' }
   state.applyFilters()
-  state.filters.afterSalePendingReview = true
+  state.filters.keyword = '新条件'
   state.applyFilters()
   await setImmediate()
   const queries = requests.filter(({ params }) => params.has('keyword'))
   assert.equal(queries.length, 2)
   assert(queries[0].signal.aborted)
-  assert.equal(queries[1].params.get('keyword'), '案例')
-  assert.equal(queries[1].params.get('afterSalePendingReview'), 'true')
+  assert.equal(queries[1].params.get('keyword'), '新条件')
+  assert(requests.every(({ params }) => !params.has('afterSalePendingReview')))
   assert(state.canExportList)
-  downgrade = true
-  state.refreshOrders()
-  await setImmediate()
-  assert.match(state.error, /待审核范围/)
-  assert(!state.canExportList)
-  delete session.staff.value.permissions['orders.afterSale']
+  delete session.staff.value.permissions['orders.export']
   await nextTick()
-  assert.equal(state.pendingSummary, undefined)
-  assert.equal(state.table, null)
-  assert.equal(state.applied.afterSalePendingReview, undefined)
   assert(!state.canExportList)
-  session.staff.value.permissions['orders.afterSale'] = 'ALL'
   state.resetFilters()
   await setImmediate()
-  assert.equal(state.pendingSummary, undefined)
   assert.equal(state.error, '')
 })
 
@@ -901,7 +886,7 @@ test('仅改到期提醒保留原折数，改成新步长后不能再写旧精�
   assert.equal(writes.length, 2)
 })
 
-test('账期启用和默认选择须有生效合同，权限不足或模板状态未核实时不放行', async t => {
+test('账期可在合同生效前配置及预览，不能把启用误作合同生效', async t => {
   const modes = [
     { termCode: 'CASH', name: '现金支付', days: 0, enabled: true },
     { termCode: 'COD', name: '货到付款', days: 7, enabled: true, templateCode: 'COD_TEMPLATE' },
@@ -921,26 +906,31 @@ test('账期启用和默认选择须有生效合同，权限不足或模板状�
   assert.equal(state.paymentPreview(cash), '即时付款 · 0天 · 默认')
   assert.equal(state.paymentPreview(cod), '7天 · 生效状态未核实')
   assert.equal(state.canPrefer(cash), true)
-  assert.equal(state.canPrefer(cod), false)
+  assert.equal(state.canPrefer(cod), true)
   assert.equal(state.missingContract(credit), true)
   state.adding = { name: '十天', days: 10 }
   state.addMode()
-  assert.equal(state.modes.at(-1).enabled, false)
-  assert.equal(state.missingContract(state.modes.at(-1)), true)
+  const draft = state.modes.at(-1)
+  assert.equal(draft.enabled, true)
+  assert.equal(state.missingContract(draft), true)
+  assert.equal(state.canPrefer(draft), true)
+  state.preferred = state.modes.length - 1
+  assert.equal(state.paymentPreview(draft), '10天 · 默认 · 待合同生效')
   state.save()
   await setImmediate()
-  assert.equal(writes.length, 1, '未变更的历史启用档位不阻塞新增停用账期')
-  assert.equal(writes[0].modes.at(-1).enabled, false)
+  assert.equal(writes.length, 1)
+  assert.equal(writes[0].modes.at(-1).enabled, true)
+  assert.equal(writes[0].modes.at(-1).preferred, true)
+  assert.equal(state.canPrefer(state.modes[2]), false)
   state.modes[1].days = 8
-  state.save()
-  state.modes[1].days = 7
-  state.preferred = 1
-  state.save()
-  state.preferred = 0
   state.modes[2].enabled = true
+  state.preferred = 2
   state.save()
   await setImmediate()
-  assert.equal(writes.length, 1, '调整已启用档位天数、切换默认或新启用均被拦截')
+  assert.equal(writes.length, 2)
+  assert.equal(writes[1].modes[1].days, 8)
+  assert.equal(writes[1].modes[2].preferred, true)
+  state.modes[2].enabled = true
   session.staff.value.permissions['orders.contractTemplates'] = 'ALL'
   assert.equal(state.missingContract(credit), true)
   state.contracts = { templates: [{ templateCode: credit.templateCode, candidate: { status: 'DRAFT' } }] }
@@ -952,7 +942,7 @@ test('账期启用和默认选择须有生效合同，权限不足或模板状�
   const entry = state.contracts.templates[0]
   state.contracts.templates.push({ ...entry })
   assert.equal(state.templateFor(credit), undefined)
-  assert.equal(state.canPrefer(state.modes[2]), false)
+  assert.equal(state.missingContract(state.modes[2]), true)
   state.contracts.templates.pop()
   entry.readOnly = true
   assert.equal(state.templateFor(credit), undefined)
@@ -960,7 +950,7 @@ test('账期启用和默认选择须有生效合同，权限不足或模板状�
   entry.readOnly = false
   assert.equal(state.canPrefer(state.modes[2]), true)
   session.staff.value.permissions['orders.contractTemplates'] = 'NONE'
-  assert.equal(state.canPrefer(state.modes[2]), false)
+  assert.equal(state.missingContract(state.modes[2]), true)
 })
 
 test('仅有账期权限也能读取已生效的档位，不加载合同正文，保存不携带就绪声明', async t => {

@@ -35,7 +35,6 @@ const props = defineProps<{
   orderNo: string
   focusAfterSaleNo?: string
   manageAfterSales?: boolean
-  focusPendingReview?: boolean
   labels: OrderLabels
   mode?: OrderMode
   source?: OrderSource
@@ -55,7 +54,7 @@ const mode = computed<OrderMode>(() => readOnly.value ? 'view' : props.mode ?? '
 const focus = computed(() => detail.value && props.source ? locateSource(detail.value, props.source) : undefined)
 const detailBody = ref<HTMLElement>()
 const focusedSale = computed(() => props.focusAfterSaleNo)
-const revealAfterSales = ref(props.focusPendingReview)
+const revealAfterSales = ref(false)
 watch(detailBody, element => {
   if (element && props.source) scrollToSource(element)
   else if (element && focusedSale.value) {
@@ -103,9 +102,6 @@ const isCurrentAfterSale = (no?: string | null) => !!focusedSale.value && no ===
 const visibleAfterSales = computed(() => {
   const rows = detail.value?.afterSales ?? []
   const selected = rows.find(row => isCurrentAfterSale(row.afterSaleNo))
-  if (!selected && props.focusPendingReview) {
-    return [...rows.filter(row => row.status === 'PENDING_REVIEW'), ...rows.filter(row => row.status !== 'PENDING_REVIEW')]
-  }
   return selected ? [selected, ...rows.filter(row => row !== selected)] : rows
 })
 const visibleItems = computed(() => {
