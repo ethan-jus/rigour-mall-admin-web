@@ -634,53 +634,38 @@ test('仓库审核冲突锁定旧表单，不自动重试或触发成功', async
   assert.equal(saved, 0)
 })
 
-test('待审核提醒沿用已查询条件，换筛选时取消旧请求，响应缺少统计时关闭筛选和导出', async t => {
+test('有待审售后时订单列表仍按普通筛选查询，切换条件取消旧请求，不注入待审条件', async t => {
   const requests = []
-  let downgrade = false
   t.mock.method(globalThis, 'fetch', async (path, { signal }) => {
     const params = new URL(path, 'http://localhost').searchParams
     if (path.includes('/dicts')) return Response.json(Object.fromEntries(params.get('codes').split(',')
       .map(code => [code, [{ code: 'TEST', label: '测试' }]])))
     if (path.includes('/account-rules')) return Response.json({})
     requests.push({ params, signal })
-    if (params.has('keyword') && !params.has('afterSalePendingReview')) {
+    if (params.get('keyword') === '旧条件') {
       return new Promise((_, reject) => signal.addEventListener('abort', () => reject(signal.reason)))
     }
     return Response.json({ page: 1, total: 1, size: 10, items: [{ pendingReviewCount: 2 }],
-      stats: downgrade ? {} : { pendingReviewOrderCount: 1, pendingReviewCount: 2 } })
+      stats: { pendingReviewOrderCount: 1, pendingReviewCount: 2 } })
   })
   const { state, session } = await dialog(t, 'Orders', {}, { ...salePermissions, 'orders.export': 'ALL' })
   await setImmediate()
-  assert.deepEqual(state.pendingSummary, { orders: 1, cases: 2 })
-  state.showPendingReviews()
-  await setImmediate()
-  assert.equal(requests[1].params.get('afterSalePendingReview'), 'true')
-  state.filters = { keyword: '案例' }
+  state.filters = { keyword: '旧条件' }
   state.applyFilters()
-  state.filters.afterSalePendingReview = true
+  state.filters.keyword = '新条件'
   state.applyFilters()
   await setImmediate()
   const queries = requests.filter(({ params }) => params.has('keyword'))
   assert.equal(queries.length, 2)
   assert(queries[0].signal.aborted)
-  assert.equal(queries[1].params.get('keyword'), '案例')
-  assert.equal(queries[1].params.get('afterSalePendingReview'), 'true')
+  assert.equal(queries[1].params.get('keyword'), '新条件')
+  assert(requests.every(({ params }) => !params.has('afterSalePendingReview')))
   assert(state.canExportList)
-  downgrade = true
-  state.refreshOrders()
-  await setImmediate()
-  assert.match(state.error, /待审核范围/)
-  assert(!state.canExportList)
-  delete session.staff.value.permissions['orders.afterSale']
+  delete session.staff.value.permissions['orders.export']
   await nextTick()
-  assert.equal(state.pendingSummary, undefined)
-  assert.equal(state.table, null)
-  assert.equal(state.applied.afterSalePendingReview, undefined)
   assert(!state.canExportList)
-  session.staff.value.permissions['orders.afterSale'] = 'ALL'
   state.resetFilters()
   await setImmediate()
-  assert.equal(state.pendingSummary, undefined)
   assert.equal(state.error, '')
 })
 

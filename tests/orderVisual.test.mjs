@@ -354,17 +354,16 @@ test('订单列表临期三档用下单时的账期，保留实际结清、风�
   cells.forEach(([, cell], index) => assert.match(cell.replace(/<[^>]*>/g, '').trim(), samples[index][2]))
 })
 
-test('订单操作区与五项筛选对应原型，售后待审有单或筛选中才出现，销售折扣单独授权', async t => {
+test('订单操作区与五项筛选对应原型，待审订单不增加筛选和办理链接，销售折扣单独授权', async t => {
   const { vite, staff } = await orderViews(t)
   const { default: Orders } = await vite.ssrLoadModule('/src/pages/Orders.vue')
-  const render = async (orders, active = false) => {
+  const render = async orders => {
     const app = createSSRApp(Orders)
     app.provide(routeLocationKey, { meta: { title: '订单列表' } })
     app.mixin({ serverPrefetch() {
       if (this.$options.__name !== 'Orders') return
       const state = this.$.setupState
       state.table = { stats: { pendingReviewOrderCount: orders, pendingReviewCount: orders }, items: [], total: 0, page: 1, size: 10 }
-      if (active) state.applied = { afterSalePendingReview: true }
     } })
     return renderToString(app)
   }
@@ -375,8 +374,10 @@ test('订单操作区与五项筛选对应原型，售后待审有单或筛选�
   assert.deepEqual([...html.matchAll(/<label[^>]*class="field"[^>]*>\s*<span[^>]*>([^<]+)<\/span>/g)].map(m => m[1]),
     ['订单号 / 俱乐部 / 用户', '支付方式', '支付状态', '订单状态', '下单日期'])
   assert.doesNotMatch(html, /售后审核|sales-tip/)
-  assert.match(await render(1), /售后审核/)
-  assert.match(await render(0, true), /售后审核/)
+  staff.value.permissions['orders.afterSaleReview'] = 'ALL'
+  const withReview = await render(1)
+  assert.doesNotMatch(withReview, /售后审核|售后待审核|仅看待审核订单|张售后单待审核/)
+  assert.equal([...withReview.matchAll(/<label[^>]*class="field"/g)].length, 5)
   staff.value.permissions = { orders: 'ALL', 'orders.priceAdjust': 'ALL' }
   const sales = await render(1)
   assert.match(sales, /sales-tip.*当前授权档位/s)
