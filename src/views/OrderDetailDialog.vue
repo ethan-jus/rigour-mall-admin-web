@@ -347,7 +347,7 @@ onMounted(loadDetail)
         <p v-if="!orderTimeline.length" class="detail-placeholder">暂无状态节点。</p>
       </section>
 
-      <OrderContractDialog v-if="canViewContract" ref="contractCard" embedded :order-no="orderNo"
+      <OrderContractDialog v-if="canViewContract" ref="contractCard" embedded :order-no="orderNo" :detail="stale ? undefined : detail"
         :buyer-name="detail.buyerAndShipping?.buyerName" :labels="props.labels" :allow-export="canExport && !stale" />
 
       <section class="detail-section">

@@ -1,25 +1,54 @@
+import { formatCatalogTime } from '../api/catalogTime.ts'
 import type { OrderContract } from '../api/orderSettings'
+import type { OrderDetail } from '../api/orders'
 
-/** 只展开模板预览。签署原文和副本不能再次套用变量，未留存的事实也不能从现行配置推断。 */
+function money(value?: number | null) {
+  return typeof value === 'number' && Number.isFinite(value) ? '¥' + value.toFixed(2) : undefined
+}
+
+function phone(value?: string | null) {
+  if (value && /^\d{11}$/.test(value)) return value.slice(0, 3) + '****' + value.slice(-4)
+  return value?.includes('*') ? value : undefined
+}
+
+/** 仅预览。不得用当前客户资料、授信或提醒配置还原历史值，签署原文和副本不经此函数。 */
 export function previewText(body: string, variables: readonly string[] = [], context: {
   days?: number
   orderNo?: string
   archive?: OrderContract
+  detail?: OrderDetail
 }) {
-  const archived = context.orderNo && context.archive?.orderNo === context.orderNo ? context.archive : undefined
-  const days = archived?.creditDays ?? context.days
-  const known = new Map<string, string | undefined>([
+  const { orderNo, archive, detail } = context
+  const order = orderNo && detail?.order?.orderNo === orderNo ? detail : undefined
+  const signed = orderNo && archive?.orderNo === orderNo ? archive : undefined
+  const days = signed?.creditDays ?? order?.order.creditDays ?? context.days
+  const buyer = order?.buyerAndShipping
+  const items = order?.items?.filter(item => item.itemKind === 'SALE') ?? []
+  const quantities = items.length && items.every(i => Number.isSafeInteger(i.quantity) && i.quantity > 0)
+  const values = new Map<string, string | null | undefined>([
     ['账期天数', days != null && Number.isInteger(days) && days > 0 ? String(days) : undefined],
-    ['订单编号', context.orderNo],
-    ['合同编号', archived?.contractNo],
-    ['用户姓名', archived?.signerName ?? undefined],
-    ['账期到期日', archived?.dueDate ?? undefined],
-    ['应付金额', typeof archived?.amount === 'number' && Number.isFinite(archived.amount)
-      ? '¥' + archived.amount.toFixed(2) : undefined],
+    ['订单编号', orderNo],
+    ['合同编号', signed?.contractNo],
+    ['用户姓名', signed?.signerName],
+    ['账期到期日', signed?.dueDate],
+    ['俱乐部名称', buyer?.clubName],
+    ['联系电话', phone(buyer?.receiverPhone)],
+    ['收货地址', buyer?.shippingAddress],
+    ['订单金额', money(order?.amounts?.goodsAmount)],
+    ['应付金额', money(signed?.amount ?? order?.amounts?.payableAmount)],
+    ['已收金额', money(order?.amounts?.receivedAmount)],
+    ['未付金额', money(order?.amounts?.outstandingAmount)],
+    ['商品数量', quantities ? String(items.reduce((sum, i) => sum + i.quantity, 0)) : undefined],
+    ['商品明细', quantities && items.every(i => i.productName?.trim())
+      ? items.map(i => i.productName + ' × ' + i.quantity).join('；') : undefined],
+    ['品类', items.every(i => i.categoryName?.trim()) ? [...new Set(items.map(i => i.categoryName))].join('、') : undefined],
+    ['签署时间', signed?.signedAt ? formatCatalogTime(signed.signedAt) : undefined],
+    ['签收时间', order?.logistics?.signedAt ? formatCatalogTime(order.logistics.signedAt) : undefined],
+    ['自动签收小时', order?.logistics?.autoSignHours != null ? String(order.logistics.autoSignHours) : undefined],
   ])
   const allowed = new Set(variables)
   return body.replace(/\{\{([^{}]+)\}\}/g, (original, key: string) => {
     if (!allowed.has(key)) return original
-    return known.get(key)?.trim() || '【' + key + (context.orderNo ? '未留存' : '待确认') + '】'
+    return values.get(key)?.trim() || '【' + key + (orderNo ? '暂无可用信息' : '待确认') + '】'
   })
 }

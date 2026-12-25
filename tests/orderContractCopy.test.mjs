@@ -87,3 +87,20 @@ test('合同打印保留文档到 afterprint，兼容提前返回、超时和浏
   t.mock.timers.tick(60_000)
   assert.equal(released, 3)
 })
+
+test('模板参考按本单已授权信息单次展开，不补当前配置、不泄漏其他订单或未脱敏号码', async () => {
+  const { previewText } = await import('../src/views/contractPreview.ts')
+  const detail = {
+    order: { orderNo: 'DD1', creditDays: 15 }, buyerAndShipping: { clubName: '甲{{订单编号}}', receiverPhone: '13800001111' },
+    items: [{ itemKind: 'SALE', productName: '球桌', quantity: 2, categoryName: '器材' },
+      { itemKind: 'GIFT', productName: '球', quantity: 3 }],
+    amounts: { goodsAmount: 32, receivedAmount: 0, outstandingAmount: 30 },
+  }
+  const variables = ['订单编号', '账期天数', '商品明细', '商品数量', '品类', '订单金额', '应付金额', '已收金额', '未付金额',
+    '俱乐部名称', '联系电话', '账期额度', '提醒天数']
+  const raw = variables.map(v => '{{' + v + '}}').join('|')
+  const context = { orderNo: 'DD1', archive: { orderNo: 'DD1', amount: 30 }, detail }
+  assert.equal(previewText(raw, variables, context),
+    'DD1|15|球桌 × 2|2|器材|¥32.00|¥30.00|¥0.00|¥30.00|甲{{订单编号}}|138****1111|【账期额度暂无可用信息】|【提醒天数暂无可用信息】')
+  assert.doesNotMatch(previewText(raw, variables, { ...context, orderNo: 'DD2' }), /球桌|甲|¥|138|DD1/)
+})

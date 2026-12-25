@@ -6,6 +6,7 @@ import { ApiError, saveDownload } from '../api/http'
 import { safeFileUrl, type OrderLabels } from '../api/orderDisplay'
 import { getContractTemplates, getOrderContract, getOrderContractTemplateReference, type OrderContract } from '../api/orderSettings'
 import { hasGlobalPermission as can } from '../router'
+import type { OrderDetail } from '../api/orders'
 import { previewText } from './contractPreview'
 import { useOrderRead } from './useOrderRead'
 import OrderSignature from './OrderSignature.vue'
@@ -17,6 +18,7 @@ const props = defineProps<{
   labels: OrderLabels
   embedded?: boolean
   buyerName?: string | null
+  detail?: OrderDetail
   allowExport?: boolean
 }>()
 const emit = defineEmits<{ close: [] }>()
@@ -100,7 +102,7 @@ async function previewReference() {
       }
       return { preview: {
         templateCode, title, versionNo: active.versionNo,
-        content: previewText(active.content, matches[0].variables, { orderNo, archive }),
+        content: previewText(active.content, matches[0].variables, { orderNo, archive, detail: props.detail }),
         sealUrl: safeFileUrl(active.sealUrl), hasSeal: !!(active.sealFileKey || active.sealUrl),
       } }
     })

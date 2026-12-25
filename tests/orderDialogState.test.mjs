@@ -1121,7 +1121,7 @@ test('合同缺档需显式预览，只按本单留存编码读取唯一生效�
     ['/api/admin/v1/contract/templates', 'GET'],
   ])
   assert.deepEqual({ ...state.reference }, {
-    templateCode: 'CT-OLD', title: '参考模板', versionNo: 7, content: '模板原文 OLD/A 【账期天数未留存】', sealUrl: activeReference.active.sealUrl, hasSeal: true,
+    templateCode: 'CT-OLD', title: '参考模板', versionNo: 7, content: '模板原文 OLD/A 【账期天数暂无可用信息】', sealUrl: activeReference.active.sealUrl, hasSeal: true,
   })
   assert.equal(state.contract, undefined)
   state.output('download')
@@ -1350,4 +1350,62 @@ test('配置随正文即时预览中文变量，保留原文和未授权变量�
   state.content = '更新正文 {{账期天数}} 天'
   assert.equal(state.previewBody, '更新正文 15 天')
   assert.equal(state.edition.content, '新版草稿')
+})
+
+test('章待校验或换图失败禁止确认及生效，撤销、重选、切档和异步回调互不串档', async t => {
+  const png = new File([Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/aL8AAAAASUVORK5CYII=', 'base64')], 'A.png', { type: 'image/png' })
+  const large = new File([new Uint8Array(8 * 1024 * 1024 + 1)], 'B.png', { type: 'image/png' })
+  const corrupt = new File(['坏图'], 'C.png', { type: 'image/png' })
+  const requests = []
+  const saved = { ...activeReference, version: 5,
+    candidate: { ...activeReference.candidate, sealFileKey: 'original', sealUrl: 'https://example.invalid/old' } }
+  t.mock.method(globalThis, 'fetch', async (url, init) => {
+    requests.push(init.method ?? 'GET')
+    return Response.json([saved, { ...saved, templateCode: 'OTHER' }])
+  })
+  const { state } = await dialog(t, 'OrderTemplateSettings', { labels: {} })
+  await setImmediate()
+  const select = file => state.chooseSeal({ target: { files: [file] } })
+  assert.equal(state.canPublish, true)
+  await select(large)
+  assert.equal(state.canPublish, false)
+  await state.publishTemplate()
+  assert.equal(state.sealUrl, saved.candidate.sealUrl)
+  state.selectTemplate('OTHER')
+  assert.equal(state.canPublish, true)
+  state.selectTemplate('CT-OLD')
+  assert.equal(state.canPublish, false)
+  state.resetSeal(false)
+  assert.equal(state.canPublish, true)
+  state.content = '仅改正文'
+  await select(corrupt)
+  assert.equal(state.canConfirm, false)
+  await state.confirmTemplate()
+  const oldImage = globalThis.Image
+  t.after(() => { if (oldImage) globalThis.Image = oldImage; else delete globalThis.Image })
+  const decode = Promise.withResolvers()
+  globalThis.Image = class {
+    naturalWidth = 1
+    naturalHeight = 1
+    decode() { return decode.promise }
+  }
+  const reading = select(png)
+  assert.equal(state.canConfirm, false)
+  await state.confirmTemplate()
+  state.resetSeal(false)
+  decode.resolve()
+  await reading
+  assert.equal(state.sealUrl, saved.candidate.sealUrl)
+  assert.equal(state.content, '仅改正文')
+  await select(png)
+  assert.equal(state.canConfirm, true)
+  assert.equal(state.draft.file.name, 'A.png')
+  await select(large)
+  assert.equal(state.canConfirm, false)
+  await state.confirmTemplate()
+  await select(png)
+  assert.equal(state.canConfirm, true)
+  state.resetSeal(false)
+  assert.equal(state.sealUrl, saved.candidate.sealUrl)
+  assert.deepEqual(requests, ['GET'])
 })
