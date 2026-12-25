@@ -6,10 +6,11 @@ const operations = ['DETAIL', 'REVIEW', 'RETURN_SHIP', 'WAREHOUSE_CHECK', 'RESER
   'EXCHANGE_RECEIPT', 'SETTLE', 'CLOSE'] as const
 
 /** 销售动作要求全局授权。仓库权限允许限定范围，具体仓和明细仍以服务端逐笔授权为准。 */
-export function permittedOperations(can: Permission, inScope: Permission, fromWarehouse = false) {
+export function permittedOperations(can: Permission, inScope: Permission, fromWarehouse = false): Action[] {
   const sales = can('orders') && can('orders.afterSale')
   const warehouse = inScope('warehouseDetail') && inScope('warehouseDetail.afterSale')
-  if (fromWarehouse ? !warehouse : !sales) return []
+  if (fromWarehouse && !warehouse) return []
+  if (!fromWarehouse && !sales) return can('orders') ? ['DETAIL'] : []
   const ship = warehouse && inScope('warehouseDetail.afterSaleShip')
   const close = sales && can('orders.afterSaleClose')
   const granted = {

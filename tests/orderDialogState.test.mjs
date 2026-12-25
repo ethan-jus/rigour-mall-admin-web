@@ -400,8 +400,8 @@ test('售后明细必须唯一且单据允许查看，撤权后关闭，重新�
   }))
   const { state, inputs, session } = await dialog(t, 'OrderDetailDialog', { orderNo: 'DD1', labels: {} }, { ...salePermissions })
   await setImmediate()
-  assert.equal(state.saleDetails.size, 0)
-  assert.deepEqual(state.refunds, [])
+  assert.deepEqual([...state.saleDetails], ['B'])
+  assert.deepEqual(state.refunds, refunds)
   inputs.manageAfterSales = true
   await nextTick()
   assert.deepEqual(state.refunds, refunds)
@@ -410,9 +410,12 @@ test('售后明细必须唯一且单据允许查看，撤权后关闭，重新�
   assert.equal(state.saleTarget.action, 'DETAIL')
   session.staff.value.permissions['orders.afterSale'] = 'UNIT'
   await nextTick()
+  assert.equal(state.saleTarget.action, 'DETAIL')
+  session.staff.value.permissions.orders = 'UNIT'
+  await nextTick()
   assert.equal(state.saleTarget, undefined)
   assert.deepEqual(state.refunds, [])
-  session.staff.value.permissions['orders.afterSale'] = 'ALL'
+  session.staff.value.permissions.orders = 'ALL'
   await nextTick()
   assert.equal(state.saleTarget, undefined)
   assert.equal(fetch.mock.callCount(), 1)

@@ -242,16 +242,27 @@ test('实际订单弹窗结构、合同操作与页脚按交易类型、单据�
     assert.match(reversed, noReissueNeeded ? /可开票金额为 ¥0\.00，无需重开/ : /待财务确认是否重开/)
     assert.doesNotMatch(reversed, /下载原件|>重开<|>红冲</)
   }
+  current = { ...detail, invoice: { status: 'ISSUED', requestNo: 'KP-NEW', hasFile: true } }
+  const linked = { readonly: true, invoiceStage: 'ISSUED' }
+  assert.match(await render({ ...grants, invoiceDone: 'ALL', 'invoiceDone.preview': 'ALL' }, linked), /下载原件/)
+  assert.doesNotMatch(await render({ ...grants, invoiceDone: 'ALL' }, linked), /下载原件/)
   current = { ...detail, invoice: { status: 'PENDING', requestNo: 'KP-NEW' } }
   assert.match(await render(grants), /发票申请单.*KP-NEW/s)
-  current = { ...detail, payment: { ...detail.payment, refundStatus: 'PROCESSING', refunds: [
+  current = { ...detail, payment: { ...detail.payment, refundStatus: 'PROCESSING', refundedAmount: 3.5, refundingAmount: 18.8, netReceivedAmount: 34.1, refunds: [
     { refundNo: 'TK002', amount: 18.8, currency: 'CNY', status: 'PROCESSING' },
     { refundNo: 'TK001', amount: 3.5, currency: 'CNY', status: 'SUCCESS', refundedAt: createdAt },
   ] } }
   const refundView = await render({ ...grants, 'orders.afterSale': 'ALL' }, { manageAfterSales: true })
   assert.match(refundView, /TK002.*退款中.*退款金额<\/dt><dd[^>]*>[¥￥]18\.80<\/dd>.*退款时间<\/dt><dd[^>]*>-<\/dd>.*TK001.*已退款.*[¥￥]3\.50/s)
   assert.doesNotMatch(refundView, /CNY/)
-  assert.doesNotMatch(await render(grants), /TK002|TK001|退款记录（最新在前）/)
+  for (const props of [{}, { readonly: true, invoiceStage: 'ISSUED' }]) {
+    const reader = await render({ ...grants, invoiceDone: 'ALL' }, props)
+    assert.match(reader, /已退金额.*¥3\.50.*退款中金额.*¥18\.80.*净实收.*¥34\.10.*TK002.*TK001/s)
+    assert.doesNotMatch(reader, />退款重试<|>售后审核<|>申请售后<|>登记退款</)
+  }
+  assert.doesNotMatch(await render(grants, { supply: true, readonly: true }), /TK002|TK001|退款记录（最新在前）|净实收/)
+  current = { ...detail, payment: { ...detail.payment, refundStatus: 'PROCESSING', refundNo: 'TK-OLD' } }
+  assert.match(await render(grants), /已退金额.*?<dd[^>]*>—<\/dd>.*净实收.*?<dd[^>]*>—<\/dd>.*TK-OLD/s)
   current = { ...detail, items: [{ itemKind: 'GIFT', orderItemId: '2', productName: '样本赠品' }] }
   assert.match(await render({ ...grants, 'orders.afterSale': 'ALL' }, { manageAfterSales: true }), /赠品单独核对，不计入退款金额.*无需等待赠品核对/)
   assert.match(await render({ ...grants, 'orders.afterSale': 'ALL' }, { manageAfterSales: true }), /暂无赠品回收明细，数量待核实/)
@@ -261,7 +272,8 @@ test('实际订单弹窗结构、合同操作与页脚按交易类型、单据�
   ]
   const gifts = await render({ ...grants, 'orders.afterSale': 'ALL' }, { manageAfterSales: true })
   assert.match(gifts, /同码赠品 · G1.*待回收 1 件.*已回收 0 件.*同码赠品 · G1.*待回收 待核实.*已回收 待核实/s)
-  assert.doesNotMatch(await render(grants, { manageAfterSales: true }), /赠品单独核对|同码赠品/)
+  assert.match(await render(grants), /赠品单独核对.*同码赠品/s)
+  assert.doesNotMatch(await render(grants, { supply: true }), /赠品单独核对|同码赠品/)
   current = detail
   const previewGrants = { ...grants, 'orders.contractTemplates': 'ALL' }
   assert.doesNotMatch(await render(previewGrants), /查看当前模板|当前模板预览/)
