@@ -214,7 +214,8 @@ export function inventoryRows(data: Inventory): StockRow[] {
     const key = entry.skuId + ':' + entry.bizNo
     exchanges.set(key, (exchanges.get(key) ?? 0) + entry.deltaReserved)
   }
-  const activities = data.activities.map((activity) => ({
+  // 发票按申请单展示，不计入仓库的任何明细和徽标。
+  const activities = data.activities.filter(row => row.status !== 'INVOICE').map((activity) => ({
     status: activity.status === 'SHIPPED' && !hasReceipt(activity) ? '待出库' : activityLabel(activity),
     skuId: activity.skuId, qty: activity.taskLine?.quantity ?? activity.qty, activity,
     exchangeReserved: activity.status === 'AFTERSALE' && activity.skuId && activity.lineId
@@ -238,8 +239,18 @@ export function pendingTaskCount(rows: StockRow[]) {
   return new Set(numbers).size
 }
 
+export function receiptSummary(activities: StockActivity[]) {
+  let verified = 0
+  let unverified = 0
+  for (const row of activities) {
+    if (hasReceipt(row)) verified += row.signedQty ?? 0
+    else if (needsVerification(row)) unverified++
+  }
+  return { verified, unverified }
+}
+
 // 售后、发票与签收可能关联同一件商品。总件数只统计在库实物和已发出的商品。
-export function inventoryTotals(data: Inventory) {
+export function inventoryTotals(data: Inventory, receipts = receiptSummary(data.activities)) {
   const stored = data.balances.reduce((n, b) => n + b.availableQty + b.reservedQty, 0)
   function sum(...statuses: StockActivity['status'][]) {
     let count = 0
@@ -250,8 +261,7 @@ export function inventoryTotals(data: Inventory) {
     }
     return count
   }
-  const sold = data.activities.some(needsVerification) ? undefined :
-    data.activities.reduce((total, row) => total + (hasReceipt(row) ? row.signedQty ?? 0 : 0), 0)
+  const sold = receipts.unverified ? undefined : receipts.verified
   const shipped = sum('SHIPPED', 'UNVERIFIED', 'SIGNED')
   return { stored, sold, returned: sum('RETURNED'), total: shipped == null ? undefined : stored + shipped }
 }

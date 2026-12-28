@@ -1,3 +1,4 @@
+import { taskLink } from '../src/views/customerAcceptance.ts'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { listFulfillmentTasks, taskTarget } from '../src/api/inventory.ts'
@@ -26,4 +27,27 @@ test('本仓精确查询保留长 ID，服务端忽略条件、近似匹配或�
   assert.deepEqual(await load(), result)
   result = { ...result, total: 0, items: [] }
   assert.deepEqual(await load(), result)
+})
+
+test('库存任务按钮按整单阶段和本仓权限显示，未查全时保留核对入口', () => {
+  const ship = { taskNo: 'CK1' }
+  const delivery = { shipmentNo: 'PS1' }
+  const actions = ['warehouseDetail.ship', 'warehouseDetail.accept']
+  const ready = { ...ship, stage: 'READY_TO_SHIP', canShip: true }
+  const sent = { ...delivery, shippedAt: '2026-01-01', stage: 'SHIPPED', canAccept: true }
+  const tasks = { items: [ready, sent], total: 2 }
+  assert.equal(taskLink(ship, tasks, actions), '办理出库')
+  assert.equal(taskLink(ship, tasks, []), '查看出库详情')
+  assert.equal(taskLink(delivery, tasks, actions), '登记签收')
+  assert.equal(taskLink(delivery, tasks, []), '核对签收')
+  ready.canShip = false
+  assert.equal(taskLink(ship, tasks, actions), '查看出库详情')
+  ready.stage = 'WAITING_STOCK'
+  assert.equal(taskLink(ship, tasks, actions), '查看缺货详情')
+  sent.acceptanceNo = 'QS1'
+  assert.equal(taskLink(delivery, tasks, actions), '查看签收记录')
+  const history = { shipmentNo: 'PS2' }
+  assert.equal(taskLink(history, tasks, actions), undefined)
+  assert.equal(taskLink(history, { ...tasks, total: 3 }, actions), '核对签收')
+  assert.equal(taskLink(ship, undefined, actions), '查看出库详情')
 })

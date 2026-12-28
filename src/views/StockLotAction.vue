@@ -29,7 +29,7 @@ const reason = ref('')
 const photoKeys = ref<string[]>([])
 const uploading = ref(false)
 const lot = props.lots[0]
-const title = props.adjust ? '库存更正' : props.lots.length > 1 ? '批量转出' : '调拨转出'
+const title = props.adjust ? '库存更正' : props.lots.length > 1 ? '批量调拨出库' : '调拨出库'
 const available = new Map(props.balances.map((item) => [item.skuId, item.availableQty]))
 const rows = reactive(props.lots.map((item) => {
   const limit = Math.min(available.get(item.skuId) ?? 0, item.remainingQty)

@@ -72,7 +72,7 @@ function save() {
 }
 </script>
 <template>
-  <EditorDialog v-if="!directSign" class="transfer supply-dialog" :title="(incoming ? '待入库商品详情' : '调拨详情') + ' · ' + transfer.transferNo"
+  <EditorDialog v-if="!mode && !logistics" class="transfer supply-dialog" :title="(incoming ? '待入库商品详情' : '调拨详情') + ' · ' + transfer.transferNo"
     :eyebrow="incoming ? 'INBOUND DETAIL' : 'TRANSFER DETAIL'"
     @close="!locked && emit('close')">
     <div class="form-stack">
@@ -143,8 +143,8 @@ function save() {
         <small v-if="incoming">{{ focused ? '仅办理高亮行，整单办理请从调拨记录进入。' : '请先核对商品和数量，再办理本单签收。' }}</small>
         <button class="btn" :disabled="locked" @click="emit('close')">关闭</button>
         <template v-if="incoming">
-          <button v-if="can('shortage')" class="btn btn-danger" :disabled="locked" @click="start('shortage')">确认短少</button>
-          <button v-if="can('sign')" class="btn btn-primary" :disabled="locked" @click="start('sign')">签收入库</button>
+          <button v-if="can('shortage')" class="btn btn-danger" :disabled="locked" @click="start('shortage')">确认调拨短少</button>
+          <button v-if="can('sign')" class="btn btn-primary" :disabled="locked" @click="start('sign')">调拨收货</button>
         </template>
       </div>
     </div>
@@ -152,7 +152,7 @@ function save() {
   <StockLogistics v-if="logistics" :no="transfer.transferNo" :from-name="transfer.fromName" :to-name="transfer.toName"
     :address="transfer.address" :carrier-name="transfer.carrierName" :tracking-no="transfer.trackingNo"
     :dispatched-at="transfer.dispatchedAt" :receipts="transfer.receipts" @close="logistics = false" />
-  <EditorDialog v-if="mode" class="transfer supply-dialog" :title="(mode === 'sign' ? '调拨签收入库' : '确认短少') + ' · ' + transfer.transferNo"
+  <EditorDialog v-if="mode" class="transfer supply-dialog" :title="(mode === 'sign' ? '调拨收货' : '确认调拨短少') + ' · ' + transfer.transferNo"
     :eyebrow="mode === 'sign' ? 'INBOUND RECEIPT' : 'SHORTAGE CONFIRMATION'"
     @close="cancel">
     <form class="form-stack" @submit.prevent="save">

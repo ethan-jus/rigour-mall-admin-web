@@ -13,10 +13,11 @@ test('出库阶段筛选在页签计数前生效，保留同一任务的多个�
     ],
   }
   const rows = inventoryRows(data)
-  assert.equal(visibleStock(rows, '').length, 5)
+  assert.equal(visibleStock(rows, '').length, 4)
   const pending = visibleStock(rows, 'PENDING')
   assert.deepEqual(pending.map(row => row.activity.lineId), ['1', '2'])
   assert.equal(pending.filter(row => row.status === '待出库').length, 2)
   assert.deepEqual(visibleStock(rows, 'SHIPPED').map(row => row.activity.no), ['PS1'])
-  assert.equal(rows.length, 6)
+  assert.equal(rows.length, 5)
+  assert.ok(rows.every(row => row.activity?.status !== 'INVOICE'))
 })

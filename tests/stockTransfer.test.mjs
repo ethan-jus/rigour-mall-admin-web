@@ -37,8 +37,8 @@ test('调拨按行签收只办理指定待收行，按单签收排除已核清�
   }
   const shortage = { id: 'B', actions: ['warehouseDetail.shortage'] }
   const details = await render({ sign: false, warehouse: shortage })
-  assert.match(details, />确认短少<\/button>/)
-  assert.doesNotMatch(details, />签收入库<\/button>/)
+  assert.match(details, />确认调拨短少<\/button>/)
+  assert.doesNotMatch(details, />调拨收货<\/button>/)
   const outgoing = await render({ sign: false, warehouse: { ...warehouse, id: 'A' } })
-  assert.doesNotMatch(outgoing, />签收入库<\/button>/)
+  assert.doesNotMatch(outgoing, />调拨收货<\/button>/)
 })
