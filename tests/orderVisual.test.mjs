@@ -301,15 +301,47 @@ test('实际订单弹窗结构、合同操作与页脚按交易类型、单据�
   current = { ...detail, amounts: { ...amounts, goodsAmount: 100, payableAmount: 100 },
     receivable: { receivedAmount: 60, adjustedAmount: 10, outstandingAmount: 30 } }
   assert.equal(money(await render(grants)), '应付金额¥100.00已收金额¥60.00账期冲减¥10.00未收金额¥30.00')
+  const credit = current
+  for (const props of [{}, linked]) {
+    for (const received of [60, 0]) {
+      current = { ...credit, order: { ...credit.order, paymentStatus: received ? 'PAID' : 'CANCELED' },
+        receivable: { receivableAmount: 100, receivedAmount: received, adjustedAmount: 100 - received,
+          outstandingAmount: 0, status: received ? 'PAID' : 'CLOSED' },
+        payment: { refundedAmount: 0, refundingAmount: 0, netReceivedAmount: received } }
+      const settled = await render(grants, props)
+      assert.equal(money(settled), `应付金额¥100.00账期冲减¥${100 - received}.00净实收¥${received}.00`)
+      assert.match(settled, /summary-total[^>]*>.*?净实收/s)
+    }
+    current.receivable.receivableAmount = 90
+    assert.doesNotMatch(money(await render(grants, props)), /净实收/)
+    current.receivable.adjustedAmount = 0
+    current.receivable.outstandingAmount = 100
+    assert.equal(money(await render(grants, props)), '应付金额¥100.00已收金额¥0.00')
+    for (const value of [8, 28]) {
+      current = { ...detail, order: { ...detail.order, settlementMode: 'CASH' },
+        amounts: { ...amounts, goodsAmount: value, payableAmount: value, receivedAmount: value },
+        receivable: { status: 'PAID', receivedAmount: value, outstandingAmount: 0 },
+        payment: { refundedAmount: 0, refundingAmount: 0, netReceivedAmount: value } }
+      assert.equal(money(await render(grants, props)), '应付金额¥' + value + '.00净实收¥' + value + '.00')
+    }
+    current = { ...credit, receivable: { receivedAmount: 60, adjustedAmount: 40, outstandingAmount: 0 },
+      payment: { refundedAmount: 0, refundingAmount: 0, netReceivedAmount: null } }
+    assert.equal(money(await render(grants, props)), '应付金额¥100.00已收金额¥60.00账期冲减¥40.00净实收—')
+    current.payment = { refundedAmount: 10, refundingAmount: 5, netReceivedAmount: 50 }
+    assert.equal(money(await render(grants, props)), '应付金额¥100.00已收金额¥60.00账期冲减¥40.00已退金额¥10.00退款中金额¥5.00净实收¥50.00')
+  }
+  current = credit
   current.receivable = { receivedAmount: 66.67, adjustedAmount: 33.33, outstandingAmount: 0 }
   current.payment = { ...refund, refundedAmount: 20, netReceivedAmount: 46.67 }
   assert.equal(money(await render(grants)), '应付金额¥100.00已收金额¥66.67账期冲减¥33.33已退金额¥20.00净实收¥46.67')
   current = { ...detail, amounts: { ...amounts, receivedAmount: null, outstandingAmount: null }, receivable: null }
   assert.equal(money(await render(grants)), '应付金额¥35.00已收金额—未收金额—')
   current = { ...detail, amounts, payment: { refundStatus: 'PROCESSING', refundedAmount: 0, refundingAmount: 21, netReceivedAmount: 35 } }
-  assert.equal(money(await render(grants)), '应付金额¥35.00退款中金额¥21.00')
+  assert.equal(money(await render(grants)), '应付金额¥35.00退款中金额¥21.00净实收¥35.00')
   current = { ...detail, amounts }
-  assert.equal(money(await render(grants)), '应付金额¥35.00')
+  assert.equal(money(await render(grants)), '应付金额¥35.00净实收—')
+  current = { ...detail, amounts, payment: { refundedAmount: 35, refundingAmount: 0, netReceivedAmount: 0 } }
+  assert.equal(money(await render(grants)), '应付金额¥35.00已退金额¥35.00净实收¥0.00')
   current = { ...detail, items: [{ itemKind: 'GIFT', orderItemId: '2', productName: '样本赠品' }] }
   assert.match(await render({ ...grants, 'orders.afterSale': 'ALL' }, { manageAfterSales: true }), /赠品单独核对，不计入退款金额.*无需等待赠品核对/)
   assert.match(await render({ ...grants, 'orders.afterSale': 'ALL' }, { manageAfterSales: true }), /暂无赠品回收明细，数量待核实/)
