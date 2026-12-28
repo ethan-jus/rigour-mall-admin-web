@@ -301,6 +301,22 @@ test('实际订单弹窗结构、合同操作与页脚按交易类型、单据�
   current = { ...detail, amounts: { ...amounts, goodsAmount: 100, payableAmount: 100 },
     receivable: { receivedAmount: 60, adjustedAmount: 10, outstandingAmount: 30 } }
   assert.equal(money(await render(grants)), '应付金额¥100.00已收金额¥60.00账期冲减¥10.00未收金额¥30.00')
+  const credit = current
+  for (const props of [{}, linked]) {
+    for (const received of [60, 0]) {
+      current = { ...credit, receivable: { receivedAmount: received, adjustedAmount: 100 - received, outstandingAmount: 0, status: 'PAID' },
+        payment: { refundedAmount: 0, refundingAmount: 0, netReceivedAmount: received } }
+      const settled = await render(grants, props)
+      assert.equal(money(settled), `应付金额¥100.00账期冲减¥${100 - received}.00净实收¥${received}.00`)
+      assert.match(settled, /summary-total[^>]*>.*?净实收/s)
+    }
+    current = { ...credit, receivable: { receivedAmount: 60, adjustedAmount: 40, outstandingAmount: 0 },
+      payment: { refundedAmount: 0, refundingAmount: 0, netReceivedAmount: null } }
+    assert.equal(money(await render(grants, props)), '应付金额¥100.00已收金额¥60.00账期冲减¥40.00净实收—')
+    current.payment = { refundedAmount: 10, refundingAmount: 5, netReceivedAmount: 50 }
+    assert.equal(money(await render(grants, props)), '应付金额¥100.00已收金额¥60.00账期冲减¥40.00已退金额¥10.00退款中金额¥5.00净实收¥50.00')
+  }
+  current = credit
   current.receivable = { receivedAmount: 66.67, adjustedAmount: 33.33, outstandingAmount: 0 }
   current.payment = { ...refund, refundedAmount: 20, netReceivedAmount: 46.67 }
   assert.equal(money(await render(grants)), '应付金额¥100.00已收金额¥66.67账期冲减¥33.33已退金额¥20.00净实收¥46.67')

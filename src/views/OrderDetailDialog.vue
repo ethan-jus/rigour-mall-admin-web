@@ -152,15 +152,21 @@ const moneyRows = computed<MoneyRow[]>(() => {
   if (positive(amount?.freightAmount)) rows.push({ label: '运费', value: amount?.freightAmount })
   const payable: MoneyRow = { label: '应付金额', value: due }
   rows.push(payable)
-  if (paid == null || paid !== due) rows.push({ label: '已收金额', value: paid })
-  if (detail.value?.order.settlementMode === 'CREDIT' && positive(adjusted)) {
+  const creditAdjustment = detail.value?.order.settlementMode === 'CREDIT' && positive(adjusted)
+  const settledByAdjustment = creditAdjustment && receivable?.outstandingAmount === 0 &&
+    receivable.status !== 'CLOSED' && detail.value?.order.paymentStatus !== 'CANCELED'
+  // 冲减只减少应收。结清时使用服务端核实的净实收，不重复扣减或用应付额倒算。
+  const duplicateReceipt = settledByAdjustment && paid != null && paid === payment?.netReceivedAmount
+  if (!duplicateReceipt && (paid == null || paid !== due)) rows.push({ label: '已收金额', value: paid })
+  if (creditAdjustment) {
     rows.push({ label: '账期冲减', value: adjusted })
   }
   // 只展示后端已核对的退款合计。旧单汇总不明时保留占位，不拿应付或红冲金额推算。
   const refunded = payment?.refundedAmount
   const pending = payment?.refundingAmount
-  const showNet = positive(refunded) || (showRefundTotals.value && refunded == null)
-  if (showNet) rows.push({ label: '已退金额', value: refunded, refund: positive(refunded) })
+  const showRefund = positive(refunded) || (showRefundTotals.value && refunded == null)
+  const showNet = showRefund || settledByAdjustment
+  if (showRefund) rows.push({ label: '已退金额', value: refunded, refund: positive(refunded) })
   if (positive(pending) || (showRefundTotals.value && pending == null && payment?.refundStatus === 'PROCESSING')) {
     rows.push({ label: '退款中金额', value: pending })
   }
