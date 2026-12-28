@@ -281,6 +281,20 @@ test('实际订单弹窗结构、合同操作与页脚按交易类型、单据�
       assert.ok(rendered.split(line).length >= 3, line)
     }
   }
+  const exchange = { itemKind: 'SALE', orderItemId: '1', productName: '样本商品', quantity: 2,
+    saleUnitName: '件', itemStatus: 'AFTER_SALE_COMPLETED', afterSaleStatus: 'EXCHANGED', exchangedQty: 1 }
+  current = { ...detail, items: [exchange], afterSales: [{ ...sale, status: 'COMPLETED', requestedType: 'EXCHANGE',
+    lines: [{ ...exchange, appliedQty: 1 }] }] }
+  for (const props of [{}, linked]) {
+    const html = await render(grants, props)
+    assert.match(html, /部分换货.*购买 2 件 · 已换 1 件/s)
+    assert.ok(html.split('申请 1 件 · 已换 1 件').length >= 3)
+    assert.doesNotMatch(html, /全部换货|已退 1 件|实退 1 件/)
+  }
+  current = { ...detail, items: [{ ...exchange, exchangedQty: 2 }] }
+  assert.match(await render(grants), /全部换货.*购买 2 件 · 已换 2 件/s)
+  current = { ...detail, items: [{ ...exchange, exchangedQty: null }] }
+  assert.doesNotMatch(await render(grants), /部分换货|全部换货|已换 1 件/)
   current = { ...detail, amounts: { ...amounts, goodsAmount: 100, discountAmount: 20, freightAmount: 5, payableAmount: 85, receivedAmount: 85 },
     payment: { ...refund, refundedAmount: 20, netReceivedAmount: 65 } }
   assert.equal(money(await render(grants)), '商品总额¥100.00优惠金额−¥20.00运费¥5.00应付金额¥85.00已退金额¥20.00净实收¥65.00')

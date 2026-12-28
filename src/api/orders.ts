@@ -163,6 +163,8 @@ interface OrderItem {
   quantity: number
   /** 按本行累计，核收完成的退货基础件数。未核实时为空。 */
   returnedQty?: number | null
+  /** 已核对换货补发签收的基础件数，缺依据时为空。 */
+  exchangedQty?: number | null
   /** 当前可追溯的商品计量单位名称。 */
   saleUnitName?: string | null
   /** 仅完整的实购、赠品成交快照提供，数量与单价同属对应的成交单位。 */
@@ -232,6 +234,7 @@ export interface OrderAfterSale {
     skuSpec?: string | null
     appliedQty?: number | null
     returnedQty?: number | null
+    exchangedQty?: number | null
   }[]
   /** 缺失时仅展示已有摘要，不推断办理权限。 */
   allowedActions?: AfterSaleAction[]
