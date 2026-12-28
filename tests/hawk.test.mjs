@@ -5,7 +5,7 @@ import { renderToString } from 'vue/server-renderer'
 import test from 'node:test'
 import {
   activityResult, cooperation, deviceStatus, duration, exportHawk, hawkTime, listHawkActivities,
-  listHawkClubs, listHawkDevices, listHawkUsers, listHawkPlayers, listStatusEvents, listRenewals, playedTime, modes,
+  listHawkClubs, listHawkDevices, listHawkRenewals, listHawkUsers, listHawkPlayers, listStatusEvents, listRenewals, playedTime, modes,
 } from '../src/api/hawk.ts'
 import { setAccessToken } from '../src/api/http.ts'
 
@@ -140,4 +140,21 @@ test('列表与导出共用最近活动筛选，设备明细始终携带门店�
   assert.equal(calls[0].split('size=20&')[1], calls[1].split('?')[1])
   assert.deepEqual(calls.slice(2), ['players', 'status-events', 'renewals']
     .map(path => '/api/admin/v1/hawk/' + path + '?page=2&size=20&clubId=10&deviceId=101'))
+})
+
+test('续约查询保留俱乐部、来源和分页，明细按完整订单号重新读取', async t => {
+  const calls = []
+  t.mock.method(globalThis, 'fetch', async (path, init) => {
+    assert.equal(init.signal, q.signal)
+    assert.equal(init.method ?? 'GET', 'GET')
+    calls.push(path)
+    return Response.json({ items: [], total: 0 })
+  })
+  const orderNo = 'DR' + 'a'.repeat(30)
+  await listHawkRenewals({ clubId: '12', orderSource: 'MALL_MINI', sn: '' }, 2, q.signal)
+  await listHawkRenewals({ clubId: '12', orderNo }, 1, q.signal)
+  assert.deepEqual(calls, [
+    '/api/admin/v1/hawk/renewal-orders?clubId=12&orderSource=MALL_MINI&page=2&size=20',
+    '/api/admin/v1/hawk/renewal-orders?clubId=12&orderNo=' + orderNo + '&page=1&size=20',
+  ])
 })
