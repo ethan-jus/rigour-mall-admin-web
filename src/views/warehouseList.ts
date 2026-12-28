@@ -220,7 +220,7 @@ export function useWarehouseList(data: Ref<Inventory>, warehouseId: Ref<string>)
     restore(saved.current)
   }
   return {
-    snapshot, resume,
+    snapshot, resume, rows,
     view, tab, filters, page, size, selected, previous, skus, sku, balances, entries, ledgerQuery, transfers,
     released, relatedTask, pendingRows, incoming, count, inboundTab, stock, total, offset, current, reset, go, back, switchView, clampPage,
   }

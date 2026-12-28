@@ -217,8 +217,8 @@ function download(selection?: { itemId?: string; categoryName?: string }) {
           <section v-for="(entry, index) in group.batches" :key="entry.batch.id" class="panel">
             <div class="panel-heading">
               <div>
-                <h2>{{ start + group.start + index + 1 }}. 批次 <CopyNumber :value="entry.batch.deliveryNo" /> <span class="chip chip-info">{{ batchStatus[entry.batch.status] }}</span></h2>
-                <p>{{ entry.batch.carrierName || '未记录承运商' }} · <CopyNumber :value="entry.batch.trackingNo" /> · {{ entry.batch.shippedOn || '—' }} 发货</p>
+                <h2>{{ start + group.start + index + 1 }}. 发货批次 <CopyNumber :value="entry.batch.deliveryNo" /> <span class="chip chip-info">{{ batchStatus[entry.batch.status] }}</span></h2>
+                <p>承运商　{{ entry.batch.carrierName || '—' }} · 物流单号　<CopyNumber :value="entry.batch.trackingNo" /> · {{ entry.batch.shippedOn || '—' }} 发货</p>
                 <TrackingButton v-if="entry.batch.trackingNo" kind="PURCHASE" :no="entry.batch.deliveryNo"
                   :plan-id="plan.id" :arrivals="arrivals" :tracking-no="entry.batch.trackingNo" :carrier="entry.batch.carrierName" />
                 <p>登记人 {{ entry.batch.createdByName || entry.batch.createdBy }} · {{ timestamp(entry.batch.createdAt) }}</p>
