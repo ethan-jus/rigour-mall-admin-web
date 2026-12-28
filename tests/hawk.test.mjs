@@ -1,8 +1,11 @@
 import assert from 'node:assert/strict'
+import { createServer } from 'vite'
+import { createSSRApp } from 'vue'
+import { renderToString } from 'vue/server-renderer'
 import test from 'node:test'
 import {
   activityResult, cooperation, deviceStatus, duration, exportHawk, hawkTime, listHawkActivities,
-  listHawkClubs, listHawkDevices, listHawkRenewals, listHawkUsers, modes,
+  listHawkClubs, listHawkDevices, listHawkRenewals, listHawkUsers, listHawkPlayers, listStatusEvents, listRenewals, playedTime, modes,
 } from '../src/api/hawk.ts'
 import { setAccessToken } from '../src/api/http.ts'
 
@@ -99,6 +102,44 @@ test('用户详情按模式整理台球侧实际提供的结果字段', async ()
   ])
   assert.deepEqual(activityResultRows({ recordId: '4', mode: 'ENDGAME' }), [])
   assert.equal(activitySummary({ recordId: '4', mode: 'ENDGAME' }), '—')
+})
+
+test('设备个人页签跟随个人权限，用户默认打开基本概览', async t => {
+  const vite = await createServer({
+    server: { middlewareMode: true, hmr: false, ws: false, watch: null },
+    optimizeDeps: { noDiscovery: true },
+  })
+  t.after(() => vite.close())
+  const { default: detail } = await vite.ssrLoadModule('/src/components/HawkDeviceDetail.vue')
+  const props = { club: { clubId: '10' }, device: { deviceId: '101', onlineSeconds: 3600 } }
+  const basic = await renderToString(createSSRApp(detail, { ...props, personal: false }))
+  assert.match(basic, /状态变更记录/)
+  assert.match(basic, /01:00:00/)
+  assert.doesNotMatch(basic, /打球用户|打球记录/)
+  const full = await renderToString(createSSRApp(detail, { ...props, personal: true }))
+  assert.match(full, /打球用户/)
+  assert.match(full, /打球记录/)
+  const { default: user } = await vite.ssrLoadModule('/src/components/HawkUserDetail.vue')
+  const html = await renderToString(createSSRApp(user, { user: { userId: 'u-1', playedSeconds: 90 } }))
+  assert.match(html, /基本概览/)
+  assert.match(html, /00:01:30/)
+  assert.equal(playedTime({ playedSeconds: 0, missingDurationCount: 2 }), '00:00:00（缺 2 条）')
+})
+
+test('列表与导出共用最近活动筛选，设备明细始终携带门店和设备', async t => {
+  const calls = []
+  t.mock.method(globalThis, 'fetch', async path => {
+    calls.push(path)
+    return path.includes('/export') ? new Response('csv', { headers: { 'Content-Type': 'text/csv' } })
+      : Response.json({ items: [], total: 0 })
+  })
+  const filters = { device: 'S-1', fromDate: '2026-12-01', toDate: '2026-12-28' }
+  await listHawkUsers({ ...q, keyword: '', filters })
+  await exportHawk('users', '', q.signal, filters)
+  for (const load of [listHawkPlayers, listStatusEvents, listRenewals]) await load(q, '10', '101')
+  assert.equal(calls[0].split('size=20&')[1], calls[1].split('?')[1])
+  assert.deepEqual(calls.slice(2), ['players', 'status-events', 'renewals']
+    .map(path => '/api/admin/v1/hawk/' + path + '?page=2&size=20&clubId=10&deviceId=101'))
 })
 
 test('续约查询保留俱乐部、来源和分页，明细按完整订单号重新读取', async t => {

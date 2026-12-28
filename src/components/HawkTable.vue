@@ -8,6 +8,8 @@ import Pager from './Pager.vue'
 const props = defineProps<{
   title: string
   hint?: string
+  filters?: 'clubs' | 'users'
+  modeFilter?: boolean
   searchLabel?: string
   exportKind?: 'clubs' | 'users'
   fixedMode?: HawkQuery['mode']
@@ -15,6 +17,8 @@ const props = defineProps<{
 }>()
 const { busy, error, run } = useTask()
 const data = shallowRef<HawkPage<T, S>>()
+const fields = ref<Record<string, string>>({ hasDevices: '' })
+let appliedFilters: Record<string, string> = {}
 const keyword = ref('')
 const mode = ref<HawkQuery['mode']>(props.fixedMode ?? '')
 const lifetime = new AbortController()
@@ -26,7 +30,7 @@ function load(page: number) {
   return run(async () => {
     requestedPage = page
     data.value = undefined
-    const args = { page, size: 20, keyword: applied, mode: mode.value, signal: lifetime.signal }
+    const args = { page, size: 20, keyword: applied, filters: appliedFilters, mode: mode.value, signal: lifetime.signal }
     const result = await props.load(args)
     const last = Math.max(1, Math.ceil(result.total / result.size))
     data.value = page > last ? await props.load({ ...args, page: last }) : result
@@ -35,7 +39,11 @@ function load(page: number) {
 
 function search(reset = false) {
   if (busy.value) return
-  if (reset) keyword.value = ''
+  if (reset) {
+    keyword.value = ''
+    fields.value = { hasDevices: '' }
+  }
+  appliedFilters = { ...fields.value }
   applied = keyword.value.trim()
   void load(1)
 }
@@ -46,7 +54,7 @@ function download() {
     if (!kind) return
     exporting = new AbortController()
     const { signal } = exporting
-    const file = await exportHawk(kind, applied, signal)
+    const file = await exportHawk(kind, applied, signal, appliedFilters)
     if (!signal.aborted && props.exportKind === kind) {
       saveDownload(file, kind === 'users' ? '鹰眼用户状态.csv' : '鹰眼俱乐部.csv')
     }
@@ -71,10 +79,52 @@ onBeforeUnmount(() => {
   <slot name="stats" :summary="data?.summary" />
   <form v-if="searchLabel" class="panel filter-panel" @submit.prevent="search()">
     <div class="filter-row">
-      <label class="field">
+      <label v-if="filters !== 'users'" class="field">
         <span>{{ searchLabel }}</span>
         <input v-model="keyword" type="search" maxlength="64" placeholder="输入关键词" :disabled="busy" />
       </label>
+      <template v-if="filters === 'clubs'">
+        <label class="field">
+          <span>所在地区</span>
+          <input v-model="fields.region" maxlength="64" placeholder="省或市" :disabled="busy" />
+        </label>
+        <label class="field">
+          <span>设备分布</span>
+          <select v-model="fields.hasDevices" :disabled="busy" @change="fields.hasDevices === 'NO' && (fields.device = '')">
+            <option value="">全部</option>
+            <option value="YES">有设备</option>
+            <option value="NO">无设备</option>
+          </select>
+        </label>
+      </template>
+      <template v-if="filters === 'users'">
+        <label class="field">
+          <span>用户名称</span>
+          <input v-model="fields.userName" maxlength="64" placeholder="输入姓名" :disabled="busy" />
+        </label>
+        <label class="field">
+          <span>手机号</span>
+          <input v-model="fields.phone" type="tel" maxlength="11" pattern="[0-9]{11}" placeholder="完整手机号" :disabled="busy" />
+        </label>
+        <label class="field">
+          <span>最近活动俱乐部</span>
+          <input v-model="fields.latestClub" maxlength="64" placeholder="俱乐部名称" :disabled="busy" />
+        </label>
+      </template>
+      <label v-if="filters" class="field">
+        <span>{{ filters === 'users' ? '最近活动设备' : '当前设备' }}</span>
+        <input v-model="fields.device" maxlength="64" placeholder="名称 / SN" :disabled="busy || fields.hasDevices === 'NO'" />
+      </label>
+      <template v-if="filters === 'users'">
+        <label class="field">
+          <span>最近活动起始日</span>
+          <input v-model="fields.fromDate" type="date" :max="fields.toDate" :disabled="busy" />
+        </label>
+        <label class="field">
+          <span>最近活动截止日</span>
+          <input v-model="fields.toDate" type="date" :min="fields.fromDate" :disabled="busy" />
+        </label>
+      </template>
       <div class="filter-actions">
         <button class="btn btn-primary" :disabled="busy">查询</button>
         <button class="btn" type="button" :disabled="busy" @click="search(true)">重置</button>
@@ -93,7 +143,7 @@ onBeforeUnmount(() => {
         <p v-if="hint">{{ hint }}</p>
       </div>
       <div class="right">
-        <label v-if="!searchLabel && !fixedMode" class="field">
+        <label v-if="modeFilter" class="field">
           <select v-model="mode" :disabled="busy" aria-label="活动模式" @change="load(1)">
             <option value="">全部模式</option>
             <option v-for="m in modes" :key="m.code" :value="m.code">{{ m.label }}</option>
@@ -116,7 +166,7 @@ onBeforeUnmount(() => {
       <div class="table-wrap">
         <table class="data-table" :aria-label="title">
           <thead><tr><slot name="columns" /></tr></thead>
-          <tbody><slot name="rows" :items="data.items" /></tbody>
+          <tbody><slot name="rows" :items="data.items" :offset="(data.page - 1) * data.size" /></tbody>
         </table>
       </div>
       <Pager :page="data.page" :size="data.size" :total="data.total" @change="load" />
