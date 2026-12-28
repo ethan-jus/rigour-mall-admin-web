@@ -537,6 +537,7 @@ export interface OrderDetail {
     /** 由财务流水核实，未知金额不补零，退款中不扣减净实收。 */
     refundedAmount?: number | null
     refundingAmount?: number | null
+    refundAmountUnverified?: boolean
     netReceivedAmount?: number | null
     /** 本单退款记录，最新在前。旧版本可能仅提供最新退款单号和状态。 */
     refunds?: {

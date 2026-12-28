@@ -1571,6 +1571,7 @@ test('订单查看与财务反查只展示本单金额，授权变化或数据�
       { orders: 'ALL', 'orders.priceAdjust': 'ALL', invoiceDone: 'ALL' })
     await setImmediate()
     assert.deepEqual(state.moneyRows.map(r => [r.label, r.value, !!r.primary]), [
+      ['商品总额', 33, false], ['优惠金额', 0, false], ['运费', 0, false],
       ['应付金额', 33, false], ['已退金额', 27, false], ['净实收', 6, true],
     ])
     state.stale = true
