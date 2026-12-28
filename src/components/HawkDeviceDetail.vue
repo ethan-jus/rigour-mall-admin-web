@@ -38,7 +38,7 @@ const statusLabel = (code?: number) => code === 3 ? '退货' : deviceStatus(code
         <div><dt>本店打球人数</dt><dd>{{ device.playerCount ?? '—' }}</dd></div>
         <div><dt>最近活动</dt><dd>{{ hawkTime(device.lastPlayedAt) }}</dd></div>
       </dl>
-      <div class="panel-heading"><h2>各模式参与人次</h2></div>
+      <div class="panel-heading"><h2>各模式参与次数</h2></div>
       <dl class="detail-kv mode-counts">
         <div v-for="m in modes" :key="m.code"><dt>{{ m.label }}</dt><dd>{{ device[m.count] ?? '—' }}</dd></div>
       </dl>
