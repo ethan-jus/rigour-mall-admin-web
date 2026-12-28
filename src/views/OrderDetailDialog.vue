@@ -140,9 +140,9 @@ const moneyRows = computed<MoneyRow[]>(() => {
   ]
   const payment = detail.value?.payment
   const rows: MoneyRow[] = []
-  const paid = receivable?.receivedAmount ?? amount?.receivedAmount
+  const paid = receivable ? receivable.receivedAmount : amount?.receivedAmount
   const due = amount?.payableAmount
-  const outstanding = receivable?.outstandingAmount ?? amount?.outstandingAmount
+  const outstanding = receivable ? receivable.outstandingAmount : amount?.outstandingAmount
   const adjusted = receivable?.adjustedAmount
   const positive = (n?: number | null) => n != null && n > 0
   if (positive(amount?.discountAmount) || positive(amount?.freightAmount) || amount?.goodsAmount !== due) {
@@ -153,8 +153,13 @@ const moneyRows = computed<MoneyRow[]>(() => {
   const payable: MoneyRow = { label: '应付金额', value: due }
   rows.push(payable)
   const creditAdjustment = detail.value?.order.settlementMode === 'CREDIT' && positive(adjusted)
-  const settledByAdjustment = creditAdjustment && receivable?.outstandingAmount === 0 &&
-    receivable.status !== 'CLOSED' && detail.value?.order.paymentStatus !== 'CANCELED'
+  const canceled = receivable?.status === 'CLOSED' || detail.value?.order.paymentStatus === 'CANCELED'
+  // 账期整单冲减在财务侧关闭应收，支付状态也会取消，需和普通未支付关单区分。
+  const fullyReduced = creditAdjustment && receivable?.status === 'CLOSED' &&
+    receivable.receivedAmount === 0 && receivable.receivableAmount === due && adjusted === due
+  const settledByAdjustment = creditAdjustment && outstanding === 0 && (!canceled || fullyReduced)
+  const fullyPaid = !canceled && positive(due) && paid === due && outstanding === 0 &&
+    detail.value?.order.paymentStatus === 'PAID'
   // 冲减只减少应收。结清时使用服务端核实的净实收，不重复扣减或用应付额倒算。
   const duplicateReceipt = settledByAdjustment && paid != null && paid === payment?.netReceivedAmount
   if (!duplicateReceipt && (paid == null || paid !== due)) rows.push({ label: '已收金额', value: paid })
@@ -165,12 +170,12 @@ const moneyRows = computed<MoneyRow[]>(() => {
   const refunded = payment?.refundedAmount
   const pending = payment?.refundingAmount
   const showRefund = positive(refunded) || (showRefundTotals.value && refunded == null)
-  const showNet = showRefund || settledByAdjustment
+  const showNet = showRefund || settledByAdjustment || fullyPaid
   if (showRefund) rows.push({ label: '已退金额', value: refunded, refund: positive(refunded) })
   if (positive(pending) || (showRefundTotals.value && pending == null && payment?.refundStatus === 'PROCESSING')) {
     rows.push({ label: '退款中金额', value: pending })
   }
-  const unpaid = positive(outstanding) && receivable?.status !== 'CLOSED' && detail.value?.order.paymentStatus !== 'CANCELED'
+  const unpaid = positive(outstanding) && !canceled
   if (showNet) rows.push({ label: '净实收', value: payment?.netReceivedAmount, primary: !unpaid })
   if (unpaid) rows.push({ label: '未收金额', value: outstanding, primary: true })
   else if (outstanding == null && !showNet && paid == null) rows.push({ label: '未收金额', value: outstanding })
