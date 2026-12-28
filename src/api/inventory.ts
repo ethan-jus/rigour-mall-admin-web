@@ -113,7 +113,19 @@ export interface Transfer {
   receipts: { receiptNo: string; receivedAt: string; photoKeys: string[]; items: Inspection[] }[]
 }
 
+export interface PurchaseTransit {
+  skuId: string
+  planNo: string
+  deliveryNo: string
+  carrierName: string | null
+  trackingNo: string | null
+  shippedOn: string | null
+  shippedQty: number
+  inspectedQty: number
+}
+
 export interface Inventory {
+  purchaseTransit?: PurchaseTransit[]
   skus: Sku[]
   balances: Balance[]
   lots: Lot[]
