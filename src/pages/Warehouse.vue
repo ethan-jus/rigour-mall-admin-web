@@ -739,7 +739,8 @@ onMounted(() => load())
     </EditorDialog>
     <StockSourcePlan v-if="planNo" :warehouse-id="warehouse.id" :plan-no="planNo" @close="planNo = ''" />
     <StockOrder v-if="orderNo" :order-no="orderNo" @close="orderNo = ''" />
-    <StockLogistics v-if="logistics && activity" customer :no="activity.no" :tracking-no="activity.trackingNo"
+    <StockLogistics v-if="logistics && activity" customer :shipment-no="taskTarget(activity)?.shipmentNo"
+      :no="activity.no" :tracking-no="activity.trackingNo"
       :carrier-name="activity.carrierName" :dispatched-at="activity.shippedAt"
       :from-name="activity.status === 'SHIPPED' || hasReceipt(activity) || needsVerification(activity) ? warehouse.name : undefined" @close="logistics = false" />
     <EditorDialog v-if="checklist" class="supply-dialog checklist" eyebrow="INBOUND CHECKLIST" title="线下核货清单" @close="checklist = false">
