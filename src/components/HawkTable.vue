@@ -26,6 +26,20 @@ let exporting: AbortController | undefined
 let applied = ''
 let requestedPage = 1
 
+const table = ref<HTMLTableElement>()
+const overflow = ref(false)
+
+watch(table, (element, _, onCleanup) => {
+  const wrap = element?.parentElement
+  if (!element || !wrap) return
+  const observer = new ResizeObserver(() => {
+    overflow.value = wrap.scrollWidth > wrap.clientWidth
+  })
+  observer.observe(wrap)
+  observer.observe(element)
+  onCleanup(() => observer.disconnect())
+})
+
 function load(page: number) {
   return run(async () => {
     requestedPage = page
@@ -163,8 +177,9 @@ onBeforeUnmount(() => {
     </div>
     <div v-else-if="!data.items.length" class="empty-state">暂无符合条件的记录</div>
     <template v-else>
-      <div class="table-wrap">
-        <table class="data-table" :aria-label="title">
+      <p v-if="overflow" class="scroll-hint">左右滚动查看完整表格</p>
+      <div class="table-wrap hawk-wrap">
+        <table ref="table" class="data-table" :aria-label="title">
           <thead><tr><slot name="columns" /></tr></thead>
           <tbody><slot name="rows" :items="data.items" :offset="(data.page - 1) * data.size" /></tbody>
         </table>
@@ -173,3 +188,13 @@ onBeforeUnmount(() => {
     </template>
   </section>
 </template>
+
+<style scoped>
+.scroll-hint { margin: 8px 12px; font-size: 12px; color: var(--text-3); }
+.hawk-wrap { container-type: inline-size; }
+.data-table :deep(.hawk-name) { min-width: 70px; max-width: 180px; white-space: normal; overflow-wrap: anywhere; }
+.data-table :deep(.wrap-cell) { overflow-wrap: anywhere; }
+@container (max-width: 1180px) {
+  .data-table :deep(th), .data-table :deep(td) { padding-inline: 6px; }
+}
+</style>

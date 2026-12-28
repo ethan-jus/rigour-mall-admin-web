@@ -42,12 +42,12 @@ const stats = (s?: UserSummary | null) => [
       <template #rows="{ items, offset }">
         <tr v-for="(item, index) in items" :key="item.userId">
           <td>{{ offset + index + 1 }}</td>
-          <td><strong>{{ item.userName || '—' }}</strong></td>
+          <td class="hawk-name"><strong>{{ item.userName || '—' }}</strong></td>
           <td>{{ item.maskedPhone || '—' }}</td>
           <td>{{ playedTime(item) }}</td>
           <td>{{ hawkTime(item.latestActivityAt) }}</td>
-          <td>{{ item.latestClubName || '—' }}</td>
-          <td>
+          <td class="hawk-name">{{ item.latestClubName || '—' }}</td>
+          <td class="hawk-name">
             {{ item.latestDeviceName || item.latestDeviceSn || '—' }}
             <span v-if="item.latestDeviceName && item.latestDeviceSn" class="cell-sub">{{ item.latestDeviceSn }}</span>
           </td>

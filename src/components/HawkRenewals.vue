@@ -105,7 +105,7 @@ onBeforeUnmount(() => controller.abort())
       <p>支付时间 {{ hawkTime(detail.paidAt) }} · 生效时间 {{ hawkTime(detail.fulfilledAt) }}</p>
       <p v-if="detail.errorCode" class="error">异常代码 {{ detail.errorCode }}</p>
       <div class="table-wrap">
-        <table class="data-table" aria-label="续约设备明细">
+        <table class="data-table renewal-lines" aria-label="续约设备明细">
           <thead><tr><th>设备 / SN</th><th>原到期日</th><th>{{ detail.fulfilledAt ? '新到期日' : '计划到期日' }}</th><th>月数</th><th>金额</th></tr></thead>
           <tbody>
             <tr v-for="line in detail.lines" :key="line.deviceId">
@@ -119,3 +119,8 @@ onBeforeUnmount(() => controller.abort())
     </EditorDialog>
   </EditorDialog>
 </template>
+
+<style scoped>
+.renewal-lines { min-width: 0; }
+.renewal-lines td:first-child { min-width: 120px; white-space: normal; overflow-wrap: anywhere; }
+</style>
