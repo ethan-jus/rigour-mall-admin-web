@@ -225,6 +225,18 @@ interface OrderDeliveryLeg {
 }
 
 export interface OrderAfterSale {
+  /** 售后流程原始状态，和订单商品履约状态分开。 */
+  workflowStatus?: string | null
+  /** 仅来自当前订单和售后单的交接记录。 */
+  shipping?: {
+    eventType: 'RETURN_SHIP' | 'EXCHANGE_SHIP' | 'EXCHANGE_RECEIPT'
+    itemKind?: string | null
+    orderItemId?: string | null
+    mode?: string | null
+    carrier?: string | null
+    trackingNo?: string | null
+    occurredAt?: string | null
+  }[]
   /** 同一张申请按原成交行展示，所有数量均为基础件数。 */
   lines?: {
     itemKind: string
@@ -233,6 +245,7 @@ export interface OrderAfterSale {
     skuCode?: string | null
     skuSpec?: string | null
     appliedQty?: number | null
+    differenceReceivedQty?: number | null
     returnedQty?: number | null
     exchangedQty?: number | null
   }[]

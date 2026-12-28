@@ -4,6 +4,7 @@ import { createServer } from 'vite'
 import { createSSRApp } from 'vue'
 import { routeLocationKey } from 'vue-router'
 import { renderToString } from 'vue/server-renderer'
+import { orderQuantity, saleShipping } from '../src/api/orderDisplay.ts'
 import { orderTimelineGroups } from '../src/views/orderTimeline.ts'
 import { contractCopyHtml } from '../src/views/orderContractCopy.ts'
 
@@ -12,7 +13,9 @@ const labels = {
   payMode: { CREDIT: '账期支付', CASH: '现金支付' }, contractStatus: { SIGNED: '已签署' },
   invoiceStatus: { ISSUED: '已开票' }, orderStatus: { COMPLETED: '已完成' },
   deliveryMethod: { EXPRESS: '快递' }, afterSaleStage: { PENDING: '待售后' },
-  afterSaleStatus: { PENDING_REVIEW: '待审核' }, refundStatus: { PROCESSING: '退款中', SUCCESS: '已退款' },
+  itemStatus: { PENDING_AFTER_SALE: '待售后', SIGNED: '已签收' },
+  afterSaleType: { EXCHANGE: '换货', RETURN: '退货' },
+  afterSaleStatus: { PENDING_REVIEW: '待审核', CANCELED: '已取消', REJECTED: '已驳回', PROCESSING: '处理中' }, refundStatus: { PROCESSING: '退款中', SUCCESS: '已退款' },
 }
 const orderNo = 'DD120001'
 const createdAt = '2026-12-19T02:00:00Z'
@@ -217,7 +220,7 @@ test('实际订单弹窗结构、合同操作与页脚按交易类型、单据�
   assert.match(html, /<dialog[^>]*class="[^"]*order-detail-modal/)
   assert.match(html, /class="order-detail-chips"[^>]*><span[^>]*>已完成<\/span><span[^>]*>账期支付<\/span><span[^>]*>已支付<\/span>/)
   assert.match(html, /账期支付 · 15天/)
-  assert.match(html, /<dialog[^>]*订单详情.*<section class="detail-section timeline-section".*已下单.*支付状态.*商品出库.*WL001.*签收时间.*service-nodes.*售后状态.*样本商品 · 申请合计 2 件.*待审核.*开票状态.*FP001.*已开票.*<section class="contract-card".*ORDER CREDIT CONTRACT.*账期合同.*HT120001.*CT-15.*第 2 版.*账期天数.*15 天.*合同记录状态.*甲方手写签名.*手签已留档.*test-signature.*referrerpolicy="no-referrer".*查看合同.*下载合同 HTML.*打印 \/ 另存 PDF.*买家与收货信息/s)
+  assert.match(html, /<dialog[^>]*订单详情.*<section class="detail-section timeline-section".*已下单.*支付状态.*商品出库.*WL001.*签收时间.*service-nodes.*售后状态.*样本商品 · 申请合计 2（基础数量）.*待审核.*开票状态.*FP001.*已开票.*<section class="contract-card".*ORDER CREDIT CONTRACT.*账期合同.*HT120001.*CT-15.*第 2 版.*账期天数.*15 天.*合同记录状态.*甲方手写签名.*手签已留档.*test-signature.*referrerpolicy="no-referrer".*查看合同.*下载合同 HTML.*打印 \/ 另存 PDF.*买家与收货信息/s)
   assert.match(html, /<footer class="reference-dialog-footer"[^>]*><small[^>]*>订单编号 DD120001<\/small><button[^>]*>关闭<\/button><button[^>]*>电子合同<\/button><\/footer>/)
   assert.doesNotMatch(html, /模拟客户手签|模拟手签已留存|演示时间|演示版本/)
   assert.match(html, /签署信息以本订单留存的合同原件为准/)
@@ -267,7 +270,7 @@ test('实际订单弹窗结构、合同操作与页脚按交易类型、单据�
   const sale = { ...detail.afterSales[0], goods: '同名', qty: 14, lines: [
     { itemKind: 'SALE', orderItemId: '1', productName: '同名', skuSpec: '标准装', skuCode: 'A', appliedQty: 3, returnedQty: 3 },
     { itemKind: 'GIFT', orderItemId: '1', productName: '同名', skuSpec: '赠品装', skuCode: 'A', appliedQty: 1 },
-    { itemKind: 'SALE', orderItemId: '2', productName: '同名', skuSpec: '加大装', skuCode: 'B', appliedQty: 10 },
+    { itemKind: 'SALE', orderItemId: '2', productName: '同名', skuSpec: '加大装', skuCode: 'B', appliedQty: 10, differenceReceivedQty: 8 },
   ] }
   const refund = { refundStatus: 'SUCCESS', refundedAmount: 21, refundingAmount: 0, netReceivedAmount: 14 }
   const amounts = { goodsAmount: 35, discountAmount: 0, freightAmount: 0, payableAmount: 35, receivedAmount: 35, outstandingAmount: 0 }
@@ -278,14 +281,15 @@ test('实际订单弹窗结构、合同操作与页脚按交易类型、单据�
     assert.match(card, /summary-total[^>]*>\s*<dt[^>]*>净实收<\/dt>\s*<dd[^>]*>[^<]+<\/dd>\s*<\/div>\s*$/)
     return card.replace(/<[^>]*>/g, '').replace(/\s/g, '')
   }
-  current = { ...detail, amounts, payment: refund, afterSales: [sale] }
+  const sold = sale.lines.map((line, i) => ({ ...line, quantity: line.appliedQty, saleUnitName: ['盒', '袋', '件'][i] }))
+  current = { ...detail, items: sold, amounts, payment: refund, afterSales: [sale] }
   for (const props of [{}, linked]) {
     const rendered = await render(grants, props)
     assert.match(rendered, /02<\/span>商品明细 · 金额汇总<\/h3>/)
     assert.doesNotMatch(rendered, /累计已收/)
     assert.equal(money(rendered), '商品总额¥35.00优惠金额¥0.00运费¥0.00应付金额¥35.00已退金额¥21.00净实收¥14.00')
-    assert.doesNotMatch(rendered, /同名 ×|加大装 · 申请 10 件 · 实退/)
-    for (const line of ['实购 · 同名 · A · 标准装 · 申请 3 件 · 实退 3 件', '赠品 · 同名 · A · 赠品装 · 申请 1 件', '实购 · 同名 · B · 加大装 · 申请 10 件']) {
+    assert.doesNotMatch(rendered, /同名 ×|加大装 · 申请 10 件 · 实退|实退 8 件/)
+    for (const line of ['实购 · 同名 · A · 标准装 · 申请 3 盒 · 实退 3 盒', '赠品 · 同名 · A · 赠品装 · 申请 1 袋', '实购 · 同名 · B · 加大装 · 申请 10 件 · 仓库实收 8 件（差异待核实）']) {
       assert.ok(rendered.split(line).length >= 3, line)
     }
   }
@@ -299,6 +303,39 @@ test('实际订单弹窗结构、合同操作与页脚按交易类型、单据�
     assert.ok(html.split('申请 1 件 · 已换 1 件').length >= 3)
     assert.doesNotMatch(html, /全部换货|已退 1 件|实退 1 件/)
   }
+  const waitingLine = { ...exchange, itemStatus: 'PENDING_AFTER_SALE', afterSaleStatus: 'PENDING_REVIEW',
+    saleUnitName: '盒', exchangedQty: null }
+  const waiting = { ...sale, requestedType: 'EXCHANGE', workflowStatus: 'PENDING_REVIEW',
+    lines: [{ ...waitingLine, appliedQty: 1 }] }
+  const canceled = { ...waiting, afterSaleNo: 'SH000', status: 'CANCELED', workflowStatus: 'CANCELLED', stage: null }
+  const replacement = [
+    { eventType: 'RETURN_SHIP', mode: 'PICKUP', trackingNo: 'NO-TRACKING', occurredAt: createdAt },
+    { eventType: 'EXCHANGE_SHIP', itemKind: 'SALE', orderItemId: '1', mode: 'SELF', occurredAt: createdAt },
+    { eventType: 'EXCHANGE_RECEIPT', itemKind: 'SALE', orderItemId: '1', occurredAt: createdAt },
+  ]
+  for (const props of [{}, linked]) {
+    current = { ...detail, items: [{ ...waitingLine, itemStatus: 'SIGNED', afterSaleStatus: 'CANCELED' }], afterSales: [canceled] }
+    const closed = await render(grants, props)
+    assert.match(closed, /已取消/)
+    assert.doesNotMatch(closed, /已驳回|待售后|待审核/)
+    current = { ...detail, items: [waitingLine], afterSales: [canceled, waiting] }
+    const applied = await render(grants, props)
+    const table = applied.match(/<tbody[^>]*>(.*?)<\/tbody>/s)[1].replace(/<[^>]*>/g, '')
+    assert.match(table, /换货 · 待审核.*申请 1 盒/s)
+    assert.equal(table.split('待审核').length, 2)
+    assert.doesNotMatch(table, /待售后|已换|实退|已驳回/)
+    current = { ...detail, items: [exchange], afterSales: [{ ...waiting, stage: 'DONE', status: 'EXCHANGED',
+      workflowStatus: 'COMPLETED', lines: [{ ...exchange, appliedQty: 1 }], shipping: replacement }] }
+    const done = await render(grants, props)
+    assert.equal(done.split('退回方式').length, 3)
+    assert.equal(done.split('补发签收').length, 3)
+    assert.match(done, /退回方式.*取货.*换货补发.*自送.*补发签收.*已签收/s)
+    assert.doesNotMatch(done, /已登记换货|退回快递|NO-TRACKING|待售后/)
+  }
+  current = { ...detail, salesDiscount: { eligible: false, reason: '仅待支付的现金订单可以调价，请刷新订单核对支付状态' } }
+  const salesReader = await render({ ...grants, 'orders.priceAdjust': 'ALL' })
+  assert.match(salesReader, /销售设置折扣/)
+  assert.doesNotMatch(salesReader, /请刷新订单核对支付状态|保存时重新校验金额/)
   current = { ...detail, items: [{ ...exchange, exchangedQty: 2 }] }
   assert.match(await render(grants), /全部换货.*购买 2 件 · 已换 2 件/s)
   current = { ...detail, items: [{ ...exchange, exchangedQty: null }] }
@@ -500,4 +537,18 @@ test('订单操作区与五项筛选对应原型，待审订单不增加筛选�
   const sales = await render(1)
   assert.match(sales, /sales-tip.*当前授权档位/s)
   assert.doesNotMatch(sales, /售后审核|现金折扣定期配置|账期规则和合同模块配置|9.5–9.9/)
+})
+
+test('售后按成交箱规和实际交接记录展示，缺失成交单位不猜测', () => {
+  const item = { itemKind: 'SALE', quantity: 12, saleUnitName: '盒',
+    sale: { unit: 'CASE', unitName: '箱', packQty: 6, unitPrice: 30, quantity: 2 } }
+  assert.equal(orderQuantity(item, 6), '1 箱')
+  assert.equal(orderQuantity(item, 5), '5 盒')
+  assert.equal(orderQuantity(undefined, 1), '1（基础数量）')
+  assert.equal(orderQuantity(item, null), '—')
+  const sale = { lines: [{ itemKind: 'SALE', orderItemId: '11' }], shipping: [
+    { eventType: 'EXCHANGE_SHIP', mode: 'EXPRESS', carrier: '联调快递', trackingNo: 'TEST1', itemKind: 'SALE', orderItemId: '11' },
+    { eventType: 'EXCHANGE_SHIP', mode: 'EXPRESS', trackingNo: 'TEST2', itemKind: 'GIFT', orderItemId: '11' },
+  ] }
+  assert.deepEqual(saleShipping(sale), [{ label: '换货补发', text: '快递 · 联调快递 · TEST1' }])
 })

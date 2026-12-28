@@ -1,10 +1,25 @@
 <script setup lang="ts">
+import { computed } from 'vue'
+import { orderQuantity, saleSource } from '../api/orderDisplay'
+import type { OrderDetail } from '../api/orders'
 import TrackingButton from '../components/TrackingButton.vue'
 import { actionLabels, delivery, qualities, type Action, type Detail } from '../api/afterSale'
 import { stockTime } from '../api/inventory'
 import AfterSaleImages from './AfterSaleImages.vue'
 
-defineProps<{ warehouseId?: string; detail: Detail; renew?: (url: string) => Promise<string>; lineLabels: Map<string, string> }>()
+const props = defineProps<{
+  warehouseId?: string
+  orderItems?: OrderDetail['items']
+  detail: Detail
+  renew?: (url: string) => Promise<string>
+  lineLabels: Map<string, string>
+}>()
+const sources = computed(() => new Map(props.detail.items.map(({ itemId, goods }) =>
+  [itemId, saleSource(props.orderItems, goods?.itemKind, goods?.sourceId)])))
+function eventQuantity(itemId: string | undefined, qty: number) {
+  if (!props.orderItems) return qty + ' 件'
+  return orderQuantity(itemId ? sources.value.get(itemId) : undefined, qty)
+}
 const photoLabels: Partial<Record<Action, string>> = {
   RETURN_SHIP: '退回凭证', WAREHOUSE_CHECK: '核收凭证', EXCHANGE_SHIP: '新商品照片',
 }
@@ -30,7 +45,7 @@ const pastLabels: Partial<Record<Action, string>> = {
         </p>
         <p v-if="entry.quantity != null || entry.quality">
           {{ entry.quality && qualities[entry.quality] }}
-          <template v-if="entry.quantity != null">{{ entry.quantity }} 件</template>
+          <template v-if="entry.quantity != null">{{ eventQuantity(entry.itemId, entry.quantity) }}</template>
         </p>
         <p v-if="entry.mode">{{ [delivery[entry.mode], entry.carrier, entry.trackingNo].filter(Boolean).join(' · ') }}</p>
         <TrackingButton v-if="entry.trackingNo && (entry.stage === 'RETURN_SHIP' || entry.stage === 'EXCHANGE_SHIP')"

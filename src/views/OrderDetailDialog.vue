@@ -10,7 +10,7 @@ import AfterSaleDialog from './AfterSaleDialog.vue'
 import { orderSaleActions } from './orderAfterSales'
 import {
   chipTone, formatDiscountAmount, formatOrderAmount, formatOrderDiscount, formatRefundAmount, invoiceStatusCode, itemPricing, itemReturn, itemExchange, paymentModeLabel,
-  afterSaleLines, shippingWarehouses, statusText, type OrderLabels,
+  afterSaleLines, orderQuantity, saleShipping, saleStatus, shippingWarehouses, statusText, type OrderLabels,
 } from '../api/orderDisplay'
 import { exportOrders, getOrder, saveOrderPrice, type OrderDetail, type OrderPriceAdjustment } from '../api/orders'
 import InvoiceFileActions from './InvoiceFileActions.vue'
@@ -108,10 +108,24 @@ const visibleAfterSales = computed(() => {
 })
 const visibleItems = computed(() => {
   const items = detail.value?.items ?? []
+  const progress = new Map<string, { label: string; quantity: number | null | undefined }[]>()
+  for (const row of visibleAfterSales.value) {
+    if (row.stage !== 'PENDING' || ['CANCELED', 'CANCELLED', 'REJECTED'].includes(row.status)) continue
+    const label = [statusText(props.labels.afterSaleType, row.requestedType), saleStatus(row, props.labels)]
+      .filter(t => t && t !== '—').join(' · ')
+    if (!label) continue
+    for (const line of row.lines ?? []) {
+      const key = line.itemKind + ':' + line.orderItemId
+      const entries = progress.get(key) ?? []
+      entries.push({ label, quantity: line.appliedQty })
+      progress.set(key, entries)
+    }
+  }
   return items.map(item => {
     const focused = (item.itemKind === 'SALE' || (!!props.manageAfterSales && item.itemKind === 'GIFT')) && isCurrentAfterSale(item.afterSaleNo)
     const hasService = !!item.afterSaleStatus || item.itemStatus === 'PENDING_AFTER_SALE' || item.itemStatus === 'AFTER_SALE_COMPLETED'
-    return { item, pricing: itemPricing(item), returned: itemReturn(item), exchanged: itemExchange(item), focused, priority: focused ? 0 : hasService ? 1 : 2 }
+    const pending = progress.get(item.itemKind + ':' + item.orderItemId)
+    return { item, pending, pricing: itemPricing(item), returned: itemReturn(item), exchanged: itemExchange(item), focused, priority: focused ? 0 : hasService ? 1 : 2 }
   }).sort((a, b) => a.priority - b.priority)
 })
 // 订单列表及财务反查共用本单只读范围。仓库来源继续按原入口裁剪。
@@ -419,7 +433,7 @@ onMounted(loadDetail)
                     </tr>
                   </thead>
                   <tbody>
-                    <tr v-for="({ item, pricing, returned, exchanged, focused }, index) in part" :key="itemKey(item)"
+                    <tr v-for="({ item, pending, pricing, returned, exchanged, focused }, index) in part" :key="itemKey(item)"
                       :class="{ 'after-sale-row': item.afterSaleStatus, 'source-row': item === focus?.item }">
                       <td v-if="supply" class="idx">{{ offset + index + 1 }}</td>
                       <td>
@@ -436,7 +450,6 @@ onMounted(loadDetail)
                         <span v-if="item === focus?.item" class="chip chip-warn gift-tag">本次加急商品</span>
                         <span v-if="focused" class="chip chip-brand gift-tag">本次售后</span>
                         <small class="cell-sub">{{ [item.categoryName, item.productCode].filter(Boolean).join(' · ') || '—' }}</small>
-                        <span v-if="item.afterSaleStatus && item.afterSaleStatus !== 'RETURNED' && !(exchanged && item.afterSaleStatus === 'EXCHANGED')" class="chip" :class="chipTone(item.afterSaleStatus)">{{ statusText(props.labels.afterSaleStatus, item.afterSaleStatus) }}</span>
                       </td>
                       <td><b>{{ item.skuCode || '—' }}</b><small class="cell-sub">{{ item.skuSpec || '—' }}</small></td>
                       <td>
@@ -448,8 +461,18 @@ onMounted(loadDetail)
                           <span class="chip" :class="chipTone('EXCHANGED')">{{ exchanged.label }}</span>
                           <small class="cell-sub">{{ exchanged.note }}</small>
                         </template>
-                        <span v-if="(!returned && !exchanged) || item.itemStatus === 'PENDING_AFTER_SALE'" class="chip"
-                          :class="chipTone(item.itemStatus)">{{ statusText(props.labels.itemStatus, item.itemStatus) }}</span>
+                        <template v-for="(request, n) in pending" :key="n">
+                          <span class="chip chip-warn">{{ request.label }}</span>
+                          <small class="cell-sub">申请 {{ orderQuantity(item, request.quantity) }}</small>
+                        </template>
+                        <template v-if="!pending?.length">
+                          <span v-if="item.afterSaleStatus && ['REJECTED', 'CANCELED'].includes(item.afterSaleStatus)"
+                            class="chip" :class="chipTone(item.afterSaleStatus)">{{ statusText(props.labels.afterSaleStatus, item.afterSaleStatus) }}</span>
+                          <span v-if="item.itemStatus === 'PENDING_AFTER_SALE' && item.afterSaleStatus && ['PENDING_REVIEW', 'PROCESSING'].includes(item.afterSaleStatus)"
+                            class="chip chip-warn">{{ statusText(props.labels.afterSaleStatus, item.afterSaleStatus) }}</span>
+                          <span v-else-if="(!returned && !exchanged) || item.itemStatus === 'PENDING_AFTER_SALE'" class="chip"
+                            :class="chipTone(item.itemStatus)">{{ statusText(props.labels.itemStatus, item.itemStatus) }}</span>
+                        </template>
                       </td>
                       <td class="money">
                         {{ formatOrderAmount(pricing.unitPrice) }}
@@ -482,7 +505,7 @@ onMounted(loadDetail)
         <section class="detail-section">
           <h3><span class="section-index" aria-hidden="true">03</span>物流信息</h3>
           <OrderLogisticsPanel :order-no="orderNo" :logistics="detail.logistics" :fulfillment="detail.fulfillment"
-            :after-sales="visibleAfterSales" :labels="props.labels" :supply="supply">
+            :items="detail.items" :after-sales="visibleAfterSales" :labels="props.labels" :supply="supply">
             <template #review="{ number }">
               <button v-if="saleDetails.has(number)" class="link-btn" type="button"
                 :disabled="action.busy.value" @click="viewSale(number)">售后详情</button>
@@ -599,14 +622,12 @@ onMounted(loadDetail)
                     <template v-if="supply">{{ offset + index + 1 }}. </template>
                     <template v-if="isCurrentAfterSale(row.afterSaleNo)">本次售后 · </template>{{ row.afterSaleNo }}
                   </b>
-                  <span class="chip" :class="chipTone(row.status)">{{ statusText(props.labels.afterSaleStatus, row.status) }}</span>
+                  <span class="chip" :class="chipTone(row.status)">{{ saleStatus(row, props.labels) }}</span>
                 </header>
                 <dl class="detail-facts">
-                  <div><dt>售后商品</dt><dd v-for="(line, i) in afterSaleLines(row)" :key="i">{{ line }}</dd></div>
+                  <div><dt>售后商品</dt><dd v-for="(line, i) in afterSaleLines(row, detail.items)" :key="i">{{ line }}</dd></div>
                   <div><dt>售后类型</dt><dd>{{ statusText(props.labels.afterSaleType, row.requestedType) }}</dd></div>
-                  <div><dt>售后阶段</dt><dd>{{ statusText(props.labels.afterSaleStage, row.stage) }}</dd></div>
-                  <div><dt>处理结果</dt><dd>{{ statusText(props.labels.afterSaleResult, row.result) }}</dd></div>
-                  <div v-if="row.logistics"><dt>售后快递单号</dt><dd>{{ row.logistics }}</dd></div>
+                  <div v-for="(event, i) in saleShipping(row)" :key="i"><dt>{{ event.label }}</dt><dd>{{ event.text }}</dd></div>
                   <div v-if="row.taskNo"><dt>关联履约单</dt><dd>{{ row.taskNo }}</dd></div>
                 </dl>
                 <div v-if="saleDetails.has(row.afterSaleNo)" class="sale-actions">

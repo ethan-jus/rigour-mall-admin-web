@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed } from 'vue'
+import { orderQuantity, saleSource } from '../api/orderDisplay'
 import { saleStage, saleStatuses, type Goods, type SaleLine } from '../api/afterSale'
 import { stockTime } from '../api/inventory'
 import type { OrderDetail } from '../api/orders'
@@ -17,11 +18,9 @@ const props = defineProps<{
   skus?: Sku[]
 }>()
 
-const imageUrl = computed(() => {
-  const goods = props.goods
-  if (!goods?.sourceId) return
-  return props.orderItems?.find(i => i.itemKind === goods.itemKind && i.orderItemId === goods.sourceId)?.image?.url
-})
+const source = computed(() => saleSource(props.orderItems, props.goods?.itemKind, props.goods?.sourceId))
+const imageUrl = computed(() => source.value?.image?.url)
+const count = (qty: number) => props.orderItems ? orderQuantity(source.value, qty) : qty + ' 件'
 const imageKey = computed(() => props.skus?.find(sku => sku.skuCode === props.goods?.skuCode)?.imageKey)
 const stage = computed(() => saleStage({ status: props.status ?? '', progress: props.row?.progress ?? '' }))
 </script>
@@ -59,23 +58,23 @@ const stage = computed(() => saleStage({ status: props.status ?? '', progress: p
       </span>
     </div>
     <dl v-if="row" class="counts">
-      <div><dt>申请</dt><dd>{{ row.applied }} 件</dd></div>
-      <div><dt>核准</dt><dd>{{ status === 'PENDING_REVIEW' ? '待审核' : row.approved + ' 件' }}</dd></div>
-      <div><dt>累计实收</dt><dd>{{ row.received }} 件</dd></div>
+      <div><dt>申请</dt><dd>{{ count(row.applied) }}</dd></div>
+      <div><dt>核准</dt><dd>{{ status === 'PENDING_REVIEW' ? '待审核' : count(row.approved) }}</dd></div>
+      <div><dt>累计实收</dt><dd>{{ count(row.received) }}</dd></div>
     </dl>
     <dl v-else-if="goods" class="counts">
-      <div><dt>实签</dt><dd>{{ goods.signedQty }} 件</dd></div>
-      <div><dt>已占用</dt><dd>{{ goods.signedQty - goods.available }} 件</dd></div>
-      <div><dt>可申请</dt><dd>{{ goods.available }} 件</dd></div>
+      <div><dt>实签</dt><dd>{{ count(goods.signedQty) }}</dd></div>
+      <div><dt>已占用</dt><dd>{{ count(goods.signedQty - goods.available) }}</dd></div>
+      <div><dt>可申请</dt><dd>{{ count(goods.available) }}</dd></div>
     </dl>
     <p v-if="row && stage === 'DIFFERENCE'" class="alert">
-      <template v-if="row.approved > row.received">未收 {{ row.approved - row.received }} 件，</template>请核对差异记录
+      <template v-if="row.approved > row.received">未收 {{ count(row.approved - row.received) }}，</template>请核对差异记录
     </p>
     <dl v-if="goods" class="receipt">
       <div><dt>配送单号</dt><dd>{{ goods.shipmentNo }}</dd></div>
       <div><dt>签收回执</dt><dd>{{ goods.acceptanceNo }}</dd></div>
       <div><dt>签收时间</dt><dd>{{ stockTime(goods.acceptedAt) }}</dd></div>
-      <div v-if="row"><dt>实签数量</dt><dd>{{ goods.signedQty }} 件 · 剩余可申请 {{ goods.available }} 件</dd></div>
+      <div v-if="row"><dt>实签数量</dt><dd>{{ count(goods.signedQty) }} · 剩余可申请 {{ count(goods.available) }}</dd></div>
     </dl>
   </article>
 </template>
