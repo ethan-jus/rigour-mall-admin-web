@@ -75,7 +75,6 @@ const cards = computed(() => {
       icon: '⚠', foot: '可用低于安全库存', onClick: show('low') },
   ]
 })
-const tabTitle = (name: typeof tabs[number]) => name === '待出库' ? '出库跟踪' : name
 const salesTab = computed(() => view.value === '库存明细' && ['待售后', '已售后'].includes(tab.value))
 const sale = shallowRef<SaleTarget>()
 const permissions = computed(() => permittedOperations(hasGlobalPermission, hasPage, true))
@@ -319,7 +318,7 @@ onMounted(() => load())
         <label class="field">
           <span>商品状态</span>
           <select v-model="tab">
-            <option v-for="name in tabs" :key="name" :value="name">{{ name === '全部' ? '全部状态' : tabTitle(name) }}</option>
+            <option v-for="name in tabs" :key="name" :value="name">{{ name === '全部' ? '全部状态' : name }}</option>
           </select>
         </label>
         <template v-if="salesTab">
@@ -338,11 +337,17 @@ onMounted(() => load())
             </select>
           </label>
         </template>
-        <label v-if="tab === '全部' || tab === '待出库'" class="field">
-          <span>出库阶段</span>
+        <label v-if="['全部', '待出库', '待签收'].includes(tab)" class="field">
+          <span>{{ tab === '待签收' ? '签收状态' : '出库阶段' }}</span>
           <select v-model="filters.phase">
-            <option value="">全部阶段</option><option value="PENDING">待出库</option><option value="SHIPPED">已出库待签收</option>
-            <option value="shortage">有缺货</option><option value="reserved">有占用</option>
+            <option value="">全部</option>
+            <option v-if="tab === '全部'" value="PENDING">待出库</option>
+            <template v-if="tab !== '待签收'">
+              <option value="shortage">有缺货</option><option value="reserved">有占用</option>
+            </template>
+            <template v-if="tab !== '待出库'">
+              <option value="SHIPPED">已出库待签收</option><option value="unverified">实签待核实</option>
+            </template>
           </select>
         </label>
       </template>
@@ -427,7 +432,7 @@ onMounted(() => load())
       <div v-if="view === '库存明细'" class="tabs">
         <button v-for="name in tabs" :key="name" :class="['tab', { 'is-active': tab === name }]"
           :aria-pressed="tab === name" @click="tab = name">
-          {{ tabTitle(name) }}<span class="tab-count">{{ count(name) }}</span>
+          {{ name }}<span class="tab-count">{{ count(name) }}</span>
         </button>
       </div>
       <div class="panel-heading supply-heading">
@@ -436,12 +441,12 @@ onMounted(() => load())
           <p v-if="taskWarning && (view === '库存明细' || view === '库存流水')">任务状态加载失败，请打开对应任务核对。</p>
           <p v-if="view === '库存明细'">
             <template v-if="inboundTab">仅列调入本仓且仍待收货的调拨商品。到货后按实际数量办理调拨收货。</template>
-            <template v-if="tab === '待出库'">跟踪待出库和已出库待签收的商品。本仓实购和赠品全部备齐后才能办理出库。</template>
-            <template v-if="tab === '待核实'">配送记录缺少有效实签数量。请按配送批次核对签收记录，找不到任务时查看原订单。</template>
+            <template v-if="tab === '待出库'">本仓实购和赠品全部备齐后才能办理出库。已发货的商品请到「待签收」查看。</template>
+            <template v-if="tab === '待签收'">按配送批次核对回单。标为「待核实」的记录缺少有效实签数量，请先查签收记录或原订单，避免重复登记。</template>
             <template v-if="tab === '全部'">待收调拨单独列在「待入库」。</template>
             <template v-if="tab === '在库'">仅列有可用余量的批次，预占件数见库存汇总。</template>
-            <template v-if="tab === '已实签'">按配送明细展示实签数量。申请售后时请核对商品性质和可申请件数。</template>
-            <template v-if="tab === '待售后'">按本仓明细统计。换货缺货时请先备货或调拨入库，再重新预占。</template>
+            <template v-if="tab === '已签收'">按配送明细展示实签数量。申请售后时请核对商品性质和可申请件数。</template>
+            <template v-if="tab === '待售后'">退回商品短少或破损时先联系销售，足量合格后再核收。换货缺货时请先备货或调拨入库，再重新预占。</template>
             <template v-if="tab === '已售后'">本仓已办完退货核收或换货补发。换货签收和整单结案由销售确认。</template>
             <template v-if="taskCount">当前结果含 {{ taskCount }} 张待出库任务，按商品分行。需求不计入库存。</template>
           </p>
@@ -567,7 +572,7 @@ onMounted(() => load())
                 </td>
               </template>
               <td>
-                <span class="chip" :class="['在库', '已实签'].includes(status) || record?.afterSale?.status === 'COMPLETED' ? 'chip-success' :
+                <span class="chip" :class="['在库', '已签收'].includes(status) || record?.afterSale?.status === 'COMPLETED' ? 'chip-success' :
                   status === '已出清' ? 'chip-muted' : ['DIFFERENCE', 'WAIT_STOCK'].includes(record?.afterSale?.progress || '') ? 'chip-warn' : 'chip-info'">
                   {{ record?.afterSale ? saleStatuses[saleStage(record.afterSale)] || '进度待核实' :
                     record ? activityLabel(record) : status === '已出清' ? '暂无可用' : status }}
@@ -701,7 +706,7 @@ onMounted(() => load())
           </tbody>
         </table>
       </div>
-      <p v-if="!total && !busy" class="empty-state">暂无符合条件的{{ view === '库存明细' && tab !== '全部' ? tabTitle(tab) + '记录' : view }}</p>
+      <p v-if="!total && !busy" class="empty-state">暂无符合条件的{{ view === '库存明细' && tab !== '全部' ? tab + '记录' : view }}</p>
       <Pager supply selectable :page="page" :size="size" :total="total" :busy="busy" @change="page = $event" @resize="size = $event" />
     </section>
     <AfterSaleDialog v-if="sale" :key="sale.action" :target="sale" :skus="data.skus" :permitted="permissions"

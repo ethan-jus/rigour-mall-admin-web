@@ -327,7 +327,7 @@ test('单仓刷新会话时按员工与实际权限范围销毁旧售后弹窗�
   })
   const { state, session } = await dialog(t, 'Warehouse', {}, { ...salePermissions })
   await setImmediate()
-  state.tab = '已实签'
+  state.tab = '已签收'
   state.filters.keyword = 'DD1'
   state.openSale(state.data.activities[0], 'APPLY')
   assert.equal(state.sale.action, 'APPLY')
@@ -342,7 +342,7 @@ test('单仓刷新会话时按员工与实际权限范围销毁旧售后弹窗�
   assert.equal(state.sale, undefined)
   await setImmediate()
   assert.equal(count, 2)
-  assert.equal(state.tab, '已实签')
+  assert.equal(state.tab, '已签收')
   assert.equal(state.filters.keyword, 'DD1')
   state.openSale(state.data.activities[0], 'APPLY')
   assert.equal(state.sale, undefined)
@@ -575,28 +575,34 @@ for (const [action, path, expected] of [
   })
 }
 
-test('核收要求手填实收，短少、破损、拒收必须有说明，拒收只可填零', async t => {
-  const { state, calls } = await saleDialog(t, 'WAREHOUSE_CHECK')
-  for (const quantity of ['', 0, -1, 6, 2.5]) {
-    state.quantity = quantity
-    await state.submit()
-    assert.match(state.error, /整数件数/)
-  }
-  for (const [quality, quantity] of [['QUALIFIED', 4], ['DAMAGED', 5], ['REJECTED', 0]]) {
-    state.quality = quality
-    state.quantity = quantity
-    await state.submit()
-    assert.match(state.error, /差异说明/)
-  }
-  state.remark = '拒收整批'
-  state.quantity = 1
+test('核收须主动核对足量合格，按审批件数提交且不能重复提交', async t => {
+  const { state, calls } = await saleDialog(t, 'WAREHOUSE_CHECK', {
+    items: [{ ...saleLine, progress: 'WAITING', allowedActions: ['WAREHOUSE_CHECK'] }],
+  })
   await state.submit()
-  assert.match(state.error, /拒收/)
+  assert.match(state.error, /足量合格/)
   assert.equal(calls.length, 0)
-  state.quantity = 0
+  state.checked = true
+  await state.submit()
   await state.submit()
   assert.equal(calls.length, 1)
-  assert.deepEqual(calls[0].body, { version: 7, itemId, quantity: 0, quality: 'REJECTED', remark: '拒收整批', fileIds: [] })
+  assert.deepEqual(calls[0].body, { version: 7, itemId, quantity: 5, quality: 'QUALIFIED', remark: '', fileIds: [] })
+})
+
+test('核收切换商品重新确认，已核收、非待办、错误件数或无授权不得入库', async t => {
+  const item = { ...saleLine, progress: 'WAITING', allowedActions: ['WAREHOUSE_CHECK'] }
+  const { state, calls } = await saleDialog(t, 'WAREHOUSE_CHECK', { items: [item] })
+  const detail = state.detail
+  state.checked = true
+  state.selectedId = ''
+  state.selectedId = itemId
+  assert.equal(state.checked, false)
+  for (const patch of [{ approved: 0 }, { approved: 1.5 }, { received: 1 }, { progress: 'DONE' }, { allowedActions: [] }]) {
+    state.detail = { ...detail, items: [{ ...item, ...patch }] }
+    state.checked = true
+    await state.submit()
+  }
+  assert.equal(calls.length, 0)
 })
 
 test('换货快递和自送均须新商品照片，快递还须运单号', async t => {

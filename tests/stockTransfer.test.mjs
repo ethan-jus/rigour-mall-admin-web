@@ -32,12 +32,16 @@ test('调拨按行签收只办理指定待收行，按单签收排除已核清�
   assert.match(all, /LOT-1.*LOT-2/s)
   assert.doesNotMatch(all, /LOT-3/)
   assert.match(all, /本单待收 7 件/)
+  assert.match(all, /全部收货（共 2 行）/)
+  assert.match(all, /异常登记/)
+  assert.doesNotMatch(all, /破损件数|拒收件数|差异原因|确认调拨短少/)
+  assert.match(single, /本行全部收货/)
   for (const itemId of ['3', '不存在']) {
-    assert.doesNotMatch(await render({ itemId }), /确认签收|填为合格/)
+    assert.doesNotMatch(await render({ itemId }), /确认收货|全部收货/)
   }
   const shortage = { id: 'B', actions: ['warehouseDetail.shortage'] }
   const details = await render({ sign: false, warehouse: shortage })
-  assert.match(details, />确认调拨短少<\/button>/)
+  assert.match(details, /<details[^>]*><summary[^>]*>异常处理<\/summary>.*>确认调拨短少<\/button>/)
   assert.doesNotMatch(details, />调拨收货<\/button>/)
   const outgoing = await render({ sign: false, warehouse: { ...warehouse, id: 'A' } })
   assert.doesNotMatch(outgoing, />调拨收货<\/button>/)

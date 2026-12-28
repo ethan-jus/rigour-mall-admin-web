@@ -165,7 +165,7 @@ export function needsVerification(activity: StockActivity) {
 }
 
 export function activityLabel(activity: StockActivity) {
-  return hasReceipt(activity) ? '已实签' : activityStatus[activity.status]
+  return hasReceipt(activity) ? '已签收' : activityStatus[activity.status]
 }
 
 export function applicable(activity: StockActivity) {
@@ -216,7 +216,7 @@ export function inventoryRows(data: Inventory): StockRow[] {
   }
   // 发票按申请单展示，不计入仓库的任何明细和徽标。
   const activities = data.activities.filter(row => row.status !== 'INVOICE').map((activity) => ({
-    status: activity.status === 'SHIPPED' && !hasReceipt(activity) ? '待出库' : activityLabel(activity),
+    status: (activity.status === 'SHIPPED' || needsVerification(activity)) && !hasReceipt(activity) ? '待签收' : activityLabel(activity),
     skuId: activity.skuId, qty: activity.taskLine?.quantity ?? activity.qty, activity,
     exchangeReserved: activity.status === 'AFTERSALE' && activity.skuId && activity.lineId
       ? exchanges.get(activity.skuId + ':' + activity.no + '-' + activity.lineId) : undefined,
@@ -225,6 +225,7 @@ export function inventoryRows(data: Inventory): StockRow[] {
 }
 
 export function visibleStock(rows: StockRow[], phase: string) {
+  if (phase === 'unverified') return rows.filter(row => row.activity && needsVerification(row.activity))
   if (phase === 'shortage' || phase === 'reserved') {
     const key = phase === 'shortage' ? 'shortageQty' : 'reservedQty'
     return rows.filter(row => row.activity?.status === 'PENDING' && (row.activity.taskLine?.[key] ?? 0) > 0 ||

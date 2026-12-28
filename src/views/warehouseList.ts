@@ -5,7 +5,7 @@ import {
 import { saleStage } from '../api/afterSale.ts'
 
 export const views = ['库存明细', '库存汇总', '入库批次', '调拨记录', '库存流水'] as const
-export const tabs = ['全部', '待入库', '待出库', '已实签', '待核实', '待售后', '已售后', '在库'] as const
+export const tabs = ['全部', '在库', '待入库', '待出库', '待签收', '已签收', '待售后', '已售后'] as const
 type View = typeof views[number]
 type Tab = typeof tabs[number]
 
@@ -112,7 +112,7 @@ export function useWarehouseList(data: Ref<Inventory>, warehouseId: Ref<string>)
     const saved = tabPositions.value.get(name)
     if (saved) return saved.filters
     const { skuId = '', phase = '' } = trace.value?.query ?? filters
-    const stage = name === '待出库' || name === '全部' ? phase : ''
+    const stage = name === '全部' || (name === '待出库' && ['shortage', 'reserved'].includes(phase)) ? phase : ''
     return skuId || stage ? { ...empty, skuId, phase: stage } : empty
   }
   // 徽标与目标标签使用相同筛选。无条件时复用全量行，不随翻页、勾选重新扫描。

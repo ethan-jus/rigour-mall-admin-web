@@ -22,9 +22,9 @@ test('有效签收明细显示实签件数，兼容旧接口并避免累加未�
     { status: 'PENDING', signedQty: 8 }, { status: 'RETURNED', qty: 1 }]
   const data = { lots: [], balances: [{ availableQty: 1, reservedQty: 2 }], activities }
   assert.deepEqual(inventoryTotals(data), { stored: 3, sold: 6, returned: 1, total: 13 })
-  assert.deepEqual(inventoryRows(data).map(r => r.status), ['已实签', '已实签', '待出库', '已售后'])
+  assert.deepEqual(inventoryRows(data).map(r => r.status), ['已签收', '已签收', '待出库', '已售后'])
   assert.equal(visibleStock(inventoryRows(data), 'SHIPPED').length, 0)
-  assert.equal(activityLabel(record), '已实签')
+  assert.equal(activityLabel(record), '已签收')
   assert.equal(needsVerification(record), false)
   assert.equal(applicable(record), true)
   assert.deepEqual(taskTarget(record), { shipmentNo: 'PS1' })
@@ -376,7 +376,7 @@ test('库存和业务状态分开显示，发票、售后及单据级记录不�
   }
   assert.deepEqual(inventoryTotals(data), { stored: 16, sold: undefined, returned: 1, total: 23 })
   assert.deepEqual(inventoryRows(data).map((r) => r.status),
-    ['在库', '已出清', '待出库', '待出库', '待核实', '待售后', '已售后'])
+    ['在库', '已出清', '待出库', '待签收', '待签收', '待售后', '已售后'])
 })
 
 test('缺少实签依据时只计一次发货量，兼容旧接口根据物流推断的签收', async (t) => {
@@ -390,7 +390,8 @@ test('缺少实签依据时只计一次发货量，兼容旧接口根据物流�
     fetch.mock.restore()
     assert.deepEqual(inventoryTotals(data), { stored: 16, sold: undefined, returned: 1, total: 28 })
     const [row] = inventoryRows(data)
-    assert.equal(row.status, '待核实')
+    assert.equal(row.status, '待签收')
+    assert.equal(activityLabel(row.activity), '待核实')
     assert.equal(row.qty, 10)
     assert.equal(needsVerification(row.activity), true)
   }

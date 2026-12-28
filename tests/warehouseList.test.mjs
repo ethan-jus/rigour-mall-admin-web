@@ -219,7 +219,7 @@ test('规格追溯中各状态独立记页，跨路由恢复和徽标不读取�
   first.size.value = 10
   first.page.value = 2
   assert.equal(first.count('全部'), 1)
-  first.tab.value = '已实签'
+  first.tab.value = '已签收'
   assert.equal(first.filters.skuId, '01')
   assert.equal(first.count('待出库'), 1)
   const next = setup()
@@ -235,4 +235,27 @@ test('规格追溯中各状态独立记页，跨路由恢复和徽标不读取�
   assert.equal(next.filters.keyword, '普通标签')
   next.tab.value = '在库'
   assert.equal(next.filters.keyword, '旧批次')
+})
+
+test('待出库不含配送，待签收可筛未核实行，有实签依据的配送只计入已签收', () => {
+  const { data, tab, stock, filters, count } = setup()
+  data.value = { ...data.value, lots: [], activities: [
+    { no: 'CK', status: 'PENDING' },
+    { no: 'PS1', status: 'SHIPPED' },
+    { no: 'PS2', status: 'UNVERIFIED' },
+    { no: 'PS3', status: 'SIGNED', signedQty: 1, qty: 1 },
+  ] }
+  assert.deepEqual(tabs.map(count), [4, 0, 0, 1, 2, 1, 0, 0])
+  filters.phase = 'SHIPPED'
+  tab.value = '待出库'
+  assert.deepEqual(stock.value.map(r => r.activity.no), ['CK'])
+  tab.value = '待签收'
+  assert.deepEqual(stock.value.map(r => r.activity.no), ['PS1', 'PS2'])
+  filters.phase = 'unverified'
+  assert.equal(count('待签收'), 1)
+  assert.equal(stock.value[0].activity.no, 'PS2')
+  tab.value = '已签收'
+  assert.equal(stock.value[0].activity.no, 'PS3')
+  tab.value = '待签收'
+  assert.equal(filters.phase, 'unverified')
 })

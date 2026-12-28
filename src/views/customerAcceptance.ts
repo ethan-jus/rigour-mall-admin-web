@@ -10,6 +10,11 @@ export function acceptanceDraft(task: FulfillmentTask) {
   return { localTime: '', proofKeys, quantities }
 }
 
+export function acceptAll(task: FulfillmentTask, draft: ReturnType<typeof acceptanceDraft>) {
+  if (!canRegister(task) || draft.quantities.some(row => row.acceptedQty !== '' || row.rejectedQty !== '')) return
+  draft.quantities = task.lines.map(line => ({ acceptedQty: line.shippedQty, rejectedQty: 0 }))
+}
+
 export function canRegister(task: FulfillmentTask) {
   return task.stage === 'SHIPPED' && task.canAccept === true && !!task.shipmentNo && !!task.shippedAt && !task.acceptanceNo
 }
@@ -30,7 +35,7 @@ export function taskAction(task: FulfillmentTask, actions: string[]) {
 export function taskLink(target: TaskTarget, tasks: { items: FulfillmentTask[]; total: number } | undefined, actions: string[]) {
   const task = tasks?.items.find(row => target.taskNo ? row.taskNo === target.taskNo : row.shipmentNo === target.shipmentNo)
   if (task) return taskAction(task, actions)
-  // 只有查全本仓任务时才能判断历史单据无法定位。
+  // 只有查全本仓任务时才能判断单据无法定位。
   if (tasks && tasks.items.length === tasks.total) return
   return target.taskNo ? '查看出库详情' : '核对签收'
 }

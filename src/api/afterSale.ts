@@ -2,7 +2,7 @@ import { query, read, request } from './http.ts'
 
 export const actionLabels = {
   APPLY: '申请售后', DETAIL: '售后详情', REVIEW: '售后审核', RETURN_SHIP: '登记退回',
-  WAREHOUSE_CHECK: '售后确认', RESERVE: '重新预占', EXCHANGE_SHIP: '换货补发',
+  WAREHOUSE_CHECK: '核收退回商品', RESERVE: '重新预占', EXCHANGE_SHIP: '换货补发',
   EXCHANGE_RECEIPT: '登记换货签收', SETTLE: '重新清算', CLOSE: '销售结案',
 } as const
 export type Action = keyof typeof actionLabels
@@ -14,7 +14,7 @@ export const saleStatuses: Record<string, string> = {
   DONE: '本仓已办理', COMPLETED: '已结案',
   REJECTED: '已驳回', CANCELLED: '已取消', UNKNOWN: '关联或权限待核实',
 }
-export const pendingStages = ['PENDING_REVIEW', 'APPROVED', 'RETURNING', 'INSPECTING', 'DIFFERENCE', 'WAIT_STOCK', 'RESEND', 'UNKNOWN']
+export const pendingStages = ['PENDING_REVIEW', 'APPROVED', 'RETURNING', 'INSPECTING', 'WAIT_STOCK', 'RESEND', 'UNKNOWN']
 export const handledStages = ['SENT', 'DONE', 'COMPLETED', 'UNKNOWN']
 export const qualities: Record<string, string> = { QUALIFIED: '合格', DAMAGED: '破损', REJECTED: '拒收' }
 export const delivery: Record<string, string> = { EXPRESS: '快递', PICKUP: '取货', SELF: '自送' }
