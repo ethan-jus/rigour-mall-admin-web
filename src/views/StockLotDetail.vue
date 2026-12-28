@@ -109,7 +109,7 @@ onMounted(load)
   </EditorDialog>
   <StockSourcePlan v-if="planOpen && source?.planNo" :warehouse-id="warehouse.id"
     :plan-no="source.planNo" @close="planOpen = false" />
-  <StockLogistics v-if="logistics && source" :no="source.transferNo || source.deliveryNo || lot.sourceNo" :from-name="source.fromName"
+  <StockLogistics v-if="logistics && source" :purchase="!source.transferNo && !!source.deliveryNo" :no="source.transferNo || source.deliveryNo || lot.sourceNo" :from-name="source.fromName"
     :to-name="source.toName" :address="source.address" :carrier-name="source.carrierName" :tracking-no="source.trackingNo"
     :dispatched-at="source.dispatchedAt" :shipped-on="source.shippedOn"
     :receipts="[{ receiptNo: source.receiptNo, receivedAt: lot.receivedAt }]" @close="logistics = false" />

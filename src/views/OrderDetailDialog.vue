@@ -472,7 +472,7 @@ onMounted(loadDetail)
       <div class="detail-grid">
         <section class="detail-section">
           <h3><span class="section-index" aria-hidden="true">03</span>物流信息</h3>
-          <OrderLogisticsPanel :logistics="detail.logistics" :fulfillment="detail.fulfillment"
+          <OrderLogisticsPanel :order-no="orderNo" :logistics="detail.logistics" :fulfillment="detail.fulfillment"
             :after-sales="visibleAfterSales" :labels="props.labels" :supply="supply">
             <template #review="{ number }">
               <button v-if="saleDetails.has(number)" class="link-btn" type="button"

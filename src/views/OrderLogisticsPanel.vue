@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import TrackingButton from '../components/TrackingButton.vue'
 import { computed } from 'vue'
 import { formatCatalogTime } from '../api/catalogTime'
 import { afterSaleLines, shippingWarehouses, statusText, type OrderLabels } from '../api/orderDisplay'
@@ -6,6 +7,7 @@ import type { OrderDetail } from '../api/orders'
 import SupplyPages from '../components/SupplyPages.vue'
 
 const props = defineProps<{
+  orderNo?: string
   logistics?: OrderDetail['logistics']
   fulfillment?: OrderDetail['fulfillment']
   afterSales: OrderDetail['afterSales']
@@ -80,6 +82,8 @@ const signed = computed(() => props.logistics?.signStatus === 'SIGNED')
             <div v-if="leg.signedAt || leg.legType === 'CUSTOMER_DELIVERY'"><dt>签收确认</dt><dd>{{ formatCatalogTime(leg.signedAt) }}</dd></div>
             <div v-if="leg.acceptanceNo && leg.acceptanceNo !== logistics?.signatureNo"><dt>签收回执编号</dt><dd class="receipt">{{ leg.acceptanceNo }}</dd></div>
           </dl>
+          <TrackingButton v-if="leg.shipmentNo && leg.trackingNo && leg.legType === 'CUSTOMER_DELIVERY'"
+            kind="CUSTOMER" :no="leg.shipmentNo" :order-no="orderNo" :carrier="leg.carrierName" :tracking-no="leg.trackingNo" />
         </article>
         <aside v-if="afterSales.length" class="after-express">
           <header><b>售后商品快递</b><small>共 {{ afterSales.length }} 条售后记录</small></header>

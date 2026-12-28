@@ -1,9 +1,10 @@
 <script setup lang="ts">
+import TrackingButton from '../components/TrackingButton.vue'
 import { actionLabels, delivery, qualities, type Action, type Detail } from '../api/afterSale'
 import { stockTime } from '../api/inventory'
 import AfterSaleImages from './AfterSaleImages.vue'
 
-defineProps<{ detail: Detail; renew?: (url: string) => Promise<string>; lineLabels: Map<string, string> }>()
+defineProps<{ warehouseId?: string; detail: Detail; renew?: (url: string) => Promise<string>; lineLabels: Map<string, string> }>()
 const photoLabels: Partial<Record<Action, string>> = {
   RETURN_SHIP: '退回凭证', WAREHOUSE_CHECK: '核收凭证', EXCHANGE_SHIP: '新商品照片',
 }
@@ -32,6 +33,9 @@ const pastLabels: Partial<Record<Action, string>> = {
           <template v-if="entry.quantity != null">{{ entry.quantity }} 件</template>
         </p>
         <p v-if="entry.mode">{{ [delivery[entry.mode], entry.carrier, entry.trackingNo].filter(Boolean).join(' · ') }}</p>
+        <TrackingButton v-if="entry.trackingNo && (entry.stage === 'RETURN_SHIP' || entry.stage === 'EXCHANGE_SHIP')"
+          :kind="entry.stage" :no="detail.afterSaleNo" :item-id="entry.itemId" :order-no="detail.orderNo"
+          :warehouse-id="warehouseId" :carrier="entry.carrier" :tracking-no="entry.trackingNo" />
         <p v-if="entry.remark && entry.stage !== 'APPLY'" class="note">{{ entry.remark }}</p>
         <template v-if="entry.stage !== 'APPLY' && entry.photos?.length">
           <p>{{ photoLabels[entry.stage] || '办理凭证' }}</p>

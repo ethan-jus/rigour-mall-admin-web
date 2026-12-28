@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import TrackingButton from '../components/TrackingButton.vue'
 import { computed, onMounted, ref, shallowRef } from 'vue'
 import { checkRows, type RowLocator } from '../api/rowError'
 import { ApiError } from '../api/http'
@@ -267,6 +268,8 @@ function submit(task: FulfillmentTask) {
       </template>
     </dl>
     <p v-if="!selected.acceptanceNo && selected.acceptanceBlockedReason" class="inline-note">{{ selected.acceptanceBlockedReason }}</p>
+    <TrackingButton v-if="selected.shipmentNo && selected.trackingNo" kind="CUSTOMER"
+      :no="selected.shipmentNo" :carrier="selected.carrierName" :tracking-no="selected.trackingNo" />
     <form v-if="draft" id="customer-acceptance" @submit.prevent="submit(selected)">
       <p class="inline-note">
         请对照客户签收单或有效物流回单逐行填写，没有的数量填 0。每行实签和拒收合计须等于实发，短少未核清时请暂缓登记。每个配送批次只能确认一次。

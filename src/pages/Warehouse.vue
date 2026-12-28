@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import TrackingButton from '../components/TrackingButton.vue'
 import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { ApiError } from '../api/http'
@@ -463,7 +464,9 @@ onMounted(() => load())
               <td>{{ sku(item.skuId)?.categoryName || '—' }}</td>
               <td>{{ t.fromName }}</td><td>{{ sku(item.skuId)?.supplierName || sku(item.skuId)?.supplierCode || '—' }}</td>
               <td>{{ item.shippedQty }} 件 / <b>{{ pending(item) }} 件</b><span v-if="item.packQty" class="cell-sub">{{ item.packQty }} 件/箱</span></td>
-              <td>{{ t.carrierName }}<span class="cell-sub"><CopyNumber :value="t.trackingNo" /></span></td>
+              <td>{{ t.carrierName }}<span class="cell-sub"><CopyNumber :value="t.trackingNo" /></span>
+                <TrackingButton v-if="t.trackingNo" kind="TRANSFER" :no="t.transferNo" :carrier="t.carrierName" :tracking-no="t.trackingNo" />
+              </td>
               <td>{{ stockTime(t.dispatchedAt) }}<span class="cell-sub"><CopyNumber :value="t.transferNo" /></span></td>
               <td><span class="chip chip-warn">{{ t.status === 'IN_TRANSIT' ? '待入库' : transferStatus[t.status] }}</span></td>
               <td class="op-cell">
@@ -656,7 +659,9 @@ onMounted(() => load())
                   查看匹配商品（{{ items.length }}）
                 </button>
               </td>
-              <td>{{ t.carrierName }}<span class="cell-sub"><CopyNumber :value="t.trackingNo" /></span></td>
+              <td>{{ t.carrierName }}<span class="cell-sub"><CopyNumber :value="t.trackingNo" /></span>
+                <TrackingButton v-if="t.trackingNo" kind="TRANSFER" :no="t.transferNo" :carrier="t.carrierName" :tracking-no="t.trackingNo" />
+              </td>
               <td>{{ t.items.reduce((n, i) => n + i.shippedQty, 0) }}</td><td><b>{{ pendingTotal(t) }}</b></td>
               <td><span :class="['chip', pendingTotal(t) ? 'chip-info' : 'chip-success']">{{ transferStatus[t.status] }}</span></td>
               <td class="op-cell">
