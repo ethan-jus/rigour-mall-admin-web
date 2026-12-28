@@ -64,7 +64,7 @@ async function show(refresh = false) {
       </div>
       <template #footer>
         <button type="button" class="btn" @click="close">关闭</button>
-        <button v-if="trace?.subscription !== 'UNAVAILABLE'" type="button" class="btn btn-primary"
+        <button v-if="trace?.subscription !== 'UNAVAILABLE' && trace?.subscription !== 'CLOSED'" type="button" class="btn btn-primary"
           :disabled="busy" @click="show(!!trace)">{{ trace ? '刷新物流' : '重新加载' }}</button>
       </template>
     </EditorDialog>
