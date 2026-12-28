@@ -222,21 +222,29 @@ onMounted(() => {
         </select>
       </label>
       <div class="conditions">
-        <label><input v-model="filters.pendingOnly" type="checkbox" true-value="true" false-value="" :disabled="nonApproved" /> 含待验商品</label>
-        <label><input v-model="filters.remainingOnly" type="checkbox" true-value="true" false-value="" :disabled="nonApproved" /> 有可发量（含补发）</label>
-        <button type="button" class="link-btn" :disabled="nonApproved" :aria-expanded="dateFilters" @click="dateFilters = !dateFilters">
-          {{ dateFilters ? '收起日期' : '发货 / 验收日期' }}{{ filters.shippedFrom || filters.shippedTo || filters.inspectedFrom || filters.inspectedTo ? ' · 已选' : '' }}
+        <label title="已发货但尚未完成验收的商品">
+          <input v-model="filters.pendingOnly" type="checkbox" true-value="true" false-value="" :disabled="nonApproved" />
+          含待验商品
+        </label>
+        <label title="仍可继续发货，包括拒收后可补发的数量">
+          <input v-model="filters.remainingOnly" type="checkbox" true-value="true" false-value="" :disabled="nonApproved" />
+          有可发量（含补发）
+        </label>
+        <button type="button" class="btn" :disabled="nonApproved"
+          :aria-expanded="dateFilters && !nonApproved" @click="dateFilters = !dateFilters">
+          发货 / 验收日期{{ filters.shippedFrom || filters.shippedTo || filters.inspectedFrom || filters.inspectedTo ? ' · 已选' : '' }}
+          <span class="date-arrow" aria-hidden="true"></span>
         </button>
+        <div class="filter-actions">
+          <button class="btn btn-primary" :disabled="busy">查询</button>
+          <button type="button" class="btn" :disabled="busy" @click="search(true)">重置</button>
+        </div>
       </div>
-      <template v-if="dateFilters && !nonApproved">
+      <div v-if="dateFilters && !nonApproved" class="date-fields">
         <label class="field"><span>发货开始日</span><input v-model="filters.shippedFrom" type="date" /></label>
         <label class="field"><span>发货结束日</span><input v-model="filters.shippedTo" type="date" /></label>
         <label class="field"><span>验收开始日</span><input v-model="filters.inspectedFrom" type="date" /></label>
         <label class="field"><span>验收结束日</span><input v-model="filters.inspectedTo" type="date" /></label>
-      </template>
-      <div class="filter-actions">
-        <button class="btn btn-primary" :disabled="busy">查询</button>
-        <button type="button" class="btn" :disabled="busy" @click="search(true)">重置</button>
       </div>
     </form>
     <p v-if="filtersChanged && !busy" class="filter-note" role="status">
@@ -372,14 +380,45 @@ onMounted(() => {
 </template>
 
 <style scoped>
-.plan-search { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(145px, 100%), 1fr)); gap: 12px; align-items: end; }
-.plan-search .field, .plan-search input, .plan-search select { min-width: 0; }
-.plan-search .keyword { grid-column: span 2; }
+.plan-search, .date-fields { display: flex; flex-wrap: wrap; gap: 12px; align-items: end; }
+.plan-search { container-type: inline-size; }
+.plan-search .field { flex: 1 1 145px; min-width: 0; }
+.plan-search input, .plan-search select { min-width: 0; }
+@container (min-width: 1244px) {
+  .plan-search .keyword { flex: 2 1 302px; }
+}
+@container (min-width: 616px) and (width < 1244px) {
+  .plan-search .field { flex-basis: calc((100% - 36px) / 4); }
+}
+@container (width < 616px) {
+  .plan-search .field { flex-basis: max(145px, calc((100% - 12px) / 2)); }
+  .plan-search .keyword { flex-basis: 100%; }
+}
+.conditions, .date-fields { flex-basis: 100%; }
 .conditions, .supply-heading, .supply-heading .right { flex-wrap: wrap; }
-.conditions { display: flex; grid-column: span 3; align-items: center; gap: 14px; min-height: 34px; font-size: 12px; }
-.conditions input { accent-color: var(--brand); vertical-align: middle; }
-.conditions .link-btn { border-left: 1px solid var(--line); padding-left: 14px; font-size: 12px; font-weight: 600; }
-.filter-actions { grid-column: 1 / -1; justify-self: end; margin-left: 0; }
+.conditions { display: flex; align-items: center; gap: 8px; }
+.conditions label {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  height: 34px;
+  padding: 0 10px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: var(--surface-2);
+  color: var(--text-2);
+  font-size: 12px;
+  cursor: pointer;
+}
+.conditions input { margin: 0; accent-color: var(--brand); cursor: inherit; }
+.conditions label:has(:disabled) { opacity: .45; cursor: not-allowed; }
+.conditions label:hover:has(:enabled), .conditions label:has(:checked), .conditions [aria-expanded="true"] {
+  border-color: var(--brand);
+  background: var(--brand-soft);
+  color: var(--brand-ink);
+}
+.date-arrow { width: 6px; height: 6px; border: solid currentColor; border-width: 0 1.5px 1.5px 0; transform: translateY(-1px) rotate(45deg); }
+[aria-expanded="true"] .date-arrow { transform: translateY(1px) rotate(225deg); }
 .filter-note { margin: 0; padding: 0 18px 14px; font-size: 12px; color: var(--brand-ink); }
 .data-table th, .data-table td { padding-inline: 8px; }
 .data-table .plan-ref { min-width: 124px; max-width: 158px; white-space: normal; overflow-wrap: anywhere; }
@@ -388,7 +427,4 @@ onMounted(() => {
 .data-table .bar-cell { min-width: 92px; }
 .op-group { max-width: 176px; flex-wrap: wrap; gap: 3px; }
 .chip { margin-block: 2px; }
-@media (max-width: 900px) {
-  .plan-search .keyword, .conditions { grid-column: 1 / -1; }
-}
 </style>
