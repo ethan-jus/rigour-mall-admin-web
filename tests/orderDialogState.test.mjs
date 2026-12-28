@@ -1096,6 +1096,39 @@ test('合同区分无权单独查看电子章、无可用图片和加载失败�
   assert.equal(state.sealStatus, '无权单独查看电子章图片')
 })
 
+test('只有本单电子章且签发暂不可用时可刷新，无章和撤权时不显示仅章刷新入口', async t => {
+  const archive = { orderNo: 'DD1', contractNo: 'HT1', status: 'SIGNED', hasSignature: false,
+    templateCode: 'CT15', versionNo: 3, sealUnavailable: true, sealUrl: null }
+  const calls = []
+  t.mock.method(globalThis, 'fetch', async (url, init) => {
+    calls.push([url, init.method ?? 'GET'])
+    return Response.json(archive)
+  })
+  const { state, session } = await dialog(t, 'OrderContractDialog', { orderNo: 'DD1', labels: {} }, { ...templateAccess })
+  await setImmediate()
+  assert.equal(state.sealStatus, '本单电子章暂不可用，请刷新合同')
+  assert.equal(state.canRefreshContract, true)
+  session.staff.value.permissions = { orders: 'ALL' }
+  assert.equal(state.canRefreshContract, false)
+  assert.equal(state.sealStatus, '无权单独查看电子章图片')
+  session.staff.value.permissions = { ...templateAccess }
+  archive.sealUnavailable = false
+  archive.sealUrl = 'https://example.invalid/seal'
+  await state.load()
+  assert.equal(state.sealUrl, archive.sealUrl)
+  assert.equal(state.sealStatus, '使用合同生成时留存的图片')
+  assert.equal(state.canRefreshContract, true)
+  session.staff.value.permissions = { orders: 'ALL' }
+  assert.equal(state.sealUrl, '')
+  assert.equal(state.canRefreshContract, false)
+  session.staff.value.permissions = { ...templateAccess }
+  archive.sealUrl = null
+  await state.load()
+  assert.equal(state.canRefreshContract, false)
+  assert.equal(state.sealStatus, '未提供可查看的电子章')
+  assert.deepEqual(calls, Array(3).fill(['/api/admin/v1/trade/orders/DD1/contract', 'GET']))
+})
+
 const activeReference = {
   templateCode: 'CT-OLD', title: '参考模板',
   variables: ['账期天数', '订单编号'],

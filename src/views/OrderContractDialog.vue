@@ -41,6 +41,12 @@ const original = computed(() => contract.value && signedOriginal(contract.value)
 let finishPrint: (() => void) | undefined
 const canViewSeal = computed(() => can('orders') && can('orders.contractTemplates'))
 const sealUrl = computed(() => canViewSeal.value && !sealFailed.value ? safeFileUrl(contract.value?.sealUrl) : '')
+const canRefreshContract = computed(() => {
+  const current = contract.value
+  if (!current) return false
+  const refreshSeal = canViewSeal.value && (current.sealUnavailable || sealFailed.value || current.sealUrl)
+  return !!(refreshSeal || current.signatureUrl || showSignature.value || current.contractFile)
+})
 const sealStatus = computed(() => {
   if (!canViewSeal.value) return '无权单独查看电子章图片'
   if (sealUrl.value) return '使用合同生成时留存的图片'
@@ -345,7 +351,7 @@ onMounted(load)
           <button v-if="original?.url" type="button" class="btn btn-primary btn-sm" @click="openOriginal">查看签署原件 PDF</button>
           <span v-if="original?.url">查看时重新核对本单原件访问权限。</span>
           <span v-else-if="!showSignature && !missingEvidence">{{ original?.message }}</span>
-          <button v-if="sealFailed || contract.sealUrl || contract.signatureUrl || showSignature || contract.contractFile" type="button" class="btn btn-sm" @click="load">刷新合同</button>
+          <button v-if="canRefreshContract" type="button" class="btn btn-sm" @click="load">刷新合同</button>
         </div>
       </div>
       <article class="contract-document">
