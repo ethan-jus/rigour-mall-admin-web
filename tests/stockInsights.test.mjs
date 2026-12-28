@@ -37,6 +37,18 @@ test('当前在途只算本仓未完成调入与采购，排除调出、已验�
   assert.deepEqual(transitRows(data, 'A', '1').map(r => [r.no, r.pending]), [['FH', 3], ['DB', 2]])
 })
 
+test('同单不同规格和不同批次调拨按点选的待收行定位', () => {
+  const items = ['A', 'B', 'A'].map((skuId, i) => ({
+    id: String(i), skuId, lotId: 'L' + i, shippedQty: 1, qualifiedQty: 0, rejectedQty: 0, damagedQty: 0, shortQty: 0,
+  }))
+  const transfer = { toWarehouseId: 'W', transferNo: 'DB', items }
+  const rows = transitRows({ transfers: [transfer] }, 'W', 'A')
+  assert.deepEqual(rows.map(row => ({ ...row.target, lotId: row.lotId })), [
+    { transfer, itemId: '0', lotId: 'L0' },
+    { transfer, itemId: '2', lotId: 'L2' },
+  ])
+})
+
 test('弹窗流水按业务类型及北京时间自然日过滤，含首尾秒', () => {
   const rows = ['2026-12-01T15:59:59Z', '2026-12-01T16:00:00Z', '2026-12-02T15:59:59Z', '2026-12-02T16:00:00Z']
     .map((occurredAt, i) => ({ occurredAt, bizType: i === 1 ? 'ADJUST' : 'MANUAL_IN' }))

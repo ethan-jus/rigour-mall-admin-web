@@ -15,7 +15,8 @@ export interface TransitRow {
   kind: 'PURCHASE' | 'TRANSFER'
   no: string
   planNo?: string
-  transfer?: Transfer
+  target?: { transfer: Transfer; itemId: string }
+  lotId?: string
   carrierName: string | null
   trackingNo: string | null
   sent: string
@@ -38,7 +39,8 @@ export function transitRows(data: Inventory, warehouseId: string, skuId: string)
     if (item.skuId !== skuId) continue
     const checked = inspected(item)
     rows.push({
-      kind: 'TRANSFER', no: transfer.transferNo, transfer,
+      kind: 'TRANSFER', no: transfer.transferNo,
+      target: { transfer, itemId: item.id }, lotId: item.lotId,
       carrierName: transfer.carrierName, trackingNo: transfer.trackingNo, sent: stockTime(transfer.dispatchedAt),
       shipped: item.shippedQty, checked, pending: item.shippedQty - checked,
     })

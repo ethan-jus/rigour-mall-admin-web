@@ -24,7 +24,7 @@ const props = defineProps<{
   canViewSale: (row: StockActivity) => boolean
 }>()
 defineEmits<{
-  close: []; order: [no: string]; sale: [row: StockActivity]; lot: [row: Lot]; plan: [no: string]; transfer: [row: Transfer]
+  close: []; order: [no: string]; sale: [row: StockActivity]; lot: [row: Lot]; plan: [no: string]; transfer: [target: { transfer: Transfer; itemId: string }]
 }>()
 const { skuId, lotId } = props.target
 const tab = ref(props.target.tab)
@@ -131,8 +131,9 @@ function back() {
             <thead><tr><th>来源 / 单号</th><th>发货日期</th><th>承运商 / 物流单号</th><th>发出</th><th>已核</th><th>在途（件）</th><th>操作</th></tr></thead>
             <tbody>
               <tr v-for="(row, i) in part" :key="i">
-                <td>{{ row.transfer ? '调拨 · ' + row.transfer.fromName : '采购备货' }}
-                  <span class="cell-sub">{{ row.transfer ? '调拨单号' : '发货批次' }}　<CopyNumber :value="row.no" /></span>
+                <td>{{ row.target ? '调拨 · ' + row.target.transfer.fromName : '采购备货' }}
+                  <span class="cell-sub">{{ row.target ? '调拨单号' : '发货批次' }}　<CopyNumber :value="row.no" /></span>
+                  <span v-if="row.target" class="cell-sub">来源批次　<CopyNumber :value="row.lotId" /></span>
                   <span v-if="row.planNo" class="cell-sub">备货计划　<CopyNumber :value="row.planNo" /></span>
                 </td>
                 <td>{{ row.sent }}</td>
@@ -140,7 +141,7 @@ function back() {
                 <td>{{ row.shipped }}</td><td>{{ row.checked }}</td><td><b>{{ row.pending }}</b></td>
                 <td>
                   <button v-if="row.trackingNo" class="op-btn" @click="track(row)">查看轨迹</button>
-                  <button v-if="row.transfer" class="op-btn" @click="$emit('transfer', row.transfer)">调拨详情</button>
+                  <button v-if="row.target" class="op-btn" @click="$emit('transfer', row.target)">调拨详情</button>
                   <button v-if="row.planNo && canViewPlan" class="op-btn" @click="$emit('plan', row.planNo)">来源计划</button>
                 </td>
               </tr>

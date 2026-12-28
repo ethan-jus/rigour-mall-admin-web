@@ -718,7 +718,7 @@ onMounted(() => load())
       :can-view-order="hasGlobalPermission('orders')" :can-view-plan="mayViewPlan"
       :hidden="!!(busy || orderNo || planNo || sale || trace || action || transfer)" :can-view-sale="row => saleActions(row).includes('DETAIL')"
       @close="insight = undefined" @order="orderNo = $event" @sale="openSale($event, 'DETAIL')"
-      @lot="trace = $event" @plan="planNo = $event" @transfer="transfer = { transfer: $event }" />
+      @lot="trace = $event" @plan="planNo = $event" @transfer="transfer = $event" />
     <AfterSaleDialog v-if="sale" :key="sale.action" :target="sale" :skus="data.skus" :permitted="permissions"
       @proceed="proceedSale" @close="sale = undefined" @saved="saleSaved" />
     <EditorDialog v-if="matchedTransfer" class="supply-dialog" :title="'匹配商品 · ' + matchedTransfer.transferNo"
