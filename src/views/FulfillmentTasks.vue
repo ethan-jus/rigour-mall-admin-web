@@ -16,7 +16,7 @@ import { hasGlobalPermission } from '../router'
 import StockOrder from './StockOrder.vue'
 import { useSupplyMemory } from './supplyMemory'
 import { useTask } from '../task'
-import { acceptanceBody, acceptanceDraft, canRegister } from './customerAcceptance'
+import { acceptAll, acceptanceBody, acceptanceDraft, canDispatch, canRegister, taskAction } from './customerAcceptance'
 import { timestamp } from './stockPlan'
 
 const { warehouse, initial, inventoryBusy } = defineProps<{ warehouse: Warehouse; initial: TaskTarget; inventoryBusy: boolean }>()
@@ -25,12 +25,14 @@ const { busy, run } = useTask()
 const orderNo = ref('')
 const keyword = ref('')
 const stage = ref('')
-const target = ref(initial)
+const mayShip = (task: FulfillmentTask) => canDispatch(task, warehouse.actions)
 const size = ref(10)
 const locator = ref<RowLocator>()
 const data = shallowRef<Page<FulfillmentTask>>()
 const selected = shallowRef<FulfillmentTask>()
 const draft = ref<ReturnType<typeof acceptanceDraft>>()
+const manualAcceptance = ref(false)
+const filled = computed(() => draft.value?.quantities.some(row => row.acceptedQty !== '' || row.rejectedQty !== ''))
 const uploading = ref(false)
 const mayAccept = computed(() => warehouse.actions.includes('warehouseDetail.accept'))
 const locked = computed(() => busy.value || uploading.value || inventoryBusy)
@@ -50,24 +52,23 @@ const position = useSupplyMemory('tasks:' + warehouse.id, () => !precise && data
   page: data.value.page, size: size.value, ...applied,
 } : undefined)
 
-async function load(page: number, count = size.value, query = applied, focus = target.value) {
+async function load(page: number, count = size.value, query = applied) {
   const result = await listFulfillmentTasks(warehouse.id, page, query.keyword, {
-    ...focus, stage: query.stage, size: count,
+    ...initial, stage: query.stage, size: count,
   })
   const last = Math.max(1, Math.ceil(result.total / result.size))
   if (page > last) {
-    await load(last, count, query, focus)
+    await load(last, count, query)
     return
   }
   size.value = result.size
   data.value = result
   applied = query
-  target.value = focus
 }
 function search(reset = false) {
   void run(async () => {
     const query = reset ? { keyword: '', stage: '' } : { keyword: keyword.value, stage: stage.value }
-    await load(1, size.value, query, reset ? {} : target.value)
+    await load(1, size.value, query)
     if (reset) keyword.value = stage.value = ''
   })
 }
@@ -78,17 +79,22 @@ onMounted(async () => {
     await run(() => load(position.page, position.size, { keyword: keyword.value, stage: stage.value }))
     return
   }
+  await loadInitial()
+})
+
+async function loadInitial() {
   await run(() => load(1))
   if (precise && data.value?.items.length === 1) open(data.value.items[0])
-})
+}
 
 function open(task: FulfillmentTask) {
   selected.value = task
+  manualAcceptance.value = false
   draft.value = mayAccept.value && canRegister(task) ? acceptanceDraft(task) : undefined
   carrierName.value = trackingNo.value = ''
   uncertain.value = false
-  if (draft.value || task.canShip) requestKey = newRequestKey()
-  if (task.canShip && !carriers.value.length) void run(async () => {
+  if (draft.value || mayShip(task)) requestKey = newRequestKey()
+  if (mayShip(task) && !carriers.value.length) void run(async () => {
     try {
       carriers.value = await listCarriers()
     } catch {
@@ -98,6 +104,11 @@ function open(task: FulfillmentTask) {
 }
 
 async function refresh(message = '') {
+  if (precise) {
+    emit('refresh', message)
+    emit('close')
+    return
+  }
   selected.value = undefined
   const page = data.value?.page ?? 1
   data.value = undefined
@@ -114,11 +125,12 @@ async function refresh(message = '') {
 function closeDetail() {
   if (busy.value || uploading.value) return
   if (uncertain.value) void run(() => refresh())
+  else if (precise) emit('close')
   else selected.value = undefined
 }
 
 function submit(task: FulfillmentTask) {
-  if (locked.value || (!task.canShip && !(draft.value && mayAccept.value))) return
+  if (locked.value || (!mayShip(task) && !(draft.value && mayAccept.value))) return
   void run(async () => {
     const acceptance = draft.value && checkRows(locator.value, () => acceptanceBody(task, draft.value!, requestKey))
     let message
@@ -146,7 +158,16 @@ function submit(task: FulfillmentTask) {
 </script>
 
 <template>
-  <EditorDialog size="xl" eyebrow="WAREHOUSE · ORDER SHIPMENT" :title="warehouse.name + ' · 订单出库与签收'"
+  <EditorDialog v-if="precise && !selected" size="sm" title="本仓任务" @close="!busy && emit('close')">
+    <p v-if="busy" role="status">正在查询 {{ initial.taskNo || initial.shipmentNo }}…</p>
+    <p v-else-if="data">未找到 {{ initial.taskNo || initial.shipmentNo }} 对应的本仓任务，请刷新或核对原订单。</p>
+    <p v-else>任务查询失败，请重试。</p>
+    <template #footer>
+      <button class="btn" :disabled="busy" @click="emit('close')">关闭</button>
+      <button class="btn btn-primary" :disabled="busy" @click="loadInitial">重新查询</button>
+    </template>
+  </EditorDialog>
+  <EditorDialog v-else-if="!selected" size="xl" eyebrow="WAREHOUSE · ORDER SHIPMENT" :title="warehouse.name + ' · 订单出库与签收'"
     description="仅显示本仓任务。本仓商品和赠品备齐即可出库，无需等待其他仓。" @close="!busy && emit('close')">
     <form class="toolbar" @submit.prevent="search()">
       <label class="field">
@@ -159,9 +180,6 @@ function submit(task: FulfillmentTask) {
           <option value="PENDING_ACCEPTANCE">待登记签收</option>
         </select>
       </label>
-      <span v-if="target.shipmentNo || target.taskNo" class="chip chip-info">
-        精确定位 {{ target.shipmentNo || target.taskNo }} · 重置解除
-      </span>
       <button class="btn btn-primary" :disabled="busy">查询</button>
       <button class="btn" type="button" :disabled="busy" @click="search(true)">重置</button>
       <span class="spacer" />
@@ -200,30 +218,34 @@ function submit(task: FulfillmentTask) {
               <span v-if="task.shippedAt" class="cell-sub">{{ stockTime(task.shippedAt) }}</span>
             </td>
             <td class="op-cell">
-              <button v-if="task.canShip" class="btn btn-sm btn-primary" :disabled="busy || inventoryBusy" @click="open(task)">办理出库</button>
-              <button v-else-if="mayAccept && canRegister(task)" class="btn btn-sm btn-primary" :disabled="locked" @click="open(task)">登记签收</button>
-              <button v-else class="op-btn" :disabled="busy" @click="open(task)">查看明细</button>
+              <button :class="mayShip(task) || (mayAccept && canRegister(task)) ? 'btn btn-sm btn-primary' : 'op-btn'"
+                :disabled="locked" @click="open(task)">{{ taskAction(task, warehouse.actions) }}</button>
             </td>
           </tr>
         </tbody>
       </table>
-      <p v-if="!data.items.length" class="empty-state">
-        <template v-if="target.taskNo || target.shipmentNo">未找到匹配的本仓任务，可能已撤销、状态已变更或缺少历史明细。可关闭弹窗返回原记录。</template>
-        <template v-else>暂无符合条件的本仓任务。</template>
-      </p>
+      <p v-if="!data.items.length" class="empty-state">暂无符合条件的本仓任务。</p>
     </div>
     <p v-else-if="busy" class="empty-state" role="status">正在加载出库任务…</p>
     <Pager supply v-if="data" v-bind="data" selectable :busy="busy"
       @change="page => run(() => load(page))" @resize="count => run(() => load(1, count))" />
   </EditorDialog>
-  <EditorDialog v-if="selected" :size="draft || selected.acceptanceNo ? 'xl' : 'lg'" :title="warehouse.name + ' · ' + selected.orderNo"
+  <EditorDialog v-if="selected && !orderNo" :size="draft || selected.acceptanceNo ? 'xl' : 'lg'" :title="warehouse.name + ' · ' + selected.orderNo"
     :description="'任务号 ' + selected.taskNo + ' · ' + stages[selected.stage] + ' · 数量单位为件'" @close="closeDetail">
+    <div v-if="draft" class="button-row">
+      <button class="btn btn-sm btn-soft" type="button" :disabled="locked || uncertain || filled"
+        @click="acceptAll(selected, draft)">全部签收（含赠品）</button>
+      <button v-if="!manualAcceptance" class="btn btn-sm" type="button" :disabled="locked || uncertain"
+        @click="manualAcceptance = true">有拒收，逐行登记</button>
+      <span class="muted">全部签收会填入所有页的实发件数，核对后再提交。</span>
+    </div>
     <SupplyPages ref="locator" :busy="locked" :rows="selected.lines" v-slot="{ part, offset }">
       <div class="table-wrap">
         <table class="data-table line-table">
           <thead><tr>
             <th>序号</th><th>商品 / SKU</th><th>订单行</th><th>需求</th><th>预占</th><th>缺货</th><th>实发</th><th>加急备货单号</th>
-            <template v-if="draft || selected.acceptanceNo"><th>客户实签</th><th>客户拒收</th></template>
+            <th v-if="draft || selected.acceptanceNo">客户实签</th>
+            <th v-if="manualAcceptance || selected.acceptanceNo">客户拒收</th>
           </tr></thead>
           <tbody>
             <tr v-for="(line, index) in part" :key="line.itemKind + ':' + line.lineId">
@@ -233,7 +255,7 @@ function submit(task: FulfillmentTask) {
               <td>{{ line.quantity }}</td><td>{{ line.reservedQty }}</td>
               <td><b :class="{ shortage: line.shortageQty }">{{ line.shortageQty }}</b></td>
               <td>{{ line.shippedQty }}</td><td>{{ line.urgentPlanNo || '—' }}</td>
-              <template v-if="draft">
+              <template v-if="draft && manualAcceptance">
                 <td v-for="field in (['acceptedQty', 'rejectedQty'] as const)" :key="field">
                   <label class="field">
                     <input v-model.number="draft.quantities[offset + index][field]" type="number" form="customer-acceptance" required
@@ -242,6 +264,7 @@ function submit(task: FulfillmentTask) {
                   </label>
                 </td>
               </template>
+              <td v-else-if="draft">{{ draft.quantities[offset + index].acceptedQty === '' ? '待确认' : draft.quantities[offset + index].acceptedQty }}</td>
               <template v-else-if="selected.acceptanceNo">
                 <td>{{ line.acceptedQty ?? '—' }}</td><td>{{ line.rejectedQty ?? '—' }}</td>
               </template>
@@ -272,7 +295,7 @@ function submit(task: FulfillmentTask) {
       :no="selected.shipmentNo" :carrier="selected.carrierName" :tracking-no="selected.trackingNo" />
     <form v-if="draft" id="customer-acceptance" @submit.prevent="submit(selected)">
       <p class="inline-note">
-        请对照客户签收单或有效物流回单逐行填写，没有的数量填 0。每行实签和拒收合计须等于实发，短少未核清时请暂缓登记。每个配送批次只能确认一次。
+        请对照客户签收单或有效物流回单核对。逐行登记时，没有的数量填 0。每行实签和拒收合计须等于实发，短少未核清时请暂缓登记。每个配送批次只能确认一次。
       </p>
       <div class="form-grid">
         <label class="field">
@@ -285,7 +308,7 @@ function submit(task: FulfillmentTask) {
         </fieldset>
       </div>
     </form>
-    <form v-if="selected.canShip" id="customer-shipment" @submit.prevent="submit(selected)">
+    <form v-if="mayShip(selected)" id="customer-shipment" @submit.prevent="submit(selected)">
       <p class="inline-note">请核对实际发货。确认后，本仓任务下的全部商品和赠品按预占件数一次出库。</p>
       <div class="form-grid">
         <label class="field">
@@ -301,12 +324,12 @@ function submit(task: FulfillmentTask) {
       </div>
     </form>
     <template #footer>
-      <button class="btn" :disabled="busy || uploading" @click="closeDetail">返回列表</button>
+      <button class="btn" :disabled="busy || uploading" @click="closeDetail">{{ precise ? '关闭' : '返回列表' }}</button>
       <button v-if="selected.orderNo && hasGlobalPermission('orders')" class="btn" :disabled="locked"
         @click="orderNo = selected.orderNo">查看关联订单</button>
       <button v-if="draft && mayAccept" class="btn btn-primary" form="customer-acceptance"
-        :disabled="locked">{{ uncertain ? '原样重试' : '确认登记签收' }}</button>
-      <button v-if="selected.canShip" class="btn btn-primary" form="customer-shipment"
+        :disabled="locked || (!manualAcceptance && !filled)">{{ uncertain ? '原样重试' : '确认登记签收' }}</button>
+      <button v-if="mayShip(selected)" class="btn btn-primary" form="customer-shipment"
         :disabled="locked">{{ uncertain ? '原样重试' : '确认出库' }}</button>
     </template>
   </EditorDialog>

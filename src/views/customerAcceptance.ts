@@ -1,5 +1,5 @@
 import { RowError } from '../api/rowError.ts'
-import type { CustomerAcceptance, FulfillmentTask } from '../api/inventory.ts'
+import type { CustomerAcceptance, FulfillmentTask, TaskTarget } from '../api/inventory.ts'
 import { timestamp } from './stockPlan.ts'
 
 export function acceptanceDraft(task: FulfillmentTask) {
@@ -10,8 +10,34 @@ export function acceptanceDraft(task: FulfillmentTask) {
   return { localTime: '', proofKeys, quantities }
 }
 
+export function acceptAll(task: FulfillmentTask, draft: ReturnType<typeof acceptanceDraft>) {
+  if (!canRegister(task) || draft.quantities.some(row => row.acceptedQty !== '' || row.rejectedQty !== '')) return
+  draft.quantities = task.lines.map(line => ({ acceptedQty: line.shippedQty, rejectedQty: 0 }))
+}
+
 export function canRegister(task: FulfillmentTask) {
   return task.stage === 'SHIPPED' && task.canAccept === true && !!task.shipmentNo && !!task.shippedAt && !task.acceptanceNo
+}
+
+export function canDispatch(task: FulfillmentTask, actions: string[]) {
+  return task.stage === 'READY_TO_SHIP' && task.canShip && actions.includes('warehouseDetail.ship')
+}
+
+export function taskAction(task: FulfillmentTask, actions: string[]) {
+  if (task.stage === 'WAITING_STOCK') return '查看缺货详情'
+  if (task.stage === 'READY_TO_SHIP') {
+    return canDispatch(task, actions) ? '办理出库' : '查看出库详情'
+  }
+  if (task.acceptanceNo) return '查看签收记录'
+  return canRegister(task) && actions.includes('warehouseDetail.accept') ? '登记签收' : '核对签收'
+}
+
+export function taskLink(target: TaskTarget, tasks: { items: FulfillmentTask[]; total: number } | undefined, actions: string[]) {
+  const task = tasks?.items.find(row => target.taskNo ? row.taskNo === target.taskNo : row.shipmentNo === target.shipmentNo)
+  if (task) return taskAction(task, actions)
+  // 只有查全本仓任务时才能判断单据无法定位。
+  if (tasks && tasks.items.length === tasks.total) return
+  return target.taskNo ? '查看出库详情' : '核对签收'
 }
 
 export function acceptanceBody(

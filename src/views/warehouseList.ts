@@ -5,7 +5,7 @@ import {
 import { saleStage } from '../api/afterSale.ts'
 
 export const views = ['库存明细', '库存汇总', '入库批次', '调拨记录', '库存流水'] as const
-export const tabs = ['全部', '待入库', '待出库', '已实签', '待核实', '申请发票', '待售后', '已售后', '在库'] as const
+export const tabs = ['全部', '在库', '待入库', '待出库', '待签收', '已签收', '待售后', '已售后'] as const
 type View = typeof views[number]
 type Tab = typeof tabs[number]
 
@@ -103,29 +103,22 @@ export function useWarehouseList(data: Ref<Inventory>, warehouseId: Ref<string>)
       during(lot?.receivedAt || a?.occurredAt, query) && matchesWith(query, skuId, lot?.id, lot?.sourceNo, a?.no,
         a?.trackingNo, a?.orderNo, a?.afterSale?.productName, a?.afterSale?.spec, a?.taskLine?.productName, a?.taskLine?.skuCode))
   }
-  function invoicesFor(query: Filters) {
-    return rows.value.filter(({ activity }) => activity?.status === 'INVOICE' &&
-      during(activity.occurredAt, query) && keywordMatches(query, activity.no, activity.orderNo, activity.trackingNo))
-  }
   const incoming = computed(() => incomingFor(filters))
   const matched = computed(() => matchedFor(filters))
   const visible = computed(() => visibleStock(matched.value, filters.phase))
-  const invoices = computed(() => invoicesFor(filters))
   // 普通标签各自查询。由汇总定位规格时，首次切换保留该规格及适用的出库阶段。
   function tabQuery(name: Tab) {
     if (name === tab.value) return filters
     const saved = tabPositions.value.get(name)
     if (saved) return saved.filters
-    if (name === '申请发票') return empty
     const { skuId = '', phase = '' } = trace.value?.query ?? filters
-    const stage = name === '待出库' || name === '全部' ? phase : ''
+    const stage = name === '全部' || (name === '待出库' && ['shortage', 'reserved'].includes(phase)) ? phase : ''
     return skuId || stage ? { ...empty, skuId, phase: stage } : empty
   }
   // 徽标与目标标签使用相同筛选。无条件时复用全量行，不随翻页、勾选重新扫描。
   const counts = computed(() => new Map(tabs.map(name => {
     const query = tabQuery(name)
     if (name === '待入库') return [name, query === empty ? pendingRows.value.length : incomingFor(query).length]
-    if (name === '申请发票') return [name, invoicesFor(query).length]
     const list = query === filters ? visible.value : visibleStock(query === empty ? rows.value : matchedFor(query), query.phase)
     return [name, name === '全部' ? list.length : list.filter(r => r.status === name).length]
   })))
@@ -136,7 +129,6 @@ export function useWarehouseList(data: Ref<Inventory>, warehouseId: Ref<string>)
       return matched.value.filter(({ lot }) => lot && (!filters.source || filters.source === lot.sourceType) &&
         (!filters.remainder || (filters.remainder === 'zero' ? lot.remainingQty === 0 : lot.remainingQty > 0)))
     }
-    if (tab.value === '申请发票') return invoices.value
     return tab.value === '全部' ? visible.value : visible.value.filter(r => r.status === tab.value)
   })
   const total = computed(() => {

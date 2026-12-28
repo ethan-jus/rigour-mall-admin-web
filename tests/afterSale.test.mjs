@@ -27,7 +27,7 @@ test('只在当前明细和服务端允许的阶段展示办理入口', () => {
   assert.deepEqual(actionableLines({ ...target, action: 'EXCHANGE_SHIP' }, { items }), [])
 })
 
-test('仓库筛选按申请时间、原商品及进度，刷新回退到有效页，发票页不带售后条件', () => {
+test('仓库筛选按申请时间、原商品及进度，刷新回退到有效页，在库页不带售后条件', () => {
   const rows = Array.from({ length: 9 }, (_, i) => ({
     no: 'A' + i, status: 'AFTERSALE', orderNo: 'O1', occurredAt: '2026-12-17T17:00:00Z',
     afterSale: { ...goods, progress: 'DIFFERENCE' },
@@ -47,7 +47,7 @@ test('仓库筛选按申请时间、原商品及进度，刷新回退到有效�
   assert.equal(count('全部'), 10)
   assert.equal(filters.saleStatus, 'DIFFERENCE')
   page.value = 2
-  tab.value = '申请发票'
+  tab.value = '在库'
   assert.equal(filters.saleType, '')
   assert.equal(count('待售后'), 9)
   tab.value = '待售后'
@@ -61,7 +61,7 @@ test('仓库筛选按申请时间、原商品及进度，刷新回退到有效�
   filters.saleStatus = 'RESEND'
   assert.equal(total.value, 0)
   filters.keyword = ''
-  tab.value = '申请发票'
+  tab.value = '在库'
   assert.equal(total.value, 1)
   assert.equal(filters.saleStatus, '')
   assert.equal(count('待售后'), 0)

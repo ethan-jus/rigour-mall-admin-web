@@ -1,10 +1,11 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { ref } from 'vue'
 import {
-  activityResult, activityResultRows, activitySummary, duration, hawkTime, listHawkActivities,
+  activitySummary, duration, hawkTime, listHawkActivities,
   modeLabel, modes, playedTime, type Activity, type HawkQuery, type HawkUser,
 } from '../api/hawk'
 import EditorDialog from './EditorDialog.vue'
+import HawkActivityDetail from './HawkActivityDetail.vue'
 import HawkTable from './HawkTable.vue'
 
 type Mode = Exclude<HawkQuery['mode'], ''>
@@ -13,7 +14,6 @@ defineEmits<{ close: [] }>()
 const activeMode = ref<Mode>()
 const selected = ref<Activity>()
 const count = (mode: typeof modes[number]) => props.user[mode.count] ?? '—'
-const selectedRows = computed(() => selected.value ? activityResultRows(selected.value) : [])
 
 function switchMode(mode?: Mode) {
   if (activeMode.value === mode) return
@@ -68,34 +68,6 @@ function switchMode(mode?: Mode) {
       </div>
     </section>
 
-    <section v-if="selected" class="panel hawk-record">
-      <div class="panel-heading">
-        <div><h2>{{ modeLabel(selected.mode) }} · 记录详情</h2><p>记录编号 {{ selected.recordId }}</p></div>
-        <div class="right"><button type="button" class="btn btn-sm" @click="selected = undefined">收起详情</button></div>
-      </div>
-      <dl class="detail-kv cols-3 hawk-detail">
-        <div><dt>俱乐部</dt><dd>{{ selected.clubName || '—' }}</dd></div>
-        <div>
-          <dt>设备名称 / SN</dt>
-          <dd>
-            {{ selected.deviceName || selected.deviceSn || (selected.deviceId ? 'ID ' + selected.deviceId : '—') }}
-            <span v-if="selected.deviceName && selected.deviceSn" class="cell-sub">{{ selected.deviceSn }}</span>
-          </dd>
-        </div>
-        <div><dt>开始时间</dt><dd>{{ hawkTime(selected.startedAt) }}</dd></div>
-        <div><dt>结束时间</dt><dd>{{ hawkTime(selected.endedAt) }}</dd></div>
-        <div><dt>本次时长</dt><dd>{{ duration(selected.durationSeconds) }}</dd></div>
-        <div><dt>结果</dt><dd>{{ activityResult(selected.mode, selected.result) }}</dd></div>
-      </dl>
-      <template v-if="selectedRows.length">
-        <div class="hawk-result-title">本次模式结果</div>
-        <dl class="detail-kv cols-3 hawk-detail">
-          <div v-for="row in selectedRows" :key="row.label"><dt>{{ row.label }}</dt><dd>{{ row.value }}</dd></div>
-        </dl>
-      </template>
-      <p v-else class="hawk-empty">台球侧未记录该模式的更多结果字段</p>
-    </section>
-
     <HawkTable
       v-if="activeMode" :key="activeMode" :title="modeLabel(activeMode) + '历史'" :fixed-mode="activeMode"
       :load="q => listHawkActivities(q, { userId: user.userId })"
@@ -114,8 +86,8 @@ function switchMode(mode?: Mode) {
           <td>{{ hawkTime(item.startedAt) }}</td>
           <td>{{ hawkTime(item.endedAt) }}</td>
           <td>{{ duration(item.durationSeconds) }}</td>
-          <td>{{ item.clubName || '—' }}</td>
-          <td>
+          <td class="hawk-name">{{ item.clubName || '—' }}</td>
+          <td class="hawk-name">
             {{ item.deviceName || item.deviceSn || (item.deviceId ? 'ID ' + item.deviceId : '—') }}
             <span v-if="item.deviceName && item.deviceSn" class="cell-sub">{{ item.deviceSn }}</span>
           </td>
@@ -124,6 +96,9 @@ function switchMode(mode?: Mode) {
         </tr>
       </template>
     </HawkTable>
+    <HawkActivityDetail
+      v-if="selected" :activity="selected" :player="user.userName || user.maskedPhone" @close="selected = undefined"
+    />
   </EditorDialog>
 </template>
 
@@ -139,7 +114,4 @@ function switchMode(mode?: Mode) {
 .hawk-count:hover, .hawk-count.is-active { border-color: var(--brand); background: var(--brand-soft); }
 .hawk-count.is-active b { color: var(--brand-ink); }
 .hawk-tabs { margin-bottom: 14px; background: var(--surface); border: 1px solid var(--line); border-radius: 15px; }
-.hawk-record { margin-bottom: 14px; }
-.hawk-result-title { padding: 4px 14px 0; font-size: 11.5px; font-weight: 700; color: var(--text-3); }
-.hawk-empty { margin: 10px 14px; font-size: 11.5px; color: var(--text-3); }
 </style>

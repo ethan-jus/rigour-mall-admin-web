@@ -27,6 +27,10 @@ const emit = defineEmits<{ close: []; saved: [message: string] }>()
 const { run, busy } = useTask()
 const logistics = ref(false)
 const mode = ref<'sign' | 'shortage'>()
+const exceptions = ref(false)
+const fields = computed(() => exceptions.value
+  ? ['qualifiedQty', 'damagedQty', 'rejectedQty'] as const
+  : ['qualifiedQty'] as const)
 const requestKey = newRequestKey()
 const photoKeys = ref<string[]>([])
 const uploading = ref(false)
@@ -47,6 +51,7 @@ const locked = computed(() => busy.value || uploading.value)
 
 function start(action: 'sign' | 'shortage') {
   mode.value = action
+  exceptions.value = false
   photoKeys.value = []
   rows.value = awaiting.map((item) => ({
     itemId: item.id, qualifiedQty: 0, damagedQty: 0, rejectedQty: 0, shortQty: 0, reason: '',
@@ -72,7 +77,7 @@ function save() {
 }
 </script>
 <template>
-  <EditorDialog v-if="!directSign" class="transfer supply-dialog" :title="(incoming ? '待入库商品详情' : '调拨详情') + ' · ' + transfer.transferNo"
+  <EditorDialog v-if="!mode && !logistics" class="transfer supply-dialog" :title="(incoming ? '待入库商品详情' : '调拨详情') + ' · ' + transfer.transferNo"
     :eyebrow="incoming ? 'INBOUND DETAIL' : 'TRANSFER DETAIL'"
     @close="!locked && emit('close')">
     <div class="form-stack">
@@ -143,8 +148,11 @@ function save() {
         <small v-if="incoming">{{ focused ? '仅办理高亮行，整单办理请从调拨记录进入。' : '请先核对商品和数量，再办理本单签收。' }}</small>
         <button class="btn" :disabled="locked" @click="emit('close')">关闭</button>
         <template v-if="incoming">
-          <button v-if="can('shortage')" class="btn btn-danger" :disabled="locked" @click="start('shortage')">确认短少</button>
-          <button v-if="can('sign')" class="btn btn-primary" :disabled="locked" @click="start('sign')">签收入库</button>
+          <details v-if="can('shortage')">
+            <summary>异常处理</summary>
+            <button class="btn btn-danger" :disabled="locked" @click="start('shortage')">确认调拨短少</button>
+          </details>
+          <button v-if="can('sign')" class="btn btn-primary" :disabled="locked" @click="start('sign')">调拨收货</button>
         </template>
       </div>
     </div>
@@ -152,7 +160,7 @@ function save() {
   <StockLogistics v-if="logistics" :no="transfer.transferNo" :from-name="transfer.fromName" :to-name="transfer.toName"
     :address="transfer.address" :carrier-name="transfer.carrierName" :tracking-no="transfer.trackingNo"
     :dispatched-at="transfer.dispatchedAt" :receipts="transfer.receipts" @close="logistics = false" />
-  <EditorDialog v-if="mode" class="transfer supply-dialog" :title="(mode === 'sign' ? '调拨签收入库' : '确认短少') + ' · ' + transfer.transferNo"
+  <EditorDialog v-if="mode" class="transfer supply-dialog" :title="(mode === 'sign' ? '调拨收货' : '确认调拨短少') + ' · ' + transfer.transferNo"
     :eyebrow="mode === 'sign' ? 'INBOUND RECEIPT' : 'SHORTAGE CONFIRMATION'"
     @close="cancel">
     <form class="form-stack" @submit.prevent="save">
@@ -163,11 +171,13 @@ function save() {
         <span v-else class="chip chip-warn">本单待收 {{ pendingTotal(transfer) }} 件</span>
       </div>
       <div v-if="mode === 'sign'" class="button-row">
-        <b>本次签收（件）</b>
-        <span>未到的部分保留待收。仅合格件入库，优先补占本仓订单缺口。</span>
-        <button class="btn btn-sm btn-soft" type="button" :disabled="locked" @click="fill">
-          {{ focused ? '本行余量填为合格' : '本单全部 ' + rows.length + ' 行余量填为合格' }}
+        <b>本次收货（件）</b>
+        <button class="btn btn-sm btn-soft" type="button" :disabled="locked || count > 0" @click="fill">
+          {{ focused ? '本行全部收货' : '全部收货（共 ' + rows.length + ' 行）' }}
         </button>
+        <button v-if="!exceptions" class="btn btn-sm" type="button" :disabled="locked" @click="exceptions = true">异常登记</button>
+        <span class="muted">部分收货请填写实际合格件数，未到部分继续在途。仅合格件入库，优先补占订单缺口。</span>
+        <span v-if="exceptions" class="muted">破损、拒收会核减在途，请从合格件数中扣除。最终短少请到调拨详情的「异常处理」登记。</span>
       </div>
       <p v-else class="error">仅登记已核实的最终短少。确认后会核减在途件数，仍可能送达的商品请保持待收。</p>
       <SupplyPages ref="locator" :busy="locked" :rows="rows" v-slot="{ part, offset }">
@@ -176,9 +186,12 @@ function save() {
             <thead>
               <tr>
                 <th>序号</th><th>商品 / 批次</th><th>待收</th>
-                <template v-if="mode === 'sign'"><th>合格</th><th>破损</th><th>拒收</th></template>
+                <template v-if="mode === 'sign'">
+                  <th>本次合格</th>
+                  <template v-if="exceptions"><th>破损</th><th>拒收</th></template>
+                </template>
                 <th v-else>确认短少</th>
-                <th>办理后待收</th><th>差异原因</th>
+                <th>办理后待收</th><th v-if="exceptions || mode === 'shortage'">差异原因</th>
               </tr>
             </thead>
             <tbody>
@@ -190,7 +203,7 @@ function save() {
                 </td>
                 <td>{{ remaining(row.itemId) }}</td>
                 <template v-if="mode === 'sign'">
-                  <td v-for="field in (['qualifiedQty', 'damagedQty', 'rejectedQty'] as const)" :key="field">
+                  <td v-for="field in fields" :key="field">
                     <label class="field">
                       <input v-model.number="row[field]" type="number" required min="0" step="1" :max="remaining(row.itemId)"
                         :aria-label="({ qualifiedQty: '合格件数', damagedQty: '破损件数', rejectedQty: '拒收件数' })[field]" />
@@ -201,7 +214,7 @@ function save() {
                   <input v-model.number="row.shortQty" type="number" min="0" required step="1" :max="remaining(row.itemId)" aria-label="确认短少件数" />
                 </label></td>
                 <td>{{ remaining(row.itemId) - inspected(row) }}</td>
-                <td><label class="field">
+                <td v-if="exceptions || mode === 'shortage'"><label class="field">
                   <input v-model.trim="row.reason" maxlength="500" :required="row.damagedQty + row.rejectedQty + row.shortQty > 0"
                     aria-label="差异原因" placeholder="有差异时必填" />
                 </label></td>
@@ -217,7 +230,7 @@ function save() {
       <div class="form-actions">
         <button type="button" class="btn" :disabled="locked" @click="cancel">取消</button>
         <button class="btn btn-primary" :disabled="locked || !count">
-          {{ mode === 'sign' ? '确认签收' : '确认最终短少' }}（{{ count }} 件）
+          {{ mode === 'sign' ? '确认收货' : '确认最终短少' }}（{{ count }} 件）
         </button>
       </div>
     </form>
