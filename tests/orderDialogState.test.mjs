@@ -1550,3 +1550,51 @@ test('售后凭证短链失效后自动重读一次，失败不循环，原位�
   assert.equal(state.preview, '')
   assert.equal(state.renewed.size, 0)
 })
+
+test('订单查看与财务反查只展示本单金额，授权变化或数据过期不回退到仓库六行', async t => {
+  t.mock.method(globalThis, 'fetch', async () => Response.json({
+    order: { orderNo: 'TEST', allowedActions: ['VIEW_ORDER', 'EDIT_ORDER'] },
+    amounts: { goodsAmount: 33, payableAmount: 33, freightAmount: 0, discountAmount: 0 },
+    receivable: { receivedAmount: 33, outstandingAmount: 0 },
+    payment: { refundedAmount: 27, refundingAmount: 0, netReceivedAmount: 6 },
+  }))
+  for (const props of [{}, { readonly: true, invoiceStage: 'ISSUED' }]) {
+    const { state, session } = await dialog(t, 'OrderDetailDialog', { orderNo: 'TEST', labels: {}, ...props },
+      { orders: 'ALL', 'orders.priceAdjust': 'ALL', invoiceDone: 'ALL' })
+    await setImmediate()
+    assert.deepEqual(state.moneyRows.map(r => [r.label, r.value, !!r.primary]), [
+      ['应付金额', 33, false], ['已退金额', 27, false], ['净实收', 6, true],
+    ])
+    state.stale = true
+    assert.deepEqual(state.moneyRows, [])
+    state.stale = false
+    delete session.staff.value.permissions.orders
+    assert.deepEqual(state.moneyRows, [])
+  }
+})
+
+test('只在详情脚本已下线时阻止旧页面展示，探测不携带凭据、不走浏览器缓存', async t => {
+  const { orderViewRetired } = await import('../src/views/orderViewVersion.ts')
+  const origin = 'https://mall.test'
+  const saved = Object.getOwnPropertyDescriptor(globalThis, 'location')
+  Object.defineProperty(globalThis, 'location', { configurable: true, value: { origin } })
+  t.after(() => saved ? Object.defineProperty(globalThis, 'location', saved) : delete globalThis.location)
+  const url = origin + '/assets/OrderDetailDialog-abc.js'
+  const controller = new AbortController()
+  let status = 200
+  const probe = t.mock.method(globalThis, 'fetch', async () => {
+    if (!status) throw new Error('网络中断')
+    return new Response(null, { status })
+  })
+  for (status of [200, 404, 410, 403, 405, 503, 0]) {
+    assert.equal(await orderViewRetired(url, controller.signal), [404, 410].includes(status))
+  }
+  assert.equal(await orderViewRetired('https://other.test/assets/old.js', controller.signal), false)
+  assert.equal(await orderViewRetired(origin + '/src/views/component.vue', controller.signal), false)
+  assert.equal(probe.mock.callCount(), 7)
+  const [requested, init] = probe.mock.calls[0].arguments
+  assert.equal(requested.href, url)
+  assert.deepEqual([init.method, init.cache, init.credentials, init.redirect], ['HEAD', 'no-store', 'omit', 'error'])
+  controller.abort()
+  assert.ok(init.signal.aborted)
+})

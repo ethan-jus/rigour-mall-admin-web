@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, shallowRef, watch } from 'vue'
+import { orderViewRetired } from './orderViewVersion'
 import { toast } from '../toast'
 import { formatCatalogTime } from '../api/catalogTime'
 import { ApiError, newRequestKey } from '../api/http'
@@ -76,6 +77,7 @@ watch(planScope, () => {
 })
 const salesPanel = ref<InstanceType<typeof OrderSalesPanel>>()
 const stale = ref(false)
+const viewRetired = ref(false)
 const contractCard = ref<InstanceType<typeof OrderContractDialog>>()
 let saveAttempt: { payload: string; key: string } | undefined
 
@@ -126,7 +128,9 @@ type MoneyRow = { label: string; value?: number | null; discount?: boolean; refu
 const moneyRows = computed<MoneyRow[]>(() => {
   const amount = detail.value?.amounts
   const receivable = detail.value?.receivable
-  if (!orderFacts.value) return [
+  // 固定六行只用于仓库与备货来源。订单授权变化或改价冲突时不回退到旧金额。
+  if (!props.supply && !props.source && !orderFacts.value) return []
+  if (props.supply || props.source) return [
     { label: '商品总额', value: amount?.goodsAmount },
     { label: '优惠金额', value: amount?.discountAmount, discount: true },
     { label: '运费', value: amount?.freightAmount },
@@ -271,7 +275,17 @@ function loadDetail() {
   return run(async () => {
     detail.value = null
     const saleNo = focusedSale.value
-    const current = await detailRead.load(signal => sourceOrder ? sourceOrder.load() : getOrder(props.orderNo, signal, saleNo))
+    const current = await detailRead.load(async signal => {
+      const [order, retired] = await Promise.all([
+        sourceOrder ? sourceOrder.load() : getOrder(props.orderNo, signal, saleNo),
+        import.meta.env.PROD && !props.supply && !props.source && orderViewRetired(import.meta.url, signal),
+      ])
+      if (retired && !signal.aborted) {
+        viewRetired.value = true
+        throw new Error('订单详情版本已更新，请刷新页面后重新查看订单。')
+      }
+      return order
+    })
     if (current === undefined) return
     if (current.order.orderNo !== props.orderNo || !canOpenOrder('view', current.order.allowedActions, can)) {
       throw new Error('订单编号或查看权限发生变化，请返回列表重新选择')
@@ -332,7 +346,7 @@ onMounted(loadDetail)
     <p v-if="busy" class="empty-state" role="status">正在加载订单详情…</p>
     <div v-else-if="error" class="order-detail-error" role="alert">
       <span>{{ error }}</span>
-      <button class="btn btn-sm" type="button" @click="loadDetail">重试</button>
+      <button v-if="!viewRetired" class="btn btn-sm" type="button" @click="loadDetail">重试</button>
     </div>
     <div v-else-if="detail" ref="detailBody" class="order-detail">
       <OrderSalesPanel :labels="props.labels"
@@ -460,7 +474,7 @@ onMounted(loadDetail)
             </SupplyPages>
           </div>
           <p v-else class="detail-placeholder">暂无订单商品明细。</p>
-          <dl class="amount-summary" aria-label="金额汇总">
+          <dl v-if="moneyRows.length" class="amount-summary" aria-label="金额汇总">
             <div v-for="row in moneyRows" :key="row.label" :class="{ 'summary-total': row.primary }">
               <dt>{{ row.label }}</dt>
               <dd :class="{ cut: row.discount || row.refund }">{{ row.discount ? formatDiscountAmount(row.value) : formatOrderAmount(row.value) }}</dd>
