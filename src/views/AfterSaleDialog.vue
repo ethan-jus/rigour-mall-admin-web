@@ -421,7 +421,7 @@ async function submit() {
         </form>
         <template v-if="detail">
           <p v-if="target.warehouseId && action === 'DETAIL'" class="guidance">仅展示本仓可见记录。跨仓售后请从订单查看整单。</p>
-          <AfterSaleHistory :detail="detail" :renew="photoRefresh" :line-labels="lineLabels" />
+          <AfterSaleHistory :warehouse-id="target.warehouseId" :detail="detail" :renew="photoRefresh" :line-labels="lineLabels" />
         </template>
       </section>
     </div>

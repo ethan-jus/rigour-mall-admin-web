@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { states as logisticsStates } from '../api/tracking'
+import TrackingButton from '../components/TrackingButton.vue'
 import { ref, shallowRef } from 'vue'
 import { box, money, type GoodsDetail, type Movement } from '../api/overview'
 import { formatCatalogTime as time } from '../api/catalogTime'
@@ -150,8 +152,14 @@ const delivery = (mode?: string) => mode === 'SELF' ? '自己配送 / 自送' : 
           <div><dt>出库时间</dt><dd>{{ shipped || '—' }}</dd></div><div><dt>签收时间</dt><dd>{{ signed || '—' }}</dd></div>
           <div><dt>中转仓库</dt><dd>—</dd></div><div class="wide"><dt>配送照片</dt><dd><EvidencePhotos v-if="shippingPhotos.length" :model-value="shippingPhotos" readonly /><template v-else>—</template></dd></div><div class="wide"><dt>签收照片</dt><dd><EvidencePhotos v-if="signingPhotos.length" :model-value="signingPhotos" readonly /><template v-else>—</template></dd></div>
         </dl>
+        <template v-for="delivery in d.deliveries" :key="delivery.shipmentNo">
+          <div v-if="delivery.shipmentNo && delivery.tracking">
+            {{ delivery.tracking }}
+            <TrackingButton kind="CUSTOMER" :no="delivery.shipmentNo" :carrier="delivery.carrier" :tracking-no="delivery.tracking" />
+          </div>
+        </template>
         <p v-if="!d.deliveries.some(a => a.state)">暂无已登记物流轨迹。</p>
-        <p v-for="i in d.deliveries.filter(a => a.state)" :key="i.tracking">{{ i.state }} · {{ time(i.syncedAt) }}</p>
+        <p v-for="i in d.deliveries.filter(a => a.state)" :key="i.shipmentNo || i.tracking">{{ logisticsStates[i.state || ''] || i.state }} · {{ time(i.syncedAt) }}</p>
       </section>
       <div class="pair">
         <section>

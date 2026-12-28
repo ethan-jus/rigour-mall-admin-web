@@ -40,7 +40,7 @@ export interface GoodsDetail {
   receipts: { number: string; amount: number; received: number; status: string }[]
   invoices: { number: string; title: string; amount: number; status: string; invoiceNo?: string }[]
   history: Movement[]
-  deliveries: { mode: string; carrier?: string; tracking?: string; shippedAt: string; acceptedAt?: string; state?: string; syncedAt?: string; deliveryPhotos?: string; acceptancePhotos?: string }[]
+  deliveries: { shipmentNo?: string; mode: string; carrier?: string; tracking?: string; shippedAt: string; acceptedAt?: string; state?: string; syncedAt?: string; deliveryPhotos?: string; acceptancePhotos?: string }[]
   afterSales: { number: string; type: string; quantity: number; status: string }[]
 }
 

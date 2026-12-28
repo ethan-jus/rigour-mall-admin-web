@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import TrackingButton from '../components/TrackingButton.vue'
 import { stockTime } from '../api/inventory'
 import SupplyPages from '../components/SupplyPages.vue'
 import CopyNumber from '../components/CopyNumber.vue'
@@ -11,6 +12,8 @@ defineProps<{
   dispatchedAt?: string | null
   shippedOn?: string | null
   customer?: boolean
+  shipmentNo?: string
+  purchase?: boolean
   fromName?: string | null
   toName?: string | null
   address?: string | null
@@ -29,6 +32,8 @@ defineEmits<{ close: [] }>()
       <template v-if="toName"><dt>收货仓库</dt><dd>{{ toName }}</dd></template>
       <template v-if="address"><dt>收货地址</dt><dd>{{ address }}</dd></template>
     </dl>
+    <TrackingButton v-if="trackingNo && (!customer || shipmentNo === no)" :kind="customer ? 'CUSTOMER' : purchase ? 'PURCHASE' : 'TRANSFER'"
+      :no="no" :carrier="carrierName" :tracking-no="trackingNo" />
     <template v-if="dispatchedAt || shippedOn || receipts?.length">
       <h3>系统登记记录</h3>
       <div v-if="dispatchedAt || shippedOn" class="timeline-item done">

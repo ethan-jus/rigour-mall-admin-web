@@ -14,6 +14,11 @@ test('物流登记展示采购发货日期、调拨转出时刻，缺失时只�
   const render = (props) => renderToString(createSSRApp(StockLogistics, {
     no: 'TEST-01', receipts: [{ receiptNo: 'R1', receivedAt: '2026-12-16T01:00:00Z' }], ...props,
   }))
+  const sale = await render({ customer: true, no: 'SH1', trackingNo: 'SF000001' })
+  assert.doesNotMatch(sale, /查看轨迹/)
+  assert.match(sale, /SF000001/)
+  const shipment = await render({ customer: true, no: 'PS1', shipmentNo: 'PS1', trackingNo: 'SF000002' })
+  assert.match(shipment, /查看轨迹/)
   const purchase = await render({ shippedOn: '2026-12-15', dispatchedAt: null })
   assert.match(purchase, /已发出.*2026-12-15<\/small>.*收货登记 · R1/)
   const transfer = await render({ shippedOn: null, dispatchedAt: '2026-12-15T04:30:00Z' })
