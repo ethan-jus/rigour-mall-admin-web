@@ -17,17 +17,24 @@ type DeviceCounts = {
   purchaseCount?: number
   rentCount?: number
   onlineCount?: number
+  offlineCount?: number
+  repairCount?: number
   unknownOwnershipCount?: number
 }
 export type ClubSummary = DeviceCounts & { clubCount?: number }
 export type HawkClub = DeviceCounts & {
   clubId: string
   clubName?: string | null
+  playerCount?: number
+  lastPlayedAt?: string | null
   province?: string | null
   city?: string | null
 }
 
-export interface HawkDevice {
+type ModeCounts = Partial<Record<(typeof modes)[number]['count'], number>>
+export interface HawkDevice extends ModeCounts {
+  playerCount?: number
+  lastPlayedAt?: string | null
   clubId: string
   deviceId: string
   sn?: string | null
@@ -48,7 +55,27 @@ export interface UserSummary {
   yesterdayUsers?: number
   last30Users?: number
 }
-export type HawkUser = Partial<Record<(typeof modes)[number]['count'], number>> & {
+interface Played {
+  playedSeconds?: number | null
+  missingDurationCount?: number | null
+}
+
+export interface Player extends Played {
+  userId: string
+  userName?: string
+  maskedPhone?: string
+  activityCount: number
+  lastPlayedAt: string
+}
+
+export interface StatusEvent {
+  previousStatus?: number
+  newStatus: number
+  changedAt: string
+  source: 'REPORT' | 'TIMEOUT'
+}
+
+export type HawkUser = ModeCounts & Played & {
   userId: string
   userName?: string | null
   maskedPhone?: string | null
@@ -96,6 +123,7 @@ export type HawkPage<T, S> = Page<T> & { summary?: S | null }
 export interface HawkQuery {
   page: number
   size: number
+  filters?: Record<string, string>
   keyword: string
   mode: Mode | ''
   signal: AbortSignal
@@ -111,11 +139,18 @@ async function list<T, S = never>(
 }
 
 export const listHawkClubs = (q: HawkQuery) =>
-  list<HawkClub, ClubSummary>('clubs', q, { keyword: q.keyword })
+  list<HawkClub, ClubSummary>('clubs', q, { keyword: q.keyword, ...q.filters })
 export const listHawkDevices = (q: HawkQuery, clubId: string) =>
   list<HawkDevice>('devices', q, { clubId, keyword: q.keyword })
 export const listHawkUsers = (q: HawkQuery) =>
-  list<HawkUser, UserSummary>('users', q, { keyword: q.keyword })
+  list<HawkUser, UserSummary>('users', q, { keyword: q.keyword, ...q.filters })
+export const listHawkPlayers = (q: HawkQuery, clubId: string, deviceId: string) =>
+  list<Player>('players', q, { clubId, deviceId })
+export const listRenewals = (q: HawkQuery, clubId: string, deviceId: string) =>
+  list<Pick<HawkDevice, 'startDate' | 'endDate'>>('renewals', q, { clubId, deviceId })
+export const listStatusEvents = (q: HawkQuery, clubId: string, deviceId: string) =>
+  list<StatusEvent>('status-events', q, { clubId, deviceId })
+
 export function listHawkActivities(q: HawkQuery, scope: ActivityScope) {
   const { mode } = q
   return list<Activity>('activities', q, 'userId' in scope
@@ -123,8 +158,8 @@ export function listHawkActivities(q: HawkQuery, scope: ActivityScope) {
     : { clubId: scope.clubId, deviceId: scope.deviceId, mode })
 }
 
-export async function exportHawk(kind: 'clubs' | 'users', keyword: string, signal: AbortSignal) {
-  const params = query({ keyword })
+export async function exportHawk(kind: 'clubs' | 'users', keyword: string, signal: AbortSignal, filters = {}) {
+  const params = query({ keyword, ...filters })
   const response = await request(base + kind + '/export' + (params ? '?' + params : ''), { signal })
   if (response.headers.get('Content-Type')?.split(';')[0].trim().toLowerCase() !== 'text/csv') {
     throw new Error('未收到 CSV 文件，请稍后重试')
@@ -147,6 +182,11 @@ export function duration(seconds?: number | null) {
   if (seconds == null || !Number.isSafeInteger(seconds) || seconds < 0) return '—'
   return [Math.floor(seconds / 3600), Math.floor(seconds / 60) % 60, seconds % 60]
     .map(value => String(value).padStart(2, '0')).join(':')
+}
+
+export function playedTime(row: Played) {
+  const value = duration(row.playedSeconds)
+  return row.missingDurationCount ? value + '（缺 ' + row.missingDurationCount + ' 条）' : value
 }
 
 export function deviceStatus(status?: number | null) {
