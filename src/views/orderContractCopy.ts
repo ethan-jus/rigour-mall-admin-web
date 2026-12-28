@@ -2,6 +2,14 @@ import { formatCatalogTime } from '../api/catalogTime.ts'
 import { formatOrderAmount, safeFileUrl, statusText, type OrderLabels } from '../api/orderDisplay.ts'
 import type { OrderContract } from '../api/orderSettings.ts'
 
+// 仅对服务端明确列出的历史缺值作展示标记。已冻结正文及其它字面文本原样保留。
+export function readableContractBody(contract: OrderContract) {
+  const missing = new Set(contract.unresolvedVariables ?? [])
+  const text = contract.content ?? ''
+  return missing.size ? text.replace(/[{][{]([^{}]+)[}][}]/g, (token, key: string) =>
+    missing.has(key) ? '【' + key + '未留存】' : token) : text
+}
+
 /** 仅签署原件可作签名核验依据。文件已登记但暂时无法签发链接时，保留其登记事实。 */
 export function signedOriginal(contract: OrderContract) {
   if (contract.status !== 'SIGNED') return { url: '', message: '尚未提供签署原件' }
@@ -82,9 +90,10 @@ h1{break-after:avoid}footer{margin-top:2em;border-top:1px solid #ddd;padding-top
 @media print{body{padding:0}}
 </style></head><body>
 <h1>${title}</h1><p>订单合同留存副本，仅供查阅。签名及电子章请以签署原件为准。</p>
+${contract.unresolvedVariables?.length ? '<p>正文为关联历史模板参考，缺失信息已标注。</p>' : ''}
 <dl>${fields}</dl>
 <p>甲方（采购方）　${partyA}</p><p>乙方（供货方）　${partyB}</p>
-<article>${escape(contract.content)}</article>
+<article>${escape(readableContractBody(contract))}</article>
 <footer>甲方签署人　${signer}<br>甲方手写签名　${signatureEvidence(contract)}。签名及电子章请核对签署原件。</footer>
 </body></html>`
 }

@@ -1446,20 +1446,22 @@ test('章待校验或换图失败禁止确认及生效，撤销、重选、切�
   assert.deepEqual(requests, ['GET'])
 })
 
-test('点击原件时按本单重新授权，仅打开同版同文件，切单、撤权、缺档和串单均关闭预览', async t => {
+test('点击原件时按本单重新授权，仅下载同版同文件，切单、撤权、缺档和串单均不下载', async t => {
   const stored = { orderNo: 'DD1', contractNo: 'HT1', templateCode: 'CT15', versionNo: 2, status: 'SIGNED',
     sealUnavailable: true, contractFile: { file_key: 'one.pdf', url: 'https://example.invalid/one.pdf?expired' } }
   let next = stored
   t.mock.method(globalThis, 'fetch', async () => Response.json(await next))
   const opened = []
-  const tabs = []
-  const previous = globalThis.window
-  t.after(() => { if (previous) globalThis.window = previous; else delete globalThis.window })
-  globalThis.window = { open() {
-    const tab = { document: { createElement: () => ({}), head: { append() {} } }, location: { replace: u => opened.push(u) },
-      closed: false, close() { this.closed = true } }
-    tabs.push(tab)
-    return tab
+  const previous = globalThis.document
+  t.after(() => { if (previous) globalThis.document = previous; else delete globalThis.document })
+  globalThis.document = { createElement(tag) {
+    assert.equal(tag, 'a')
+    return { click() {
+      assert.equal(this.referrerPolicy, 'no-referrer')
+      assert.equal(this.download, 'HT1.pdf')
+      assert.equal(this.target, undefined)
+      opened.push(this.href)
+    } }
   } }
   const { state, inputs, session } = await dialog(t, 'OrderContractDialog', { orderNo: 'DD1', labels: {} }, { ...templateAccess })
   await setImmediate()
@@ -1472,7 +1474,7 @@ test('点击原件时按本单重新授权，仅打开同版同文件，切单�
     { contractFile: null }, { contractFile: { ...fresh.contractFile, file_key: 'other.pdf' } }]) {
     next = { ...fresh, ...invalid }
     await state.openOriginal()
-    assert.ok(tabs.at(-1).closed)
+    assert.deepEqual(opened, [fresh.contractFile.url])
   }
   for (const revoke of [true, false]) {
     const slow = Promise.withResolvers()
@@ -1483,7 +1485,7 @@ test('点击原件时按本单重新授权，仅打开同版同文件，切单�
     await nextTick()
     slow.resolve(stored)
     await pending
-    assert.ok(tabs.at(-1).closed)
+    assert.deepEqual(opened, [fresh.contractFile.url])
     session.staff.value.permissions = { ...templateAccess }
     await nextTick()
   }
