@@ -2,7 +2,7 @@
 import { computed, ref } from 'vue'
 import {
   activityResult, activityResultRows, activitySummary, duration, hawkTime, listHawkActivities,
-  modeLabel, modes, type Activity, type HawkQuery, type HawkUser,
+  modeLabel, modes, playedTime, type Activity, type HawkQuery, type HawkUser,
 } from '../api/hawk'
 import EditorDialog from './EditorDialog.vue'
 import HawkTable from './HawkTable.vue'
@@ -10,12 +10,12 @@ import HawkTable from './HawkTable.vue'
 type Mode = Exclude<HawkQuery['mode'], ''>
 const props = defineProps<{ user: HawkUser }>()
 defineEmits<{ close: [] }>()
-const activeMode = ref<Mode>('AI')
+const activeMode = ref<Mode>()
 const selected = ref<Activity>()
 const count = (mode: typeof modes[number]) => props.user[mode.count] ?? '—'
 const selectedRows = computed(() => selected.value ? activityResultRows(selected.value) : [])
 
-function switchMode(mode: Mode) {
+function switchMode(mode?: Mode) {
   if (activeMode.value === mode) return
   activeMode.value = mode
   selected.value = undefined
@@ -25,14 +25,27 @@ function switchMode(mode: Mode) {
 <template>
   <EditorDialog
     size="xl" eyebrow="鹰眼设备 · 用户详情" :title="user.userName || user.maskedPhone || '台球用户'"
-    description="按北京时间统计已结束活动。扫码登录、实时使用状态与使用会话台球侧暂无数据，本页不展示。" @close="$emit('close')"
+    description="按北京时间统计已结束活动。打球时长仅累计有记录的活动。" @close="$emit('close')"
   >
-    <section class="panel">
+    <nav class="tabs hawk-tabs" role="tablist" aria-label="模式记录">
+      <button type="button" class="tab" :class="{ 'is-active': !activeMode }" role="tab"
+        :aria-selected="!activeMode" @click="switchMode()">基本概览</button>
+      <button
+        v-for="m in modes" :key="m.code" type="button" role="tab" class="tab"
+        :aria-selected="activeMode === m.code" :class="{ 'is-active': activeMode === m.code }"
+        @click="switchMode(m.code)"
+      >
+        {{ m.label }}<span class="tab-count">{{ count(m) }}</span>
+      </button>
+    </nav>
+
+    <section v-if="!activeMode" class="panel">
       <div class="panel-heading"><div><h2>基本概览</h2></div></div>
       <dl class="detail-kv cols-3 hawk-detail">
         <div><dt>用户名称</dt><dd>{{ user.userName || '—' }}</dd></div>
         <div><dt>手机号</dt><dd>{{ user.maskedPhone || '—' }}</dd></div>
         <div><dt>用户 ID</dt><dd>{{ user.userId }}</dd></div>
+        <div><dt>累计打球时长</dt><dd>{{ playedTime(user) }}</dd></div>
         <div><dt>最近活动时间</dt><dd>{{ hawkTime(user.latestActivityAt) }}</dd></div>
         <div><dt>最近活动俱乐部</dt><dd>{{ user.latestClubName || '—' }}</dd></div>
         <div>
@@ -43,7 +56,7 @@ function switchMode(mode: Mode) {
           </dd>
         </div>
       </dl>
-      <div class="panel-heading"><div><h2>七种模式使用次数</h2><p>按已结束活动计次；点数字或下方页签查看对应明细</p></div></div>
+      <div class="panel-heading"><div><h2>七种模式使用次数</h2><p>按已结束活动计次；点数字或上方页签查看对应明细</p></div></div>
       <div class="hawk-counts">
         <button
           v-for="m in modes" :key="m.code" type="button" class="hawk-count"
@@ -54,16 +67,6 @@ function switchMode(mode: Mode) {
         </button>
       </div>
     </section>
-
-    <nav class="tabs hawk-tabs" role="tablist" aria-label="模式记录">
-      <button
-        v-for="m in modes" :key="m.code" type="button" role="tab" class="tab"
-        :aria-selected="activeMode === m.code" :class="{ 'is-active': activeMode === m.code }"
-        @click="switchMode(m.code)"
-      >
-        {{ m.label }}<span class="tab-count">{{ count(m) }}</span>
-      </button>
-    </nav>
 
     <section v-if="selected" class="panel hawk-record">
       <div class="panel-heading">
@@ -94,7 +97,7 @@ function switchMode(mode: Mode) {
     </section>
 
     <HawkTable
-      :key="activeMode" :title="modeLabel(activeMode) + '历史'" :fixed-mode="activeMode"
+      v-if="activeMode" :key="activeMode" :title="modeLabel(activeMode) + '历史'" :fixed-mode="activeMode"
       :load="q => listHawkActivities(q, { userId: user.userId })"
     >
       <template #columns>
