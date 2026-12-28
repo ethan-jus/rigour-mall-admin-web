@@ -7,7 +7,7 @@ import {
 } from '../src/api/warehouses.ts'
 import {
   activityLabel, adjustLot, applicable, downloadReceiptTemplate, duplicateReceiptRows, exportChecklist, exportPending, getInventory, getLotSource, inventoryRows,
-  currentPrice, inventoryTotals, listFulfillmentTasks, needsVerification, pendingLines, pendingTaskCount, pendingTotal,
+  currentPrice, inventoryTotals, receiptSummary, listFulfillmentTasks, needsVerification, pendingLines, pendingTaskCount, pendingTotal,
   previewReceipt, printableChecklist, quantityLabel, receiptLines, receiptQty, receiveStock, sendTransfer, shipTask, signTransfer,
   sourceNames, taskTarget, visibleStock,
 } from '../src/api/inventory.ts'
@@ -22,9 +22,9 @@ test('有效签收明细显示实签件数，兼容旧接口并避免累加未�
     { status: 'PENDING', signedQty: 8 }, { status: 'RETURNED', qty: 1 }]
   const data = { lots: [], balances: [{ availableQty: 1, reservedQty: 2 }], activities }
   assert.deepEqual(inventoryTotals(data), { stored: 3, sold: 6, returned: 1, total: 13 })
-  assert.deepEqual(inventoryRows(data).map(r => r.status), ['已实签', '已实签', '待出库', '已售后'])
+  assert.deepEqual(inventoryRows(data).map(r => r.status), ['已签收', '已签收', '待出库', '已售后'])
   assert.equal(visibleStock(inventoryRows(data), 'SHIPPED').length, 0)
-  assert.equal(activityLabel(record), '已实签')
+  assert.equal(activityLabel(record), '已签收')
   assert.equal(needsVerification(record), false)
   assert.equal(applicable(record), true)
   assert.deepEqual(taskTarget(record), { shipmentNo: 'PS1' })
@@ -68,9 +68,9 @@ test('库存明细保留同任务同规格的实购和赠品，需求和累计�
     ],
   }
   const rows = inventoryRows(data)
-  assert.deepEqual(rows.map(r => r.qty), [2, 6, 1, 1, null, null])
+  assert.deepEqual(rows.map(r => r.qty), [2, 6, 1, 1, null])
   assert.equal(pendingTaskCount(rows), 2)
-  assert.deepEqual(rows.slice(1).map(r => quantityLabel(r.activity)), ['需求', '需求', '实发', '需求', ''])
+  assert.deepEqual(rows.slice(1).map(r => quantityLabel(r.activity)), ['需求', '需求', '实发', '需求'])
   assert.deepEqual(rows.slice(1, 3).map(r => r.activity.itemKind), ['SALE', 'GIFT'])
   assert.deepEqual(inventoryTotals(data), { stored: 5, sold: 0, returned: 0, total: 6 })
 })
@@ -376,7 +376,7 @@ test('库存和业务状态分开显示，发票、售后及单据级记录不�
   }
   assert.deepEqual(inventoryTotals(data), { stored: 16, sold: undefined, returned: 1, total: 23 })
   assert.deepEqual(inventoryRows(data).map((r) => r.status),
-    ['在库', '已出清', '待出库', '待出库', '待核实', '申请发票', '待售后', '已售后'])
+    ['在库', '已出清', '待出库', '待签收', '待签收', '待售后', '已售后'])
 })
 
 test('缺少实签依据时只计一次发货量，兼容旧接口根据物流推断的签收', async (t) => {
@@ -390,7 +390,8 @@ test('缺少实签依据时只计一次发货量，兼容旧接口根据物流�
     fetch.mock.restore()
     assert.deepEqual(inventoryTotals(data), { stored: 16, sold: undefined, returned: 1, total: 28 })
     const [row] = inventoryRows(data)
-    assert.equal(row.status, '待核实')
+    assert.equal(row.status, '待签收')
+    assert.equal(activityLabel(row.activity), '待核实')
     assert.equal(row.qty, 10)
     assert.equal(needsVerification(row.activity), true)
   }
@@ -444,4 +445,15 @@ test('调拨验收只传本次办理行，未到部分继续待收，破损、�
   assert.deepEqual(calls[0], [base + '/transfers/55/receipts', {
     requestKey: 'short-id', version: 4, items: [short], photoKeys: ['proof-id'],
   }])
+})
+
+test('实签数量仅汇总有依据的件数，旧配送行单独按记录计数', () => {
+  const activities = [
+    { status: 'SIGNED', qty: 8, signedQty: 6 },
+    { status: 'SIGNED', qty: 3 },
+    { status: 'UNVERIFIED', qty: 2, signedQty: 3 },
+    { status: 'SHIPPED', qty: 5 },
+  ]
+  assert.deepEqual(receiptSummary(activities), { verified: 6, unverified: 2 })
+  assert.equal(inventoryTotals({ balances: [], activities }).sold, undefined)
 })

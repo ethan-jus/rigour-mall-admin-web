@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { ref, shallowRef } from 'vue'
 import { exportLedger } from '../src/api/inventory.ts'
-import { useWarehouseList } from '../src/views/warehouseList.ts'
+import { tabs, useWarehouseList } from '../src/views/warehouseList.ts'
 
 function setup() {
   const balance = { availableQty: 0, reservedQty: 6, inTransitQty: 2, safetyStockQty: 5 }
@@ -70,15 +70,20 @@ test('上海日期含全天边界，在途包含采购，流水与导出参数�
   assert.equal(total.value, 3)
 })
 
-test('明细缺货、占用以本仓任务行为准，发票单据不受上个规格限制', () => {
+test('明细缺货、占用以本仓任务行为准，旧发票单据不再进入仓库', () => {
   const { filters, go, total, count, tab, selected, size, page } = setup()
+  assert.ok(!tabs.includes('申请发票'))
+  assert.equal(count('全部'), 4)
+  filters.keyword = 'FP1'
+  assert.equal(total.value, 0)
+  filters.keyword = ''
   filters.phase = 'shortage'
   assert.equal(count('待出库'), 2)
   assert.equal(total.value, 2)
   go('库存明细', { skuId: '01', phase: 'reserved' })
   assert.equal(count('待出库'), 1)
   filters.category = 'C'
-  tab.value = '申请发票'
+  tab.value = '待出库'
   assert.equal(total.value, 1)
   selected.value = ['a']
   page.value = 2
@@ -128,7 +133,7 @@ test('同仓撤销释放后历史占用流水不再指向不可访问的任务�
 })
 
 test('各状态徽标预告点击后的实际行数，排除即将清除的阶段或商品条件', () => {
-  for (const name of ['在库', '待入库', '申请发票', '待出库', '全部']) {
+  for (const name of ['在库', '待入库', '待出库', '全部']) {
     const { data, tab, count, total, filters } = setup()
     const item = { skuId: '01', shippedQty: 3, qualifiedQty: 0, rejectedQty: 0, damagedQty: 0, shortQty: 0 }
     data.value = { ...data.value, transfers: [{ toWarehouseId: 'W1', items: [item] }] }
@@ -137,10 +142,6 @@ test('各状态徽标预告点击后的实际行数，排除即将清除的阶�
     tab.value = name
     assert.equal(total.value, 1, name)
     assert.equal(expected, total.value, name)
-    if (name === '申请发票') {
-      filters.keyword = '不匹配的申请号'
-      assert.equal(count(name), 0)
-    }
   }
 })
 
@@ -153,10 +154,10 @@ test('动态仓库各标签独立保存条件和位置，精确跳转、返回�
   first.size.value = 10
   first.page.value = 6
   first.selected.value = ['L50']
-  first.tab.value = '申请发票'
+  first.tab.value = '待出库'
   assert.deepEqual(first.selected.value, [])
   assert.equal(first.filters.keyword, '')
-  first.filters.keyword = 'FP1'
+  first.filters.keyword = 'CK1'
   first.size.value = 50
   assert.equal(first.count('全部'), 67)
   first.tab.value = '全部'
@@ -175,8 +176,8 @@ test('动态仓库各标签独立保存条件和位置，精确跳转、返回�
   next.back()
   assert.equal(next.page.value, 3)
   assert.equal(next.filters.keyword, '毛巾')
-  next.tab.value = '申请发票'
-  assert.equal(next.filters.keyword, 'FP1')
+  next.tab.value = '待出库'
+  assert.equal(next.filters.keyword, 'CK1')
   assert.equal(next.size.value, 50)
   next.switchView('库存流水')
   assert.equal(next.filters.keyword, '旧关键字')
@@ -218,8 +219,8 @@ test('规格追溯中各状态独立记页，跨路由恢复和徽标不读取�
   first.size.value = 10
   first.page.value = 2
   assert.equal(first.count('全部'), 1)
-  first.tab.value = '申请发票'
-  assert.equal(first.filters.skuId, '')
+  first.tab.value = '已签收'
+  assert.equal(first.filters.skuId, '01')
   assert.equal(first.count('待出库'), 1)
   const next = setup()
   next.data.value = first.data.value
@@ -234,4 +235,27 @@ test('规格追溯中各状态独立记页，跨路由恢复和徽标不读取�
   assert.equal(next.filters.keyword, '普通标签')
   next.tab.value = '在库'
   assert.equal(next.filters.keyword, '旧批次')
+})
+
+test('待出库不含配送，待签收可筛未核实行，有实签依据的配送只计入已签收', () => {
+  const { data, tab, stock, filters, count } = setup()
+  data.value = { ...data.value, lots: [], activities: [
+    { no: 'CK', status: 'PENDING' },
+    { no: 'PS1', status: 'SHIPPED' },
+    { no: 'PS2', status: 'UNVERIFIED' },
+    { no: 'PS3', status: 'SIGNED', signedQty: 1, qty: 1 },
+  ] }
+  assert.deepEqual(tabs.map(count), [4, 0, 0, 1, 2, 1, 0, 0])
+  filters.phase = 'SHIPPED'
+  tab.value = '待出库'
+  assert.deepEqual(stock.value.map(r => r.activity.no), ['CK'])
+  tab.value = '待签收'
+  assert.deepEqual(stock.value.map(r => r.activity.no), ['PS1', 'PS2'])
+  filters.phase = 'unverified'
+  assert.equal(count('待签收'), 1)
+  assert.equal(stock.value[0].activity.no, 'PS2')
+  tab.value = '已签收'
+  assert.equal(stock.value[0].activity.no, 'PS3')
+  tab.value = '待签收'
+  assert.equal(filters.phase, 'unverified')
 })

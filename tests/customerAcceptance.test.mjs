@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { ApiError, setAccessToken } from '../src/api/http.ts'
 import { acceptTask } from '../src/api/inventory.ts'
-import { acceptanceBody, acceptanceDraft, canRegister } from '../src/views/customerAcceptance.ts'
+import { acceptAll, acceptanceBody, acceptanceDraft, canRegister } from '../src/views/customerAcceptance.ts'
 import { shortageLabel, statuses } from '../src/views/stockPlan.ts'
 
 const lineId = '9007199254740995'
@@ -99,4 +99,19 @@ test('仓储撤销不等于备齐或交易取消，待审停止和已批保留�
   for (const status of ['CLOSED', 'APPROVED']) {
     assert.equal(shortageLabel({ sourceCancelled: true, status, sourceShortageQty: null }), '原单履约已撤销')
   }
+})
+
+test('全部签收按实际发货填入所有页实购和赠品，保留已有拒收与凭证，禁止替已签任务填数', () => {
+  const batch = { ...task, lines: Array.from({ length: 26 }, (_, i) => ({ ...task.lines[i % 2], lineId: String(i) })) }
+  const form = { ...draft, ...acceptanceDraft(batch), localTime: draft.localTime, proofKeys: draft.proofKeys }
+  acceptAll(batch, form)
+  assert.deepEqual(form.quantities[24], { acceptedQty: 60, rejectedQty: 0 })
+  assert.deepEqual(form.quantities[25], { acceptedQty: 1, rejectedQty: 0 })
+  assert.equal(acceptanceBody(batch, form, 'key', now).lines.length, 26)
+  form.quantities[25] = { acceptedQty: 0, rejectedQty: 1 }
+  acceptAll(batch, form)
+  assert.equal(form.quantities[25].rejectedQty, 1)
+  const initial = acceptanceDraft(task)
+  acceptAll({ ...task, acceptanceNo: 'QS' }, initial)
+  assert.equal(initial.quantities[0].acceptedQty, '')
 })

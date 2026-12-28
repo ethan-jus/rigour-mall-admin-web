@@ -8,7 +8,7 @@ import { formatOrderAmount, safeFileUrl } from '../api/orderDisplay'
 import type { OrderDetail } from '../api/orders'
 import type { Sku } from '../api/supply'
 import {
-  actionLabels, actionableLines, lineProgress, options, qualities, saleDetail, saleStatuses, saleTypes, settlementStatuses,
+  actionLabels, actionableLines, lineProgress, options, saleDetail, saleStatuses, saleTypes, settlementStatuses,
   submitSale, uploadPhoto, type Action, type Detail, type Goods, type SaleTarget, type SaleType,
 } from '../api/afterSale'
 import AfterSaleGoods from './AfterSaleGoods.vue'
@@ -44,7 +44,7 @@ const remark = ref('')
 const approve = ref(true)
 const selectedId = ref('')
 const quantity = ref<number | ''>(1)
-const quality = ref('QUALIFIED')
+const checked = ref(false)
 const mode = ref('EXPRESS')
 const carrier = ref('')
 const trackingNo = ref('')
@@ -53,10 +53,10 @@ const lines = computed(() => detail.value ? actionableLines(target, detail.value
 const line = computed(() => lines.value.find(i => i.itemId === selectedId.value))
 const goods = computed(() => candidates.value.find(i => i.receiptId === selectedId.value))
 const maximum = computed(() => line.value ? line.value.approved - line.value.received : goods.value?.available ?? 0)
-const difference = computed(() => checking && (quality.value !== 'QUALIFIED' ||
-  typeof quantity.value === 'number' && quantity.value < maximum.value))
+const canCheck = computed(() => line.value?.progress === 'WAITING' && line.value.received === 0 &&
+  Number.isInteger(line.value.approved) && line.value.approved > 0)
 const requiresPhoto = computed(() => shipping || (returning && mode.value === 'EXPRESS'))
-const requiresNote = computed(() => receiving || difference.value || !approve.value || mode.value === 'PICKUP')
+const requiresNote = computed(() => receiving || !approve.value || mode.value === 'PICKUP')
 const editable = computed(() => !expired.value && (applying ? !!goods.value :
   action !== 'DETAIL' && (!props.permitted || props.permitted.includes(action)) &&
   detail.value?.allowedActions?.includes(action) && (!perLine(action) || !!line.value?.goods)))
@@ -80,11 +80,11 @@ const rows = computed(() => {
   const focused = items.find(item => item.itemId === target.itemId)
   return focused ? [focused, ...items.filter(item => item !== focused)] : items
 })
-const noteLabel = computed(() => applying ? '问题描述' : difference.value ? '差异说明' : !approve.value ? '驳回原因' :
+const noteLabel = computed(() => applying ? '问题描述' : !approve.value ? '驳回原因' :
   receiving ? '签收依据' : mode.value === 'PICKUP' ? '交接情况' : reviewing ? '审核意见' : '办理备注')
 const photoLabel = applying ? '问题照片' : shipping ? '新商品照片' : returning ? '退回凭证' : '核收凭证'
 const submitLabels = {
-  APPLY: '提交售后申请', REVIEW: '审核通过', RETURN_SHIP: '确认退回登记', WAREHOUSE_CHECK: '确认核收',
+  APPLY: '提交售后申请', REVIEW: '审核通过', RETURN_SHIP: '确认退回登记', WAREHOUSE_CHECK: '确认退货入库',
   RESERVE: '确认重新预占', EXCHANGE_SHIP: '确认补发出库', EXCHANGE_RECEIPT: '确认换货签收',
   CLOSE: '确认结案', SETTLE: '确认重新清算', DETAIL: '',
 }
@@ -96,7 +96,7 @@ const guidance = computed(() => {
     case 'REVIEW': return approve.value ? '审核针对整张售后单。通过后可登记退回。' : '驳回后本次申请结束，请写明原因。'
     case 'RETURN_SHIP': return '按实际交接方式登记。提交后由各仓核对退回商品。'
     case 'WAREHOUSE_CHECK':
-      if (difference.value) return '本次仅记录差异，暂不入库、清算或补发。提交前请核对数量与原因。'
+      if (!canCheck.value) return '核收数量或进度异常，请关闭并刷新核对。'
       return detail.value?.type === 'EXCHANGE'
         ? '足量合格后自动入库，并从其他可用批次预占同规格商品。库存不足时转为待补货。'
         : '足量合格后自动入库。各仓全部核收后，系统将尝试原路退款或冲减未收账期。'
@@ -127,7 +127,7 @@ onBeforeUnmount(() => {
 })
 
 // 快捷原因、退回方式和审核切换由程序修改值或必填条件，不会触发原控件的 input 事件。
-watch([reason, requiresNote, quality, selectedId], () => {
+watch([reason, requiresNote, selectedId], () => {
   for (const field of form.value?.querySelectorAll('[aria-invalid="true"]') ?? []) {
     if (field instanceof HTMLInputElement || field instanceof HTMLTextAreaElement) {
       if (!field.required || field.readOnly || field.value.trim()) clearRequired(field)
@@ -137,8 +137,8 @@ watch([reason, requiresNote, quality, selectedId], () => {
 
 watch(selectedId, () => {
   clearPhotos()
-  quality.value = 'QUALIFIED'
-  quantity.value = checking ? '' : 1
+  checked.value = false
+  quantity.value = 1
   mode.value = 'EXPRESS'
   remark.value = carrier.value = trackingNo.value = error.value = ''
 }, { flush: 'sync' })
@@ -231,12 +231,9 @@ function payload() {
   const fileIds = photos.value.map(p => p.id)
   const note = remark.value.trim()
   if (requiresPhoto.value && !fileIds.length) throw new Error('请上传' + photoLabel)
-  if (applying || checking) {
-    const refused = checking && quality.value === 'REJECTED'
-    if (quantity.value === '' || !Number.isInteger(quantity.value) ||
-      (refused ? quantity.value !== 0 : quantity.value < 1 || quantity.value > maximum.value)) {
-      throw new Error(refused ? '拒收时实收须为 0 件' : '请填写 1 至 ' + maximum.value + ' 之间的整数件数')
-    }
+  if (applying && (quantity.value === '' || !Number.isInteger(quantity.value) ||
+    quantity.value < 1 || quantity.value > maximum.value)) {
+    throw new Error('请填写 1 至 ' + maximum.value + ' 之间的整数件数')
   }
   if (requiresNote.value && !note) throw new Error('请填写' + noteLabel.value)
   if (applying) {
@@ -252,7 +249,10 @@ function payload() {
   if (action === 'CLOSE') return common
   if (action === 'RESERVE') return { version, itemId }
   if (receiving) return { ...common, itemId }
-  if (checking) return { ...common, itemId, quality: quality.value, quantity: quantity.value, fileIds }
+  if (checking) {
+    if (!canCheck.value || !checked.value) throw new Error('请先核对退回商品是否足量合格')
+    return { ...common, itemId, quality: 'QUALIFIED', quantity: maximum.value, fileIds }
+  }
   if (mode.value === 'EXPRESS' && (!trackingNo.value.trim() || returning && !carrier.value.trim())) {
     throw new Error(returning ? '请填写承运方和退回运单号' : '请填写补发运单号')
   }
@@ -366,17 +366,12 @@ async function submit() {
                   type="button" :aria-pressed="choice === reason" @click="reason = choice">{{ choice }}</button>
               </div>
             </template>
-            <template v-if="checking">
-              <label class="field">
-                <span>核收结果 <i>*</i></span>
-                <select v-model="quality" @change="quantity = quality === 'REJECTED' ? 0 : ''">
-                  <option v-for="(label, key) in qualities" :key="key" :value="key">{{ label }}</option>
-                </select>
-              </label>
-              <label class="field">
-                <span>本次实收 <i>*</i> <small>应收 {{ maximum }} 件</small></span>
-                <input v-model.number="quantity" type="number" :readonly="quality === 'REJECTED'"
-                  :min="quality === 'REJECTED' ? 0 : 1" :max="maximum" required placeholder="填写实收件数" />
+            <template v-if="checking && canCheck">
+              <strong class="wide">本次应收 {{ maximum }} 件</strong>
+              <p class="wide muted">如有短少、破损或拒收，请暂缓核收并线下联系销售。未收齐或数量有变时，请勿确认入库。</p>
+              <label class="wide">
+                <input v-model="checked" type="checkbox" required />
+                已清点 {{ maximum }} 件，数量一致且全部合格
               </label>
             </template>
             <template v-if="returning || shipping">
@@ -399,11 +394,11 @@ async function submit() {
                 </label>
               </template>
             </template>
-            <p v-if="!applying" class="wide guidance" :class="{ caution: difference || !approve }">{{ guidance }}</p>
+            <p v-if="!applying" class="wide guidance" :class="{ caution: !approve || (checking && !canCheck) }">{{ guidance }}</p>
             <label v-if="action !== 'RESERVE' && action !== 'SETTLE'" class="field wide">
               <span>{{ noteLabel }} <i v-if="requiresNote">*</i><small>{{ remark.length }} / 500</small></span>
               <textarea v-model="remark" rows="3" maxlength="500" :required="requiresNote"
-                :placeholder="receiving ? '记录实际签收时间及客户确认方式' : difference ? '说明差异数量、情况及处理经过' :
+                :placeholder="receiving ? '记录实际签收时间及客户确认方式' :
                   applying ? '补充客户遇到的问题、商品状况等' : '请填写' + noteLabel + (requiresNote ? '' : '（选填）')" />
             </label>
             <div v-if="applying || checking || returning || shipping" class="field wide">
@@ -434,8 +429,9 @@ async function submit() {
       </button>
       <button v-if="editable && reviewing" class="btn" :class="{ 'btn-danger': approve }" :disabled="busy"
         @click="approve = !approve; error = ''">{{ approve ? '驳回申请' : '返回审核' }}</button>
-      <button v-if="editable" class="btn" :class="approve ? 'btn-primary' : 'btn-danger'" form="sale-action" :disabled="busy">
-        {{ !approve ? '确认驳回' : difference ? '确认记录差异' : submitLabels[action] }}
+      <button v-if="editable" class="btn" :class="approve ? 'btn-primary' : 'btn-danger'" form="sale-action"
+        :disabled="busy || (checking && (!checked || !canCheck))">
+        {{ !approve ? '确认驳回' : checking && detail?.type === 'EXCHANGE' ? '确认换货收货' : submitLabels[action] }}
       </button>
     </template>
   </EditorDialog>

@@ -29,7 +29,7 @@ const load = () => run(async () => { source.value = await getLotSource(warehouse
 onMounted(load)
 </script>
 <template>
-  <EditorDialog class="lot-detail supply-dialog" title="库存商品详情" :eyebrow="'STOCK DETAIL · ' + lot.id" @close="$emit('close')">
+  <EditorDialog v-if="!logistics && !planOpen" class="lot-detail supply-dialog" title="库存商品详情" :eyebrow="'STOCK DETAIL · ' + lot.id" @close="$emit('close')">
     <div class="form-stack">
       <div class="button-row">
         <StockSku :id="lot.skuId" :sku="sku" photo detail />
@@ -103,7 +103,7 @@ onMounted(load)
       <div class="form-actions">
         <button class="btn" @click="$emit('close')">关闭</button>
         <button v-if="warehouse.actions.includes('warehouseDetail.adjust')" class="btn btn-soft" @click="$emit('action', true)">库存更正</button>
-        <button v-if="movable && warehouse.actions.includes('warehouseDetail.transfer')" class="btn btn-primary" @click="$emit('action', false)">调拨转出</button>
+        <button v-if="movable && warehouse.actions.includes('warehouseDetail.transfer')" class="btn btn-primary" @click="$emit('action', false)">调拨出库</button>
       </div>
     </div>
   </EditorDialog>
