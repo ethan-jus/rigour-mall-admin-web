@@ -253,3 +253,35 @@ export function activitySummary(item: Activity) {
   const rows = activityResultRows(item)
   return rows.length ? rows.slice(0, 2).map(row => `${row.label}：${row.value}`).join(' / ') : '—'
 }
+
+export interface RenewalLine {
+  deviceId: number
+  name: string
+  sn: string
+  months: number
+  originalEnd: string
+  newEnd: string
+  amount: number
+}
+
+export interface RenewalRecord {
+  clubId: number
+  clubName: string
+  orderNo: string
+  orderSource: 'MALL_MINI' | 'BILLIARDS_MINI'
+  payStatus: 'UNPAID' | 'PAID' | 'CLOSED'
+  fulfillStatus: 'PENDING' | 'SUCCESS' | 'ERROR'
+  deviceCount: number
+  totalAmount: number
+  createdAt: string
+  paidAt?: string
+  fulfilledAt?: string
+  errorCode?: string
+  lines?: RenewalLine[]
+}
+
+export async function listHawkRenewals(filters: Record<string, string>, pageNum: number, signal: AbortSignal) {
+  const params = query({ ...filters, pageNum, pageSize: 20 })
+  const response = await request(base + 'renewal-orders?' + params, { signal })
+  return await response.json() as { items: RenewalRecord[]; total: number }
+}

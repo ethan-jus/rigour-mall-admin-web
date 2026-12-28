@@ -9,8 +9,14 @@ import EditorDialog from '../components/EditorDialog.vue'
 import PageTitle from '../components/PageTitle.vue'
 import StatStrip from '../components/StatStrip.vue'
 import HawkActivities from '../components/HawkActivities.vue'
+import HawkRenewals from '../components/HawkRenewals.vue'
 import HawkTable from '../components/HawkTable.vue'
 
+const renewalClub = ref<HawkClub>()
+const canReadRenewals = computed(() => hasGlobalPermission('hawkClubs.renewals'))
+watch(canReadRenewals, allowed => {
+  if (!allowed) renewalClub.value = undefined
+})
 const club = ref<HawkClub>()
 const device = ref<HawkDevice>()
 const canReadActivity = computed(() => hasGlobalPermission('hawkUsers'))
@@ -60,10 +66,14 @@ const stats = (s?: ClubSummary | null) => [
           <td>{{ item.unknownOwnershipCount ?? '—' }}</td>
           <td class="op-cell">
             <button class="link-btn" @click="club = item">查看设备</button>
+            <button v-if="canReadRenewals" class="link-btn" @click="renewalClub = item">续约记录</button>
           </td>
         </tr>
       </template>
     </HawkTable>
+    <HawkRenewals
+      v-if="canReadRenewals && renewalClub" :club="renewalClub" @close="renewalClub = undefined"
+    />
     <EditorDialog
       v-if="club" size="xl" eyebrow="鹰眼设备 · 当前设备" :title="club.clubName || '台球俱乐部'"
       description="在线时长为设备累计上报值，按时、分、秒显示。心跳和在线状态无法确定实际开关机时间。"

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import {
   activityResult, cooperation, deviceStatus, duration, exportHawk, hawkTime, listHawkActivities,
-  listHawkClubs, listHawkDevices, listHawkUsers, modes,
+  listHawkClubs, listHawkDevices, listHawkRenewals, listHawkUsers, modes,
 } from '../src/api/hawk.ts'
 import { setAccessToken } from '../src/api/http.ts'
 
@@ -99,4 +99,21 @@ test('用户详情按模式整理台球侧实际提供的结果字段', async ()
   ])
   assert.deepEqual(activityResultRows({ recordId: '4', mode: 'ENDGAME' }), [])
   assert.equal(activitySummary({ recordId: '4', mode: 'ENDGAME' }), '—')
+})
+
+test('续约查询保留俱乐部、来源和分页，明细按完整订单号重新读取', async t => {
+  const calls = []
+  t.mock.method(globalThis, 'fetch', async (path, init) => {
+    assert.equal(init.signal, q.signal)
+    assert.equal(init.method ?? 'GET', 'GET')
+    calls.push(path)
+    return Response.json({ items: [], total: 0 })
+  })
+  const orderNo = 'DR' + 'a'.repeat(30)
+  await listHawkRenewals({ clubId: '12', orderSource: 'MALL_MINI', sn: '' }, 2, q.signal)
+  await listHawkRenewals({ clubId: '12', orderNo }, 1, q.signal)
+  assert.deepEqual(calls, [
+    '/api/admin/v1/hawk/renewal-orders?clubId=12&orderSource=MALL_MINI&pageNum=2&pageSize=20',
+    '/api/admin/v1/hawk/renewal-orders?clubId=12&orderNo=' + orderNo + '&pageNum=1&pageSize=20',
+  ])
 })
