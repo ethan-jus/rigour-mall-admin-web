@@ -12,6 +12,10 @@ import HawkDeviceDetail from '../components/HawkDeviceDetail.vue'
 import HawkRenewals from '../components/HawkRenewals.vue'
 import HawkTable from '../components/HawkTable.vue'
 
+function region({ province, city }: HawkClub) {
+  return [province, city === province ? null : city].filter(Boolean).join(' · ') || '—'
+}
+
 const renewalClub = ref<HawkClub>()
 const canReadRenewals = computed(() => hasGlobalPermission('hawkClubs.renewals'))
 watch(canReadRenewals, allowed => {
@@ -58,11 +62,11 @@ const stats = (s?: ClubSummary | null) => [
       <template #rows="{ items, offset }">
         <tr v-for="(item, index) in items" :key="item.clubId">
           <td>{{ offset + index + 1 }}</td>
-          <td>
+          <td class="hawk-name">
             <strong>{{ item.clubName || '—' }}</strong>
             <span class="cell-sub">ID {{ item.clubId }}</span>
           </td>
-          <td>{{ [item.province, item.city].filter(Boolean).join(' · ') || '—' }}</td>
+          <td>{{ region(item) }}</td>
           <td>{{ item.deviceCount ?? '—' }}</td>
           <td>{{ item.onlineCount ?? '—' }}</td>
           <td>{{ item.offlineCount ?? '—' }}</td>
@@ -90,7 +94,7 @@ const stats = (s?: ClubSummary | null) => [
       <section class="panel">
         <div class="panel-heading"><h2>俱乐部概览</h2></div>
         <dl class="detail-kv cols-3 club-overview">
-          <div><dt>地区</dt><dd>{{ [club.province, club.city].filter(Boolean).join(' · ') || '—' }}</dd></div>
+          <div><dt>地区</dt><dd>{{ region(club) }}</dd></div>
           <div><dt>当前设备</dt><dd>{{ club.deviceCount ?? '—' }}</dd></div>
           <div><dt>采购 / 租用含续租 / 未知</dt><dd>{{ club.purchaseCount }} / {{ club.rentCount }} / {{ club.unknownOwnershipCount }}</dd></div>
           <div><dt>在线 / 离线 / 维修</dt><dd>{{ club.onlineCount }} / {{ club.offlineCount ?? '—' }} / {{ club.repairCount ?? '—' }}</dd></div>
@@ -116,11 +120,11 @@ const stats = (s?: ClubSummary | null) => [
         <template #rows="{ items, offset }">
           <tr v-for="(item, index) in items" :key="item.deviceId">
             <td>{{ offset + index + 1 }}</td>
-            <td>
+            <td class="hawk-name">
               <strong>{{ item.deviceName || '—' }}</strong>
               <span class="cell-sub">{{ item.sn || '—' }} · ID {{ item.deviceId }}</span>
             </td>
-            <td>{{ item.site || '—' }}</td>
+            <td class="hawk-name">{{ item.site || '—' }}</td>
             <td>
               <span :class="['chip', 'chip-' + deviceStatus(item.status).tone]">
                 {{ deviceStatus(item.status).label }}
@@ -148,5 +152,6 @@ const stats = (s?: ClubSummary | null) => [
 </template>
 
 <style scoped>
+.op-cell .link-btn + .link-btn { margin-left: 12px; }
 .club-overview { margin: 12px 14px 18px; }
 </style>

@@ -104,6 +104,27 @@ test('用户详情按模式整理台球侧实际提供的结果字段', async ()
   assert.equal(activitySummary({ recordId: '4', mode: 'ENDGAME' }), '—')
 })
 
+test('打球记录详情只展示当前参与者的结果，保留零分并处理无明细的记录', async t => {
+  const vite = await createServer({
+    server: { middlewareMode: true, hmr: false, ws: false, watch: null },
+    optimizeDeps: { noDiscovery: true },
+  })
+  t.after(() => vite.close())
+  const { default: detail } = await vite.ssrLoadModule('/src/components/HawkActivityDetail.vue')
+  const activity = { recordId: '20', mode: 'AI', userName: '示例用户', gameScore: 0, gameWin: false }
+  const html = await renderToString(createSSRApp(detail, { activity }))
+  assert.match(html, /记录编号 20/)
+  assert.match(html, /示例用户/)
+  assert.equal(html.match(/得分/g)?.length, 1)
+  assert.match(html, /得分<\/dt><dd[^>]*>0</)
+  assert.match(html, /胜负<\/dt><dd[^>]*>负</)
+  const empty = await renderToString(createSSRApp(detail, {
+    activity: { recordId: '21', mode: 'ENDGAME' }, player: '用户甲',
+  }))
+  assert.match(empty, /用户甲/)
+  assert.match(empty, /台球侧未记录/)
+})
+
 test('设备个人页签跟随个人权限，用户默认打开基本概览', async t => {
   const vite = await createServer({
     server: { middlewareMode: true, hmr: false, ws: false, watch: null },

@@ -1,16 +1,19 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 import {
-  activityResultRows, activitySummary, cooperation, deviceStatus, duration, hawkTime, listHawkActivities,
-  listHawkPlayers, listRenewals, listStatusEvents, modeLabel, modes, playedTime, type HawkClub, type HawkDevice,
+  activitySummary, cooperation, deviceStatus, duration, hawkTime, listHawkActivities,
+  listHawkPlayers, listRenewals, listStatusEvents, modeLabel, modes, playedTime,
+  type Activity, type HawkClub, type HawkDevice,
 } from '../api/hawk'
 import EditorDialog from './EditorDialog.vue'
+import HawkActivityDetail from './HawkActivityDetail.vue'
 import HawkTable from './HawkTable.vue'
 
 const props = defineProps<{ club: HawkClub; device: HawkDevice; personal: boolean }>()
 defineEmits<{ close: [] }>()
 const tabs = computed(() => ['设备概览', '租购记录', '状态变更记录', ...(props.personal ? ['打球用户', '打球记录'] : [])])
 const tab = ref('设备概览')
+const selected = ref<Activity>()
 const scope = { clubId: props.club.clubId, deviceId: props.device.deviceId }
 const statusLabel = (code?: number) => code === 3 ? '退货' : deviceStatus(code).label
 </script>
@@ -36,7 +39,7 @@ const statusLabel = (code?: number) => code === 3 ? '退货' : deviceStatus(code
         <div><dt>最近活动</dt><dd>{{ hawkTime(device.lastPlayedAt) }}</dd></div>
       </dl>
       <div class="panel-heading"><h2>各模式参与人次</h2></div>
-      <dl class="detail-kv cols-3">
+      <dl class="detail-kv mode-counts">
         <div v-for="m in modes" :key="m.code"><dt>{{ m.label }}</dt><dd>{{ device[m.count] ?? '—' }}</dd></div>
       </dl>
     </section>
@@ -86,7 +89,7 @@ const statusLabel = (code?: number) => code === 3 ? '退货' : deviceStatus(code
       <template #columns><th>用户名称</th><th>手机号</th><th>参与次数</th><th>累计打球时长</th><th>最近活动</th></template>
       <template #rows="{ items }">
         <tr v-for="row in items" :key="row.userId">
-          <td>{{ row.userName || '—' }}</td>
+          <td class="hawk-name">{{ row.userName || '—' }}</td>
           <td>{{ row.maskedPhone || '—' }}</td>
           <td>{{ row.activityCount }}</td>
           <td>{{ playedTime(row) }}</td>
@@ -98,29 +101,30 @@ const statusLabel = (code?: number) => code === 3 ? '退货' : deviceStatus(code
       v-else-if="personal && tab === '打球记录'" title="打球记录" mode-filter
       hint="按已结束活动列出每位参与者，时间为北京时间。" :load="q => listHawkActivities(q, scope)"
     >
-      <template #columns><th>用户</th><th>模式</th><th>开始时间</th><th>结束时间</th><th>时长</th><th>结果</th></template>
+      <template #columns>
+        <th>用户</th><th>模式</th><th>开始时间</th><th>结束时间</th><th>时长</th><th>结果摘要</th>
+        <th class="op-cell">操作</th>
+      </template>
       <template #rows="{ items }">
         <tr v-for="row in items" :key="[row.mode, row.recordId, row.userId].join('-')">
-          <td>{{ row.userName || '—' }}</td>
+          <td class="hawk-name">{{ row.userName || '—' }}</td>
           <td>{{ modeLabel(row.mode) }}</td>
           <td>{{ hawkTime(row.startedAt) }}</td>
           <td>{{ hawkTime(row.endedAt) }}</td>
           <td>{{ duration(row.durationSeconds) }}</td>
-          <td class="wrap-cell">
-            <details v-if="activityResultRows(row).length">
-              <summary>{{ activitySummary(row) }}</summary>
-              <div v-for="field in activityResultRows(row)" :key="field.label">{{ field.label }} {{ field.value }}</div>
-            </details>
-            <template v-else>{{ activitySummary(row) }}</template>
-          </td>
+          <td class="wrap-cell">{{ activitySummary(row) }}</td>
+          <td class="op-cell"><button type="button" class="link-btn" @click="selected = row">查看记录</button></td>
         </tr>
       </template>
     </HawkTable>
+    <HawkActivityDetail
+      v-if="personal && selected" :activity="selected" @close="selected = undefined"
+    />
   </EditorDialog>
 </template>
 
 <style scoped>
 .tabs { margin-bottom: 14px; }
 .detail-kv { padding: 16px; }
-summary { cursor: pointer; color: var(--brand-ink); }
+.detail-kv.mode-counts { grid-template-columns: repeat(auto-fit, minmax(112px, 1fr)); }
 </style>
