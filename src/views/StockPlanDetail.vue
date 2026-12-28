@@ -219,7 +219,7 @@ function download(selection?: { itemId?: string; categoryName?: string }) {
               <div>
                 <h2>{{ start + group.start + index + 1 }}. 发货批次 <CopyNumber :value="entry.batch.deliveryNo" /> <span class="chip chip-info">{{ batchStatus[entry.batch.status] }}</span></h2>
                 <p>承运商　{{ entry.batch.carrierName || '—' }} · 物流单号　<CopyNumber :value="entry.batch.trackingNo" /> · {{ entry.batch.shippedOn || '—' }} 发货</p>
-                <TrackingButton v-if="entry.batch.trackingNo" kind="PURCHASE" :no="entry.batch.deliveryNo"
+                <TrackingButton inline v-if="entry.batch.trackingNo" kind="PURCHASE" :no="entry.batch.deliveryNo"
                   :plan-id="plan.id" :arrivals="arrivals" :tracking-no="entry.batch.trackingNo" :carrier="entry.batch.carrierName" />
                 <p>登记人 {{ entry.batch.createdByName || entry.batch.createdBy }} · {{ timestamp(entry.batch.createdAt) }}</p>
                 <p v-if="entry.batch.remark">{{ entry.batch.remark }}</p>
