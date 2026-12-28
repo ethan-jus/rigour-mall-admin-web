@@ -9,7 +9,7 @@ import { type SaleTarget } from '../api/afterSale'
 import AfterSaleDialog from './AfterSaleDialog.vue'
 import { orderSaleActions } from './orderAfterSales'
 import {
-  chipTone, formatDiscountAmount, formatOrderAmount, formatOrderDiscount, formatRefundAmount, invoiceStatusCode, itemPricing, itemReturn, paymentModeLabel,
+  chipTone, formatDiscountAmount, formatOrderAmount, formatOrderDiscount, formatRefundAmount, invoiceStatusCode, itemPricing, itemReturn, itemExchange, paymentModeLabel,
   afterSaleLines, shippingWarehouses, statusText, type OrderLabels,
 } from '../api/orderDisplay'
 import { exportOrders, getOrder, saveOrderPrice, type OrderDetail, type OrderPriceAdjustment } from '../api/orders'
@@ -111,7 +111,7 @@ const visibleItems = computed(() => {
   return items.map(item => {
     const focused = (item.itemKind === 'SALE' || (!!props.manageAfterSales && item.itemKind === 'GIFT')) && isCurrentAfterSale(item.afterSaleNo)
     const hasService = !!item.afterSaleStatus || item.itemStatus === 'PENDING_AFTER_SALE' || item.itemStatus === 'AFTER_SALE_COMPLETED'
-    return { item, pricing: itemPricing(item), returned: itemReturn(item), focused, priority: focused ? 0 : hasService ? 1 : 2 }
+    return { item, pricing: itemPricing(item), returned: itemReturn(item), exchanged: itemExchange(item), focused, priority: focused ? 0 : hasService ? 1 : 2 }
   }).sort((a, b) => a.priority - b.priority)
 })
 // 订单列表及财务反查共用本单只读范围。仓库来源继续按原入口裁剪。
@@ -428,7 +428,7 @@ onMounted(loadDetail)
                     </tr>
                   </thead>
                   <tbody>
-                    <tr v-for="({ item, pricing, returned, focused }, index) in part" :key="itemKey(item)"
+                    <tr v-for="({ item, pricing, returned, exchanged, focused }, index) in part" :key="itemKey(item)"
                       :class="{ 'after-sale-row': item.afterSaleStatus, 'source-row': item === focus?.item }">
                       <td v-if="supply" class="idx">{{ offset + index + 1 }}</td>
                       <td>
@@ -445,7 +445,7 @@ onMounted(loadDetail)
                         <span v-if="item === focus?.item" class="chip chip-warn gift-tag">本次加急商品</span>
                         <span v-if="focused" class="chip chip-brand gift-tag">本次售后</span>
                         <small class="cell-sub">{{ [item.categoryName, item.productCode].filter(Boolean).join(' · ') || '—' }}</small>
-                        <span v-if="item.afterSaleStatus && item.afterSaleStatus !== 'RETURNED'" class="chip" :class="chipTone(item.afterSaleStatus)">{{ statusText(props.labels.afterSaleStatus, item.afterSaleStatus) }}</span>
+                        <span v-if="item.afterSaleStatus && item.afterSaleStatus !== 'RETURNED' && !(exchanged && item.afterSaleStatus === 'EXCHANGED')" class="chip" :class="chipTone(item.afterSaleStatus)">{{ statusText(props.labels.afterSaleStatus, item.afterSaleStatus) }}</span>
                       </td>
                       <td><b>{{ item.skuCode || '—' }}</b><small class="cell-sub">{{ item.skuSpec || '—' }}</small></td>
                       <td>
@@ -453,7 +453,11 @@ onMounted(loadDetail)
                           <span class="chip" :class="chipTone('RETURNED')">{{ returned.label }}</span>
                           <small class="cell-sub">{{ returned.note }}</small>
                         </template>
-                        <span v-if="!returned || item.itemStatus === 'PENDING_AFTER_SALE'" class="chip"
+                        <template v-if="exchanged">
+                          <span class="chip" :class="chipTone('EXCHANGED')">{{ exchanged.label }}</span>
+                          <small class="cell-sub">{{ exchanged.note }}</small>
+                        </template>
+                        <span v-if="(!returned && !exchanged) || item.itemStatus === 'PENDING_AFTER_SALE'" class="chip"
                           :class="chipTone(item.itemStatus)">{{ statusText(props.labels.itemStatus, item.itemStatus) }}</span>
                       </td>
                       <td class="money">

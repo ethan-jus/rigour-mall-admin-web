@@ -105,17 +105,26 @@ export function itemSale(item: OrderDetail['items'][number]) {
   return sale
 }
 
-/** 只用成交时的单位换算。退回数量不足整箱时保留基础件数。 */
 export function itemReturn(item: OrderDetail['items'][number]) {
-  const qty = item.returnedQty
-  if (item.itemKind !== 'SALE' || qty == null || !Number.isSafeInteger(qty) || qty <= 0 ||
+  return item.itemKind === 'SALE' ? movement(item, item.returnedQty, '退货') : null
+}
+
+export function itemExchange(item: OrderDetail['items'][number]) {
+  return movement(item, item.exchangedQty, '换货')
+}
+
+/** 仅换算本单核实的实退或换货签收数量，不足整箱时保留基础单位。 */
+function movement(item: OrderDetail['items'][number], qty: number | null | undefined, kind: '退货' | '换货') {
+  if (qty == null || !Number.isSafeInteger(qty) || qty <= 0 ||
       !Number.isSafeInteger(item.quantity) || qty > item.quantity) return null
   const sale = itemSale(item)
   const unit = item.saleUnitName || '件'
   const bought = sale?.packQty ? itemPricing(item).quantity : `${item.quantity} ${unit}`
-  const returned = sale?.packQty && qty % sale.packQty === 0 && sale.unitName
+  const actual = sale?.packQty && qty % sale.packQty === 0 && sale.unitName
     ? `${qty / sale.packQty} ${sale.unitName}` : `${qty} ${unit}`
-  return { label: qty < item.quantity ? '部分退货' : '全部退货', note: `购买 ${bought} · 已退 ${returned}` }
+  const source = item.itemKind === 'GIFT' ? '赠送' : '购买'
+  const action = kind === '换货' ? '已换' : '已退'
+  return { label: (qty < item.quantity ? '部分' : '全部') + kind, note: `${source} ${bought} · ${action} ${actual}` }
 }
 
 export function itemPricing(item: OrderDetail['items'][number]): {
@@ -163,7 +172,8 @@ export function afterSaleLines(row: OrderAfterSale): string[] {
   return row.lines.map(line => {
     const kind = line.itemKind === 'GIFT' ? '赠品' : line.itemKind === 'SALE' ? '实购' : ''
     const returned = line.returnedQty != null && line.returnedQty > 0 ? '实退 ' + line.returnedQty + ' 件' : ''
+    const exchanged = line.exchangedQty != null && line.exchangedQty > 0 ? '已换 ' + line.exchangedQty + ' 件' : ''
     return [kind, line.productName || '—', line.skuCode, line.skuSpec,
-      '申请 ' + (line.appliedQty ?? '—') + ' 件', returned].filter(Boolean).join(' · ')
+      '申请 ' + (line.appliedQty ?? '—') + ' 件', returned, exchanged].filter(Boolean).join(' · ')
   })
 }
