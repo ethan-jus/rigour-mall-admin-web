@@ -11,7 +11,7 @@ import { previewText } from './contractPreview'
 import { useOrderRead } from './useOrderRead'
 import OrderSignature from './OrderSignature.vue'
 import EditorDialog from '../components/EditorDialog.vue'
-import { contractCopyHtml, contractDocumentFacts, contractFacts, printContractCopy, signatureEvidence, signedOriginal } from './orderContractCopy'
+import { contractCopyHtml, contractDocumentFacts, contractFacts, printContractCopy, readableContractBody, signatureEvidence, signedOriginal } from './orderContractCopy'
 
 const props = defineProps<{
   orderNo: string
@@ -130,45 +130,41 @@ watch(referenceBlock, reason => {
 })
 
 const originalRead = useOrderRead()
-let pendingTab: Window | undefined
+let pendingOriginal: symbol | undefined
 function cancelOriginal() {
   originalRead.cancel()
-  pendingTab?.close()
-  pendingTab = undefined
+  pendingOriginal = undefined
 }
 
-// 弹窗可能已停留数分钟。点击时重新校验订单权限和原件归属，绝不回退到旧链接。
+// 私桶按附件交付。重新授权后直接触发浏览器下载，不预开空白标签。
 async function openOriginal() {
   const saved = contract.value
   const key = saved?.contractFile?.file_key
-  if (pendingTab || !saved || saved.status !== 'SIGNED' || !key || saved.orderNo !== props.orderNo || !can('orders')) return
-  const tab = window.open('about:blank', '_blank')
-  if (!tab) {
-    outputError.value = '浏览器阻止了原件预览，请允许打开新窗口后重试。'
-    return
-  }
-  pendingTab = tab
+  if (pendingOriginal || !saved || saved.status !== 'SIGNED' || !key || saved.orderNo !== props.orderNo || !can('orders')) return
+  const request = Symbol()
+  pendingOriginal = request
+  outputError.value = ''
   try {
-    tab.opener = null
-    const policy = tab.document.createElement('meta')
-    policy.name = 'referrer'
-    policy.content = 'no-referrer'
-    tab.document.head.append(policy)
     const fresh = await originalRead.load(signal => getOrderContract(saved.orderNo, signal))
-    if (tab.closed || pendingTab !== tab) return
-    if (!fresh || !can('orders') || saved !== contract.value || props.orderNo !== saved.orderNo ||
+    if (pendingOriginal !== request) return
+    const url = fresh && signedOriginal(fresh).url
+    if (!fresh || !url || !can('orders') || saved !== contract.value || props.orderNo !== saved.orderNo ||
       fresh.orderNo !== saved.orderNo || fresh.contractNo !== saved.contractNo ||
       fresh.templateCode !== saved.templateCode || fresh.versionNo !== saved.versionNo ||
-      fresh.contractFile?.file_key !== key || !signedOriginal(fresh).url) {
+      fresh.contractFile?.file_key !== key) {
       outputError.value = '签署原件不可用或记录已变化，请刷新合同后重试。'
       return
     }
-    tab.location.replace(signedOriginal(fresh).url)
-    pendingTab = undefined
+    const link = document.createElement('a')
+    link.href = url
+    link.download = saved.contractNo + '.pdf'
+    link.referrerPolicy = 'no-referrer'
+    link.rel = 'noreferrer noopener'
+    link.click()
   } catch {
-    if (pendingTab === tab) outputError.value = '暂时无法读取签署原件，请核对权限后重试。'
+    if (pendingOriginal === request) outputError.value = '暂时无法读取签署原件，请核对权限后重试。'
   } finally {
-    if (pendingTab === tab) cancelOriginal()
+    if (pendingOriginal === request) pendingOriginal = undefined
   }
 }
 watch(() => can('orders'), granted => { if (!granted) cancelOriginal() })
@@ -349,7 +345,7 @@ onMounted(load)
         <p>乙方电子章图片　{{ sealStatus }}</p>
         <div class="contract-files">
           <button v-if="original?.url" type="button" class="btn btn-primary btn-sm" @click="openOriginal">查看签署原件 PDF</button>
-          <span v-if="original?.url">查看时重新核对本单原件访问权限。</span>
+          <span v-if="original?.url">核对本单权限后下载 PDF，请在浏览器下载记录中查看。</span>
           <span v-else-if="!showSignature && !missingEvidence">{{ original?.message }}</span>
           <button v-if="canRefreshContract" type="button" class="btn btn-sm" @click="load">刷新合同</button>
         </div>
@@ -363,7 +359,8 @@ onMounted(load)
           <div><small>甲方（采购方）</small><strong>{{ contract.partyAName || '未留存名称' }}</strong></div>
           <div><small>乙方（供货方）</small><strong>{{ contract.partyBName || '未留存名称' }}</strong></div>
         </div>
-        <div v-if="contract.content?.trim()" class="contract-body">{{ contract.content }}</div>
+        <p v-if="contract.unresolvedVariables?.length" class="archive-gap">正文为关联历史模板参考，缺失信息已标注。</p>
+        <div v-if="contract.content?.trim()" class="contract-body">{{ readableContractBody(contract) }}</div>
         <p v-else>未留存合同正文。</p>
         <div class="contract-signature">
           <div>

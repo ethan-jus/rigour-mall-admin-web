@@ -16,7 +16,7 @@ const contract = {
   contractFile: { file_key: 'private-key', url: 'https://example.invalid/private-link' },
 }
 
-test('留存副本只展示原订单版本、当前记录状态和未替换变量，不泄露原件及电子章签名地址', () => {
+test('留存副本只展示原订单版本、当前记录状态和已标注的缺值，不泄露原件及电子章签名地址', () => {
   const facts = Object.fromEntries(contractFacts(contract, labels))
   assert.equal(facts['模板 / 版本'], 'CT-TEST · 第 7 版')
   assert.equal(facts['合同记录状态'], '签署完成')
@@ -24,8 +24,11 @@ test('留存副本只展示原订单版本、当前记录状态和未替换变�
   assert.equal(facts['账期天数'], '60 天')
   const copy = contractCopyHtml(contract.orderNo, contract, labels)
   assert.match(copy, /订单合同留存副本/)
-  assert.match(copy, /采购 10 个\n收货人 {{订单用户}}/)
-  assert.doesNotMatch(copy, /未留存字段/)
+  assert.match(copy, /采购 10 个\n收货人 【订单用户未留存】/)
+  assert.match(copy, /关联历史模板参考/)
+  const frozen = contractCopyHtml(contract.orderNo, { ...contract, unresolvedVariables: [] }, labels)
+  assert.match(frozen, /收货人 {{订单用户}}/)
+  assert.doesNotMatch(frozen, /关联历史模板参考/)
   assert.match(copy, /甲方（采购方）　未留存名称.*乙方（供货方）　未留存名称/s)
   assert.match(copy, /甲方签署人　未留存姓名/)
   assert.doesNotMatch(copy, /secret-seal|private-key|private-link/)
