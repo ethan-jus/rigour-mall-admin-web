@@ -121,10 +121,10 @@ const orderFacts = computed(() => !props.supply && !props.source && !stale.value
 const refunds = computed(() => orderFacts.value ? detail.value?.payment?.refunds ?? [] : [])
 const showRefundTotals = computed(() => {
   const payment = detail.value?.payment
-  return orderFacts.value && !!payment && (refunds.value.length > 0 || !!payment.refundNo ||
+  return orderFacts.value && !!payment && (payment.refundAmountUnverified || refunds.value.length > 0 || !!payment.refundNo ||
     (!!payment.refundStatus && payment.refundStatus !== 'NOT_REQUIRED'))
 })
-type MoneyRow = { label: string; value?: number | null; discount?: boolean; refund?: boolean; primary?: boolean }
+type MoneyRow = { label: string; value?: number | null; discount?: boolean; refund?: boolean; primary?: boolean; rate?: string }
 const moneyRows = computed<MoneyRow[]>(() => {
   const amount = detail.value?.amounts
   const receivable = detail.value?.receivable
@@ -139,47 +139,27 @@ const moneyRows = computed<MoneyRow[]>(() => {
     { label: '未收金额', value: receivable?.outstandingAmount ?? amount?.outstandingAmount },
   ]
   const payment = detail.value?.payment
-  const rows: MoneyRow[] = []
-  const paid = receivable ? receivable.receivedAmount : amount?.receivedAmount
   const due = amount?.payableAmount
-  const outstanding = receivable ? receivable.outstandingAmount : amount?.outstandingAmount
-  const adjusted = receivable?.adjustedAmount
-  const positive = (n?: number | null) => n != null && n > 0
-  if (positive(amount?.discountAmount) || positive(amount?.freightAmount) || amount?.goodsAmount !== due) {
-    rows.push({ label: '商品总额', value: amount?.goodsAmount })
-  }
-  if (positive(amount?.discountAmount)) rows.push({ label: '优惠金额', value: amount?.discountAmount, discount: true })
-  if (positive(amount?.freightAmount)) rows.push({ label: '运费', value: amount?.freightAmount })
-  const payable: MoneyRow = { label: '应付金额', value: due }
-  rows.push(payable)
-  const creditAdjustment = detail.value?.order.settlementMode === 'CREDIT' && positive(adjusted)
-  const canceled = receivable?.status === 'CLOSED' || detail.value?.order.paymentStatus === 'CANCELED'
-  // 账期整单冲减在财务侧关闭应收，支付状态也会取消，需和普通未支付关单区分。
-  const fullyReduced = creditAdjustment && receivable?.status === 'CLOSED' &&
-    receivable.receivedAmount === 0 && receivable.receivableAmount === due && adjusted === due
-  const settledByAdjustment = creditAdjustment && outstanding === 0 && (!canceled || fullyReduced)
-  const fullyPaid = !canceled && positive(due) && paid === due && outstanding === 0 &&
-    detail.value?.order.paymentStatus === 'PAID'
-  // 冲减只减少应收。结清时使用服务端核实的净实收，不重复扣减或用应付额倒算。
-  const duplicateReceipt = settledByAdjustment && paid != null && paid === payment?.netReceivedAmount
-  if (!duplicateReceipt && (paid == null || paid !== due)) rows.push({ label: '已收金额', value: paid })
-  if (creditAdjustment) {
-    rows.push({ label: '账期冲减', value: adjusted })
-  }
-  // 只展示后端已核对的退款合计。旧单汇总不明时保留占位，不拿应付或红冲金额推算。
+  const adjusted = detail.value?.order.settlementMode === 'CREDIT' ? receivable?.adjustedAmount : null
   const refunded = payment?.refundedAmount
-  const pending = payment?.refundingAmount
-  const showRefund = positive(refunded) || (showRefundTotals.value && refunded == null)
-  const showNet = showRefund || settledByAdjustment || fullyPaid
-  if (showRefund) rows.push({ label: '已退金额', value: refunded, refund: positive(refunded) })
-  if (positive(pending) || (showRefundTotals.value && pending == null && payment?.refundStatus === 'PROCESSING')) {
-    rows.push({ label: '退款中金额', value: pending })
+  const hasRefund = refunded != null && refunded > 0
+  const discount = detail.value?.salesDiscount
+  const bps = discount?.currentRateBps
+  const rate = amount?.discountAmount && bps != null && bps > 0 && bps < 10000
+    ? (discount?.savedRuleCode ? '销售设置 ' : '') + (bps % 1000 ? String(bps / 1000) : (bps / 1000).toFixed(1)) + ' 折'
+    : undefined
+  const rows: MoneyRow[] = [
+    { label: '商品总额', value: amount?.goodsAmount },
+    { label: '优惠金额', value: amount?.discountAmount, discount: true, rate },
+    { label: '运费', value: amount?.freightAmount },
+    { label: '应付金额', value: due },
+  ]
+  if (adjusted != null && adjusted > 0) rows.push({ label: '账期冲减', value: adjusted })
+  if (hasRefund || (showRefundTotals.value && refunded == null)) {
+    rows.push({ label: '已退金额', value: refunded, refund: hasRefund })
   }
-  const unpaid = positive(outstanding) && !canceled
-  if (showNet) rows.push({ label: '净实收', value: payment?.netReceivedAmount, primary: !unpaid })
-  if (unpaid) rows.push({ label: '未收金额', value: outstanding, primary: true })
-  else if (outstanding == null && !showNet && paid == null) rows.push({ label: '未收金额', value: outstanding })
-  payable.primary = !showNet && !unpaid
+  // 净实收由后端按到账和成功退款核定。未知留空，退款中和账期冲减均不再扣款。
+  rows.push({ label: '净实收', value: payment?.netReceivedAmount, primary: true })
   return rows
 })
 const paymentFacts = computed(() => {
@@ -423,7 +403,7 @@ onMounted(loadDetail)
       </section>
 
       <section class="detail-section">
-        <h3><span class="section-index" aria-hidden="true">02</span>商品明细 · SKU 级</h3>
+        <h3><span class="section-index" aria-hidden="true">02</span>商品明细 · {{ supply || source ? 'SKU 级' : '金额汇总' }}</h3>
         <div class="detail-goods">
           <div v-if="detail.items.length" class="goods-pages">
             <SupplyPages :disabled="!supply"
@@ -491,7 +471,7 @@ onMounted(loadDetail)
           <p v-else class="detail-placeholder">暂无订单商品明细。</p>
           <dl v-if="moneyRows.length" class="amount-summary" aria-label="金额汇总">
             <div v-for="row in moneyRows" :key="row.label" :class="{ 'summary-total': row.primary }">
-              <dt>{{ row.label }}</dt>
+              <dt>{{ row.label }}<small v-if="row.rate" class="summary-rate">（{{ row.rate }}）</small></dt>
               <dd :class="{ cut: row.discount || row.refund }">{{ row.discount ? formatDiscountAmount(row.value) : formatOrderAmount(row.value) }}</dd>
             </div>
           </dl>
@@ -806,7 +786,7 @@ onMounted(loadDetail)
 .amount-summary dt { color: var(--text-2); white-space: nowrap; }
 .amount-summary dd { margin: 0; font-weight: 800; text-align: right; overflow-wrap: anywhere; }
 .amount-summary .summary-total { margin-top: 8px; padding: 10px 0 2px; border-top: 1px dashed var(--line-strong); color: var(--brand-ink); font-size: 19px; }
-.amount-summary .summary-total:first-child { border-top: 0; margin-top: 0; padding-top: 2px; }
+.amount-summary .summary-rate { display: block; font-size: 10px; font-weight: 400; }
 .amount-summary .summary-total dt { color: var(--brand-ink); font-size: 12px; font-weight: 700; }
 .detail-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; align-items: start; }
 .detail-subheading { margin: 12px 0 6px; padding: 0 10px; border-left: 3px solid var(--brand); font-size: 11px; color: var(--text-2); }
