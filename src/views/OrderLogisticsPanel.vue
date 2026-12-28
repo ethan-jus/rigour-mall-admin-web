@@ -2,7 +2,7 @@
 import TrackingButton from '../components/TrackingButton.vue'
 import { computed } from 'vue'
 import { formatCatalogTime } from '../api/catalogTime'
-import { afterSaleLines, shippingWarehouses, statusText, type OrderLabels } from '../api/orderDisplay'
+import { afterSaleLines, saleShipping, saleStatus, shippingWarehouses, statusText, type OrderLabels } from '../api/orderDisplay'
 import type { OrderDetail } from '../api/orders'
 import SupplyPages from '../components/SupplyPages.vue'
 
@@ -10,6 +10,7 @@ const props = defineProps<{
   orderNo?: string
   logistics?: OrderDetail['logistics']
   fulfillment?: OrderDetail['fulfillment']
+  items?: OrderDetail['items']
   afterSales: OrderDetail['afterSales']
   labels: OrderLabels
   supply?: boolean
@@ -89,15 +90,15 @@ const signed = computed(() => props.logistics?.signStatus === 'SIGNED')
           <header><b>售后商品快递</b><small>共 {{ afterSales.length }} 条售后记录</small></header>
           <div v-for="(row, index) in afterSales" :key="row.afterSaleNo + ':' + index">
             <div class="sale-item">
-              <strong v-for="(line, i) in afterSaleLines(row)" :key="i">{{ line }}</strong>
-              <span v-if="row.stage">{{ statusText(labels.afterSaleStage, row.stage) }}</span>
-              <b v-if="row.result">{{ statusText(labels.afterSaleResult, row.result) }}</b>
+              <strong v-for="(line, i) in afterSaleLines(row, items)" :key="i">{{ line }}</strong>
               <slot name="review" :number="row.afterSaleNo" />
             </div>
             <dl>
               <div><dt>售后单号</dt><dd>{{ row.afterSaleNo }}</dd></div>
-              <div><dt>售后类型 / 状态</dt><dd>{{ statusText(labels.afterSaleType, row.requestedType) }} · {{ statusText(labels.afterSaleStatus, row.status) }}</dd></div>
-              <div><dt>退回快递</dt><dd class="tracking highlight">{{ row.logistics || '—' }}</dd></div>
+              <div><dt>售后类型 / 状态</dt><dd>{{ statusText(labels.afterSaleType, row.requestedType) }} · {{ saleStatus(row, labels) }}</dd></div>
+              <div v-for="(event, i) in saleShipping(row)" :key="i">
+                <dt>{{ event.label }}</dt><dd class="tracking highlight">{{ event.text }}</dd>
+              </div>
               <div v-if="row.taskNo"><dt>关联履约单</dt><dd>{{ row.taskNo }}</dd></div>
             </dl>
           </div>

@@ -1,4 +1,6 @@
 import { dictLabels, loadDicts, type DictMap } from './dicts.ts'
+import { delivery, saleStatuses } from './afterSale.ts'
+import { formatCatalogTime } from './catalogTime.ts'
 import type { OrderAfterSale, OrderDetail } from './orders.ts'
 
 /** 订单列表、详情、规则和打印共用一次请求，业务含义不同的同名项独立展示。 */
@@ -117,11 +119,8 @@ export function itemExchange(item: OrderDetail['items'][number]) {
 function movement(item: OrderDetail['items'][number], qty: number | null | undefined, kind: '退货' | '换货') {
   if (qty == null || !Number.isSafeInteger(qty) || qty <= 0 ||
       !Number.isSafeInteger(item.quantity) || qty > item.quantity) return null
-  const sale = itemSale(item)
-  const unit = item.saleUnitName || '件'
-  const bought = sale?.packQty ? itemPricing(item).quantity : `${item.quantity} ${unit}`
-  const actual = sale?.packQty && qty % sale.packQty === 0 && sale.unitName
-    ? `${qty / sale.packQty} ${sale.unitName}` : `${qty} ${unit}`
+  const bought = orderQuantity(item, item.quantity)
+  const actual = orderQuantity(item, qty)
   const source = item.itemKind === 'GIFT' ? '赠送' : '购买'
   const action = kind === '换货' ? '已换' : '已退'
   return { label: (qty < item.quantity ? '部分' : '全部') + kind, note: `${source} ${bought} · ${action} ${actual}` }
@@ -166,14 +165,63 @@ export function paymentModeLabel(labels: OrderLabels, mode: string, termCode?: s
   return label + ' · ' + creditDays + '天'
 }
 
-/** 原申请可以跨仓、跨规格。历史接口的申请合计不代表任何一个商品的实退数量。 */
-export function afterSaleLines(row: OrderAfterSale): string[] {
-  if (!row.lines?.length) return [(row.goods || '—') + (row.qty != null ? ' · 申请合计 ' + row.qty + ' 件' : '')]
+
+type OrderItem = OrderDetail['items'][number]
+
+/** 数量均以成交时的基础单位入账。只有完整箱规且能整除时才换算整箱。 */
+export function orderQuantity(item: OrderItem | undefined, qty: number | null | undefined) {
+  if (qty == null || !Number.isSafeInteger(qty) || qty < 0) return '—'
+  const sale = item && itemSale(item)
+  if (sale?.packQty && qty % sale.packQty === 0 && sale.unitName) {
+    return String(qty / sale.packQty) + ' ' + sale.unitName
+  }
+  return String(qty) + (item?.saleUnitName ? ' ' + item.saleUnitName : '（基础数量）')
+}
+
+/** 同一 SKU 可以拆成多行，实购与赠品编号也可能相同。 */
+export function saleSource(items: OrderItem[] | undefined, kind?: string | null, id?: string | null) {
+  if (!kind || !id) return
+  return items?.find(item => item.itemKind === kind && item.orderItemId === id)
+}
+
+export function afterSaleLines(row: OrderAfterSale, items?: OrderItem[]): string[] {
+  if (!row.lines?.length) return [(row.goods || '—') + (row.qty != null ? ' · 申请合计 ' + row.qty + '（基础数量）' : '')]
   return row.lines.map(line => {
+    const source = saleSource(items, line.itemKind, line.orderItemId)
     const kind = line.itemKind === 'GIFT' ? '赠品' : line.itemKind === 'SALE' ? '实购' : ''
-    const returned = line.returnedQty != null && line.returnedQty > 0 ? '实退 ' + line.returnedQty + ' 件' : ''
-    const exchanged = line.exchangedQty != null && line.exchangedQty > 0 ? '已换 ' + line.exchangedQty + ' 件' : ''
+    const difference = line.differenceReceivedQty != null
+      ? '仓库实收 ' + orderQuantity(source, line.differenceReceivedQty) + '（差异待核实）' : ''
+    const returned = line.returnedQty != null && line.returnedQty > 0 ? '实退 ' + orderQuantity(source, line.returnedQty) : ''
+    const exchanged = line.exchangedQty != null && line.exchangedQty > 0 ? '已换 ' + orderQuantity(source, line.exchangedQty) : ''
     return [kind, line.productName || '—', line.skuCode, line.skuSpec,
-      '申请 ' + (line.appliedQty ?? '—') + ' 件', returned, exchanged].filter(Boolean).join(' · ')
+      '申请 ' + orderQuantity(source, line.appliedQty), difference, returned, exchanged].filter(Boolean).join(' · ')
   })
+}
+
+export function saleStatus(row: OrderAfterSale, labels: OrderLabels) {
+  // 整张申请结案不表示每件商品已退、已换。实物数量由各成交行单独给出。
+  // 核收阶段也可能已经补发或签收，不能统一提示待核收。
+  if (row.workflowStatus === 'INSPECTING') return statusText(labels.afterSaleStatus, row.status)
+  return saleStatuses[row.workflowStatus || ''] || statusText(labels.afterSaleStatus, row.status)
+}
+
+export function saleShipping(row: OrderAfterSale) {
+  const events = row.shipping ?? []
+  const result: { label: string; text: string }[] = []
+  if (row.logistics && !events.some(e => e.eventType === 'RETURN_SHIP')) {
+    result.push({ label: '退回单号', text: row.logistics })
+  }
+  for (const e of events) {
+    const label = { RETURN_SHIP: '退回方式', EXCHANGE_SHIP: '换货补发', EXCHANGE_RECEIPT: '补发签收' }[e.eventType]
+    if (!label) continue
+    const item = row.lines?.find(t => t.itemKind === e.itemKind && t.orderItemId === e.orderItemId)
+    if (e.eventType !== 'RETURN_SHIP' && !item) continue
+    const ref = item && (row.lines?.length ?? 0) > 1 ? [item.itemKind === 'GIFT' ? '赠品' : '实购', item.skuCode, item.skuSpec] : []
+    const express = e.mode === 'EXPRESS'
+    const method = e.eventType === 'EXCHANGE_RECEIPT' ? '已签收' : delivery[e.mode || '']
+    const text = [...ref, method, express && e.carrier, express && e.trackingNo,
+      e.occurredAt && formatCatalogTime(e.occurredAt)].filter(Boolean).join(' · ')
+    result.push({ label, text: text || '—' })
+  }
+  return result
 }

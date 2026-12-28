@@ -1,5 +1,5 @@
 import { formatCatalogTime } from '../api/catalogTime.ts'
-import { afterSaleLines, paymentModeLabel, statusText, type OrderLabels } from '../api/orderDisplay.ts'
+import { afterSaleLines, saleStatus, paymentModeLabel, statusText, type OrderLabels } from '../api/orderDisplay.ts'
 import type { OrderDetail } from '../api/orders.ts'
 
 interface Step {
@@ -47,12 +47,12 @@ export function orderTimelineGroups(detail: OrderDetail, labels: OrderLabels, fo
   const pending = afterSales.find(row => row.stage === 'PENDING')
   const sale = afterSales.find(row => row.afterSaleNo === focusNo) ?? pending ?? afterSales[0]
   if (sale) {
-    const rejected = ['REJECTED', 'CANCELLED'].includes(sale.status)
-    const done = sale.status === 'COMPLETED' || sale.stage === 'DONE'
+    const rejected = sale.status === 'REJECTED'
+    const done = ['COMPLETED', 'CANCELED', 'CANCELLED'].includes(sale.status) || sale.stage === 'DONE'
     services.push({ title: '售后状态', status: rejected ? 'REJECTED' : done ? 'DONE' : 'PROCESSING',
-      badge: statusText(labels.afterSaleStatus, sale.status),
-      summary: summary(statusText(labels.afterSaleStage, sale.stage), statusText(labels.afterSaleResult, sale.result),
-        sale.lines?.length || sale.goods ? afterSaleLines(sale).join('；') : sale.afterSaleNo,
+      badge: saleStatus(sale, labels),
+      summary: summary(statusText(labels.afterSaleType, sale.requestedType),
+        sale.lines?.length || sale.goods ? afterSaleLines(sale, detail.items).join('；') : sale.afterSaleNo,
         afterSales.length > 1 ? '共 ' + afterSales.length + ' 笔' : null) })
   }
   const issued = invoice?.status === 'ISSUED'

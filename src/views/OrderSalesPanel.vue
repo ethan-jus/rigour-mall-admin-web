@@ -75,14 +75,14 @@ defineExpose({ canSubmit })
         <input v-model="reason" maxlength="255" :disabled="!enabled" placeholder="填写业务说明（选填）" />
       </label>
     </form>
-    <p class="sales-note">商品金额按原价 × 折扣 ÷ 10 计算。<template v-if="detail.amounts.freightAmount">原订单运费 {{ money(detail.amounts.freightAmount) }} 不参与折扣。</template>销售折扣替换原订单优惠，不叠加。规则按北京时间判断，保存时重新校验金额、收款、开票和售后状态。</p>
+    <p v-if="editing" class="sales-note">商品金额按原价 × 折扣 ÷ 10 计算。<template v-if="detail.amounts.freightAmount">原订单运费 {{ money(detail.amounts.freightAmount) }} 不参与折扣。</template>销售折扣替换原订单优惠，不叠加。规则按北京时间判断，保存时重新校验金额、收款、开票和售后状态。</p>
     <p v-if="choices.rules.length" class="sales-rule">
       当前授权规则
       <template v-for="(option, index) in choices.rules" :key="option.ruleId">
         {{ index ? '、' : '' }}{{ option.ruleName }} · {{ option.ruleCode }}（最低消费 {{ money(option.minOrderAmount) }}）
       </template>
     </p>
-    <p v-else class="sales-block" role="status">{{ discount?.reason || '暂无可用于本单的销售折扣规则。' }}</p>
+    <p v-else-if="editing" class="sales-block" role="status">{{ discount?.reason || '暂无可用于本单的销售折扣规则。' }}</p>
     <details v-if="history.length" class="sales-history">
       <summary>折扣设置记录（最近{{ history.length }}次）</summary>
       <p v-for="(record, index) in history" :key="index">
