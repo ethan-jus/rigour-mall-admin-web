@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { onBeforeUnmount, onMounted, ref } from 'vue'
-import { listHawkRenewals, type HawkClub, type RenewalRecord } from '../api/hawk'
+import { hawkTime, listHawkRenewals, type HawkClub, type RenewalRecord } from '../api/hawk'
 import { useTask } from '../task'
 import EditorDialog from './EditorDialog.vue'
 import Pager from './Pager.vue'
@@ -87,7 +87,7 @@ onBeforeUnmount(() => controller.abort())
             <thead><tr><th>订单号 / 下单时间</th><th>来源</th><th>台数</th><th>金额</th><th>支付</th><th>生效</th><th>操作</th></tr></thead>
             <tbody>
               <tr v-for="row in rows" :key="row.orderNo">
-                <td>{{ row.orderNo }}<span class="cell-sub">{{ row.createdAt }}</span></td>
+                <td>{{ row.orderNo }}<span class="cell-sub">{{ hawkTime(row.createdAt) }}</span></td>
                 <td>{{ source[row.orderSource] }}</td>
                 <td>{{ row.deviceCount }}</td>
                 <td class="money">{{ money.format(row.totalAmount) }}</td>
@@ -102,7 +102,7 @@ onBeforeUnmount(() => controller.abort())
       </template>
     </section>
     <EditorDialog v-if="detail" size="lg" eyebrow="逐台续约明细" :title="detail.orderNo" @close="detail = undefined">
-      <p>支付时间 {{ detail.paidAt || '—' }} · 生效时间 {{ detail.fulfilledAt || '—' }}</p>
+      <p>支付时间 {{ hawkTime(detail.paidAt) }} · 生效时间 {{ hawkTime(detail.fulfilledAt) }}</p>
       <p v-if="detail.errorCode" class="error">异常代码 {{ detail.errorCode }}</p>
       <div class="table-wrap">
         <table class="data-table" aria-label="续约设备明细">

@@ -113,7 +113,7 @@ test('续约查询保留俱乐部、来源和分页，明细按完整订单号�
   await listHawkRenewals({ clubId: '12', orderSource: 'MALL_MINI', sn: '' }, 2, q.signal)
   await listHawkRenewals({ clubId: '12', orderNo }, 1, q.signal)
   assert.deepEqual(calls, [
-    '/api/admin/v1/hawk/renewal-orders?clubId=12&orderSource=MALL_MINI&pageNum=2&pageSize=20',
-    '/api/admin/v1/hawk/renewal-orders?clubId=12&orderNo=' + orderNo + '&pageNum=1&pageSize=20',
+    '/api/admin/v1/hawk/renewal-orders?clubId=12&orderSource=MALL_MINI&page=2&size=20',
+    '/api/admin/v1/hawk/renewal-orders?clubId=12&orderNo=' + orderNo + '&page=1&size=20',
   ])
 })

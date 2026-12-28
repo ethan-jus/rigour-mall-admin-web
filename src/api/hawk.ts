@@ -280,8 +280,8 @@ export interface RenewalRecord {
   lines?: RenewalLine[]
 }
 
-export async function listHawkRenewals(filters: Record<string, string>, pageNum: number, signal: AbortSignal) {
-  const params = query({ ...filters, pageNum, pageSize: 20 })
+export async function listHawkRenewals(filters: Record<string, string>, page: number, signal: AbortSignal) {
+  const params = query({ ...filters, page, size: 20 })
   const response = await request(base + 'renewal-orders?' + params, { signal })
   return await response.json() as { items: RenewalRecord[]; total: number }
 }
