@@ -29,6 +29,8 @@ import WarehouseFacts from '../views/WarehouseFacts.vue'
 import StockSku from '../views/StockSku.vue'
 import StockReceipt from '../views/StockReceipt.vue'
 import StockLotAction from '../views/StockLotAction.vue'
+import StockInsights from '../views/StockInsights.vue'
+import type { InsightTarget } from '../views/stockInsights'
 import StockLotDetail from '../views/StockLotDetail.vue'
 import StockTransfer from '../views/StockTransfer.vue'
 import StockChecklist from '../views/StockChecklist.vue'
@@ -48,8 +50,8 @@ const emptyInventory = (): Inventory => ({ skus: [], balances: [], ledger: [], l
 const data = shallowRef<Inventory>(emptyInventory())
 const can = (action: string) => warehouse.value?.actions.includes('warehouseDetail.' + action)
 const {
-  snapshot, resume, view, tab, filters, page, size, selected, previous, skus, sku, balances, entries, ledgerQuery, transfers,
-  released, relatedTask, pendingRows, incoming, count, inboundTab, stock, total, offset, current, reset, go, back, switchView, clampPage,
+  snapshot, resume, rows, view, tab, filters, page, size, selected, previous, skus, sku, balances, entries, ledgerQuery, transfers,
+  released, relatedTask, pendingRows, incoming, count, inboundTab, stock, total, offset, current, reset, back, switchView, clampPage,
 } = useWarehouseList(data, computed(() => warehouse.value?.id ?? ''))
 let position = useSupplyMemory('warehouse:' + unitId, () => warehouse.value && ({
   id: warehouse.value.id, list: snapshot(),
@@ -150,6 +152,7 @@ const chosen = computed(() => selectable.value.filter((item) => selected.value.i
 const details = ref(false), checklist = ref(false), logistics = ref(false)
 const receipt = ref<'manual' | 'bulk'>()
 const action = shallowRef<{ adjust: boolean; lots: Lot[] }>()
+const insight = shallowRef<InsightTarget>()
 const trace = shallowRef<Lot>()
 const activity = shallowRef<StockActivity>()
 const orderNo = ref('')
@@ -187,6 +190,7 @@ watch([() => staff.value?.username, () => staff.value?.permissions.warehouseDeta
   ...saleAccessCodes.map(code => () => staff.value?.permissions[code])],
   ([user, warehouseScope], [previousUser, previousScope]) => {
     accessVersion++
+    insight.value = undefined
     tasks.value = undefined
     sale.value = undefined
     if (user !== previousUser || warehouseScope !== previousScope) {
@@ -255,7 +259,7 @@ function load(message = '', refresh = false) {
 }
 function saved(message: string) {
   if (receipt.value) switchView('入库批次', {})
-  if (action.value && !action.value.adjust) switchView('调拨记录', {})
+  if (!insight.value && action.value && !action.value.adjust) switchView('调拨记录', {})
   receipt.value = action.value = trace.value = transfer.value = undefined
   load(message)
 }
@@ -596,7 +600,7 @@ onMounted(() => load())
               <td class="op-cell">
                 <template v-if="lot">
                   <button class="op-btn" :disabled="busy" @click="trace = lot">查看详情</button>
-                  <button v-if="view === '入库批次'" class="op-btn" @click="go('库存流水', { lotId: lot.id })">查看流水</button>
+                  <button v-if="view === '入库批次'" class="op-btn" :disabled="busy" @click="insight = { skuId: lot.skuId, lotId: lot.id, tab: '库存流水' }">查看流水</button>
                   <button v-if="can('adjust')" class="op-btn" :disabled="busy" @click="action = { adjust: true, lots: [lot] }">库存更正</button>
                   <button v-if="can('transfer') && movable(lot)" class="op-btn" :disabled="busy" @click="action = { adjust: false, lots: [lot] }">调拨出库</button>
                 </template>
@@ -629,17 +633,18 @@ onMounted(() => load())
               <td><b>{{ b.availableQty + b.reservedQty }}</b></td>
               <td>{{ b.availableQty }}</td>
               <td>
-                {{ b.reservedQty }}
-                <button v-if="b.reservedQty" class="op-btn" @click="go('库存明细', { skuId: b.skuId, phase: 'reserved' })">查看占用明细</button>
+                <button v-if="b.reservedQty > 0" class="op-btn quantity-link" :disabled="busy" title="查看占用明细"
+                  :aria-label="'查看占用明细，' + b.reservedQty + ' 件'" @click="insight = { skuId: b.skuId, tab: '占用明细' }">{{ b.reservedQty }}</button>
+                <template v-else>{{ b.reservedQty }}</template>
               </td>
               <td>
-                {{ b.inTransitQty }}
-                <button v-if="b.inTransitQty" class="op-btn" @click="go('库存流水', { skuId: b.skuId, transitOnly: true })">查看在途记录</button>
+                <button v-if="b.inTransitQty > 0" class="op-btn quantity-link" :disabled="busy" title="查看在途记录"
+                  :aria-label="'查看在途记录，' + b.inTransitQty + ' 件'" @click="insight = { skuId: b.skuId, tab: '在途记录' }">{{ b.inTransitQty }}</button>
+                <template v-else>{{ b.inTransitQty }}</template>
               </td>
               <td>{{ b.safetyStockQty }} <span v-if="b.availableQty < b.safetyStockQty" class="chip chip-warn">库存偏低</span></td>
               <td class="op-cell">
-                <button class="op-btn" @click="go('入库批次', { skuId: b.skuId })">查看入库批次</button>
-                <button class="op-btn" @click="go('库存流水', { skuId: b.skuId })">查看流水</button>
+                <button class="op-btn" :disabled="busy" @click="insight = { skuId: b.skuId, tab: '入库批次' }">库存详情</button>
               </td>
             </tr>
           </tbody>
@@ -709,6 +714,11 @@ onMounted(() => load())
       <p v-if="!total && !busy" class="empty-state">暂无符合条件的{{ view === '库存明细' && tab !== '全部' ? tab + '记录' : view }}</p>
       <Pager supply selectable :page="page" :size="size" :total="total" :busy="busy" @change="page = $event" @resize="size = $event" />
     </section>
+    <StockInsights v-if="insight" :target="insight" :warehouse="warehouse" :data="data" :rows="rows" :sku="sku(insight.skuId)"
+      :can-view-order="hasGlobalPermission('orders')" :can-view-plan="mayViewPlan"
+      :hidden="!!(busy || orderNo || planNo || sale || trace || action || transfer)" :can-view-sale="row => saleActions(row).includes('DETAIL')"
+      @close="insight = undefined" @order="orderNo = $event" @sale="openSale($event, 'DETAIL')"
+      @lot="trace = $event" @plan="planNo = $event" @transfer="transfer = $event" />
     <AfterSaleDialog v-if="sale" :key="sale.action" :target="sale" :skus="data.skus" :permitted="permissions"
       @proceed="proceedSale" @close="sale = undefined" @saved="saleSaved" />
     <EditorDialog v-if="matchedTransfer" class="supply-dialog" :title="'匹配商品 · ' + matchedTransfer.transferNo"
@@ -794,6 +804,7 @@ onMounted(() => load())
   <p v-else-if="busy" role="status" class="empty-state">正在加载仓库资料和库存…</p>
 </template>
 <style scoped>
+.quantity-link { text-decoration: underline; text-underline-offset: 3px; font-weight: 600; }
 .stock-overview { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 18px; color: var(--text-2); font-size: 12px; }
 .page-heading { margin-bottom: 10px; }
 .page-heading :deep(.eyebrow) { margin-bottom: 3px; }

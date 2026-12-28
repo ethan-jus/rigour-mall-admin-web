@@ -278,7 +278,7 @@ onMounted(() => {
               <th>备货数量</th><th>申请人 / 申请时间</th>
             </template>
             <th>期望到货日<span v-if="arrivals" class="cell-sub">最近验收日</span></th>
-            <th>最新物流单号<span class="cell-sub">发货批次</span></th>
+            <th>最新物流信息</th>
             <th>{{ arrivals ? '到货状态' : '审批 / 到货状态' }}</th><th class="op-cell">操作</th>
           </tr>
         </thead>
@@ -326,9 +326,12 @@ onMounted(() => {
               </span>
             </td>
             <td class="tracking">
-              <CopyNumber :value="r.trackingNo" />
-              <span v-if="r.carrierName" class="cell-sub">{{ r.carrierName }}</span>
-              <span v-if="r.deliveryNo" class="cell-sub"><CopyNumber :value="r.deliveryNo" /></span>
+              <template v-if="r.trackingNo || r.deliveryNo || r.carrierName">
+                <div>物流单号　<CopyNumber :value="r.trackingNo" /></div>
+                <span class="cell-sub">承运商　{{ r.carrierName || '—' }}</span>
+                <span class="cell-sub">发货批次　<CopyNumber :value="r.deliveryNo" /></span>
+              </template>
+              <template v-else>—</template>
             </td>
             <td>
               <div v-if="!arrivals">
@@ -423,7 +426,7 @@ onMounted(() => {
 .data-table th, .data-table td { padding-inline: 8px; }
 .data-table .plan-ref { min-width: 124px; max-width: 158px; white-space: normal; overflow-wrap: anywhere; }
 .data-table .wrap-cell { min-width: 108px; max-width: 154px; overflow-wrap: anywhere; }
-.data-table .tracking { max-width: 112px; white-space: normal; overflow-wrap: anywhere; }
+.data-table .tracking { min-width: 168px; max-width: 205px; white-space: normal; overflow-wrap: anywhere; }
 .data-table .bar-cell { min-width: 92px; }
 .op-group { max-width: 176px; flex-wrap: wrap; gap: 3px; }
 .chip { margin-block: 2px; }

@@ -2,10 +2,11 @@
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { loadTrace, states, trackingPath, type Trace, type TrackingSource } from '../api/tracking'
 import { stockTime } from '../api/inventory'
+import InlineTrace from './InlineTrace.vue'
 import EditorDialog from './EditorDialog.vue'
 import CopyNumber from './CopyNumber.vue'
 
-const props = defineProps<TrackingSource & { trackingNo: string; carrier?: string | null }>()
+const props = defineProps<TrackingSource & { trackingNo: string; carrier?: string | null; inline?: boolean }>()
 const path = computed(() => trackingPath(props))
 const open = ref(false)
 const busy = ref(false)
@@ -42,9 +43,10 @@ async function show(refresh = false) {
 </script>
 
 <template>
-  <button type="button" class="op-btn" @click.stop="show()">查看轨迹</button>
-  <Teleport to="body">
-    <EditorDialog v-if="open" size="sm" eyebrow="LOGISTICS" title="物流轨迹" @close="close">
+  <button type="button" class="op-btn" :aria-expanded="inline ? open : undefined"
+    @click.stop="inline && open ? close() : show()">{{ inline && open ? '收起轨迹' : '查看轨迹' }}</button>
+  <Teleport to="body" :disabled="inline">
+    <component :is="inline ? InlineTrace : EditorDialog" v-if="open" size="sm" eyebrow="LOGISTICS" title="物流轨迹" @close="close">
       <div class="trace">
         <strong>{{ carrier || '承运商未登记' }} · <CopyNumber :value="trackingNo" /></strong>
         <p v-if="busy" role="status">正在获取物流信息…</p>
@@ -63,11 +65,11 @@ async function show(refresh = false) {
         </template>
       </div>
       <template #footer>
-        <button type="button" class="btn" @click="close">关闭</button>
+        <button type="button" class="btn" @click="close">{{ inline ? '收起' : '关闭' }}</button>
         <button v-if="trace?.subscription !== 'UNAVAILABLE' && trace?.subscription !== 'CLOSED'" type="button" class="btn btn-primary"
           :disabled="busy" @click="show(!!trace)">{{ trace ? '刷新物流' : '重新加载' }}</button>
       </template>
-    </EditorDialog>
+    </component>
   </Teleport>
 </template>
 

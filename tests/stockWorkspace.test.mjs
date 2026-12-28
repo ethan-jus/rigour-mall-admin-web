@@ -122,7 +122,11 @@ test('到货查看与批次验收分开，已到齐的计划只能查阅采购�
   assert.match(complete, /查看采购记录/)
   assert.doesNotMatch(complete, /采购分批发货|去采购|>分批验收<|>到货验收</)
   const source = await render('source')
-  assert.match(source, /来源备货计划.*FH2.*T2.*返回库存详情/)
+  const linked = await render('linked')
+  assert.match(linked, /1\. 批次 .*FH2.*未记录承运商.*T2/s)
+  assert.doesNotMatch(linked, /aria-expanded="false"/)
+  assert.match(source, /aria-expanded="false"/)
+  assert.match(source, /来源备货计划.*发货批次.*FH2.*承运商.*物流单号.*T2.*返回库存详情/s)
   assert.doesNotMatch(source, /加急备货详情|查看采购记录|分批验收|到货验收|下载.*Excel|登记采购发货|整单批准|修改重提/)
 })
 
