@@ -275,6 +275,7 @@ test('实际订单弹窗结构、合同操作与页脚按交易类型、单据�
   current = { ...detail, amounts, payment: refund, afterSales: [sale] }
   for (const props of [{}, linked]) {
     const rendered = await render(grants, props)
+    assert.match(rendered, /02<\/span>商品明细 · 金额汇总<\/h3>/)
     assert.equal(money(rendered), '应付金额¥35.00已退金额¥21.00净实收¥14.00')
     assert.doesNotMatch(rendered, /同名 ×|加大装 · 申请 10 件 · 实退/)
     for (const line of ['实购 · 同名 · A · 标准装 · 申请 3 件 · 实退 3 件', '赠品 · 同名 · A · 赠品装 · 申请 1 件', '实购 · 同名 · B · 加大装 · 申请 10 件']) {

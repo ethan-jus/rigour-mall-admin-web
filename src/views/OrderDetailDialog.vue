@@ -423,7 +423,7 @@ onMounted(loadDetail)
       </section>
 
       <section class="detail-section">
-        <h3><span class="section-index" aria-hidden="true">02</span>商品明细 · SKU 级</h3>
+        <h3><span class="section-index" aria-hidden="true">02</span>商品明细 · {{ supply || source ? 'SKU 级' : '金额汇总' }}</h3>
         <div class="detail-goods">
           <div v-if="detail.items.length" class="goods-pages">
             <SupplyPages :disabled="!supply"
