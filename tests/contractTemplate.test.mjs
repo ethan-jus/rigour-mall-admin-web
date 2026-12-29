@@ -58,15 +58,18 @@ test('合同保留、移除和更换私章均不接受客户端文件键和签�
   await confirmContractTemplate(profile, '正文')
   await confirmContractTemplate(profile, '正文', null)
   const seal = new File(['test'], 'seal.png', { type: 'image/png' })
-  await confirmContractTemplate(profile, '正文', seal)
-  const [keep, remove, replace] = requests
+  await confirmContractTemplate(profile, '正文', seal, '乙方甲')
+  await confirmContractTemplate(profile, '正文', undefined, '乙方乙')
+  const [keep, remove, replace, renamed] = requests
   assert.equal(keep.path, '/api/admin/v1/contract/templates/CT-15/versions')
   assert.equal(remove.path, keep.path)
   assert.deepEqual(JSON.parse(keep.body), { version: 5, content: '正文' })
   assert.deepEqual(JSON.parse(remove.body), { version: 5, content: '正文', removeSeal: true })
   assert.equal(replace.path, keep.path + '/with-seal')
   assert.equal(replace.headers.has('Content-Type'), false)
-  assert.deepEqual([...replace.body.keys()], ['version', 'content', 'file'])
+  assert.deepEqual([...replace.body.keys()], ['version', 'content', 'sellerName', 'file'])
+  assert.equal(replace.body.get('sellerName'), '乙方甲')
+  assert.deepEqual(JSON.parse(renamed.body), { version: 5, content: '正文', sellerName: '乙方乙' })
   assert.equal(replace.body.get('file').name, 'seal.png')
 })
 

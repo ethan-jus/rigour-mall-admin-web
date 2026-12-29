@@ -72,6 +72,7 @@ const reference = ref<{
   templateCode: string
   title: string
   versionNo: number
+  sellerName: string
   content: string
   sealUrl: string
   hasSeal: boolean
@@ -108,7 +109,7 @@ async function previewReference() {
         return { reason: '该模板暂无可预览的生效版本。' }
       }
       return { preview: {
-        templateCode, title, versionNo: active.versionNo,
+        templateCode, title, versionNo: active.versionNo, sellerName: active.sellerName || '瑞盖体育商城',
         content: previewText(active.content, matches[0].variables, { orderNo, archive, detail: props.detail }),
         sealUrl: safeFileUrl(active.sealUrl), hasSeal: !!(active.sealFileKey || active.sealUrl),
       } }
@@ -411,7 +412,7 @@ onMounted(load)
       </dl>
       <div class="contract-parties">
         <div><small>甲方（采购方）</small><strong>{{ contract?.partyAName || '未留存名称' }}</strong></div>
-        <div><small>乙方（供货方）</small><strong>{{ contract?.partyBName || '未留存名称' }}</strong></div>
+        <div><small>乙方（供货方）</small><strong>{{ reference.sellerName }}</strong></div>
       </div>
       <div class="contract-body">{{ reference.content }}</div>
       <div class="contract-signature">

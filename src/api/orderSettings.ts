@@ -244,6 +244,8 @@ export interface ContractTemplateVersion {
   versionNo: number
   /** 已确认待生效、正在生效或已退役。 */
   status: 'DRAFT' | 'ACTIVE' | 'RETIRED'
+  /** 本版确认的乙方名称，首次使用商城默认名称。 */
+  sellerName?: string | null
   /** 当时确认的纯文本合同正文。 */
   content: string
   /** 已随模板保存的电子章对象键，无章时为空。 */
@@ -322,17 +324,18 @@ export function getContractTemplates(signal?: AbortSignal) {
 }
 
 /** 不传电子章时沿用，null 明确移除，传文件只上传新章。私桶键及签名地址一律由服务端生成。 */
-export async function confirmContractTemplate(template: ContractTemplate, content: string, seal?: File | null) {
+export async function confirmContractTemplate(template: ContractTemplate, content: string, seal?: File | null, sellerName?: string) {
   const path = `${templatesPath}/${encodeURIComponent(template.templateCode)}/versions`
   if (seal) {
     const body = new FormData()
     body.append('version', String(template.version))
     body.append('content', content)
+    if (sellerName !== undefined) body.append('sellerName', sellerName)
     body.append('file', seal)
     return (await request(path + '/with-seal', { method: 'POST', body })).json() as Promise<ContractTemplate>
   }
   return (await writeJson(path, 'POST', {
-    version: template.version, content, ...(seal === null ? { removeSeal: true } : {}),
+    version: template.version, content, sellerName, ...(seal === null ? { removeSeal: true } : {}),
   })).json() as Promise<ContractTemplate>
 }
 
