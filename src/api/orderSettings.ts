@@ -48,7 +48,7 @@ export interface CashRulePage {
   items: CashRule[]
   /** 符合当前筛选的规则总数。 */
   total: number
-  /** 已启用且在规定有效期内的规则数。 */
+  /** 当前筛选下开关已启用的规则总数，实际销售改价还须校验有效期。 */
   activeCount?: number
   /** 从 1 开始的页码。 */
   page: number
@@ -311,6 +311,8 @@ export interface OrderContract {
   dueDate: string | null
   /** 合同金额，单位为元。 */
   amount: number | null
+  /** 本单合同生效起点，取订单创建时间。旧接口可能缺失，不能用签署时间补填。 */
+  effectiveAt?: string | null
   /** 签约时点，未签约为空。 */
   signedAt: string | null
 }

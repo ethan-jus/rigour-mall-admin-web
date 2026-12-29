@@ -302,6 +302,7 @@ onMounted(load)
     <template v-else-if="contract">
       <dl class="contract-facts">
         <div v-for="[label, value] in facts.slice(0, 4)" :key="label"><dt>{{ label }}</dt><dd>{{ value }}</dd></div>
+        <div v-for="[label, value] in facts.slice(-2)" :key="label" class="contract-time"><dt>{{ label }}</dt><dd>{{ value }}</dd></div>
       </dl>
       <div v-if="showSignature || sealUrl" class="contract-evidence" :class="{ paired: showSignature && sealUrl }">
         <OrderSignature v-if="showSignature" @original="openOriginal" compact :contract="contract" :buyer-name="buyerName" />
@@ -441,6 +442,7 @@ onMounted(load)
 .contract-card .eyebrow { font-size: 10px; color: var(--brand); letter-spacing: .16em; }
 .contract-facts { display: grid; grid-template-columns: 1.2fr 1.5fr .65fr .9fr; gap: 14px; margin: 20px 0 0; padding: 15px 0; border-block: 1px solid var(--line); }
 .contract-facts > div { min-width: 0; }
+.contract-time { grid-column: span 2; }
 .contract-facts dt { font-size: 10px; color: var(--text-3); }
 .contract-facts dd { margin: 6px 0 0; overflow-wrap: anywhere; font-size: 12px; line-height: 1.7; }
 .signature-badge.incomplete, .contract-notice .archive-gap, .archive-gap { color: var(--warning-ink, #925309); }

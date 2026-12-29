@@ -50,14 +50,15 @@ export function contractFacts(contract: OrderContract, labels: OrderLabels) {
     ['订单编号', contract.orderNo],
     ['合同金额', formatOrderAmount(contract.amount)],
     ['账期到期日', contract.dueDate || '—'],
+    ['合同生效时间', formatCatalogTime(contract.effectiveAt)],
     ['签署时间', formatCatalogTime(contract.signedAt)],
   ] as const
 }
 
 /** 顺序与合同纸面一致，独立卡片仍采用摘要字段。 */
 export function contractDocumentFacts(contract: OrderContract, labels: OrderLabels) {
-  const [contractNo, template, term, status, orderNo, amount, due, signed] = contractFacts(contract, labels)
-  return [contractNo, orderNo, template, term, status, amount, due, signed]
+  const [contractNo, template, term, status, orderNo, amount, due, effective, signed] = contractFacts(contract, labels)
+  return [contractNo, orderNo, template, term, status, amount, due, effective, signed]
 }
 
 export function signatureEvidence(contract: OrderContract) {
