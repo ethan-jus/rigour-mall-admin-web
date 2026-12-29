@@ -40,9 +40,9 @@ function editNumber(event: Event) {
 }
 
 function choose(value?: string) {
-  manual.value = !!value
+  manual.value = !!value || props.optional === true
   other.value = value === '__other__'
-  carrier.value = other.value ? '' : value || suggestion.value
+  carrier.value = other.value ? '' : value || (props.optional ? '' : suggestion.value)
   tail.value = undefined
 }
 </script>
