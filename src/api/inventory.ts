@@ -88,6 +88,7 @@ export interface TransferItem extends Count {
 }
 
 export interface Dispatch {
+  phoneTail?: string
   targetWarehouseId: string
   carrierName: string
   trackingNo: string
@@ -354,12 +355,12 @@ export async function listFulfillmentTasks(
 
 // 任务按仓整批出库，订单、明细、数量、操作人均由服务端核定。
 export async function shipTask(
-  id: string, task: FulfillmentTask, requestKey: string, carrierName: string, trackingNo: string,
+  id: string, task: FulfillmentTask, requestKey: string, carrierName: string, trackingNo: string, phoneTail?: string,
 ): Promise<{ shipmentNo: string }> {
   if (!task.canShip || task.stage !== 'READY_TO_SHIP') throw new Error('任务不可出库，请刷新后核对')
   if (!carrierName.trim() || !trackingNo.trim()) throw new Error('请填写承运商和运单号')
   const response = await mutate(taskPath(id) + '/' + encodeURIComponent(task.taskNo) + '/shipments', 'POST', {
-    requestKey, version: task.version, carrierName: carrierName.trim(), trackingNo: trackingNo.trim(),
+    requestKey, version: task.version, carrierName: carrierName.trim(), trackingNo: trackingNo.trim(), phoneTail,
   })
   const result = await response.json()
   if (typeof result?.shipmentNo !== 'string' || !result.shipmentNo.trim()) throw new Error('出库响应缺少配送批次号')

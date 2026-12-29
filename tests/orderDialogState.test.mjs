@@ -621,6 +621,18 @@ test('换货快递和自送均须新商品照片，快递还须运单号', async
   assert.deepEqual(calls[0].body, { version: 7, itemId, remark: '', mode: 'SELF', fileIds: ['77'] })
 })
 
+test('换货补发保留手填面单尾号及前导零', async t => {
+  const { state, calls } = await saleDialog(t, 'EXCHANGE_SHIP')
+  state.photos = [{ id: '77', url: 'blob:test' }]
+  state.mode = 'EXPRESS'
+  state.carrier = '顺丰速运'
+  state.trackingNo = 'SF000000000001'
+  state.phoneTail = '0123'
+  await state.submit()
+  assert.equal(calls[0].body.phoneTail, '0123')
+  assert.equal(calls[0].body.carrier, '顺丰速运')
+})
+
 test('仓库审核冲突锁定旧表单，不自动重试或触发成功', async t => {
   let writes = 0, saved = 0
   t.mock.method(globalThis, 'fetch', async (url, init) => {
