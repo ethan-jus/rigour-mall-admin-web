@@ -145,7 +145,7 @@ function relatedTransfer(entry: Entry) {
 const taskCount = computed(() => pendingTaskCount(stock.value))
 const movable = (lot: Lot) => lot.remainingQty > 0 && (available.value.get(lot.skuId) ?? 0) > 0
 const selectable = computed(() => current(stock.value).flatMap((r) => r.lot && movable(r.lot) ? [r.lot] : []))
-const showTransfer = computed(() => can('transfer') &&
+const showTransfer = computed(() => can('transfer') && selectable.value.length > 0 &&
   (view.value === '入库批次' || (view.value === '库存明细' && ['全部', '在库'].includes(tab.value))))
 const chosen = computed(() => selectable.value.filter((item) => selected.value.includes(item.id)))
 
@@ -169,7 +169,14 @@ const saleAccessCodes = [
 ]
 const tasks = shallowRef<Awaited<ReturnType<typeof listFulfillmentTasks>>>()
 const taskWarning = ref(false)
-const taskLabel = (target: TaskTarget) => taskLink(target, tasks.value, warehouse.value?.actions ?? [])
+const taskLabel = (target: TaskTarget, context: 'inventory' | 'detail' = 'detail') =>
+  taskLink(target, tasks.value, warehouse.value?.actions ?? [], context)
+
+function transferLabel(t: Transfer) {
+  if (t.toWarehouseId !== warehouse.value?.id || !pendingTotal(t)) return '查看详情'
+  if (can('sign')) return '办理收货'
+  return can('shortage') ? '处理短少' : '查看详情'
+}
 
 // 只预取一页用于按钮提示，点击时仍按单号重查办理条件。
 async function loadTasks(id: string, inventory: Inventory, version: number) {
@@ -473,9 +480,9 @@ onMounted(() => load())
         <button class="btn btn-sm btn-primary" :disabled="busy || !chosen.length"
           @click="action = { adjust: false, lots: chosen }">批量调拨出库（{{ chosen.length }}）</button>
       </div>
-      <div v-if="inboundTab && can('export')" class="selection button-row">
+      <div v-if="inboundTab && can('export') && pendingRows.length" class="selection button-row">
         <span>清单涵盖本仓全部待收调拨行，不受筛选与分页影响。</span>
-        <button class="btn btn-sm btn-soft" :disabled="busy || !pendingRows.length" @click="checklist = true">
+        <button class="btn btn-sm btn-soft" :disabled="busy" @click="checklist = true">
           本仓全部核货清单（{{ pendingRows.length }} 项）
         </button>
       </div>
@@ -614,9 +621,8 @@ onMounted(() => load())
                 <button v-if="record && canApply(record)" class="op-btn"
                   :disabled="busy" @click="openSale(record, 'APPLY')">申请售后</button>
                 <template v-if="record && taskTarget(record)">
-                  <button v-if="taskLabel(taskTarget(record)!)" class="op-btn" :disabled="busy"
-                    @click="taskSearch = taskTarget(record)">{{ taskLabel(taskTarget(record)!) }}</button>
-                  <span v-else class="cell-sub">无匹配任务，请核对原单</span>
+                  <button v-if="taskLabel(taskTarget(record)!, 'inventory')" class="op-btn" :disabled="busy"
+                    @click="taskSearch = taskTarget(record)">{{ taskLabel(taskTarget(record)!, 'inventory') }}</button>
                 </template>
               </td>
             </tr>
@@ -708,7 +714,7 @@ onMounted(() => load())
               <td><span :class="['chip', pendingTotal(t) ? 'chip-info' : 'chip-success']">{{ transferStatus[t.status] }}</span></td>
               <td class="op-cell">
                 <button class="op-btn" :disabled="busy" @click="transfer = { transfer: t }">
-                  {{ t.toWarehouseId === warehouse.id && pendingTotal(t) && (can('sign') || can('shortage')) ? '核对调拨收货' : '查看详情' }}
+                  {{ transferLabel(t) }}
                 </button>
               </td>
             </tr>
@@ -782,6 +788,7 @@ onMounted(() => load())
         <button v-if="taskTarget(activity) && taskLabel(taskTarget(activity)!)" class="btn btn-primary" :disabled="busy" @click="taskSearch = taskTarget(activity)">
           {{ taskLabel(taskTarget(activity)!) }}
         </button>
+        <span v-else-if="taskTarget(activity)" class="cell-sub">无匹配任务，请核对原单</span>
       </div>
     </EditorDialog>
     <StockSourcePlan v-if="planNo" :warehouse-id="warehouse.id" :plan-no="planNo" @close="planNo = ''" />
