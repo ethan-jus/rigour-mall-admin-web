@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import WaybillFields from '../components/WaybillFields.vue'
 import TrackingButton from '../components/TrackingButton.vue'
 import { computed, onMounted, ref, shallowRef } from 'vue'
 import { checkRows, type RowLocator } from '../api/rowError'
@@ -39,6 +40,7 @@ const locked = computed(() => busy.value || uploading.value || inventoryBusy)
 const carriers = ref<string[]>([])
 const carrierName = ref('')
 const trackingNo = ref('')
+const phoneTail = ref<string>()
 const uncertain = ref(false)
 const stages = { WAITING_STOCK: '等待备货', READY_TO_SHIP: '已备齐', SHIPPED: '已出库' }
 let applied = { keyword: '', stage: '' }
@@ -92,6 +94,7 @@ function open(task: FulfillmentTask) {
   manualAcceptance.value = false
   draft.value = mayAccept.value && canRegister(task) ? acceptanceDraft(task) : undefined
   carrierName.value = trackingNo.value = ''
+  phoneTail.value = undefined
   uncertain.value = false
   if (draft.value || mayShip(task)) requestKey = newRequestKey()
   if (mayShip(task) && !carriers.value.length) void run(async () => {
@@ -139,7 +142,7 @@ function submit(task: FulfillmentTask) {
         const saved = await acceptTask(warehouse.id, task.taskNo, acceptance)
         message = '已登记客户签收，登记单号 ' + saved.acceptanceNo
       } else {
-        const shipment = await shipTask(warehouse.id, task, requestKey, carrierName.value, trackingNo.value)
+        const shipment = await shipTask(warehouse.id, task, requestKey, carrierName.value, trackingNo.value, phoneTail.value)
         message = '已出库，配送批次 ' + shipment.shipmentNo
       }
     } catch (cause) {
@@ -311,16 +314,8 @@ function submit(task: FulfillmentTask) {
     <form v-if="mayShip(selected)" id="customer-shipment" @submit.prevent="submit(selected)">
       <p class="inline-note">请核对实际发货。确认后，本仓任务下的全部商品和赠品按预占件数一次出库。</p>
       <div class="form-grid">
-        <label class="field">
-          <span>承运商 *</span>
-          <input v-model.trim="carrierName" required maxlength="100" list="task-carriers"
-            placeholder="选择或输入承运商" :disabled="busy || uncertain" />
-          <datalist id="task-carriers"><option v-for="name in carriers" :key="name" :value="name" /></datalist>
-        </label>
-        <label class="field">
-          <span>运单号 *</span>
-          <input v-model.trim="trackingNo" required maxlength="64" placeholder="填写本批运单号" :disabled="busy || uncertain" />
-        </label>
+        <WaybillFields :key="selected.taskNo" v-model:carrier="carrierName" v-model:tracking-no="trackingNo"
+          v-model:phone-tail="phoneTail" :carriers="carriers" :max-length="100" :disabled="busy || uncertain" />
       </div>
     </form>
     <template #footer>

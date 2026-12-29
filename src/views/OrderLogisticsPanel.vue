@@ -84,7 +84,7 @@ const signed = computed(() => props.logistics?.signStatus === 'SIGNED')
             <div v-if="leg.acceptanceNo && leg.acceptanceNo !== logistics?.signatureNo"><dt>签收回执编号</dt><dd class="receipt">{{ leg.acceptanceNo }}</dd></div>
           </dl>
           <TrackingButton v-if="leg.shipmentNo && leg.trackingNo && leg.legType === 'CUSTOMER_DELIVERY'"
-            kind="CUSTOMER" :no="leg.shipmentNo" :order-no="orderNo" :carrier="leg.carrierName" :tracking-no="leg.trackingNo" />
+            kind="CUSTOMER" :from-name="leg.fromName" :no="leg.shipmentNo" :order-no="orderNo" :carrier="leg.carrierName" :tracking-no="leg.trackingNo" />
         </article>
         <aside v-if="afterSales.length" class="after-express">
           <header><b>售后商品快递</b><small>共 {{ afterSales.length }} 条售后记录</small></header>
