@@ -21,6 +21,7 @@ test('留存副本只展示原订单版本、当前记录状态和已标注的�
   assert.equal(facts['模板 / 版本'], 'CT-TEST · 第 7 版')
   assert.equal(facts['合同记录状态'], '签署完成')
   assert.equal(facts['签署时间'], '2026-12-17 00:01:00')
+  assert.equal(facts['合同生效时间'], '—')
   assert.equal(facts['账期天数'], '60 天')
   const copy = contractCopyHtml(contract.orderNo, contract, labels)
   assert.match(copy, /订单合同留存副本/)
@@ -32,6 +33,16 @@ test('留存副本只展示原订单版本、当前记录状态和已标注的�
   assert.match(copy, /甲方（采购方）　未留存名称.*乙方（供货方）　未留存名称/s)
   assert.match(copy, /甲方签署人　未留存姓名/)
   assert.doesNotMatch(copy, /secret-seal|private-key|private-link/)
+})
+
+test('下单生效时间和本人签署时间按各自时点显示在页面和留存副本', () => {
+  const saved = { ...contract, effectiveAt: '2026-12-16T16:00:57Z' }
+  const facts = Object.fromEntries(contractFacts(saved, labels))
+  assert.equal(facts['合同生效时间'], '2026-12-17 00:00:57')
+  assert.equal(facts['签署时间'], '2026-12-17 00:01:00')
+  const copy = contractCopyHtml(saved.orderNo, saved, labels)
+  assert.match(copy, /合同生效时间<\/dt><dd>2026-12-17 00:00:57/)
+  assert.match(copy, /签署时间<\/dt><dd>2026-12-17 00:01:00/)
 })
 
 test('合同编号、标题、正文和占位符均按纯文本转义，未签、未留存字段及无权限场景不伪造数据', () => {
