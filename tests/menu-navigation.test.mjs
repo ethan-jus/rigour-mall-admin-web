@@ -30,13 +30,14 @@ test('独立角色入口和别名不参与导航，保留账号入口并去掉�
   assert.deepEqual(navigationMenus([system, group, alias]), [])
 })
 
-test('菜单管理与权限弹窗不再列出角色页，保留其他页面及操作', async t => {
-  const { getCatalog } = await import('../src/api/system.ts')
+test('菜单管理隐藏独立角色页，权限配置保留角色及其按钮', async t => {
+  const { getCatalog, getGrantCatalog } = await import('../src/api/system.ts')
   const menus = [{ permissionCode: 'accounts' }, { permissionCode: 'roles' }]
   const capabilities = [
     { code: 'accounts' }, { code: 'accounts.edit', pageCode: 'accounts' },
     { code: 'roles' }, { code: 'roles.create', pageCode: 'roles' },
   ]
   t.mock.method(globalThis, 'fetch', async () => Response.json({ menus, capabilities }))
+  assert.deepEqual(await getGrantCatalog(), { menus, capabilities })
   assert.deepEqual(await getCatalog(), { menus: menus.slice(0, 1), capabilities: capabilities.slice(0, 2) })
 })

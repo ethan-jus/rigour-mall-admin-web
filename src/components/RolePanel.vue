@@ -1,9 +1,10 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
-import { getCatalog, getRoles, orderedRoles, save, type Catalog, type Grant, type Role } from '../api/system'
+import { getGrantCatalog, getRoles, orderedRoles, save, type Catalog, type Grant, type Role } from '../api/system'
 import { can, reconcile, staff } from '../router'
 import { useTask } from '../task'
 import CreateRoleDialog from '../views/CreateRoleDialog.vue'
+import { canDelegate } from '../views/roleGrants'
 import GrantMatrix from './GrantMatrix.vue'
 defineProps<{ roleCounts: Map<string, number | undefined> }>()
 const emit = defineEmits<{ changed: [] }>()
@@ -18,6 +19,7 @@ const writable = computed(() =>
   !!original.value &&
     can('roles.edit') &&
     !rootRole.value &&
+    canDelegate(staff.value, original.value.grants) &&
     (staff.value?.roles.some((r) => r.code === 'SUPER_ADMIN') ||
       !staff.value?.roles.some((r) => r.code === current.value)),
 )
@@ -34,7 +36,7 @@ function select(r: Role) {
   creating.value = false
 }
 async function load(preferred = current.value) {
-  const [items, tree] = await Promise.all([getRoles(), getCatalog()])
+  const [items, tree] = await Promise.all([getRoles(), getGrantCatalog()])
   for (const r of items) {
     if (roles.value.find((old) => old.code === r.code)?.version !== r.version) drafts.delete(r.code)
   }
@@ -67,15 +69,15 @@ function submit() {
     await load(key)
   }, `角色「${role.name}」权限配置已保存并同步至全部账号`)
 }
-defineExpose({ rootRole, creating, writable, showSave, busy, submit })
+defineExpose({ original, rootRole, creating, writable, showSave, busy, submit })
 </script>
 <template>
   <section class="panel" id="role-permissions">
     <header class="panel-heading">
       <div>
         <span class="eyebrow">ROLE PERMISSION MATRIX</span>
-        <h2>角色模块权限配置</h2>
-        <p>可新增自定义角色；选择角色后配置当前实际模块，保存后该角色下账号继承相同权限</p>
+        <h2>页面与按钮权限</h2>
+        <p>左侧勾选菜单页面，右侧分配按钮权限。取消页面会同时取消该页的按钮权限。</p>
       </div>
       <div class="right">
         <button v-if="can('roles.create')" class="btn btn-soft btn-sm" :disabled="busy" @click="creating = true">
@@ -94,7 +96,7 @@ defineExpose({ rootRole, creating, writable, showSave, busy, submit })
       <div class="role-chips">
         <div v-for="r in roles" :key="r.code" class="role-chip-wrap">
           <button
-            type="button" :title="r.description || r.name"
+            type="button" :title="r.description || r.name" :aria-pressed="current === r.code"
             :class="['role-chip', { 'is-active': current === r.code }]"
             :disabled="busy" @click="select(r)"
           >
@@ -102,12 +104,15 @@ defineExpose({ rootRole, creating, writable, showSave, busy, submit })
           </button>
         </div>
       </div>
+      <p v-if="original && !writable" class="readonly-note">
+        {{ rootRole ? '超级管理员权限受保护，仅可查看。' : '当前账号只能查看此角色的权限。' }}
+      </p>
       <GrantMatrix
         v-if="original"
         :catalog="catalog"
         :grants="grants"
         :root-role="rootRole"
-        :module-grants="original.grants"
+        :key="original.code + '-' + original.version"
         :readonly="!writable || busy"
         @change="updateGrants"
       />
@@ -121,4 +126,8 @@ defineExpose({ rootRole, creating, writable, showSave, busy, submit })
 </template>
 <style scoped>
 .role-dialog-body { padding: 16px 18px; }
+.readonly-note { margin: 0 0 12px; color: var(--text-2); font-size: 12px; }
+@media (max-width: 500px) {
+  .role-dialog-body, .panel-heading { padding: 12px 8px; }
+}
 </style>
