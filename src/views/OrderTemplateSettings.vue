@@ -73,7 +73,7 @@ const unsaved = computed(() => Array.from(drafts.value.keys(), code => {
 const sealChecks = ref(new Map<string, { pending: boolean; error?: string }>())
 const sealCheck = computed(() => sealChecks.value.get(selected.value))
 const canConfirm = computed(() => !!editable.value && !sealCheck.value && !!draft.value && sellerValid.value && !!content.value.trim()
-  && (draft.value.file !== undefined || sellerName.value.trim() !== savedSeller.value || !sameContractText(content.value, edition.value?.content))
+  && (draft.value.file !== undefined || sellerName.value !== savedSeller.value || !sameContractText(content.value, edition.value?.content))
   && !busy.value)
 const canPublish = computed(() => !!editable.value && !sealCheck.value && !draft.value && !!current.value?.candidate && !busy.value)
 const hint = computed(() => {
@@ -162,7 +162,7 @@ function confirmTemplate() {
   if (!item || !canConfirm.value) return
   action.value = 'confirm'
   return run(async () => {
-    saved(await confirmContractTemplate(item, content.value, draft.value?.file, sellerName.value.trim()))
+    saved(await confirmContractTemplate(item, content.value, draft.value?.file, sellerName.value))
   }, '合同已确认并保存，点击「生效」后用于后续合同。')
 }
 
@@ -269,7 +269,7 @@ defineExpose({ templates: verifiedTemplates, confirmTemplate, publishTemplate, c
           </dl>
           <label class="field">
             <span>乙方（供货方）<span v-if="editable" class="required">*</span></span>
-            <input v-model="sellerName" type="text" maxlength="200" required :readonly="!editable || busy"
+            <input v-model.trim="sellerName" type="text" maxlength="200" required :readonly="!editable || busy"
               :aria-invalid="!sellerValid" placeholder="请输入乙方名称" />
           </label>
           <div>
@@ -309,7 +309,7 @@ defineExpose({ templates: verifiedTemplates, confirmTemplate, publishTemplate, c
           <small class="template-line">模板　{{ current.templateCode }} · {{ draft ? '编辑预览' : edition ? 'V' + edition.versionNo : '待确认' }}{{ term ? ' · 账期 ' + term.days + ' 天' : '' }}</small>
           <div class="parties">
             <div><small>甲方（采购方）</small><strong>待下单确认</strong></div>
-            <div><small>乙方（供货方）</small><strong>{{ sellerValid ? sellerName.trim() : '待填写' }}</strong></div>
+            <div><small>乙方（供货方）</small><strong>{{ sellerValid ? sellerName : '待填写' }}</strong></div>
           </div>
           <pre>{{ previewBody || '暂无已配置的合同正文。' }}</pre>
           <div class="signature-preview">
