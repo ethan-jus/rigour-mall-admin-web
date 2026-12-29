@@ -29,6 +29,18 @@ export interface Trace {
   nodes: { time: string; context: string }[]
 }
 
+export function receiptProgress(data?: Trace, signedQty?: number, unverified?: boolean): Progress[] {
+  const rows: Progress[] = []
+  if (data?.needsCheck) {
+    rows.push({ label: '本批签收待核实', time: data.acceptedAt })
+  } else if (data?.acceptedAt) {
+    rows.push({ label: '客户已收货', time: data.acceptedAt })
+  }
+  if (signedQty) rows.push({ label: '本商品实签 ' + signedQty + ' 件' })
+  else if (unverified) rows.push({ label: '本商品实签待核实' })
+  return rows
+}
+
 export const states: Record<string, string> = {
   IN_TRANSIT: '运输中', COLLECTED: '已揽收', EXCEPTION: '运输异常', SIGNED: '物流已签收',
   RETURNED: '已退签', OUT_FOR_DELIVERY: '派送中', RETURNING: '退回中', TRANSFERRED: '已转投',

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
-import { loadTrace, states, trackingPath, type Progress, type Trace, type TrackingSource } from '../api/tracking'
+import { loadTrace, receiptProgress, states, trackingPath, type Progress, type Trace, type TrackingSource } from '../api/tracking'
 import { stockTime } from '../api/inventory'
 import EditorDialog from './EditorDialog.vue'
 import CopyNumber from './CopyNumber.vue'
@@ -30,12 +30,7 @@ const steps = computed(() => {
   const rows = [...(props.progress || [])]
   if (props.kind !== 'CUSTOMER') return rows
   if (!rows.length && data?.shippedAt) rows.push({ label: '仓库已发货', time: data.shippedAt })
-  if (data?.needsCheck || (!data?.acceptedAt && props.unverified)) {
-    rows.push({ label: '签收待核实', time: data?.acceptedAt })
-  } else if (data?.acceptedAt || props.signedQty) {
-    const label = props.signedQty ? '本商品实签 ' + props.signedQty + ' 件' : '客户已收货'
-    rows.push({ label, time: data?.acceptedAt })
-  }
+  rows.push(...receiptProgress(data, props.signedQty, props.unverified))
   if (data?.completedAt) rows.push({ label: '整单已完成', time: data.completedAt })
   return rows
 })
