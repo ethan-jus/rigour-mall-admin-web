@@ -308,6 +308,7 @@ export interface FulfillmentTask {
   blockedReason: string | null
   canAccept: boolean
   acceptanceBlockedReason: string | null
+  tradeReceiptStatus?: 'ACCEPTED' | 'EXCEPTION' | null
   acceptanceNo: string | null
   acceptedAt: string | null
   proofKeys: string[]

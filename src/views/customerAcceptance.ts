@@ -16,28 +16,39 @@ export function acceptAll(task: FulfillmentTask, draft: ReturnType<typeof accept
 }
 
 export function canRegister(task: FulfillmentTask) {
-  return task.stage === 'SHIPPED' && task.canAccept === true && !!task.shipmentNo && !!task.shippedAt && !task.acceptanceNo
+  return task.stage === 'SHIPPED' && task.canAccept === true && !task.tradeReceiptStatus &&
+    !!task.shipmentNo && !!task.shippedAt && !task.acceptanceNo
 }
 
 export function canDispatch(task: FulfillmentTask, actions: string[]) {
   return task.stage === 'READY_TO_SHIP' && task.canShip && actions.includes('warehouseDetail.ship')
 }
 
-export function taskAction(task: FulfillmentTask, actions: string[]) {
-  if (task.stage === 'WAITING_STOCK') return '查看缺货详情'
-  if (task.stage === 'READY_TO_SHIP') {
-    return canDispatch(task, actions) ? '办理出库' : '查看出库详情'
-  }
-  if (task.acceptanceNo) return '查看签收记录'
-  return canRegister(task) && actions.includes('warehouseDetail.accept') ? '登记签收' : '核对签收'
+function inventoryAction(task: FulfillmentTask, actions: string[]) {
+  if (canDispatch(task, actions)) return '办理出库'
+  if (canRegister(task) && actions.includes('warehouseDetail.accept')) return '登记签收'
+  if (task.acceptanceNo && task.lines?.some(line => (line.rejectedQty ?? 0) > 0)) return '查看签收记录'
+  if (task.tradeReceiptStatus === 'EXCEPTION') return '核对签收'
 }
 
-export function taskLink(target: TaskTarget, tasks: { items: FulfillmentTask[]; total: number } | undefined, actions: string[]) {
+export function taskAction(task: FulfillmentTask, actions: string[]) {
+  const action = inventoryAction(task, actions)
+  if (action) return action
+  if (task.stage === 'WAITING_STOCK') return '查看缺货详情'
+  if (task.stage === 'READY_TO_SHIP') return '查看出库详情'
+  return task.acceptanceNo ? '查看签收记录' : '查看配送详情'
+}
+
+export function taskLink(
+  target: TaskTarget, tasks: { items: FulfillmentTask[]; total: number } | undefined,
+  actions: string[], context: 'inventory' | 'detail' = 'detail',
+) {
   const task = tasks?.items.find(row => target.taskNo ? row.taskNo === target.taskNo : row.shipmentNo === target.shipmentNo)
+  // 库存行已有单据详情，预取不全时仍可从详情按单号精查。
+  if (context === 'inventory') return task && inventoryAction(task, actions)
   if (task) return taskAction(task, actions)
-  // 只有查全本仓任务时才能判断单据无法定位。
   if (tasks && tasks.items.length === tasks.total) return
-  return target.taskNo ? '查看出库详情' : '核对签收'
+  return target.taskNo ? '查看出库详情' : '查看配送详情'
 }
 
 export function acceptanceBody(
