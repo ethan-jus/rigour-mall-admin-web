@@ -1163,7 +1163,7 @@ test('合同缺档需显式预览，只按本单留存编码读取唯一生效�
     ['/api/admin/v1/contract/templates', 'GET'],
   ])
   assert.deepEqual({ ...state.reference }, {
-    templateCode: 'CT-OLD', title: '参考模板', versionNo: 7, content: '模板原文 OLD/A 【账期天数暂无可用信息】', sealUrl: activeReference.active.sealUrl, hasSeal: true,
+    templateCode: 'CT-OLD', title: '参考模板', versionNo: 7, sellerName: '瑞盖体育商城', content: '模板原文 OLD/A 【账期天数暂无可用信息】', sealUrl: activeReference.active.sealUrl, hasSeal: true,
   })
   assert.equal(state.contract, undefined)
   state.output('download')
@@ -1178,7 +1178,7 @@ test('合同缺档需显式预览，只按本单留存编码读取唯一生效�
 test('有签署记录但缺原件和手签时可单独核对当前章，不能替代历史章或输出参考模板', async t => {
   const archive = { orderNo: 'DD1', contractNo: 'HT1', templateCode: 'CT-OLD', versionNo: 2,
     status: 'SIGNED', content: '本单原文 {{订单编号}}', creditDays: 15, hasSignature: false }
-  let current = activeReference.active
+  let current = { ...activeReference.active, sellerName: '本版供货方' }
   const requests = []
   t.mock.method(globalThis, 'fetch', async url => {
     requests.push(url)
@@ -1192,6 +1192,8 @@ test('有签署记录但缺原件和手签时可单独核对当前章，不能�
   assert.equal(requests.length, 1)
   await state.previewReference()
   assert.equal(state.reference.content, '模板原文 DD1 15')
+  assert.equal(state.reference.sellerName, '本版供货方')
+  assert.equal(state.contract.partyBName, undefined)
   assert.equal(state.reference.sealUrl, activeReference.active.sealUrl)
   assert.equal(state.sealUrl, '')
   assert.deepEqual({ ...state.contract }, archive)
