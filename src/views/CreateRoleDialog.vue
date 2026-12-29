@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
-import { orderedRoles, save, type Role, type RoleRef, type Scope } from '../api/system'
+import { orderedRoles, save, type Role, type RoleRef } from '../api/system'
 import EditorDialog from '../components/EditorDialog.vue'
+import { canDelegate } from './roleGrants'
 import { staff } from '../router'
 import { useTask } from '../task'
 
@@ -11,17 +12,9 @@ const { busy, run } = useTask()
 const name = ref('')
 const description = ref('')
 const copyFrom = ref('')
-const scopes: Scope[] = ['SELF', 'UNIT', 'ALL']
-const sources = computed(() => {
-  const actor = staff.value
-  if (!actor) return []
-  const root = actor.roles.some(r => r.code === 'SUPER_ADMIN')
-  return orderedRoles(props.roles).filter(r => r.enabled && r.code !== 'SUPER_ADMIN' &&
-    (root || r.grants.every(g => {
-      const limit = actor.permissions[g.code]
-      return limit && scopes.indexOf(limit) >= scopes.indexOf(g.scope)
-    })))
-})
+const sources = computed(() => orderedRoles(props.roles).filter(r =>
+  r.enabled && r.code !== 'SUPER_ADMIN' && canDelegate(staff.value, r.grants),
+))
 
 function submit() {
   void run(async () => {
@@ -40,7 +33,7 @@ function submit() {
 <template>
   <EditorDialog
     class="role-create" size="sm" eyebrow="CREATE ROLE" title="新增角色"
-    description="默认从空权限开始；也可复制现有角色，再单独配置当前实际模块。"
+    description="默认从空权限开始，也可复制已有角色，再调整页面和按钮权限。"
     @close="!busy && emit('close')"
   >
     <form id="role-create" class="form-grid cols-1" @submit.prevent="submit">

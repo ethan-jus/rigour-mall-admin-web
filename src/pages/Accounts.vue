@@ -163,7 +163,7 @@ function submit() {
   <PageTitle
     eyebrow="MODULE 24 · ACCOUNTS &amp; ROLES"
     title="系统账号管理"
-    description="账号与角色模块权限集中配置；勾选权限后新增账号即可按角色继承模块访问范围。"
+    description="通过角色分配页面、按钮权限及数据范围，账号继承所选角色的权限。"
   />
   <StatStrip :cards="cards" @select="run(() => load(1))" />
   <section class="panel">
@@ -173,7 +173,7 @@ function submit() {
       <button v-if="can('roles')" class="btn btn-soft" @click="roleDialog = true">
         <span>⚙</span>角色权限配置
       </button>
-      <button v-if="can('accounts.create')" class="btn btn-primary" @click="open('新建')">
+      <button v-if="hasGlobalPermission('accounts.create')" class="btn btn-primary" @click="open('新建')">
         <span>＋</span>新增账号
       </button>
     </div>
@@ -300,11 +300,12 @@ function submit() {
     v-if="roleDialog && can('roles')"
     size="xl"
     eyebrow="ROLE PERMISSION"
-    title="角色模块权限配置"
+    title="角色权限配置"
     @close="roleDialog = false"
   >
     <RolePanel ref="rolePanel" :role-counts="roleCounts" @changed="run(() => load())" />
     <template #footer>
+      <span v-if="rolePanel?.original" class="current-role">当前角色 · {{ rolePanel.original.name }}</span>
       <button class="btn" @click="roleDialog = false">关闭</button>
       <button
         v-if="rolePanel?.showSave" class="btn btn-primary" :disabled="rolePanel.busy || !rolePanel.writable"
@@ -316,7 +317,7 @@ function submit() {
     </template>
   </EditorDialog>
   <AccountFormDialog
-    v-if="(action === '新建' && can('accounts.create')) || (action === '编辑' && row?.actions.includes('accounts.edit'))"
+    v-if="(action === '新建' && hasGlobalPermission('accounts.create')) || (action === '编辑' && row?.actions.includes('accounts.edit'))"
     :key="row?.id" :account="row" :options="options" :statuses="statuses" :busy="busy"
     @close="close" @save="saveAccount"
   />
@@ -371,7 +372,6 @@ function submit() {
 </template>
 <style scoped>
 .role-dialog :deep(.reference-dialog-heading) { font-size: 16px; padding-top: 18px; }
-.root-permissions :deep(.btn-primary:disabled) { opacity: 1; }
 .root-permissions :deep(.perm-tree input:checked:disabled) {
   appearance: none;
   display: grid;
@@ -382,11 +382,6 @@ function submit() {
   background: var(--brand);
   cursor: not-allowed;
 }
-.root-permissions :deep(.perm-tree input.chk:checked:disabled) {
-  width: 13px;
-  height: 13px;
-  background: #0075ff;
-}
 .root-permissions :deep(.perm-tree input:checked:disabled)::before {
   content: '';
   width: 4px;
@@ -395,15 +390,14 @@ function submit() {
   border-width: 0 2px 2px 0;
   transform: translateY(-1px) rotate(40deg);
 }
-@media (min-width: 760px) {
-  .role-dialog :deep(.perm-tree) { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-}
+.current-role { flex: 1; font-size: 12px; color: var(--text-2); overflow-wrap: anywhere; }
 .toolbar { border-bottom: 0; border-radius: 15px; }
 .filter-row .field > span { font-size: 11px; }
 .data-table { --pin-right: 168px; }
 .data-table th:first-child { width: 56px; }
 .data-table .op-cell { width: var(--pin-right); }
 @media (max-width: 620px) {
+  .role-dialog :deep(.reference-dialog-body) { padding: 10px 8px; }
   .data-table .state-cell { position: static; }
 }
 </style>

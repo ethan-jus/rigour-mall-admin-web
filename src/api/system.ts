@@ -115,9 +115,10 @@ export interface Page<T> {
 }
 export const system = '/api/admin/v1/system/'
 export const sessionPath = '/api/admin/v1/session/'
+export const getGrantCatalog = () => read<Catalog>(system + 'menu-catalog')
 export async function getCatalog(): Promise<Catalog> {
-  const { menus, capabilities } = await read<Catalog>(system + 'menu-catalog')
-  // 只过滤展示目录，保留角色原有的完整授权记录。
+  // 角色授权入口在账号页面内，菜单管理不提供独立角色页。
+  const { menus, capabilities } = await getGrantCatalog()
   return {
     menus: menus.filter(m => m.permissionCode !== 'roles'),
     capabilities: capabilities.filter(c => c.code !== 'roles' && c.pageCode !== 'roles'),
