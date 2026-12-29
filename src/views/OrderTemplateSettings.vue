@@ -38,6 +38,7 @@ interface Draft {
   /** 自编辑开始后保持原版本，防止列表刷新覆盖并发保护。 */
   version: number
   text: string
+  sellerName: string
   file?: File | null
   localUrl?: string
 }
@@ -53,6 +54,13 @@ const content = computed({
   get: () => draft.value?.text ?? edition.value?.content ?? '',
   set: text => updateDraft({ text }),
 })
+const savedSeller = computed(() => edition.value?.sellerName ?? '瑞盖体育商城')
+const sellerName = computed({
+  get: () => draft.value?.sellerName ?? savedSeller.value,
+  set: sellerName => updateDraft({ sellerName }),
+})
+const sellerValid = computed(() => !!sellerName.value.trim() && sellerName.value.length <= 200
+  && !/[\p{Cc}\p{Cf}\u2028\u2029]/u.test(sellerName.value))
 const previewBody = computed(() => previewText(content.value, current.value?.variables, { days: term.value?.days }))
 const sealUrl = computed(() => draft.value?.file === undefined ? edition.value?.sealUrl : draft.value.localUrl)
 const hasSeal = computed(() => draft.value?.file === undefined ? !!edition.value?.sealFileKey : !!draft.value.file)
@@ -64,7 +72,9 @@ const unsaved = computed(() => Array.from(drafts.value.keys(), code => {
 // 选章失败时保留原草稿以供核对，必须重选或撤销，不能静默提交上一张章。
 const sealChecks = ref(new Map<string, { pending: boolean; error?: string }>())
 const sealCheck = computed(() => sealChecks.value.get(selected.value))
-const canConfirm = computed(() => !!editable.value && !sealCheck.value && !!draft.value && !!content.value.trim() && !busy.value)
+const canConfirm = computed(() => !!editable.value && !sealCheck.value && !!draft.value && sellerValid.value && !!content.value.trim()
+  && (draft.value.file !== undefined || sellerName.value.trim() !== savedSeller.value || !sameContractText(content.value, edition.value?.content))
+  && !busy.value)
 const canPublish = computed(() => !!editable.value && !sealCheck.value && !draft.value && !!current.value?.candidate && !busy.value)
 const hint = computed(() => {
   if (cash.value) return '现金即时支付无需合同'
@@ -72,9 +82,10 @@ const hint = computed(() => {
   if (!current.value) return '未取得合同模板'
   if (current.value.readOnly) return '历史模板只读'
   if (stale.value) return '请先核对新版合同与草稿'
+  if (!sellerValid.value) return '请填写有效的乙方（供货方）名称'
   if (sealCheck.value) return sealCheck.value.pending ? '正在读取并校验 PNG 电子章…' : '请重新选择电子章或撤销电子章修改'
   if (canPublish.value) return '已确认，点击生效后用于新合同'
-  return draft.value ? '确认后需单独生效' : '修改正文或电子章后可确认'
+  return draft.value ? '确认后需单独生效' : '修改乙方、正文或电子章后可确认'
 })
 const status = computed(() => {
   if (current.value?.readOnly) return '历史模板 · 只读'
@@ -96,9 +107,9 @@ function clearDraft(code: string) {
 
 function updateDraft(changes: Partial<Draft>) {
   if (!editable.value || busy.value || !current.value) return
-  const next: Draft = { version: current.value.version, text: content.value, ...draft.value, ...changes }
+  const next: Draft = { version: current.value.version, text: content.value, sellerName: sellerName.value, ...draft.value, ...changes }
   if (next.localUrl !== draft.value?.localUrl) clearDraft(selected.value)
-  if (next.file === undefined && sameContractText(next.text, edition.value?.content)) clearDraft(selected.value)
+  if (next.file === undefined && next.sellerName === savedSeller.value && sameContractText(next.text, edition.value?.content)) clearDraft(selected.value)
   else drafts.value.set(selected.value, next)
 }
 
@@ -151,7 +162,7 @@ function confirmTemplate() {
   if (!item || !canConfirm.value) return
   action.value = 'confirm'
   return run(async () => {
-    saved(await confirmContractTemplate(item, content.value, draft.value?.file))
+    saved(await confirmContractTemplate(item, content.value, draft.value?.file, sellerName.value.trim()))
   }, '合同已确认并保存，点击「生效」后用于后续合同。')
 }
 
@@ -256,6 +267,11 @@ defineExpose({ templates: verifiedTemplates, confirmTemplate, publishTemplate, c
             <div><dt>当前生效版本</dt><dd>{{ current.active ? 'V' + current.active.versionNo : '—' }}</dd></div>
             <div><dt>生效时间</dt><dd>{{ formatCatalogTime(current.active?.activatedAt) }}</dd></div>
           </dl>
+          <label class="field">
+            <span>乙方（供货方）<span v-if="editable" class="required">*</span></span>
+            <input v-model="sellerName" type="text" maxlength="200" required :readonly="!editable || busy"
+              :aria-invalid="!sellerValid" placeholder="请输入乙方名称" />
+          </label>
           <div>
             <label class="field"><span>合同正文 <span v-if="editable" class="required">*</span></span>
               <textarea ref="textarea" v-model="content" rows="17" maxlength="50000" :readonly="!editable || busy" placeholder="按纯文本编辑合同条款" />
@@ -293,7 +309,7 @@ defineExpose({ templates: verifiedTemplates, confirmTemplate, publishTemplate, c
           <small class="template-line">模板　{{ current.templateCode }} · {{ draft ? '编辑预览' : edition ? 'V' + edition.versionNo : '待确认' }}{{ term ? ' · 账期 ' + term.days + ' 天' : '' }}</small>
           <div class="parties">
             <div><small>甲方（采购方）</small><strong>待下单确认</strong></div>
-            <div><small>乙方（供货方）</small><strong>以生效合同为准</strong></div>
+            <div><small>乙方（供货方）</small><strong>{{ sellerValid ? sellerName.trim() : '待填写' }}</strong></div>
           </div>
           <pre>{{ previewBody || '暂无已配置的合同正文。' }}</pre>
           <div class="signature-preview">
@@ -322,6 +338,7 @@ button:disabled, select:disabled { cursor: not-allowed; opacity: .6; }
 .contract-settings { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.05fr); align-items: start; gap: 24px; }
 .contract-editor { display: grid; gap: 12px; min-width: 0; grid-template-columns: minmax(0, 1fr); }
 .field { display: grid; align-content: start; gap: 7px; }
+.field input { min-width: 0; width: 100%; font: inherit; font-size: 14px; }
 .field textarea { min-height: 330px; width: 100%; font: inherit; font-size: 14px; line-height: 1.9; resize: vertical; }
 details, small, dt { color: var(--text-3); line-height: 1.8; font-size: 12px; font-weight: 400; }
 summary { margin-top: 9px; color: var(--brand-ink); cursor: pointer; }
