@@ -92,7 +92,7 @@ async function show(refresh = false) {
         </span>
       </div>
       <div class="facts-row">
-        <span>{{ labels[kind] }}　<CopyNumber :value="no" /></span>
+        <span>{{ canTrack ? labels[kind] : '关联单据' }}　<CopyNumber :value="no" /></span>
         <span v-if="fromName">{{ kind === 'TRANSFER' ? '调出仓库' : '发货仓库' }}　{{ fromName }}</span>
         <span v-if="toName">收货仓库　{{ toName }}</span>
         <span v-if="address">收货地址　{{ address }}</span>
@@ -133,7 +133,7 @@ async function show(refresh = false) {
         {{ expanded ? '收起早期轨迹' : '展开更早轨迹（' + (nodes.length - 5) + '）' }}
       </button>
     </section>
-    <p v-else>{{ trackingNo ? '暂无可查询的配送批次' : '未登记运单号' }}</p>
+    <p v-else>{{ trackingNo ? '当前仅提供运单摘要' : '未登记运单号' }}</p>
   </EditorDialog>
 </template>
 

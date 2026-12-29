@@ -24,6 +24,7 @@ defineEmits<{ close: [] }>()
 
 const progress = computed(() => {
   const rows: Progress[] = []
+  if (props.customer && props.shipmentNo !== props.no) return rows
   if (props.dispatchedAt || props.shippedOn) {
     rows.push({ label: props.customer ? '仓库已发货' : '已发出', time: props.dispatchedAt || props.shippedOn })
   }

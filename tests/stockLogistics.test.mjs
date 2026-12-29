@@ -17,6 +17,8 @@ test('物流登记展示采购发货日期、调拨转出时刻，缺失时只�
   const sale = await render({ customer: true, no: 'SH1', trackingNo: 'SF000001' })
   assert.doesNotMatch(sale, /查看轨迹|物流轨迹/)
   assert.match(sale, /SF000001/)
+  assert.match(sale, /关联单据/)
+  assert.doesNotMatch(sale, /配送批次/)
   const shipment = await render({ customer: true, no: 'PS1', shipmentNo: 'PS1', trackingNo: 'SF000002' })
   assert.match(shipment, /物流轨迹/)
   assert.doesNotMatch(shipment, /查看轨迹|收起轨迹/)
