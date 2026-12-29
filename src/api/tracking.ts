@@ -10,7 +10,17 @@ export interface TrackingSource {
   itemId?: string
 }
 
+export interface Progress {
+  label: string
+  time?: string | null
+}
+
 export interface Trace {
+  shippedAt?: string
+  acceptedAt?: string
+  completedAt?: string
+  needsCheck?: boolean
+  canCorrectPhone?: boolean
   subscription: string
   state?: string
   syncedAt?: string
@@ -30,6 +40,10 @@ export function trackingPath({ kind, no, orderNo, warehouseId, planId, arrivals,
   return '/api/admin/v1/logistics/' + kind + '/' + encodeURIComponent(no) + (search ? '?' + search : '')
 }
 
-export async function loadTrace(path: string, refresh: boolean, signal: AbortSignal): Promise<Trace> {
-  return (await request(path, { method: refresh ? 'POST' : 'GET', signal })).json()
+export async function loadTrace(path: string, refresh: boolean, signal: AbortSignal, phoneTail?: string): Promise<Trace> {
+  return (await request(path, {
+    method: refresh ? 'POST' : 'GET', signal,
+    headers: phoneTail ? { 'Content-Type': 'application/json' } : undefined,
+    body: phoneTail ? JSON.stringify({ phoneTail }) : undefined,
+  })).json()
 }

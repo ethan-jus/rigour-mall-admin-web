@@ -27,3 +27,15 @@ test('打开仅查询缓存，主动刷新使用同一配送批次并支持取�
   await loadTrace(path, true, controller.signal)
   assert.deepEqual(methods, ['GET', 'POST'])
 })
+
+test('补录只通过原授权路径的 JSON 提交并保留前导零', async t => {
+  const path = trackingPath({ kind: 'TRANSFER', no: 'DB1' })
+  t.mock.method(globalThis, 'fetch', async (url, init) => {
+    assert.equal(url, '/api/admin/v1/logistics/TRANSFER/DB1')
+    assert.equal(init.method, 'POST')
+    assert.equal(init.headers.get('Content-Type'), 'application/json')
+    assert.deepEqual(JSON.parse(init.body), { phoneTail: '0123' })
+    return Response.json({ subscription: 'CLOSED', nodes: [] })
+  })
+  await loadTrace(path, true, new AbortController().signal, '0123')
+})

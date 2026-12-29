@@ -497,7 +497,9 @@ onMounted(() => load())
               <td>{{ t.fromName }}</td><td>{{ sku(item.skuId)?.supplierName || sku(item.skuId)?.supplierCode || '—' }}</td>
               <td>{{ item.shippedQty }} 件 / <b>{{ pending(item) }} 件</b><span v-if="item.packQty" class="cell-sub">{{ item.packQty }} 件/箱</span></td>
               <td>{{ t.carrierName }}<span class="cell-sub"><CopyNumber :value="t.trackingNo" /></span>
-                <TrackingButton v-if="t.trackingNo" kind="TRANSFER" :no="t.transferNo" :carrier="t.carrierName" :tracking-no="t.trackingNo" />
+                <TrackingButton v-if="t.trackingNo" kind="TRANSFER" :no="t.transferNo" :carrier="t.carrierName" :tracking-no="t.trackingNo"
+                  :from-name="t.fromName" :to-name="t.toName"
+                  :progress="[{ label: '调出仓已发货', time: t.dispatchedAt }, { label: transferStatus[t.status] }]" />
               </td>
               <td>{{ stockTime(t.dispatchedAt) }}<span class="cell-sub"><CopyNumber :value="t.transferNo" /></span></td>
               <td><span class="chip chip-warn">{{ t.status === 'IN_TRANSIT' ? '待入库' : transferStatus[t.status] }}</span></td>
@@ -698,7 +700,9 @@ onMounted(() => load())
                 </button>
               </td>
               <td>{{ t.carrierName }}<span class="cell-sub"><CopyNumber :value="t.trackingNo" /></span>
-                <TrackingButton v-if="t.trackingNo" kind="TRANSFER" :no="t.transferNo" :carrier="t.carrierName" :tracking-no="t.trackingNo" />
+                <TrackingButton v-if="t.trackingNo" kind="TRANSFER" :no="t.transferNo" :carrier="t.carrierName" :tracking-no="t.trackingNo"
+                  :from-name="t.fromName" :to-name="t.toName"
+                  :progress="[{ label: '调出仓已发货', time: t.dispatchedAt }, { label: transferStatus[t.status] }]" />
               </td>
               <td>{{ t.items.reduce((n, i) => n + i.shippedQty, 0) }}</td><td><b>{{ pendingTotal(t) }}</b></td>
               <td><span :class="['chip', pendingTotal(t) ? 'chip-info' : 'chip-success']">{{ transferStatus[t.status] }}</span></td>
@@ -785,6 +789,7 @@ onMounted(() => load())
     <StockLogistics v-if="logistics && activity" customer :shipment-no="taskTarget(activity)?.shipmentNo"
       :no="activity.no" :tracking-no="activity.trackingNo"
       :carrier-name="activity.carrierName" :dispatched-at="activity.shippedAt"
+      :signed-qty="hasReceipt(activity) ? activity.signedQty ?? undefined : undefined" :unverified="needsVerification(activity)"
       :from-name="activity.status === 'SHIPPED' || hasReceipt(activity) || needsVerification(activity) ? warehouse.name : undefined" @close="logistics = false" />
     <EditorDialog v-if="checklist" class="supply-dialog checklist" eyebrow="INBOUND CHECKLIST" title="线下核货清单" @close="checklist = false">
       <StockChecklist :warehouse="warehouse" :skus="skus" :transfers="data.transfers" />

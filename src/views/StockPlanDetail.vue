@@ -221,7 +221,8 @@ function download(selection?: { itemId?: string; categoryName?: string }) {
                 <h2>{{ start + group.start + index + 1 }}. {{ fromOrder ? '批次' : '发货批次' }} <CopyNumber :value="entry.batch.deliveryNo" /> <span class="chip chip-info">{{ batchStatus[entry.batch.status] }}</span></h2>
                 <p v-if="fromOrder">{{ entry.batch.carrierName || '未记录承运商' }} · <CopyNumber :value="entry.batch.trackingNo" /> · {{ entry.batch.shippedOn || '—' }} 发货</p>
                 <p v-else>承运商　{{ entry.batch.carrierName || '—' }} · 物流单号　<CopyNumber :value="entry.batch.trackingNo" /> · {{ entry.batch.shippedOn || '—' }} 发货</p>
-                <TrackingButton v-if="entry.batch.trackingNo" :inline="!fromOrder" kind="PURCHASE" :no="entry.batch.deliveryNo"
+                <TrackingButton v-if="entry.batch.trackingNo"
+                  :progress="[{ label: '供应商已发货', time: entry.batch.shippedOn }, { label: batchStatus[entry.batch.status] }]" kind="PURCHASE" :no="entry.batch.deliveryNo"
                   :plan-id="plan.id" :arrivals="arrivals" :tracking-no="entry.batch.trackingNo" :carrier="entry.batch.carrierName" />
                 <p>登记人 {{ entry.batch.createdByName || entry.batch.createdBy }} · {{ timestamp(entry.batch.createdAt) }}</p>
                 <p v-if="entry.batch.remark">{{ entry.batch.remark }}</p>
