@@ -259,3 +259,29 @@ test('待出库不含配送，待签收可筛未核实行，有实签依据的�
   tab.value = '待签收'
   assert.equal(filters.phase, 'unverified')
 })
+
+test('库存明细按业务时间合排后分页，同一时刻按长整型行号倒序，无时间置后', () => {
+  const { data, size, page, current, stock, switchView } = setup()
+  const time = '2026-12-17T00:00:00.123456Z'
+  data.value = {
+    ...data.value,
+    lots: [
+      { id: '9007199254740992', receivedAt: time, remainingQty: 1 },
+      { id: '12', receivedAt: '2026-12-17T00:00:00Z', remainingQty: 1 },
+    ],
+    activities: [
+      { no: 'CK1', status: 'PENDING', lineId: '9007199254740993', occurredAt: time },
+      { no: 'CK2', status: 'PENDING', lineId: '1', occurredAt: '2026-12-17T00:00:00.123457Z' },
+      { no: 'CK3', status: 'PENDING', occurredAt: null },
+    ],
+  }
+  size.value = 2
+  const ids = () => current(stock.value).map(row => row.lot?.id ?? row.activity.no)
+  assert.deepEqual(ids(), ['CK2', 'CK1'])
+  page.value = 2
+  assert.deepEqual(ids(), ['9007199254740992', '12'])
+  page.value = 3
+  assert.deepEqual(ids(), ['CK3'])
+  switchView('入库批次')
+  assert.deepEqual(ids(), ['9007199254740992', '12'])
+})

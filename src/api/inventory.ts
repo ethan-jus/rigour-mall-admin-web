@@ -215,6 +215,21 @@ export type StockRow = {
   exchangeReserved?: number
 }
 
+const compareId = new Intl.Collator('en', { numeric: true }).compare
+
+function newestFirst(a: StockRow, b: StockRow) {
+  const left = a.lot?.receivedAt ?? a.activity?.occurredAt
+  const right = b.lot?.receivedAt ?? b.activity?.occurredAt
+  if (!left || !right) return Number(!!right) - Number(!!left)
+  const delta = Date.parse(right) - Date.parse(left)
+  if (delta) return delta
+  // Date.parse 只保留毫秒，数据库时间精确到微秒。
+  const fraction = (stamp: string) => Number(stamp.match(/\.\d+/)?.[0] ?? 0)
+  const precision = fraction(right) - fraction(left)
+  if (precision) return precision
+  return compareId(b.lot?.id ?? b.activity?.lineId ?? '', a.lot?.id ?? a.activity?.lineId ?? '')
+}
+
 export function inventoryRows(data: Inventory): StockRow[] {
   const lots = data.lots.map((lot) => ({
     status: lot.remainingQty ? '在库' : '已出清', skuId: lot.skuId, qty: lot.remainingQty, lot,
@@ -233,7 +248,7 @@ export function inventoryRows(data: Inventory): StockRow[] {
     exchangeReserved: activity.status === 'AFTERSALE' && activity.skuId && activity.lineId
       ? exchanges.get(activity.skuId + ':' + activity.no + '-' + activity.lineId) : undefined,
   }))
-  return [...lots, ...activities]
+  return [...lots, ...activities].sort(newestFirst)
 }
 
 export function visibleStock(rows: StockRow[], phase: string) {
