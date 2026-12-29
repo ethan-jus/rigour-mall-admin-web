@@ -27,6 +27,7 @@ export function canDispatch(task: FulfillmentTask, actions: string[]) {
 function inventoryAction(task: FulfillmentTask, actions: string[]) {
   if (canDispatch(task, actions)) return '办理出库'
   if (canRegister(task) && actions.includes('warehouseDetail.accept')) return '登记签收'
+  if (task.acceptanceNo && task.lines?.some(line => (line.rejectedQty ?? 0) > 0)) return '查看签收记录'
   if (task.tradeReceiptStatus === 'EXCEPTION') return '核对签收'
 }
 

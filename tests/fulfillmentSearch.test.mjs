@@ -80,3 +80,18 @@ test('库存行仅直接办理或核对异常，交易正常签收、只读和�
   ready.stage = 'WAITING_STOCK'
   assert.equal(taskLink(ready, tasks, actions, 'inventory'), undefined)
 })
+
+test('仓管登记后按整批检查拒收，赠品拒收时保留签收记录入口，全签时收进详情', () => {
+  const target = taskTarget({ no: 'PS1', status: 'UNVERIFIED', qty: 1, signedQty: 1 })
+  const sale = { itemKind: 'SALE', shippedQty: 1, acceptedQty: 1, rejectedQty: 0 }
+  const gift = { itemKind: 'GIFT', shippedQty: 1, acceptedQty: 0, rejectedQty: 1 }
+  const task = { shipmentNo: 'PS1', stage: 'SHIPPED', canAccept: false, acceptanceNo: 'QS1', lines: [sale, gift] }
+  const tasks = { items: [task], total: 1 }
+  const actions = ['warehouseDetail.accept']
+  assert.equal(taskLink(target, tasks, actions, 'inventory'), '查看签收记录')
+  assert.equal(taskLink(target, tasks, []), '查看签收记录')
+  gift.acceptedQty = 1
+  gift.rejectedQty = 0
+  assert.equal(taskLink(target, tasks, actions, 'inventory'), undefined)
+  assert.equal(taskLink(target, tasks, actions), '查看签收记录')
+})
