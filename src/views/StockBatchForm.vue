@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import WaybillFields from '../components/WaybillFields.vue'
 import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { checkRows, type RowLocator } from '../api/rowError'
 import {
@@ -113,15 +114,8 @@ function submit() {
           <label class="field"><span>发货日期 *</span>
             <input v-model="shipment.shippedOn" type="date" min="1000-01-01" :max="today()" required />
           </label>
-          <label class="field"><span>物流公司 *</span>
-            <input v-model.trim="shipment.carrierName" list="shipment-carriers" required maxlength="128" placeholder="选择或输入物流公司" />
-            <datalist id="shipment-carriers">
-              <option v-for="carrier in carriers" :key="carrier" :value="carrier" />
-            </datalist>
-          </label>
-          <label class="field"><span>物流单号 *</span>
-            <input v-model.trim="shipment.trackingNo" required maxlength="64" placeholder="填写本批物流单号" />
-          </label>
+          <WaybillFields v-model:carrier="shipment.carrierName" v-model:tracking-no="shipment.trackingNo"
+            v-model:phone-tail="shipment.phoneTail" :carriers="carriers" :max-length="128" :disabled="busy" warehouse />
         </div>
         <fieldset v-if="additional.length">
           <legend>本批加发 · {{ item.categoryName }} · {{ item.receivingWarehouseName }}</legend>

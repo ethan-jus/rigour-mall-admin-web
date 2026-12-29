@@ -10,13 +10,35 @@ export interface TrackingSource {
   itemId?: string
 }
 
+export interface Progress {
+  label: string
+  time?: string | null
+}
+
 export interface Trace {
+  shippedAt?: string
+  acceptedAt?: string
+  completedAt?: string
+  needsCheck?: boolean
+  canCorrectPhone?: boolean
   subscription: string
   state?: string
   syncedAt?: string
   signedAt?: string
   message?: string
   nodes: { time: string; context: string }[]
+}
+
+export function receiptProgress(data?: Trace, signedQty?: number, unverified?: boolean): Progress[] {
+  const rows: Progress[] = []
+  if (data?.needsCheck) {
+    rows.push({ label: '本批签收待核实', time: data.acceptedAt })
+  } else if (data?.acceptedAt) {
+    rows.push({ label: '客户已收货', time: data.acceptedAt })
+  }
+  if (signedQty) rows.push({ label: '本商品实签 ' + signedQty + ' 件' })
+  else if (unverified) rows.push({ label: '本商品实签待核实' })
+  return rows
 }
 
 export const states: Record<string, string> = {
@@ -30,6 +52,10 @@ export function trackingPath({ kind, no, orderNo, warehouseId, planId, arrivals,
   return '/api/admin/v1/logistics/' + kind + '/' + encodeURIComponent(no) + (search ? '?' + search : '')
 }
 
-export async function loadTrace(path: string, refresh: boolean, signal: AbortSignal): Promise<Trace> {
-  return (await request(path, { method: refresh ? 'POST' : 'GET', signal })).json()
+export async function loadTrace(path: string, refresh: boolean, signal: AbortSignal, phoneTail?: string): Promise<Trace> {
+  return (await request(path, {
+    method: refresh ? 'POST' : 'GET', signal,
+    headers: phoneTail ? { 'Content-Type': 'application/json' } : undefined,
+    body: phoneTail ? JSON.stringify({ phoneTail }) : undefined,
+  })).json()
 }

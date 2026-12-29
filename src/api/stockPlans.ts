@@ -87,6 +87,7 @@ export interface PlanItem extends Omit<PlanLine, 'expectedOn'>, Quantities {
   actions: string[]
 }
 export interface Shipment {
+  phoneTail?: string
   carrierName: string
   trackingNo: string
   shippedOn: string

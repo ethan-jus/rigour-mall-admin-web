@@ -27,6 +27,13 @@ const pastLabels: Partial<Record<Action, string>> = {
   RETURN_SHIP: '已登记退回', WAREHOUSE_CHECK: '仓库核收', RESERVE: '已重新预占',
   EXCHANGE_SHIP: '换货已补发', EXCHANGE_RECEIPT: '换货已签收', SETTLE: '已提交清算', CLOSE: '销售已结案',
 }
+function progress(entry: Detail['history'][number]) {
+  const exchange = entry.stage === 'EXCHANGE_SHIP'
+  return props.detail.history.filter(row => row === entry || row.stage === 'CLOSE' ||
+    (exchange ? row.stage === 'EXCHANGE_RECEIPT' && row.itemId === entry.itemId : row.stage === 'WAREHOUSE_CHECK'))
+    .map(row => ({ label: pastLabels[row.stage] || actionLabels[row.stage], time: row.time }))
+    .sort((a, b) => Date.parse(a.time) - Date.parse(b.time))
+}
 </script>
 
 <template>
@@ -49,7 +56,7 @@ const pastLabels: Partial<Record<Action, string>> = {
         </p>
         <p v-if="entry.mode">{{ [delivery[entry.mode], entry.carrier, entry.trackingNo].filter(Boolean).join(' · ') }}</p>
         <TrackingButton v-if="entry.trackingNo && (entry.stage === 'RETURN_SHIP' || entry.stage === 'EXCHANGE_SHIP')"
-          :kind="entry.stage" :no="detail.afterSaleNo" :item-id="entry.itemId" :order-no="detail.orderNo"
+          :progress="progress(entry)" :kind="entry.stage" :no="detail.afterSaleNo" :item-id="entry.itemId" :order-no="detail.orderNo"
           :warehouse-id="warehouseId" :carrier="entry.carrier" :tracking-no="entry.trackingNo" />
         <p v-if="entry.remark && entry.stage !== 'APPLY'" class="note">{{ entry.remark }}</p>
         <template v-if="entry.stage !== 'APPLY' && entry.photos?.length">

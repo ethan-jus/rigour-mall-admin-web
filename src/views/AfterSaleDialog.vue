@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import WaybillFields from '../components/WaybillFields.vue'
 import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
 import { clearRequired } from '../fieldValidation'
 import EditorDialog from '../components/EditorDialog.vue'
@@ -48,6 +49,7 @@ const checked = ref(false)
 const mode = ref('EXPRESS')
 const carrier = ref('')
 const trackingNo = ref('')
+const phoneTail = ref<string>()
 const photos = ref<{ id: string; url: string }[]>([])
 const lines = computed(() => detail.value ? actionableLines(target, detail.value) : [])
 const line = computed(() => lines.value.find(i => i.itemId === selectedId.value))
@@ -135,11 +137,17 @@ watch([reason, requiresNote, selectedId], () => {
   }
 }, { flush: 'post' })
 
+watch(mode, () => {
+  phoneTail.value = undefined
+  carrier.value = ''
+  trackingNo.value = ''
+})
 watch(selectedId, () => {
   clearPhotos()
   checked.value = false
   quantity.value = 1
   mode.value = 'EXPRESS'
+  phoneTail.value = undefined
   remark.value = carrier.value = trackingNo.value = error.value = ''
 }, { flush: 'sync' })
 
@@ -257,7 +265,9 @@ function payload() {
     throw new Error(returning ? '请填写承运方和退回运单号' : '请填写补发运单号')
   }
   return { ...common, itemId: shipping ? itemId : undefined, mode: mode.value, fileIds,
-    ...(mode.value === 'EXPRESS' ? { carrier: carrier.value.trim(), trackingNo: trackingNo.value.trim() } : {}) }
+    ...(mode.value === 'EXPRESS' ? {
+      carrier: carrier.value.trim(), trackingNo: trackingNo.value.trim(), phoneTail: phoneTail.value,
+    } : {}) }
 }
 
 async function submit() {
@@ -383,16 +393,8 @@ async function submit() {
                   <option v-else value="SELF">自送</option>
                 </select>
               </label>
-              <template v-if="mode === 'EXPRESS'">
-                <label class="field">
-                  <span>承运方 <i v-if="returning">*</i></span>
-                  <input v-model="carrier" maxlength="80" :required="returning" placeholder="填写物流公司" />
-                </label>
-                <label class="field">
-                  <span>{{ shipping ? '补发' : '退回' }}运单号 <i>*</i></span>
-                  <input v-model="trackingNo" maxlength="64" required placeholder="填写快递单号" />
-                </label>
-              </template>
+              <WaybillFields v-if="mode === 'EXPRESS'" :key="selectedId" v-model:carrier="carrier"
+                v-model:tracking-no="trackingNo" v-model:phone-tail="phoneTail" :optional="shipping" :disabled="busy" />
             </template>
             <p v-if="!applying" class="wide guidance" :class="{ caution: !approve || (checking && !canCheck) }">{{ guidance }}</p>
             <label v-if="action !== 'RESERVE' && action !== 'SETTLE'" class="field wide">

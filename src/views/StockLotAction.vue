@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import WaybillFields from '../components/WaybillFields.vue'
 import { computed, onMounted, reactive, ref } from 'vue'
 import type { RowLocator } from '../api/rowError'
 import { adjustLot, sendTransfer, sourceNames, stockTime, type Balance, type Lot } from '../api/inventory'
@@ -25,6 +26,7 @@ const targetWarehouseId = ref('')
 const carriers = ref<string[]>([])
 const carrierName = ref('')
 const trackingNo = ref('')
+const phoneTail = ref<string>()
 const reason = ref('')
 const photoKeys = ref<string[]>([])
 const uploading = ref(false)
@@ -58,9 +60,13 @@ const invalid = computed(() => {
 })
 onMounted(() => {
   if (!props.adjust) void run(async () => {
-    const [warehouses, names] = await Promise.all([listWarehouseOptions('TRANSFER'), listCarriers()])
+    const warehouses = await listWarehouseOptions('TRANSFER')
     options.value = warehouses.filter((w) => w.id !== props.warehouseId)
-    carriers.value = names
+    try {
+      carriers.value = await listCarriers()
+    } catch {
+      error.value = '承运商列表加载失败，可选择常用承运商或手动填写'
+    }
   })
 })
 function save() {
@@ -76,9 +82,10 @@ function save() {
       emit('saved', '库存已更正，可在库存流水中查看原因')
       return
     }
+    if (!carrierName.value.trim()) throw new Error('请选择承运商')
     await sendTransfer(props.warehouseId, requestKey, {
       targetWarehouseId: targetWarehouseId.value, carrierName: carrierName.value,
-      trackingNo: trackingNo.value, photoKeys: photoKeys.value,
+      trackingNo: trackingNo.value, phoneTail: phoneTail.value, photoKeys: photoKeys.value,
       items: rows.map(({ item, qty }) => ({ lotId: item.id, version: item.version, qty })),
     })
     emit('saved', '已转出 ' + total.value + ' 件，目标仓签收前计入在途')
@@ -141,24 +148,15 @@ function save() {
         <p class="inline-note">共 {{ rows.length }} 批 · 合计 {{ total }} 件。本单共用一个运单，确认后源仓立即扣减，目标仓待签收。</p>
         <label class="field">
           <span>转入仓库 *</span>
-          <select v-model="targetWarehouseId" required :disabled="busy">
+          <select v-model="targetWarehouseId" @change="phoneTail = undefined" required :disabled="busy">
             <option value="">请选择转入仓库</option>
             <option v-for="w in options" :key="w.id" :value="w.id">{{ w.name }}</option>
           </select>
           <small>{{ options.find((w) => w.id === targetWarehouseId)?.address }}</small>
         </label>
         <div class="form-grid">
-          <label class="field">
-            <span>承运商 *</span>
-            <select v-if="carriers.length" v-model="carrierName" required :disabled="busy">
-              <option value="">请选择承运商</option>
-              <option v-for="name in carriers" :key="name">{{ name }}</option>
-            </select>
-            <input v-else v-model.trim="carrierName" required maxlength="80" placeholder="输入承运商名称" :disabled="busy" />
-          </label>
-          <label class="field">
-            <span>运单号 *</span><input v-model.trim="trackingNo" required maxlength="64" pattern="\S+" title="运单号不能包含空格" />
-          </label>
+          <WaybillFields v-model:carrier="carrierName" v-model:tracking-no="trackingNo" v-model:phone-tail="phoneTail"
+            :carriers="carriers" :disabled="busy" warehouse />
         </div>
         <fieldset :disabled="busy">
           <legend>转出凭证（选填，本单共用）</legend>

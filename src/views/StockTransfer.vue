@@ -159,7 +159,7 @@ function save() {
   </EditorDialog>
   <StockLogistics v-if="logistics" :no="transfer.transferNo" :from-name="transfer.fromName" :to-name="transfer.toName"
     :address="transfer.address" :carrier-name="transfer.carrierName" :tracking-no="transfer.trackingNo"
-    :dispatched-at="transfer.dispatchedAt" :receipts="transfer.receipts" @close="logistics = false" />
+    :dispatched-at="transfer.dispatchedAt" :receipts="transfer.receipts" :status-label="transferStatus[transfer.status]" @close="logistics = false" />
   <EditorDialog v-if="mode" class="transfer supply-dialog" :title="(mode === 'sign' ? '调拨收货' : '确认调拨短少') + ' · ' + transfer.transferNo"
     :eyebrow="mode === 'sign' ? 'INBOUND RECEIPT' : 'SHORTAGE CONFIRMATION'"
     @close="cancel">
