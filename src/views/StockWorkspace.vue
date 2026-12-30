@@ -24,7 +24,7 @@ import StockPlanEditor from './StockPlanEditor.vue'
 import StockPlanDetail from './StockPlanDetail.vue'
 import { useLinkedDetail } from './urgentPlan'
 import {
-  completion, detailView, progress, purchaseAction, saveIfCurrent, statuses, timestamp, today, type PlanMode,
+  arrivalLabel, completion, detailView, progress, purchaseAction, saveIfCurrent, statuses, timestamp, today, type PlanMode,
 } from './stockPlan'
 
 const { view } = defineProps<{ view: PlanView }>()
@@ -220,7 +220,7 @@ onMounted(() => {
       <label class="field"><span>到货状态</span>
         <select v-model="filters.progress" :disabled="nonApproved">
           <option value="">全部状态</option>
-          <option v-for="(name, key) in progress" :key="key" :value="key">{{ name }}</option>
+          <option v-for="(name, key) in progress" :key="key" :value="key">{{ key === 'WAITING' ? '待发货（含原单已补齐）' : name }}</option>
         </select>
       </label>
       <div class="conditions">
@@ -340,7 +340,7 @@ onMounted(() => {
                 </span>
               </div>
               <span v-if="r.status === 'APPROVED'" :class="['chip', { WAITING: 'chip-muted', SHIPPED: 'chip-warn', PARTIAL: 'chip-info', COMPLETED: 'chip-success' }[r.progress]]">
-                {{ progress[r.progress] }}
+                {{ arrivalLabel(r) }}
               </span>
               <span v-if="r.pendingQty > 0 && !arrivals" class="cell-sub">待验 {{ r.pendingQty }} 件</span>
               <span v-if="r.remainingQty > 0" class="cell-sub">可发 {{ r.remainingQty }} 件</span>
