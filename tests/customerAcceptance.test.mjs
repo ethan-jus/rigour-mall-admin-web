@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { ApiError, setAccessToken } from '../src/api/http.ts'
 import { acceptTask } from '../src/api/inventory.ts'
-import { acceptAll, acceptanceBody, acceptanceDraft, canRegister } from '../src/views/customerAcceptance.ts'
+import { acceptAll, acceptanceBody, acceptanceDraft, acceptanceStep, canRegister } from '../src/views/customerAcceptance.ts'
 import { shortageLabel, statuses } from '../src/views/stockPlan.ts'
 
 const lineId = '9007199254740995'
@@ -114,4 +114,29 @@ test('全部签收按实际发货填入所有页实购和赠品，保留已有�
   const initial = acceptanceDraft(task)
   acceptAll({ ...task, acceptanceNo: 'QS' }, initial)
   assert.equal(initial.quantities[0].acceptedQty, '')
+})
+
+test('签收引导先核对结果，填完时间和凭证也不能跳过，逐项提示下一步', () => {
+  const form = acceptanceDraft(task)
+  assert.equal(acceptanceStep(task, draft, undefined).field, 'mode')
+  assert.equal(acceptanceStep(task, form, 'manual').index, 0)
+  acceptAll(task, form)
+  assert.equal(acceptanceStep(task, form, 'all').field, 'time')
+  form.localTime = draft.localTime
+  assert.equal(acceptanceStep(task, form, 'all').field, 'proof')
+  form.proofKeys = draft.proofKeys
+  assert.equal(acceptanceStep(task, form, 'all'), undefined)
+  assert.equal(acceptanceStep(task, draft, 'manual'), undefined)
+})
+
+test('底部提示定位后页首个错误数量，明确填 0 后按整批检查', () => {
+  const batch = { ...task, lines: [...Array(10).fill(task.lines[0]), task.lines[1]] }
+  const form = { ...draft, quantities: [...Array(10).fill(draft.quantities[0]), { acceptedQty: 0, rejectedQty: '' }] }
+  assert.equal(acceptanceStep(batch, form, 'manual').index, 10)
+  form.quantities[10].rejectedQty = 0
+  const step = acceptanceStep(batch, form, 'manual')
+  assert.match(step.message, /第 11 行.*应为 1 件/)
+  assert.throws(() => prepare(form, batch), /第 11 行/)
+  form.quantities[10].rejectedQty = 1
+  assert.equal(acceptanceStep(batch, form, 'manual'), undefined)
 })

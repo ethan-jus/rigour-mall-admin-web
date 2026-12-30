@@ -51,8 +51,32 @@ export function taskLink(
   return target.taskNo ? '查看出库详情' : '查看配送详情'
 }
 
+type Draft = ReturnType<typeof acceptanceDraft>
+
+function quantityError({ acceptedQty, rejectedQty }: Draft['quantities'][number], shipped: number) {
+  if (acceptedQty === '' || rejectedQty === '') return '请填写实签和拒收件数，没有的填 0'
+  if (!Number.isInteger(acceptedQty) || !Number.isInteger(rejectedQty) || acceptedQty < 0 || rejectedQty < 0) {
+    return '实签和拒收件数须填写非负整数'
+  }
+  if (shipped <= 0) return '实发件数异常，请返回列表核实'
+  if (acceptedQty + rejectedQty !== shipped) return '实签与拒收合计应为 ' + shipped + ' 件，请核清差异'
+}
+
+export function acceptanceStep(task: FulfillmentTask, draft: Draft, mode: 'all' | 'manual' | undefined) {
+  if (!mode) return { field: 'mode', message: '请先选择签收结果' }
+  if (!task.lines.length || task.lines.length !== draft.quantities.length) {
+    return { field: 'mode', message: '实发明细不完整，请返回列表刷新' }
+  }
+  for (const [index, line] of task.lines.entries()) {
+    const error = quantityError(draft.quantities[index], line.shippedQty)
+    if (error) return { field: 'quantity', index, message: '第 ' + (index + 1) + ' 行，' + error }
+  }
+  if (!draft.localTime) return { field: 'time', message: '请填写实际签收时间' }
+  if (!draft.proofKeys.length) return { field: 'proof', message: '请上传签收单或有效物流回单' }
+}
+
 export function acceptanceBody(
-  task: FulfillmentTask, draft: ReturnType<typeof acceptanceDraft>, requestKey: string, now = Date.now(),
+  task: FulfillmentTask, draft: Draft, requestKey: string, now = Date.now(),
 ): CustomerAcceptance {
   if (!canRegister(task) || !task.shipmentNo || !task.shippedAt) throw new Error('当前任务不可登记签收，请刷新后核对')
   const { localTime, proofKeys, quantities } = draft
@@ -77,13 +101,10 @@ export function acceptanceBody(
   }
   if (!task.lines.length || task.lines.length !== quantities.length) throw new Error('请核对本批所有实发明细')
   const lines = task.lines.map(({ itemKind, lineId, shippedQty }, index) => {
-    const { acceptedQty, rejectedQty } = quantities[index]
-    if (acceptedQty === '' || rejectedQty === '' || !Number.isInteger(acceptedQty) || !Number.isInteger(rejectedQty) ||
-        acceptedQty < 0 || rejectedQty < 0) throw new RowError(index, '实签和拒收件数须填写非负整数')
-    if (acceptedQty + rejectedQty !== shippedQty || shippedQty <= 0) {
-      throw new RowError(index, '实签与拒收之和必须等于实发件数，请先核清差异')
-    }
-    return { itemKind, lineId, acceptedQty, rejectedQty }
+    const row = quantities[index]
+    const error = quantityError(row, shippedQty)
+    if (error) throw new RowError(index, error)
+    return { itemKind, lineId, acceptedQty: Number(row.acceptedQty), rejectedQty: Number(row.rejectedQty) }
   })
   return {
     requestKey, version: task.version, shipmentNo: task.shipmentNo,

@@ -64,7 +64,19 @@ async function select(event: Event) {
 
 <template>
   <div class="evidence">
-    <template v-if="!readonly">
+    <template v-if="!readonly && inlinePreview">
+      <div class="upload">
+        <label v-if="(modelValue?.length ?? 0) < 10" class="btn btn-soft">
+          {{ busy ? '上传中…' : modelValue?.length ? '继续添加' : '＋ 上传凭证' }}
+          <input type="file" multiple accept="image/jpeg,image/png" aria-label="上传凭证照片"
+            :required="required && !modelValue?.length" :disabled="busy" @change="select">
+        </label>
+        <strong v-if="modelValue?.length" role="status">已上传 {{ modelValue.length }} 张</strong>
+      </div>
+      <small>最多 10 张 JPG / PNG，每张不超过 1 MB</small>
+      <small v-if="error" class="failure">{{ error }}</small>
+    </template>
+    <template v-else-if="!readonly">
       <input type="file" multiple accept="image/jpeg,image/png" aria-label="上传凭证照片" :required="required && !modelValue?.length"
         :disabled="busy || (modelValue?.length ?? 0) >= 10" @change="select">
       <small>{{ busy ? '上传中…' : (required ? '必填，1 至 10 张' : '选填，最多 10 张') + ' JPG / PNG，每张不超过 1 MB' }}</small>
@@ -91,6 +103,13 @@ async function select(event: Event) {
 
 <style scoped>
 .evidence, .evidence span { display:flex; align-items:center; gap:8px; flex-wrap:wrap }
+.upload { width: 100%; display: flex; align-items: center; gap: 10px; }
+.upload label { position: relative; overflow: hidden; }
+.upload label:focus-within { outline: 2px solid var(--brand); }
+.upload input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }
+.upload strong { color: var(--success); }
+.upload ~ small { width: 100%; }
+.failure { color: var(--danger); }
 .thumbnail { display: flex; padding: 0; border: 0; border-radius: 6px; cursor: zoom-in; }
 .original { display: block; max-width: 100%; max-height: 68dvh; margin: auto; }
 .evidence > span img { width:62px; height:54px; object-fit:cover; border-radius:6px; vertical-align:middle }
