@@ -18,7 +18,7 @@ const { view, initial } = defineProps<{
   view: PlanView
   initial?: { id: string; keyword: string; warehouseId: string }
 }>()
-const emit = defineEmits<{ jump: [id: string, keyword: string, warehouseId: string] }>()
+const emit = defineEmits<{ consume: []; jump: [id: string, keyword: string, warehouseId: string] }>()
 const arrivals = view === 'arrivals'
 const { run, busy, error } = useTask()
 const warehouses = ref<WarehouseOption[]>([])
@@ -36,8 +36,9 @@ const feedback = ref('')
 const target = shallowRef(initial)
 const size = 10
 const saved = useSupplyMemory('desk-' + view, () => applied.value && ({
-  query: applied.value, page: page.value, id: selected.value,
+  query: applied.value, page: page.value, id: selected.value, target: target.value,
 }))
+if (!initial && saved) target.value = saved.target
 const filters = computed(() => arrivals
   ? [['', '全部'], ['PENDING', '待验收'], ['COMPLETED', '已验完']]
   : [['', '全部'], ['SHIP', '可发货'], ['RECEIVE', '有待验'], ['PENDING_REVIEW', '待审批']])
@@ -108,11 +109,14 @@ function inspect() {
   if (arrivals && detail.value?.batch && canInspect(detail.value)) operation.value = { receive: detail.value.batch }
 }
 onMounted(() => {
-  if (initial) Object.assign(query, { keyword: initial.keyword, warehouseId: initial.warehouseId })
-  else if (saved) Object.assign(query, saved.query)
+  const first = initial
+  if (first) {
+    Object.assign(query, { keyword: first.keyword, warehouseId: first.warehouseId })
+    emit('consume')
+  } else if (saved) Object.assign(query, saved.query)
   void run(async () => {
     warehouses.value = await listWarehouseOptions(arrivals ? 'ARRIVAL' : 'PLAN')
-    await load({ ...query }, initial ? 1 : saved?.page ?? 1, initial ? '' : saved?.id)
+    await load({ ...query }, first ? 1 : saved?.page ?? 1, first ? '' : saved?.id)
   })
 })
 </script>

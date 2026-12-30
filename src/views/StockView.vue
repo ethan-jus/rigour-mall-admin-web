@@ -14,7 +14,10 @@ let target: Target | undefined
 // 两个菜单共享本次登录内的选择。跨页只传一次检索条件，不把单号放进 URL。
 const last = useSupplyMemory('stock-view', () => ({ modern: modern.value, target }))
 modern.value = !!desk && !!last?.modern
-const initial = last?.target?.view === view ? last.target : undefined
+const initial = ref(last?.target?.view === view ? last.target : undefined)
+function consume() {
+  initial.value = undefined
+}
 
 async function jump(id: string, keyword: string, warehouseId: string) {
   const arrivals = view === 'stock-plans'
@@ -30,7 +33,7 @@ async function jump(id: string, keyword: string, warehouseId: string) {
 </script>
 
 <template>
-  <component :is="modern ? desk : StockWorkspace" :view="view" v-bind="modern ? { initial, onJump: jump } : {}">
+  <component :is="modern ? desk : StockWorkspace" :view="view" v-bind="modern ? { initial, onJump: jump, onConsume: consume } : {}">
     <div v-if="desk" class="theme-switch stock-switch" role="group" aria-label="页面样式">
       <button class="theme-button" :class="{ 'is-selected': !modern }" :aria-pressed="!modern" @click="modern = false">原版</button>
       <button class="theme-button" :class="{ 'is-selected': modern }" :aria-pressed="modern" @click="modern = true">新版体验</button>
