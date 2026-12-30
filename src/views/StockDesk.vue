@@ -21,7 +21,7 @@ const { view, initial } = defineProps<{
 const emit = defineEmits<{ consume: []; jump: [id: string, keyword: string, warehouseId: string] }>()
 const arrivals = view === 'arrivals'
 const { run, busy, error } = useTask()
-const warehouses = ref<WarehouseOption[]>([])
+const warehouses = ref<WarehouseOption[]>()
 const query = reactive({ keyword: '', warehouseId: '', filter: '' })
 const applied = ref<DeskQuery>()
 const page = ref(1)
@@ -54,6 +54,7 @@ async function select(row: DeskRow) {
 
 async function load(params: DeskQuery, next: number, prefer = '') {
   detail.value = undefined
+  if (!warehouses.value) warehouses.value = await listWarehouseOptions(arrivals ? 'ARRIVAL' : 'PLAN')
   const request = { ...listParams(view, params), page: next, size }
   const result = arrivals ? await listArrivalBatches(request) : await listPlans(view, request)
   const last = Math.max(1, Math.ceil(result.total / size))
@@ -114,10 +115,7 @@ onMounted(() => {
     Object.assign(query, { keyword: first.keyword, warehouseId: first.warehouseId })
     emit('consume')
   } else if (saved) Object.assign(query, saved.query)
-  void run(async () => {
-    warehouses.value = await listWarehouseOptions(arrivals ? 'ARRIVAL' : 'PLAN')
-    await load({ ...query }, first ? 1 : saved?.page ?? 1, first ? '' : saved?.id)
-  })
+  void run(() => load({ ...query }, first ? 1 : saved?.page ?? 1, first ? '' : saved?.id))
 })
 </script>
 
