@@ -68,7 +68,11 @@ export function deskDetail(view: PlanView, row: DeskRow, source: PlanDetail, war
   if (detail.plan.id !== row.planId || detail.plan.planNo !== row.planNo) throw new Error('计划已变更，请刷新后核对')
   const items = detail.items.filter(i => !warehouseId || i.receivingWarehouseId === warehouseId)
   if (!items.length) throw new Error('当前收货仓没有可见商品，请刷新后核对')
-  if (view === 'stock-plans') return { detail, items, batch: undefined, matchedProduct: row.plan?.productName }
+  if (view === 'stock-plans') {
+    // 清单项数按整单可见行统计。范围变化后，即使商品同名也不能沿用原命中结果。
+    const matchedProduct = row.plan?.itemCount === detail.items.length ? row.plan.productName : undefined
+    return { detail, items, batch: undefined, matchedProduct }
+  }
   const delivery = detail.deliveries.find(d => d.id === row.id)
   if (!delivery || delivery.deliveryNo !== row.number || detail.plan.status !== 'APPROVED') throw new Error('批次已变更，请刷新后核对')
   const batch = batchDetails(detail, delivery)
@@ -84,12 +88,13 @@ export type DeskDetail = ReturnType<typeof deskDetail>
 // 关键词也可能命中计划号或运单号。多商品时无法唯一定位，就由采购明确选择。
 export function initialShipment({ items, detail, matchedProduct }: DeskDetail, allowed: PlanItem[], keyword: string) {
   const term = keyword.trim().toLowerCase()
-  if (!term || items.length === 1) return allowed.length === 1 ? allowed[0] : undefined
+  if (!term) return allowed.length === 1 ? allowed[0] : undefined
   const matches = (field?: string | null) => field?.toLowerCase().includes(term)
   const { plan, deliveries } = detail
-  if ([plan.planNo, plan.sourceOrderNo, plan.applicantName].some(matches) ||
-    deliveries.some(d => matches(d.deliveryNo) || matches(d.trackingNo))) return
-  const hits = items.filter(item => [item.productName, item.productCode, item.skuCode, item.categoryName].some(matches))
+  const matchesDocument = [plan.planNo, plan.sourceOrderNo, plan.applicantName].some(matches) ||
+    deliveries.some(d => matches(d.deliveryNo) || matches(d.trackingNo))
+  const hits = matchesDocument ? items : items.filter(item =>
+    [item.productName, item.productCode, item.skuCode, item.categoryName].some(matches))
   if (hits.length === 1 && hits[0].productName === matchedProduct && allowed.includes(hits[0])) return hits[0]
 }
 

@@ -62,6 +62,33 @@ test('采购优先定位唯一命中的可发商品，歧义、多条未命中�
   assert.equal(initialShipment(record, [], 'B02'), undefined)
 })
 
+test('搜索后可见商品缩减为一项时仍核对关键词和列表商品，不默认发出另一规格', async t => {
+  const vite = await createServer({ server: { middlewareMode: true, hmr: false, ws: false, watch: null },
+    optimizeDeps: { noDiscovery: true } })
+  t.after(() => vite.close())
+  const { default: Focus } = await vite.ssrLoadModule('/src/views/StockFocus.vue')
+  const source = sample()
+  const item = source.items[1]
+  item.skuCode = 'SKU-B'
+  source.items = [item]
+  source.plan = { ...plan, itemCount: 1, productName: item.productName }
+  source.deliveries = source.deliveries.slice(1)
+  source.deliveryItems = source.deliveryItems.slice(1)
+  const stale = deskDetail('stock-plans', deskRow(plan), source, '')
+  assert.equal(initialShipment(stale, [item], 'SKU-A'), undefined)
+  const html = await renderToString(createSSRApp(Focus, { record: stale, linked: true, keyword: 'SKU-A' }))
+  assert.match(html, /重新查询/)
+  assert.doesNotMatch(html, /登记供应商发货/)
+  const sameName = deskDetail('stock-plans', deskRow({ ...plan, productName: item.productName }), source, '')
+  assert.equal(initialShipment(sameName, [item], 'T10'), undefined)
+  const current = deskDetail('stock-plans', deskRow(source.plan), source, '')
+  assert.equal(initialShipment(current, [item], 'SKU-A'), undefined)
+  assert.equal(initialShipment(current, [item], 'SKU-B'), item)
+  assert.equal(initialShipment(current, [item], plan.planNo), item)
+  assert.equal(initialShipment(current, [item], 'T10'), item)
+  assert.equal(initialShipment(current, [item], ''), item)
+})
+
 test('计划按来源与可发条件共同筛选，保留加急原单，单仓不误用整单数量', () => {
   const query = { source: 'URGENT', keyword: 'DD1', warehouseId: 'A', filter: 'SHIP' }
   assert.deepEqual(listParams('stock-plans', query), {

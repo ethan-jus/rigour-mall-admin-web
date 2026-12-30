@@ -112,6 +112,9 @@ const focus = computed(() => {
           {{ batch.history.length ? '继续验收' : '到货验收' }}
         </button>
       </template>
+      <p v-else-if="allowed.length && items.length === 1 && !start">
+        当前商品与搜索结果不一致，请重新查询后核对发货商品。
+      </p>
       <template v-else-if="allowed.length">
         <label v-if="items.length > 1" class="field">
           <span>先选择本次发货商品，同仓同品类可一起登记</span>
