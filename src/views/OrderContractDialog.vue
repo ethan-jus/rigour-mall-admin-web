@@ -455,7 +455,7 @@ onMounted(load)
 .contract-signature { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 14px; border-top: 1px dashed var(--line-strong); padding-top: 14px; margin-top: 16px; overflow-wrap: anywhere; }
 .contract-signature p, .contract-notice p { margin: 6px 0; font-size: 11px; color: var(--text-2); }
 
-.contract-signature img { display: block; width: 140px; max-width: 100%; height: 140px; margin-left: auto; object-fit: contain; }
+.contract-signature img { display: block; width: 140px; max-width: 100%; height: 140px; margin-top: 6px; object-fit: contain; object-position: left center; }
 .contract-files { justify-content: flex-start; font-size: 12px; }
 .contract-actions { justify-content: flex-end; margin-top: 16px; }
 .contract-actions button { font-size: 11px; }
