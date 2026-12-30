@@ -587,7 +587,7 @@ onMounted(() => load())
                 </span>
                 <template v-if="record?.status === 'RETURNED' && matchesSaleStage('OPEN_CASE', record.afterSale)">
                   <span class="chip chip-warn">整单未结</span>
-                  <span class="cell-sub">{{ record.afterSale?.type === 'RETURN_REFUND' ? '请在详情核对清算进度' : '请核对换货签收与结案进度' }}</span>
+                  <span class="cell-sub">{{ record.afterSale?.type === 'RETURN_REFUND' ? '请联系销售核对清算与结案进度' : '请核对换货签收与结案进度' }}</span>
                 </template>
                 <span v-if="record?.afterSale?.progress === 'DIFFERENCE'" class="cell-sub">请联系销售核对退回数量和质量</span>
               </td>
