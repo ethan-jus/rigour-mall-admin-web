@@ -87,6 +87,7 @@ function resetQuery() {
   search()
 }
 function refresh(next = page.value) {
+  if (changed.value) return search()
   feedback.value = ''
   void run(() => load({ ...(applied.value ?? query) }, next, selected.value))
 }
@@ -172,7 +173,7 @@ onMounted(() => {
             :disabled="busy" @click="search(key)">{{ name }}</button>
         </div>
       </form>
-      <p v-if="changed" class="inline-note">筛选已更改，请查询后办理。</p>
+      <p v-if="changed && !error" class="inline-note">筛选已更改，请查询后办理。</p>
       <div class="results">
         <button v-for="row in rows" :key="row.id" class="record" :aria-pressed="selected === row.id"
           :disabled="busy || changed" @click="choose(row)">
@@ -200,8 +201,10 @@ onMounted(() => {
     <section class="panel current">
       <div v-if="feedback" class="inline-note" role="status">{{ feedback }}</div>
       <p v-if="busy" class="empty-state">正在读取{{ arrivals ? '到货批次' : '备货计划' }}…</p>
+      <p v-else-if="error" class="empty-state" role="alert">
+        {{ error }} <button class="link-btn" @click="refresh()">重试本次查询</button>
+      </p>
       <p v-else-if="changed" class="empty-state">请先查询，确认本次要办理的收货仓和单据。</p>
-      <p v-else-if="error" class="empty-state">{{ error }} <button class="link-btn" @click="refresh()">重新加载</button></p>
       <StockFocus v-else-if="detail" :key="selected" :record="detail" :warehouse-id="applied?.warehouseId" :keyword="applied?.keyword"
         :can-view-order="canViewOrder" @order="showOrder = true"
         :linked="!!linkFor(arrivals ? 'stockPlans' : 'arrivals')" @dispatch="dispatch" @inspect="inspect"
