@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import BusinessDate from '../components/BusinessDate.vue'
 import WaybillFields from '../components/WaybillFields.vue'
 import TrackingButton from '../components/TrackingButton.vue'
 import { computed, onMounted, ref, shallowRef } from 'vue'
@@ -18,7 +19,7 @@ import StockOrder from './StockOrder.vue'
 import { useSupplyMemory } from './supplyMemory'
 import { useTask } from '../task'
 import { acceptAll, acceptanceBody, acceptanceDraft, canDispatch, canRegister, taskAction } from './customerAcceptance'
-import { timestamp } from './stockPlan'
+import { timestamp, today } from './stockPlan'
 
 const { warehouse, initial, inventoryBusy } = defineProps<{ warehouse: Warehouse; initial: TaskTarget; inventoryBusy: boolean }>()
 const emit = defineEmits<{ close: []; refresh: [message?: string] }>()
@@ -303,7 +304,8 @@ function submit(task: FulfillmentTask) {
       <div class="form-grid">
         <label class="field">
           <span>实际签收时间（北京时间）*</span>
-          <input v-model="draft.localTime" type="datetime-local" required step="0.001" :disabled="locked || uncertain" />
+          <BusinessDate v-model="draft.localTime" type="datetime" required precise
+            :min="timestamp(selected.shippedAt).slice(0, 10)" :max="today()" :disabled="locked || uncertain" />
         </label>
         <fieldset :disabled="busy || uncertain">
           <legend>客户签收单或有效物流回单 *</legend>

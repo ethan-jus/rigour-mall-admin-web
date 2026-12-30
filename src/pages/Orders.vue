@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import BusinessDate from '../components/BusinessDate.vue'
 import { computed, onBeforeUnmount, onMounted, ref, shallowRef } from 'vue'
 import { formatCatalogTime } from '../api/catalogTime'
 import { ApiError, newRequestKey } from '../api/http'
@@ -354,7 +355,7 @@ onMounted(() => {
         </label>
         <label class="field">
           <span>下单日期</span>
-          <input v-model="filters.orderDate" type="date" />
+          <BusinessDate v-model="filters.orderDate" />
         </label>
         <div class="filter-actions">
           <button class="btn btn-primary" type="submit" :aria-busy="loading">查询</button>

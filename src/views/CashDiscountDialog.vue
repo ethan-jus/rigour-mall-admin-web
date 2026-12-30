@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import BusinessDate from '../components/BusinessDate.vue'
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { formatCatalogTime } from '../api/catalogTime'
 import { ApiError, newRequestKey } from '../api/http'
@@ -172,8 +173,8 @@ onBeforeUnmount(() => { closed = true })
             <input v-model.number="editor.minOrderAmount" type="number" :min="minimumAmount(editor)" step="0.01" required />
             <small>默认 5000，可修改</small>
           </label>
-          <label><span>折扣开始时间</span><input v-model="editor.validFrom" type="datetime-local" step="1" required /></label>
-          <label><span>折扣结束时间</span><input v-model="editor.validTo" type="datetime-local" step="1" :required="endTimeRequired(editor)" /></label>
+          <label><span>折扣开始时间</span><BusinessDate v-model="editor.validFrom" type="datetime" required /></label>
+          <label><span>折扣结束时间</span><BusinessDate v-model="editor.validTo" type="datetime" :required="endTimeRequired(editor)" /></label>
         </div>
       </section>
       <section class="form-section">

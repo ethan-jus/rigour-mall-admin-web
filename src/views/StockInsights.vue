@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import DateRange from '../components/DateRange.vue'
 import { computed, ref, shallowRef, watch } from 'vue'
 import { ledgerLabel, sourceNames, stockTime, type Inventory, type Lot, type StockActivity, type StockRow, type Transfer } from '../api/inventory'
 import type { Sku } from '../api/supply'
@@ -178,8 +179,7 @@ function back() {
             <option v-for="code in types" :key="code" :value="code">{{ sourceNames[code] || code }}</option>
           </select>
         </label>
-        <label class="field">起始日期<input v-model="from" type="date" :max="to" /></label>
-        <label class="field">结束日期<input v-model="to" type="date" :min="from" /></label>
+        <DateRange v-model:from="from" v-model:to="to" label="流水日期" />
         <button class="btn btn-sm" @click="type = from = to = ''">重置</button>
       </div>
       <p v-if="from && to && from > to" role="alert">结束日期不能早于起始日期</p>

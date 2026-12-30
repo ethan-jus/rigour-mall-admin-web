@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import BusinessDate from '../components/BusinessDate.vue'
 import { computed, onMounted, reactive, ref } from 'vue'
 import { downloadCsv, query, read } from '../api/http'
 import { system, when, type Audit, type Page } from '../api/system'
@@ -98,7 +99,7 @@ function download() {
           <option value="SUCCESS">成功</option>
           <option value="FAILURE">失败</option>
         </select></label
-      ><label class="field"><span>操作日期</span><input v-model="filters.date" type="date" /></label>
+      ><label class="field"><span>操作日期</span><BusinessDate v-model="filters.date" /></label>
       <div class="filter-actions">
         <button class="btn btn-primary" :disabled="busy">查询</button
         ><button type="button" class="btn" @click="search(true)">重置</button>

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import BusinessDate from '../components/BusinessDate.vue'
 import { onMounted, ref } from 'vue'
 import { ApiError, settings, supportWriter, type ServiceSettings } from '../api/support'
 import { can } from '../router'
@@ -45,8 +46,8 @@ function save() {
           <div class="form-item"><label for="csOnline">接待状态</label>
             <select id="csOnline" v-model="form.online"><option :value="false">留言状态 · 待人工受理</option><option :value="true">接待中</option></select>
           </div>
-          <div class="form-item"><label for="csWorkStart">服务展示开始时间</label><input id="csWorkStart" v-model="form.workStart" type="time"></div>
-          <div class="form-item"><label for="csWorkEnd">服务展示结束时间</label><input id="csWorkEnd" v-model="form.workEnd" type="time"></div>
+          <div class="form-item"><label for="csWorkStart">服务展示开始时间</label><BusinessDate id="csWorkStart" v-model="form.workStart" type="time" /></div>
+          <div class="form-item"><label for="csWorkEnd">服务展示结束时间</label><BusinessDate id="csWorkEnd" v-model="form.workEnd" type="time" /></div>
           <div class="form-item"><label for="csHotline">热线（展示，不自动拨号）</label><input id="csHotline" v-model="form.hotline" maxlength="60"></div>
         </div>
         <div class="form-item"><label for="csWelcome">欢迎语</label><textarea id="csWelcome" v-model="form.welcome" rows="3" maxlength="1000" /></div>

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import DateRange from './DateRange.vue'
 import { onBeforeUnmount, onMounted, ref } from 'vue'
 import { hawkTime, listHawkRenewals, type HawkClub, type RenewalRecord } from '../api/hawk'
 import { useTask } from '../task'
@@ -70,8 +71,7 @@ onBeforeUnmount(() => controller.abort())
           <option value="">全部生效状态</option>
           <option v-for="(label, key) in fulfillment" :key="key" :value="key">{{ label }}</option>
         </select></label>
-        <label class="field"><span>下单起日</span><input v-model="fields.fromDate" type="date" :max="fields.toDate" /></label>
-        <label class="field"><span>下单止日</span><input v-model="fields.toDate" type="date" :min="fields.fromDate" /></label>
+        <DateRange v-model:from="fields.fromDate" v-model:to="fields.toDate" label="下单日期" />
         <div class="filter-actions">
           <button class="btn btn-primary" :disabled="busy">查询</button>
           <button type="button" class="btn" :disabled="busy" @click="search(true)">重置</button>

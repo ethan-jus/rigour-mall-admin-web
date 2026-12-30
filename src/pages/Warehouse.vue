@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import DateRange from '../components/DateRange.vue'
 import TrackingButton from '../components/TrackingButton.vue'
 import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
 import { useRoute } from 'vue-router'
@@ -416,16 +417,8 @@ onMounted(() => load())
         <label><input v-model="filters.transitOnly" type="checkbox" /> 仅在途变动</label>
       </template>
       <template v-if="view !== '库存汇总'">
-        <div class="date-range">
-          <label class="field date">
-            <span>{{ inboundTab || view === '调拨记录' ? '转出' : view === '入库批次' ? '入库' : '记录' }}日期从</span>
-            <input type="date" v-model="filters.from" :max="filters.to || '9999-12-31'" />
-          </label>
-          <label class="field date">
-            <span>至（北京时间）</span>
-            <input type="date" v-model="filters.to" :min="filters.from" max="9999-12-31" />
-          </label>
-        </div>
+        <DateRange v-model:from="filters.from" v-model:to="filters.to"
+          :label="(inboundTab || view === '调拨记录' ? '转出' : view === '入库批次' ? '入库' : '记录') + '日期（北京时间）'" />
         <span v-if="reversed" role="alert">结束日期不能早于开始日期</span>
       </template>
       <button v-if="filters.skuId" type="button" class="role-chip is-active" @click="filters.skuId = ''">
@@ -833,8 +826,6 @@ onMounted(() => load())
 .supply-heading > div:first-child { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 16px; }
 .supply-heading p { margin: 0; }
 .tabs { padding-top: 4px; }
-.date-range { display: flex; flex-wrap: wrap; gap: 10px; width: min(100%, 310px); }
-.date-range .field.date { min-width: 142px; flex: 1 1 142px; }
 .toolbar select { max-width: 100%; }
 .toolbar .role-chip { white-space: normal; overflow-wrap: anywhere; }
 .data-table .op-cell { position: sticky; right: 0; }

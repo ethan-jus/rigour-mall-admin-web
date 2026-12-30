@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import BusinessDate from '../components/BusinessDate.vue'
 import { computed, reactive, ref } from 'vue'
 import { timestamp } from './stockPlan'
 import { coverageText, toggleCoverage, type WarehouseDraft, type Warehouse, type Region } from '../api/warehouses'
@@ -125,8 +126,8 @@ const invalid = computed(() => {
         <label class="field"><span>仓库 m² 数</span>
           <input v-model.number="draft.areaM2" type="number" min="0" max="9999999999.99" step="0.01" />
         </label>
-        <label class="field"><span>租期起始时间</span><input v-model="draft.leaseStart" type="date" :max="draft.leaseEnd || undefined" /></label>
-        <label class="field"><span>租期结束时间</span><input v-model="draft.leaseEnd" type="date" :min="draft.leaseStart || undefined" /></label>
+        <label class="field"><span>租期起始时间</span><BusinessDate v-model="draft.leaseStart" :max="draft.leaseEnd || undefined" /></label>
+        <label class="field"><span>租期结束时间</span><BusinessDate v-model="draft.leaseEnd" :min="draft.leaseStart || undefined" /></label>
         <label class="field"><span>仓库状态<em>*</em></span>
           <select v-model="draft.status"><option value="ENABLED">使用中</option><option value="DISABLED">停止使用</option></select>
         </label>

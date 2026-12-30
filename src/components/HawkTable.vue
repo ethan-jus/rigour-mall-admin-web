@@ -1,4 +1,5 @@
 <script setup lang="ts" generic="T, S">
+import DateRange from './DateRange.vue'
 import { onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
 import { exportHawk, modes, type HawkPage, type HawkQuery } from '../api/hawk'
 import { saveDownload } from '../api/http'
@@ -130,14 +131,7 @@ onBeforeUnmount(() => {
         <input v-model="fields.device" maxlength="64" placeholder="名称 / SN" :disabled="busy || fields.hasDevices === 'NO'" />
       </label>
       <template v-if="filters === 'users'">
-        <label class="field">
-          <span>最近活动起始日</span>
-          <input v-model="fields.fromDate" type="date" :max="fields.toDate" :disabled="busy" />
-        </label>
-        <label class="field">
-          <span>最近活动截止日</span>
-          <input v-model="fields.toDate" type="date" :min="fields.fromDate" :disabled="busy" />
-        </label>
+        <DateRange v-model:from="fields.fromDate" v-model:to="fields.toDate" label="最近活动日期" :disabled="busy" />
       </template>
       <div class="filter-actions">
         <button class="btn btn-primary" :disabled="busy">查询</button>

@@ -1,4 +1,4 @@
-import { clearToast } from './toast'
+import { clearToast } from './toast.ts'
 
 type Field = HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement
 
@@ -30,7 +30,13 @@ export function clearRequired(field: EventTarget | null) {
 
 // 部分弹窗通过页脚按钮提交，和原生表单共用必填校验。
 export function validateRequired(container: HTMLFormElement | HTMLFieldSetElement) {
-  const missing = Array.from(container.elements).filter(isField).filter(field => {
+  const fields = Array.from(container.elements).filter(isField)
+  const invalid = fields.find(field => field.willValidate && field.validity.customError)
+  if (invalid) {
+    invalid.reportValidity()
+    return false
+  }
+  const missing = fields.filter(field => {
     if (!field.required || !field.willValidate) return false
     const text = field instanceof HTMLTextAreaElement || (field instanceof HTMLInputElement && ['text', 'search', 'tel', 'email'].includes(field.type))
     return field.validity.valueMissing || (text && !field.value.trim())

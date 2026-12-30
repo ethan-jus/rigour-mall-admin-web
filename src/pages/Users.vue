@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import DateRange from '../components/DateRange.vue'
 import { computed, onMounted, reactive, ref } from 'vue'
 import { ApiError } from '../api/http'
 import { clubOptions, type ClubOption } from '../api/clubs'
@@ -246,14 +247,7 @@ onMounted(() => {
           <option v-for="c in clubs" :key="c.id" :value="c.id">{{ c.name }}</option>
         </select>
       </label>
-      <label class="field">
-        <span>注册开始时间</span>
-        <input v-model="filters.regStart" type="date" :max="filters.regEnd || undefined" />
-      </label>
-      <label class="field">
-        <span>注册结束时间</span>
-        <input v-model="filters.regEnd" type="date" :min="filters.regStart || undefined" />
-      </label>
+      <DateRange v-model:from="filters.regStart" v-model:to="filters.regEnd" label="注册日期" />
       <div class="filter-actions">
         <button class="btn btn-primary" :disabled="busy">查询</button>
         <button class="btn" type="button" :disabled="busy" @click="reset">重置</button>
