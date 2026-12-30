@@ -1,15 +1,18 @@
 <script setup lang="ts">
 import { onUnmounted, ref, watch } from 'vue'
+import EditorDialog from './EditorDialog.vue'
 import { useToastError } from '../toast'
 import { photoUrl, uploadPhoto } from '../api/supply'
 
-const props = defineProps<{ modelValue?: string[] | null; readonly?: boolean; required?: boolean }>()
+const props = defineProps<{ modelValue?: string[] | null; readonly?: boolean; required?: boolean; inlinePreview?: boolean }>()
 const emit = defineEmits<{ 'update:modelValue': [string[]]; busy: [boolean] }>()
 const images = ref<Record<string, string>>({})
+const preview = ref('')
 const busy = ref(false)
 const error = useToastError()
 let disposed = false
 watch(() => props.modelValue, async (keys) => {
+  if (!keys?.includes(preview.value)) preview.value = ''
   for (const [key, url] of Object.entries(images.value)) {
     if (!keys?.includes(key)) {
       URL.revokeObjectURL(url)
@@ -67,17 +70,29 @@ async function select(event: Event) {
       <small>{{ busy ? '上传中…' : (required ? '必填，1 至 10 张' : '选填，最多 10 张') + ' JPG / PNG，每张不超过 1 MB' }}</small>
     </template>
     <span v-for="(key, index) of modelValue" :key="key">
-      <a v-if="images[key]" :href="images[key]" target="_blank" rel="noopener noreferrer">
+      <button v-if="inlinePreview && images[key]" type="button" class="thumbnail"
+        :aria-label="'查看凭证 ' + (index + 1)" @click="preview = key">
+        <img :src="images[key]" :alt="'凭证照片 ' + (index + 1)" />
+      </button>
+      <a v-else-if="images[key]" :href="images[key]" target="_blank" rel="noopener noreferrer">
         <img :src="images[key]" :alt="'凭证照片 ' + (index + 1)">
       </a>
       <button v-if="!readonly" type="button" class="op-btn" :disabled="busy"
         @click="emit('update:modelValue', modelValue!.filter(k => k !== key))">移除</button>
     </span>
+    <EditorDialog v-if="preview && images[preview]" size="lg" title="凭证预览" @close="preview = ''">
+      <img class="original" :src="images[preview]" alt="凭证原图" />
+      <template #footer>
+        <button type="button" class="btn" @click="preview = ''">关闭</button>
+      </template>
+    </EditorDialog>
   </div>
 </template>
 
 <style scoped>
 .evidence, .evidence span { display:flex; align-items:center; gap:8px; flex-wrap:wrap }
-.evidence img { width:62px; height:54px; object-fit:cover; border-radius:6px; vertical-align:middle }
+.thumbnail { display: flex; padding: 0; border: 0; border-radius: 6px; cursor: zoom-in; }
+.original { display: block; max-width: 100%; max-height: 68dvh; margin: auto; }
+.evidence > span img { width:62px; height:54px; object-fit:cover; border-radius:6px; vertical-align:middle }
 .evidence input { max-width:100% }
 </style>

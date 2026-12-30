@@ -15,6 +15,7 @@ import EvidencePhotos from '../components/EvidencePhotos.vue'
 import CopyNumber from '../components/CopyNumber.vue'
 import Pager from '../components/Pager.vue'
 import { hasGlobalPermission } from '../router'
+import ReceiptRecord from './ReceiptRecord.vue'
 import StockOrder from './StockOrder.vue'
 import { useSupplyMemory } from './supplyMemory'
 import { useTask } from '../task'
@@ -234,7 +235,16 @@ function submit(task: FulfillmentTask) {
     <Pager supply v-if="data" v-bind="data" selectable :busy="busy"
       @change="page => run(() => load(page))" @resize="count => run(() => load(1, count))" />
   </EditorDialog>
-  <EditorDialog v-if="selected && !orderNo" :size="draft || selected.acceptanceNo ? 'xl' : 'lg'" :title="warehouse.name + ' · ' + selected.orderNo"
+  <EditorDialog v-if="selected && !orderNo && selected.acceptanceNo" size="lg" title="签收记录"
+    :description="warehouse.name + ' · 订单 ' + selected.orderNo" @close="closeDetail">
+    <ReceiptRecord :task="selected" :may-view-proof="mayAccept" />
+    <template #footer>
+      <button class="btn" :disabled="busy" @click="closeDetail">{{ precise ? '关闭' : '返回列表' }}</button>
+      <button v-if="selected.orderNo && hasGlobalPermission('orders')" class="btn" :disabled="locked"
+        @click="orderNo = selected.orderNo">查看关联订单</button>
+    </template>
+  </EditorDialog>
+  <EditorDialog v-else-if="selected && !orderNo" :size="draft ? 'xl' : 'lg'" :title="warehouse.name + ' · ' + selected.orderNo"
     :description="'任务号 ' + selected.taskNo + ' · ' + stages[selected.stage] + ' · 数量单位为件'" @close="closeDetail">
     <div v-if="draft" class="button-row">
       <button class="btn btn-sm btn-soft" type="button" :disabled="locked || uncertain || filled"
@@ -248,8 +258,8 @@ function submit(task: FulfillmentTask) {
         <table class="data-table line-table">
           <thead><tr>
             <th>序号</th><th>商品 / SKU</th><th>订单行</th><th>需求</th><th>预占</th><th>缺货</th><th>实发</th><th>加急备货单号</th>
-            <th v-if="draft || selected.acceptanceNo">客户实签</th>
-            <th v-if="manualAcceptance || selected.acceptanceNo">客户拒收</th>
+            <th v-if="draft">客户实签</th>
+            <th v-if="manualAcceptance">客户拒收</th>
           </tr></thead>
           <tbody>
             <tr v-for="(line, index) in part" :key="line.itemKind + ':' + line.lineId">
@@ -269,9 +279,6 @@ function submit(task: FulfillmentTask) {
                 </td>
               </template>
               <td v-else-if="draft">{{ draft.quantities[offset + index].acceptedQty === '' ? '待确认' : draft.quantities[offset + index].acceptedQty }}</td>
-              <template v-else-if="selected.acceptanceNo">
-                <td>{{ line.acceptedQty ?? '—' }}</td><td>{{ line.rejectedQty ?? '—' }}</td>
-              </template>
             </tr>
           </tbody>
         </table>
@@ -286,15 +293,8 @@ function submit(task: FulfillmentTask) {
       <dt>配送批次</dt><dd><CopyNumber :value="selected.shipmentNo" /></dd>
       <dt>出库时间</dt><dd>{{ preciseTime(selected.shippedAt) }}</dd>
       <dt>物流信息</dt><dd>{{ selected.carrierName }} · <CopyNumber :value="selected.trackingNo" /></dd>
-      <template v-if="selected.acceptanceNo">
-        <dt>签收登记单号</dt><dd><CopyNumber :value="selected.acceptanceNo" /></dd>
-        <dt>签收时间</dt><dd>{{ preciseTime(selected.acceptedAt) }}</dd>
-        <template v-if="mayAccept && selected.proofKeys?.length">
-          <dt>签收凭证</dt><dd><EvidencePhotos :model-value="selected.proofKeys" readonly /></dd>
-        </template>
-      </template>
     </dl>
-    <p v-if="!selected.acceptanceNo && selected.acceptanceBlockedReason" class="inline-note">{{ selected.acceptanceBlockedReason }}</p>
+    <p v-if="selected.acceptanceBlockedReason" class="inline-note">{{ selected.acceptanceBlockedReason }}</p>
     <TrackingButton v-if="selected.shipmentNo && selected.trackingNo" kind="CUSTOMER"
       :no="selected.shipmentNo" :carrier="selected.carrierName" :tracking-no="selected.trackingNo" />
     <form v-if="draft" id="customer-acceptance" @submit.prevent="submit(selected)">
