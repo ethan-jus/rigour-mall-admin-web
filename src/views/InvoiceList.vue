@@ -109,8 +109,8 @@ function reset() {
 }
 
 function changeTab(businessType?: string) {
-  filters.value = { ...applied.value, businessType: undefined }
-  void load(1, { ...filters.value, businessType })
+  filters.value = { ...applied.value, businessType }
+  return load(1, filters.value)
 }
 
 const { order, openingOrder, showOrder, closeOrder } = useFinanceOrder(() =>

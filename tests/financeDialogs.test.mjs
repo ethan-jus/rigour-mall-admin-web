@@ -522,10 +522,11 @@ test('两个发票列表每次查询立即清空旧行和统计，保留表头�
       state.ready = true
       state.table = page('KP-OLD')
       state.summary = state.table.stats
-      const result = state.load(1, { businessType: 'MERCHANT_ORDER' })
+      const result = state.changeTab('MERCHANT_ORDER')
       assert.equal(state.table, undefined)
       assert.equal(state.summary, undefined)
       assert.equal(state.applied.businessType, 'MERCHANT_ORDER')
+      assert.equal(state.filters.businessType, state.applied.businessType)
       assert.equal(state.listing.busy.value, true)
       await state.load(1) // 列表请求期间重复触发不重复拉取
       await result
