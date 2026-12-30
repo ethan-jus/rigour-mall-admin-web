@@ -45,6 +45,8 @@ const tone = computed(() => plan.sourceCancelled || plan.sourceShortageQty == nu
 .chip { cursor: help; }
 .order { display: block; margin-top: 4px; }
 .order button { font-weight: 700; }
+.source:not(.expanded) .order { display: grid; justify-items: start; gap: 2px; }
+.source:not(.expanded) .order :is(button, b) { white-space: nowrap; font-variant-numeric: tabular-nums; }
 .expanded { display: flex; align-items: center; flex-wrap: wrap; gap: 9px 18px; margin: 0 0 12px;
   padding: 13px 16px; border: 1px solid var(--line-strong); background: var(--surface-2); border-radius: 11px; font-size: 12px; }
 .expanded .order { display: inline; margin-left: 10px; }

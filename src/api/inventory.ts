@@ -325,6 +325,7 @@ export interface FulfillmentTask {
     reservedQty: number
     shortageQty: number
     shippedQty: number
+    batchShippedQty?: number | null
     acceptedQty: number | null
     rejectedQty: number | null
     urgentPlanNo: string | null
@@ -340,6 +341,24 @@ export function taskTarget(row: StockActivity): TaskTarget | undefined {
   if (row.status === 'SHIPPED' || hasReceipt(row) || needsVerification(row)) return { shipmentNo: row.no }
 }
 
+// 接口的 shippedQty 是任务累计。已出库的列表、登记、回执统一使用所选批次的实发，保留原任务行需求和缺口。
+function forShipment(task: FulfillmentTask): FulfillmentTask {
+  if (task.stage !== 'SHIPPED') return task
+  const lines: FulfillmentTask['lines'] = []
+  for (const line of task.lines) {
+    const qty = line.batchShippedQty
+    if (qty == null || !Number.isSafeInteger(qty) || qty < 0 || qty > line.shippedQty) {
+      lines.length = 0
+      break
+    }
+    if (qty > 0) lines.push({ ...line, shippedQty: qty })
+  }
+  if (!lines.length) {
+    return { ...task, lines, canAccept: false, acceptanceBlockedReason: '本批实发数量待核实，请刷新后核对配送明细' }
+  }
+  return { ...task, lines }
+}
+
 export async function listFulfillmentTasks(
   id: string, page: number, keyword: string, options: TaskTarget & { stage?: string; size?: number } = {},
 ) {
@@ -347,11 +366,19 @@ export async function listFulfillmentTasks(
   const params = query({ page, size, keyword, stage, taskNo, shipmentNo })
   const result = await read<Page<FulfillmentTask>>(taskPath(id) + '?' + params)
   // 旧服务可能忽略精确参数。不能将相似或无关单据当作当前任务办理。
-  if ((taskNo || shipmentNo) && (result.total > 1 || result.items.length !== result.total ||
-      result.items.some(row => (taskNo && row.taskNo !== taskNo) || (shipmentNo && row.shipmentNo !== shipmentNo)))) {
-    throw new Error('无法精确定位本仓任务，请刷新或重置后核对单号')
+  if (taskNo || shipmentNo) {
+    const { items, total } = result
+    const split = taskNo && !shipmentNo && total > 1
+    const invalid = split
+      ? items.some(row => row.stage !== 'SHIPPED' || !row.shipmentNo) ||
+        new Set(items.map(row => row.shipmentNo)).size !== items.length ||
+        items.length !== Math.max(0, Math.min(result.size, total - (page - 1) * result.size))
+      : total > 1 || items.length !== total
+    if (invalid || items.some(row => (taskNo && row.taskNo !== taskNo) || (shipmentNo && row.shipmentNo !== shipmentNo))) {
+      throw new Error('无法精确定位本仓任务，请刷新或重置后核对单号')
+    }
   }
-  return result
+  return { ...result, items: result.items.map(forShipment) }
 }
 
 // 任务按仓整批出库，订单、明细、数量、操作人均由服务端核定。

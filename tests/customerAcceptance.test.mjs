@@ -140,3 +140,19 @@ test('底部提示定位后页首个错误数量，明确填 0 后按整批检�
   form.quantities[10].rejectedQty = 1
   assert.equal(acceptanceStep(batch, form, 'manual'), undefined)
 })
+
+test('凭证上传前提示同毫秒早于出库和未来时间，重新取时保留数量与凭证', () => {
+  const form = { ...draft, localTime: '2026-12-16T00:00:45.123', proofKeys: [] }
+  const check = () => acceptanceStep(task, form, 'manual', now)
+  assert.equal(check().field, 'time')
+  assert.match(check().message, /早于出库/)
+  form.proofKeys = ['proof']
+  form.localTime = '2026-12-16T08:00:00.001'
+  assert.match(check().message, /晚于当前/)
+  assert.equal(acceptanceStep(task, form, 'manual', now + 1), undefined)
+  assert.equal(form.localTime, '2026-12-16T08:00:00.001')
+  form.localTime = '2026-12-16T08:00:00.000'
+  assert.equal(check(), undefined)
+  assert.deepEqual(form.proofKeys, ['proof'])
+  assert.deepEqual(form.quantities, draft.quantities)
+})

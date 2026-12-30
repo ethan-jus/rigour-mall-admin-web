@@ -47,8 +47,10 @@ let requestKey = ''
 function preciseTime(value: string | null) {
   return timestamp(value) + (value?.match(/\.\d+/)?.[0] ?? '')
 }
-const precise = !!(initial.shipmentNo || initial.taskNo)
-const position = useSupplyMemory('tasks:' + warehouse.id, () => !precise && data.value ? {
+const targeted = !!(initial.shipmentNo || initial.taskNo)
+const choosingBatch = ref(false)
+const precise = computed(() => targeted && !choosingBatch.value)
+const position = useSupplyMemory('tasks:' + warehouse.id, () => !targeted && data.value ? {
   page: data.value.page, size: size.value, ...applied,
 } : undefined)
 
@@ -73,7 +75,7 @@ function search(reset = false) {
   })
 }
 onMounted(async () => {
-  if (!precise && position) {
+  if (!targeted && position) {
     keyword.value = position.keyword
     stage.value = position.stage
     await run(() => load(position.page, position.size, { keyword: keyword.value, stage: stage.value }))
@@ -84,7 +86,8 @@ onMounted(async () => {
 
 async function loadInitial() {
   await run(() => load(1))
-  if (precise && data.value?.items.length === 1) open(data.value.items[0])
+  if (initial.taskNo && data.value && data.value.total > 1) choosingBatch.value = true
+  if (precise.value && data.value?.total === 1) open(data.value.items[0])
 }
 
 function open(task: FulfillmentTask) {
@@ -104,7 +107,7 @@ function open(task: FulfillmentTask) {
 }
 
 async function refresh(message = '') {
-  if (precise) {
+  if (precise.value) {
     emit('refresh', message)
     emit('close')
     return
@@ -125,7 +128,7 @@ async function refresh(message = '') {
 function closeDetail() {
   if (busy.value || uploading.value) return
   if (uncertain.value) void run(() => refresh())
-  else if (precise) emit('close')
+  else if (precise.value) emit('close')
   else selected.value = undefined
 }
 
@@ -160,6 +163,7 @@ function submit(task: FulfillmentTask, draft?: ReturnType<typeof acceptanceDraft
 <template>
   <EditorDialog v-if="precise && !selected" size="sm" title="本仓任务" @close="!busy && emit('close')">
     <p v-if="busy" role="status">正在查询 {{ initial.taskNo || initial.shipmentNo }}…</p>
+    <p v-else-if="data && initial.shipmentNo">本仓没有与配送批次 {{ initial.shipmentNo }} 匹配的有效履约任务。请核对原订单及回单，勿重复登记。</p>
     <p v-else-if="data">未找到 {{ initial.taskNo || initial.shipmentNo }} 对应的本仓任务，请刷新或核对原订单。</p>
     <p v-else>任务查询失败，请重试。</p>
     <template #footer>
@@ -169,6 +173,7 @@ function submit(task: FulfillmentTask, draft?: ReturnType<typeof acceptanceDraft
   </EditorDialog>
   <EditorDialog v-else-if="!selected" size="xl" eyebrow="WAREHOUSE · ORDER SHIPMENT" :title="warehouse.name + ' · 订单出库与签收'"
     description="仅显示本仓任务。本仓商品和赠品备齐即可出库，无需等待其他仓。" @close="!busy && emit('close')">
+    <p v-if="choosingBatch" class="inline-note">任务 {{ initial.taskNo }} 有多个配送批次，请按批次号选择。</p>
     <form class="toolbar" @submit.prevent="search()">
       <label class="field">
         <input v-model.trim="keyword" type="search" aria-label="订单号、任务号、配送批次或运单号" maxlength="128" placeholder="订单 / 任务 / 配送批次 / 运单号" />
@@ -191,19 +196,22 @@ function submit(task: FulfillmentTask, draft?: ReturnType<typeof acceptanceDraft
     <div v-if="data" class="table-wrap">
       <table class="data-table">
         <thead><tr>
-          <th>序号</th><th>订单号 / 任务号</th><th>本仓商品</th><th>需求 / 预占（件）</th><th>缺货 / 实发（件）</th>
+          <th>序号</th><th>订单号 / 任务号</th><th>本仓商品</th><th>需求 / 预占（件）</th><th>缺货 / 本批实发（件）</th>
           <th>本仓进度</th><th>配送批次 / 物流</th><th class="op-cell">操作</th>
         </tr></thead>
         <tbody>
-          <tr v-for="(task, i) in data.items" :key="task.taskNo">
+          <tr v-for="(task, i) in data.items" :key="task.shipmentNo || task.taskNo">
             <td class="idx">{{ (data.page - 1) * data.size + i + 1 }}</td>
             <td><b><CopyNumber :value="task.orderNo" /></b><span class="cell-sub"><CopyNumber :value="task.taskNo" /></span></td>
-            <td class="wrap-cell">
-              {{ task.lines[0]?.productName || task.lines[0]?.skuCode }}
-              <span class="cell-sub">共 {{ task.lines.length }} 行</span>
-            </td>
-            <td>{{ task.lines.reduce((n, l) => n + l.quantity, 0) }} / {{ task.lines.reduce((n, l) => n + l.reservedQty, 0) }}</td>
-            <td>{{ task.lines.reduce((n, l) => n + l.shortageQty, 0) }} / {{ task.lines.reduce((n, l) => n + l.shippedQty, 0) }}</td>
+            <template v-if="task.lines.length">
+              <td class="wrap-cell">
+                {{ task.lines[0].productName || task.lines[0].skuCode }}
+                <span class="cell-sub">共 {{ task.lines.length }} 行</span>
+              </td>
+              <td>{{ task.lines.reduce((n, l) => n + l.quantity, 0) }} / {{ task.lines.reduce((n, l) => n + l.reservedQty, 0) }}</td>
+              <td>{{ task.lines.reduce((n, l) => n + l.shortageQty, 0) }} / {{ task.lines.reduce((n, l) => n + l.shippedQty, 0) }}</td>
+            </template>
+            <td v-else colspan="3">本批实发待核实</td>
             <td class="wrap-cell">
               <span :class="['chip', { WAITING_STOCK: 'chip-warn', READY_TO_SHIP: 'chip-brand', SHIPPED: 'chip-success' }[task.stage]]">
                 {{ stages[task.stage] }}
@@ -239,17 +247,17 @@ function submit(task: FulfillmentTask, draft?: ReturnType<typeof acceptanceDraft
         @click="orderNo = selected.orderNo">查看关联订单</button>
     </template>
   </EditorDialog>
-  <ReceiptRegistration v-else-if="selected && registering && mayAccept" :key="selected.taskNo"
+  <ReceiptRegistration v-else-if="selected && registering && mayAccept" :key="selected.shipmentNo || selected.taskNo"
     :task="selected" :warehouse="warehouse.name" :locked="locked" :uncertain="uncertain"
     :precise="precise" :uploading="uploading" @busy="uploading = $event"
     @close="closeDetail" @order="orderNo = selected.orderNo" @submit="submit" />
   <EditorDialog v-else-if="selected && !orderNo" size="lg" :title="warehouse.name + ' · ' + selected.orderNo"
     :description="'任务号 ' + selected.taskNo + ' · ' + stages[selected.stage] + ' · 数量单位为件'" @close="closeDetail">
-    <SupplyPages :busy="locked" :rows="selected.lines" v-slot="{ part, offset }">
+    <SupplyPages v-if="selected.lines.length" :busy="locked" :rows="selected.lines" v-slot="{ part, offset }">
       <div class="table-wrap">
         <table class="data-table line-table">
           <thead><tr>
-            <th>序号</th><th>商品 / SKU</th><th>订单行</th><th>需求</th><th>预占</th><th>缺货</th><th>实发</th><th>加急备货单号</th>
+            <th>序号</th><th>商品 / SKU</th><th>订单行</th><th>需求</th><th>预占</th><th>缺货</th><th>本批实发</th><th>加急备货单号</th>
           </tr></thead>
           <tbody>
             <tr v-for="(line, index) in part" :key="line.itemKind + ':' + line.lineId">

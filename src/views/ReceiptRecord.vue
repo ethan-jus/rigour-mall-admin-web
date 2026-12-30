@@ -20,7 +20,7 @@ const totals = computed(() => acceptanceTotals(task.lines))
         <span :title="task.acceptedAt || undefined">签收时间（北京时间）　{{ timestamp(task.acceptedAt) }}</span>
       </div>
       <div class="quantities">
-        <span>实发（件）<b>{{ totals.shipped }}</b></span>
+        <span>实发（件）<b>{{ task.lines.length ? totals.shipped : '—' }}</b></span>
         <span>实签（件）<b>{{ totals.accepted ?? '—' }}</b></span>
         <span>拒收（件）<b>{{ totals.rejected ?? '—' }}</b></span>
       </div>

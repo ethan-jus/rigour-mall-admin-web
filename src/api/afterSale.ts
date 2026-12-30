@@ -11,11 +11,11 @@ export const saleTypes = { RETURN_REFUND: '退货', EXCHANGE: '换货' }
 export const saleStatuses: Record<string, string> = {
   PENDING_REVIEW: '待审核', APPROVED: '待退回', RETURNING: '退回中', INSPECTING: '待核收',
   DIFFERENCE: '差异待核实', WAIT_STOCK: '待补货', RESEND: '待补发', SENT: '待换货签收',
-  DONE: '本仓已办理', COMPLETED: '已结案',
+  DONE: '本仓已办理', OPEN_CASE: '整单未结', COMPLETED: '已结案',
   REJECTED: '已驳回', CANCELLED: '已取消', UNKNOWN: '关联或权限待核实',
 }
-export const pendingStages = ['PENDING_REVIEW', 'APPROVED', 'RETURNING', 'INSPECTING', 'WAIT_STOCK', 'RESEND', 'UNKNOWN']
-export const handledStages = ['SENT', 'DONE', 'COMPLETED', 'UNKNOWN']
+export const pendingStages = ['PENDING_REVIEW', 'APPROVED', 'RETURNING', 'INSPECTING', 'DIFFERENCE', 'WAIT_STOCK', 'RESEND', 'UNKNOWN']
+export const handledStages = ['SENT', 'DONE', 'OPEN_CASE', 'COMPLETED', 'UNKNOWN']
 export const qualities: Record<string, string> = { QUALIFIED: '合格', DAMAGED: '破损', REJECTED: '拒收' }
 export const delivery: Record<string, string> = { EXPRESS: '快递', PICKUP: '取货', SELF: '自送' }
 export const settlementStatuses = {
@@ -48,6 +48,13 @@ export interface StockSale {
 export function saleStage(sale: Pick<StockSale, 'status' | 'progress'>) {
   if (['COMPLETED', 'REJECTED', 'CANCELLED'].includes(sale.status)) return sale.status
   return sale.progress && sale.progress !== 'WAITING' ? sale.progress : sale.status
+}
+
+export function matchesSaleStage(filter: string, sale?: StockSale | null) {
+  if (filter === 'OPEN_CASE') {
+    return sale?.status === 'INSPECTING' && (sale.progress === 'DONE' || sale.progress === 'SENT')
+  }
+  return !filter || filter === (sale ? saleStage(sale) : 'UNKNOWN')
 }
 
 export interface Goods {

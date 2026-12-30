@@ -7,6 +7,15 @@ import {
 export const statuses = { DRAFT: '草稿', PENDING_REVIEW: '待审批', APPROVED: '已批准', REJECTED: '已驳回', CLOSED: '已停止' }
 export const progress = { WAITING: '待发货', SHIPPED: '待验收', PARTIAL: '部分到货', COMPLETED: '已到齐' }
 
+// 采购进度仍按实收计算。订单由其他库存补齐时，区分“没有采购到货”和“还需要发货”。
+export function arrivalLabel(plan: Plan) {
+  if (plan.status === 'APPROVED' && plan.progress === 'WAITING' && plan.sourceOrderNo &&
+      plan.sourceCancelled === false && plan.sourceShortageQty === 0 && plan.pendingQty === 0 && plan.remainingQty === 0) {
+    return '原单已补齐，无需再发'
+  }
+  return progress[plan.progress]
+}
+
 // 查询按计划展示整单授权记录，办理沿用列表已生效的收货仓，审批和只读记录不裁剪。
 export function limitHandling(detail: PlanDetail, warehouseId?: string): PlanDetail {
   if (!warehouseId) return detail

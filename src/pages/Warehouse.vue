@@ -38,7 +38,7 @@ import StockChecklist from '../views/StockChecklist.vue'
 import StockLogistics from '../views/StockLogistics.vue'
 import AfterSaleDialog from '../views/AfterSaleDialog.vue'
 import {
-  actionLabels, handledStages, pendingStages, saleStage, saleStatuses, saleTypes, type Action, type SaleTarget,
+  actionLabels, handledStages, matchesSaleStage, pendingStages, saleStage, saleStatuses, saleTypes, type Action, type SaleTarget,
 } from '../api/afterSale'
 import { permittedOperations } from '../views/orderAfterSales'
 import FulfillmentTasks from '../views/FulfillmentTasks.vue'
@@ -51,7 +51,7 @@ const emptyInventory = (): Inventory => ({ skus: [], balances: [], ledger: [], l
 const data = shallowRef<Inventory>(emptyInventory())
 const can = (action: string) => warehouse.value?.actions.includes('warehouseDetail.' + action)
 const {
-  snapshot, resume, rows, view, tab, filters, page, size, selected, previous, skus, sku, balances, entries, ledgerQuery, transfers,
+  snapshot, resume, rows, verificationCount, view, tab, filters, page, size, selected, previous, skus, sku, balances, entries, ledgerQuery, transfers,
   released, relatedTask, pendingRows, incoming, count, inboundTab, stock, total, offset, current, reset, back, switchView, clampPage,
 } = useWarehouseList(data, computed(() => warehouse.value?.id ?? ''))
 let position = useSupplyMemory('warehouse:' + unitId, () => warehouse.value && ({
@@ -445,7 +445,10 @@ onMounted(() => load())
           <p v-if="view === '库存明细'">
             <template v-if="inboundTab">仅列调入本仓且仍待收货的调拨商品。到货后按实际数量办理调拨收货。</template>
             <template v-if="tab === '待出库'">本仓实购和赠品全部备齐后才能办理出库。已发货的商品请到「待签收」查看。</template>
-            <template v-if="tab === '待签收'">按配送批次核对回单。标为「待核实」的记录缺少有效实签数量，请先查签收记录或原订单，避免重复登记。</template>
+            <template v-if="tab === '待签收'">
+              当前筛选中，已出库待签收 {{ total - verificationCount }} 条，实签待核实 {{ verificationCount }} 条。
+              待核实记录缺少有效实签数量，请先查回单或原订单，能否登记以配送批次为准。
+            </template>
             <template v-if="tab === '全部'">按业务时间混排批次、出库、配送和售后。查商品余量请用「按商品查库存」，待收调拨单列在「待入库」。</template>
             <template v-if="tab === '在库'">仅列有可用余量的批次，预占件数见库存汇总。</template>
             <template v-if="tab === '已签收'">按配送明细展示实签数量。申请售后时请核对商品性质和可申请件数。</template>
@@ -582,8 +585,11 @@ onMounted(() => load())
                   {{ record?.afterSale ? saleStatuses[saleStage(record.afterSale)] || '进度待核实' :
                     record ? activityLabel(record) : status === '已出清' ? '暂无可用' : status }}
                 </span>
-                <span v-if="record?.afterSale && record.status === 'RETURNED' && record.afterSale.status !== 'COMPLETED'"
-                  class="cell-sub">整单在办</span>
+                <template v-if="record?.status === 'RETURNED' && matchesSaleStage('OPEN_CASE', record.afterSale)">
+                  <span class="chip chip-warn">整单未结</span>
+                  <span class="cell-sub">{{ record.afterSale?.type === 'RETURN_REFUND' ? '请联系销售核对清算与结案进度' : '请核对换货签收与结案进度' }}</span>
+                </template>
+                <span v-if="record?.afterSale?.progress === 'DIFFERENCE'" class="cell-sub">请联系销售核对退回数量和质量</span>
               </td>
               <td>
                 <template v-if="record?.afterSale">
@@ -765,7 +771,7 @@ onMounted(() => load())
         <template v-else>
           <dt>{{ quantityLabel(activity) }}</dt><dd>{{ activity.qty == null ? '暂无逐行依据' : activity.qty + ' 件' }}</dd>
         </template>
-        <template v-if="needsVerification(activity)"><dt>客户实签</dt><dd>实签统计待核实。仓管登记的签收明细请在「按订单查履约」查看。</dd></template>
+        <template v-if="needsVerification(activity)"><dt>客户实签</dt><dd>缺少有效实签数量。请按配送批次查履约，若没有匹配任务，请核对原订单和回单，勿重复登记。</dd></template>
         <template v-else-if="hasReceipt(activity)"><dt>客户实签</dt><dd>{{ activity.signedQty }} 件</dd></template>
         <dt>商品状态</dt><dd>{{ activityLabel(activity) }}</dd>
         <dt>记录时间</dt><dd>{{ stockTime(activity.occurredAt || '') }}</dd>

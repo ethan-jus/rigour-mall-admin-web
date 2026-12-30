@@ -6,7 +6,7 @@ import {
 } from '../src/api/stockPlans.ts'
 import { newRequestKey } from '../src/api/supply.ts'
 import {
-  batchDetails, boxSummary, checkShipment, completion, detailView, orderSource, pieces, purchaseRows, receiptLines, receiptRows,
+  arrivalLabel, batchDetails, boxSummary, checkShipment, completion, detailView, orderSource, pieces, purchaseRows, receiptLines, receiptRows,
   saveIfCurrent, shipmentOptions, shortageLabel, timestamp,
 } from '../src/views/stockPlan.ts'
 
@@ -230,4 +230,17 @@ test('登记发货无需采购渠道和价格，验收按批次使用稳定的�
     url: '/api/admin/v1/arrivals/9007199254740999/deliveries/12/receipts',
     body: { items, remark: '破损', requestKey: key, version: 7 },
   })
+})
+
+test('加急原单已补齐且无在途及可发时提示无需再发，保留采购进度与其他状态', () => {
+  const plan = { status: 'APPROVED', progress: 'WAITING', sourceOrderNo: 'DD1', sourceCancelled: false,
+    sourceShortageQty: 0, pendingQty: 0, remainingQty: 0, qualifiedQty: 0 }
+  assert.equal(arrivalLabel(plan), '原单已补齐，无需再发')
+  assert.equal(plan.progress, 'WAITING')
+  for (const changes of [{ sourceOrderNo: null }, { sourceCancelled: true }, { sourceShortageQty: null },
+    { sourceShortageQty: 1 }, { pendingQty: 1 }, { remainingQty: 2 }, { pendingQty: undefined }]) {
+    assert.equal(arrivalLabel({ ...plan, ...changes }), '待发货')
+  }
+  assert.equal(arrivalLabel({ ...plan, progress: 'PARTIAL' }), '部分到货')
+  assert.equal(arrivalLabel({ ...plan, progress: 'COMPLETED' }), '已到齐')
 })

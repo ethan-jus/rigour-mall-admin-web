@@ -364,7 +364,7 @@ test('规格追溯中各状态独立记页，跨路由恢复和徽标不读取�
 })
 
 test('待出库不含配送，待签收可筛未核实行，有实签依据的配送只计入已签收', () => {
-  const { data, tab, stock, filters, count } = setup()
+  const { data, tab, stock, filters, count, verificationCount } = setup()
   data.value = { ...data.value, lots: [], activities: [
     { no: 'CK', status: 'PENDING' },
     { no: 'PS1', status: 'SHIPPED' },
@@ -377,7 +377,11 @@ test('待出库不含配送，待签收可筛未核实行，有实签依据的�
   assert.deepEqual(stock.value.map(r => r.activity.no), ['CK'])
   tab.value = '待签收'
   assert.deepEqual(stock.value.map(r => r.activity.no), ['PS1', 'PS2'])
+  assert.equal(verificationCount.value, 1)
+  filters.phase = 'SHIPPED'
+  assert.equal(verificationCount.value, 0)
   filters.phase = 'unverified'
+  assert.equal(verificationCount.value, 1)
   assert.equal(count('待签收'), 1)
   assert.equal(stock.value[0].activity.no, 'PS2')
   tab.value = '已签收'

@@ -1,8 +1,8 @@
 import { computed, reactive, ref, shallowReactive, watch, type Ref } from 'vue'
 import {
-  inventoryRows, pendingLines, stockTime, visibleStock, type Balance, type Entry, type Inventory,
+  inventoryRows, needsVerification, pendingLines, stockTime, visibleStock, type Balance, type Entry, type Inventory,
 } from '../api/inventory.ts'
-import { saleStage } from '../api/afterSale.ts'
+import { matchesSaleStage } from '../api/afterSale.ts'
 
 export const views = ['库存汇总', '库存明细', '入库批次', '调拨记录', '库存流水'] as const
 export const tabs = ['全部', '在库', '待入库', '待出库', '待签收', '已签收', '待售后', '已售后'] as const
@@ -118,7 +118,7 @@ export function useWarehouseList(data: Ref<Inventory>, warehouseId: Ref<string>)
       if (status !== name) return false
       const sale = activity?.afterSale
       return (!saleType || saleType === sale?.type) &&
-        (!saleStatus || saleStatus === (sale ? saleStage(sale) : 'UNKNOWN'))
+        matchesSaleStage(saleStatus, sale)
     })
   }
   const byTab = computed(() => new Map(tabs.map(name => [name, detailRows(name)])))
@@ -131,6 +131,7 @@ export function useWarehouseList(data: Ref<Inventory>, warehouseId: Ref<string>)
     }
     return byTab.value.get(tab.value) ?? []
   })
+  const verificationCount = computed(() => stock.value.filter(row => row.activity && needsVerification(row.activity)).length)
   const total = computed(() => {
     switch (view.value) {
       case '库存明细': return inboundTab.value ? incoming.value.length : stock.value.length
@@ -230,7 +231,7 @@ export function useWarehouseList(data: Ref<Inventory>, warehouseId: Ref<string>)
     restore(saved.current)
   }
   return {
-    snapshot, resume, rows,
+    snapshot, resume, rows, verificationCount,
     view, tab, filters, page, size, selected, previous, skus, sku, balances, entries, ledgerQuery, transfers,
     released, relatedTask, pendingRows, incoming, count, inboundTab, stock, total, offset, current, reset, go, back, switchView, clampPage,
   }
