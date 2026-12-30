@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, ref } from 'vue'
+import { computed, nextTick, ref, watch } from 'vue'
 import type { FulfillmentTask } from '../api/inventory'
 import type { RowLocator } from '../api/rowError'
 import BusinessDate from '../components/BusinessDate.vue'
@@ -33,10 +33,23 @@ const draft = ref(acceptanceDraft(task))
 // 全签只切换当前批次的数量，逐行草稿、签收时间和凭证始终保留。
 const manual = draft.value.quantities
 const frozen = computed(() => locked || uncertain)
-const step = computed(() => acceptanceStep(task, draft.value, mode.value))
-const timeError = computed(() => draft.value.localTime && acceptanceTimeError(task.shippedAt, draft.value.localTime))
+const validationNow = ref(Date.now())
+const step = computed(() => acceptanceStep(task, draft.value, mode.value, validationNow.value))
+const timeError = computed(() =>
+  draft.value.localTime && acceptanceTimeError(task.shippedAt, draft.value.localTime, validationNow.value))
 const shipped = computed(() => task.lines.reduce((total, row) => total + row.shippedQty, 0))
 const rejected = computed(() => draft.value.quantities.reduce((total, row) => total + Number(row.rejectedQty), 0))
+
+// 选择器最晚可选今天。到达所选时刻时同步更新行内和底部提示，保留原输入。
+watch(() => draft.value.localTime, (value, _, onCleanup) => {
+  validationNow.value = Date.now()
+  const delay = Date.parse(value + '+08:00') - validationNow.value
+  if (!(delay > 0) || delay > 86_400_000) return
+  const timer = window.setTimeout(() => {
+    validationNow.value = Date.now()
+  }, delay + 1)
+  onCleanup(() => window.clearTimeout(timer))
+})
 
 function choose(next: 'all' | 'manual') {
   if (frozen.value || mode.value === next) return

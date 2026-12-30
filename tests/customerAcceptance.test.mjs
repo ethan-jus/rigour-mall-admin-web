@@ -149,6 +149,8 @@ test('凭证上传前提示同毫秒早于出库和未来时间，重新取时�
   form.proofKeys = ['proof']
   form.localTime = '2026-12-16T08:00:00.001'
   assert.match(check().message, /晚于当前/)
+  assert.equal(acceptanceStep(task, form, 'manual', now + 1), undefined)
+  assert.equal(form.localTime, '2026-12-16T08:00:00.001')
   form.localTime = '2026-12-16T08:00:00.000'
   assert.equal(check(), undefined)
   assert.deepEqual(form.proofKeys, ['proof'])
