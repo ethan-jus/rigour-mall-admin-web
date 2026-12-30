@@ -9,7 +9,7 @@ import 'element-plus/theme-chalk/el-date-picker.css'
 import 'element-plus/theme-chalk/el-time-picker.css'
 import { formatCatalogTime } from '../api/catalogTime'
 import { clearRequired } from '../fieldValidation'
-import { calendarDay, dateRange, withMilliseconds } from './businessDate'
+import { calendarDay, dateRange, validCalendarInput, withMilliseconds } from './businessDate'
 
 const props = withDefaults(defineProps<{
   type?: 'date' | 'datetime' | 'month' | 'time'
@@ -28,12 +28,24 @@ const dateTime = computed(() => props.type === 'datetime')
 const format = computed(() => ({ month: 'YYYY-MM', date: 'YYYY-MM-DD', time: 'HH:mm', datetime: 'YYYY-MM-DD HH:mm:ss' })[props.type])
 const value = computed(() =>
   dateTime.value ? model.value?.replace('T', ' ').slice(0, 19) : model.value || '')
+// 在组件宽松解析前拦截无效日历值，避免 2 月 31 日等被转换到下月。
+function validateTyping(event: Event) {
+  const input = event.target
+  if (!(input instanceof HTMLInputElement) || !input.classList.contains('el-input__inner')) return
+  const text = input.value
+  const day = text.slice(0, props.type === 'month' ? 7 : 10)
+  const invalid = !validCalendarInput(text, props.type)
+  const outside = text && (props.min && day < props.min || props.max && day > props.max)
+  input.setCustomValidity(invalid ? '请输入有效的日期或时间，格式为 ' + format.value : outside ? '日期超出可选范围' : '')
+  if (!input.validity.valid && text) event.stopPropagation()
+}
 const fine = ref(false)
 function setMilliseconds(event: Event) {
   const input = event.target as HTMLInputElement
   if (model.value) model.value = withMilliseconds(model.value, input.valueAsNumber)
 }
 function update(next: string | null) {
+  host.value?.querySelector('input')?.setCustomValidity('')
   if (next && next === value.value) return
   const stamp = next?.replace(' ', 'T') || ''
   model.value = props.precise && fine.value ? withMilliseconds(stamp, Number(model.value?.slice(20) || 0)) : stamp
@@ -43,6 +55,7 @@ function disabledDay(day: Date) {
   return !!(props.min && key < props.min || props.max && key > props.max)
 }
 function fillNow() {
+  host.value?.querySelector('input')?.setCustomValidity('')
   const now = Date.now()
   const stamp = formatCatalogTime(now).replace(' ', 'T')
   model.value = props.precise ? withMilliseconds(stamp, now % 1000) : stamp
@@ -62,7 +75,7 @@ function vRequired(element: HTMLElement) {
 </script>
 
 <template>
-  <span ref="host" v-required class="business-date">
+  <span ref="host" v-required class="business-date" @input.capture="validateTyping">
     <!-- 日历挂载到所在弹窗。容器就绪前和服务端渲染保留原字段值。 -->
     <input v-if="!host" :id="id" :value="value" :aria-label="ariaLabel" :required="required" :disabled="disabled" />
     <ElConfigProvider v-else :locale="zhCn">
