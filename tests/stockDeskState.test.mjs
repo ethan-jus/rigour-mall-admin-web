@@ -63,3 +63,48 @@ test('切仓失败后刷新重试所选仓、来源和关键词，不得回到�
   await setImmediate()
   assert.deepEqual(requests[3], { page: '1', size: '10' })
 })
+
+test('验完一批后保留结果，明确选择才打开下一批，分次验收仍定位原批次', async t => {
+  const actions = ['arrivals', 'arrivals.receive']
+  const plan = { id: '10', planNo: 'BH10', status: 'APPROVED', actions }
+  const batches = ['1', '2'].map(id => ({
+    planId: plan.id, planNo: plan.planNo, deliveryId: id, deliveryNo: 'FH' + id, pendingQty: 5,
+  }))
+  let pending = batches
+  const state = await mountDesk(t, url => {
+    if (url.pathname.endsWith('/batches')) return { page: 1, total: pending.length, items: pending }
+    return {
+      plan, items: [{ id: '100', actions, receivingWarehouseId: '7' }],
+      deliveries: batches.map(row => ({ id: row.deliveryId, deliveryNo: row.deliveryNo })),
+      deliveryItems: batches.map(row => ({ ...row, id: row.deliveryId, planItemId: '100' })),
+      receipts: [], receiptItems: [],
+    }
+  })
+  state.search('PENDING')
+  await setImmediate()
+  assert.equal(state.selected, '1')
+  state.inspect()
+  state.completed('FH1 部分验收')
+  await setImmediate()
+  assert.equal(state.detail.batch.batch.deliveryNo, 'FH1')
+  state.inspect()
+  pending = [batches[1]]
+  state.completed('FH1 已验完')
+  await setImmediate()
+  assert.equal(state.feedback, 'FH1 已验完')
+  assert.equal(state.detail, undefined)
+  assert.equal(state.selected, '')
+  assert.equal(state.rows.length, 1)
+  state.inspect()
+  assert.equal(state.operation, undefined)
+  state.choose(state.rows[0])
+  await setImmediate()
+  assert.equal(state.detail.batch.batch.deliveryNo, 'FH2')
+  assert.equal(state.feedback, '')
+  state.inspect()
+  pending = []
+  state.completed('FH2 已验完')
+  await setImmediate()
+  assert.equal(state.detail, undefined)
+  assert.equal(state.rows.length, 0)
+})

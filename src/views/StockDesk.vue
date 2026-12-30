@@ -38,6 +38,7 @@ const canViewOrder = computed(() => hasGlobalPermission('orders'))
 const showOrder = ref(false)
 const operation = shallowRef<{ ship: PlanItem } | { receive: BatchDetails }>()
 const feedback = ref('')
+const receivedBatch = ref('')
 const target = shallowRef(initial)
 const size = 10
 const saved = useSupplyMemory('desk-' + view, () => applied.value && ({
@@ -70,14 +71,19 @@ async function load(params: DeskQuery, next: number, prefer = '') {
   rows.value = result.items.map(row => deskRow(row, params.warehouseId))
   applied.value = params
   selected.value = ''
+  // 验收结果属于刚办理的批次。批次已移出当前页时等仓管主动选择下一批。
   const choice = target.value ? linkedRow(rows.value, target.value)
-    : rows.value.find(r => r.id === prefer) ?? rows.value[0]
+    : rows.value.find(r => r.id === (receivedBatch.value || prefer)) ?? (receivedBatch.value ? undefined : rows.value[0])
   if (choice) await select(choice)
 }
 
+function clearFeedback() {
+  receivedBatch.value = ''
+  feedback.value = ''
+}
 function search(filter = query.filter) {
   if (busy.value) return
-  feedback.value = ''
+  clearFeedback()
   target.value = undefined
   query.filter = filter
   void run(() => load({ ...query }, 1))
@@ -88,12 +94,12 @@ function resetQuery() {
 }
 function refresh(next = page.value) {
   if (changed.value) return search()
-  feedback.value = ''
+  if (!error.value || next !== page.value) clearFeedback()
   void run(() => load({ ...(applied.value ?? query) }, next, selected.value))
 }
 function choose(row: DeskRow) {
   target.value = undefined
-  feedback.value = ''
+  clearFeedback()
   void run(() => select(row))
 }
 function closeForms() {
@@ -104,11 +110,13 @@ function closeForms() {
 }
 function completed(message: string) {
   const created = editor.value === 'new'
+  receivedBatch.value = operation.value && 'receive' in operation.value ? operation.value.receive.batch.id : ''
   closeForms()
   feedback.value = message
   void run(() => load({ ...applied.value! }, created ? 1 : page.value, created ? '' : selected.value))
 }
 function invalidate(message: string) {
+  receivedBatch.value = ''
   closeForms()
   feedback.value = message
   void run(() => load({ ...applied.value! }, page.value, selected.value))
@@ -210,6 +218,13 @@ onMounted(() => {
         :linked="!!linkFor(arrivals ? 'stockPlans' : 'arrivals')" @dispatch="dispatch" @inspect="inspect"
         @edit="editor = detail.detail" @review="reviewing = true" @jump="(id, keyword) => emit('jump', id, keyword, query.warehouseId)" />
       <p v-else-if="target" class="empty-state">当前页没有找到关联单据 {{ target.keyword }}，请翻页或重新查询后核对。</p>
+      <div v-else-if="receivedBatch" class="empty-state">
+        <template v-if="rows.length">
+          本批次已移出当前页。请从清单选择批次，或
+          <button class="link-btn" @click="choose(rows[0])">继续处理下一批（{{ rows[0].number }}）</button>
+        </template>
+        <template v-else>当前筛选下已无其他批次。</template>
+      </div>
       <p v-else class="empty-state">暂无可展示的单据</p>
     </section>
   </div>
