@@ -15,7 +15,7 @@ export function listParams(view: PlanView, { keyword, warehouseId, filter }: Des
   return { ...base, status: filter }
 }
 
-export function deskRow(row: Plan | ArrivalBatch) {
+export function deskRow(row: Plan | ArrivalBatch, warehouseId = '') {
   if ('deliveryId' in row) {
     return {
       id: row.deliveryId, number: row.deliveryNo, planId: row.planId, planNo: row.planNo, title: row.trackingNo || row.deliveryNo,
@@ -23,12 +23,14 @@ export function deskRow(row: Plan | ArrivalBatch) {
       status: row.pendingQty ? '待验 ' + row.pendingQty + ' 件' : '已验完',
     }
   }
+  const perWarehouse = !!warehouseId && row.warehouseCount > 1
   const approved = row.status === 'APPROVED'
   const status = approved && row.sourceShortageQty === 0 && !row.pendingQty ? '缺口已补齐'
     : approved ? progress[row.progress] : statuses[row.status]
   return {
-    id: row.id, number: row.planNo, planId: row.id, planNo: row.planNo, status,
-    title: row.productName + (row.itemCount > 1 ? ' 等 ' + row.itemCount + ' 项' : ''),
+    id: row.id, number: row.planNo, planId: row.id, planNo: row.planNo,
+    status: perWarehouse && approved ? '整单' + status : status,
+    title: row.productName + (!perWarehouse && row.itemCount > 1 ? ' 等 ' + row.itemCount + ' 项' : ''),
     subtitle: row.planNo + ' · ' + (row.receivingWarehouseName || '未记录收货仓'),
   }
 }

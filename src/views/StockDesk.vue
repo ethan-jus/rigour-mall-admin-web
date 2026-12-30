@@ -60,7 +60,7 @@ async function load(params: DeskQuery, next: number, prefer = '') {
   if (next > last) return load(params, last, prefer)
   page.value = result.page
   total.value = result.total
-  rows.value = result.items.map(deskRow)
+  rows.value = result.items.map(row => deskRow(row, params.warehouseId))
   applied.value = params
   selected.value = ''
   const choice = target.value ? linkedRow(rows.value, target.value)

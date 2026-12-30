@@ -59,7 +59,12 @@ test('跨菜单按目标 ID 和单号定位，运单或商品模糊匹配不得�
 })
 
 test('选仓只汇总本仓明细，采购操作同时要求表头与商品权限', () => {
-  const a = deskDetail('stock-plans', deskRow(plan), sample(), 'A')
+  const header = { ...plan, warehouseCount: 2 }
+  assert.equal(deskRow(header).title, '手套 等 2 项')
+  const selected = deskRow(header, 'A')
+  assert.equal(selected.status, '整单部分到货')
+  assert.equal(selected.title, '手套')
+  const a = deskDetail('stock-plans', selected, sample(), 'A')
   assert.deepEqual(quantities(a), { total: 24, qualified: 24, pending: 0, remaining: 0, rejected: 0 })
   assert.equal(a.items.length, 1)
   assert.equal(canDispatch(a.detail.plan, a.items[0]), false)
