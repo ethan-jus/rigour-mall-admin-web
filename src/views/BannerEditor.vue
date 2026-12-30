@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import BusinessDate from '../components/BusinessDate.vue'
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { validateRequired } from '../fieldValidation'
 import { useToastError } from '../toast'
@@ -326,11 +327,11 @@ function save() {
         <div class="schedule">
           <label class="field">
             <span>排期开始 *</span>
-            <input v-model="draft.startAt" type="datetime-local" step="1" required />
+            <BusinessDate v-model="draft.startAt" type="datetime" required />
           </label>
           <label class="field">
             <span>排期结束 *</span>
-            <input v-model="draft.endAt" type="datetime-local" step="1" required />
+            <BusinessDate v-model="draft.endAt" type="datetime" required />
           </label>
         </div>
         <small class="muted">时间按上海时区录入，开始即展示，截止即移除。只有上架且资料有效的活动才会展示。</small>

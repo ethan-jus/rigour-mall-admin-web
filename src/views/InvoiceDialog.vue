@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import BusinessDate from '../components/BusinessDate.vue'
 import { computed, onMounted, ref, shallowRef } from 'vue'
 import { formatCatalogTime } from '../api/catalogTime'
 import { dictLabel, loadDicts } from '../api/dicts'
@@ -197,11 +198,6 @@ function close() {
   emit('close')
 }
 
-function clearDateSegments(event: Event) {
-  // WebKit 清空已回填的日期后，可能仍保留部分日期片段，导致有效的空值不能提交。
-  const input = event.target as HTMLInputElement
-  if (!input.value && input.validity.valid) input.value = ''
-}
 onMounted(readDetail)
 </script>
 
@@ -267,7 +263,7 @@ onMounted(readDetail)
             <input v-model="invoiceNo" maxlength="100" :placeholder="payable ? '按发票原件填写，未登记可留空' : '以发票原件为准，可留空'" />
           </label>
           <label class="field"><span>开票日期（选填）</span>
-            <input v-model="issuedAt" type="date" :max="formatCatalogTime(Date.now()).slice(0, 10)" @change="clearDateSegments" />
+            <BusinessDate v-model="issuedAt" :max="formatCatalogTime(Date.now()).slice(0, 10)" />
           </label>
         </fieldset>
         <InvoiceFilePicker v-model="file" :images-only="!!payable" :disabled="action.busy.value || stale" />

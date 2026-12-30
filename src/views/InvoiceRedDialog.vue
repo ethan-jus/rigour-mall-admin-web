@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import BusinessDate from '../components/BusinessDate.vue'
 import { computed, onMounted, ref, shallowRef } from 'vue'
 import { canOperateInvoice, canReopen, invoiceWriter, reversalFile, reversalHistory,
   type Invoice, type ReversalRecord } from '../api/invoices'
@@ -79,7 +80,7 @@ function reopen() {
       <div class="summary">原发票号码 {{ row.invoiceNo }}　原票金额 {{ money(row.totalAmount) }}　
         剩余可冲金额 {{ remaining == null ? '—' : money(fromCents(remaining)) }}</div>
       <label class="field">红字发票号码<input v-model.trim="invoiceNo" required maxlength="64" :disabled="busy"></label>
-      <label class="field">红字发票开票日期<input v-model="issuedAt" type="date" required :disabled="busy"></label>
+      <label class="field">红字发票开票日期<BusinessDate v-model="issuedAt" required :disabled="busy" /></label>
       <label class="field">红冲金额（元）<input v-model.trim="amount" required inputmode="decimal" maxlength="19" placeholder="请输入正数金额" :disabled="busy"></label>
       <label class="field">红冲原因<input v-model.trim="reason" required maxlength="300" :disabled="busy"></label>
       <div class="span"><InvoiceFilePicker v-model="file" :images-only="false" :disabled="busy" /></div>

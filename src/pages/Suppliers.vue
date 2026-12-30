@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import BusinessDate from '../components/BusinessDate.vue'
 import { computed, nextTick, onMounted, reactive, ref } from 'vue'
 import { categoryOptions, type CategoryOption } from '../api/categories'
 import { choices, dictLabel, loadDicts, type DictMap } from '../api/dicts'
@@ -649,7 +650,7 @@ onMounted(() =>
                 <td><input :id="'supplier-code' + i" v-model.trim="offer.productCode" :readonly="!!offer.skuId"
                   @input="matchProduct(offer, productChoices, true)" /></td>
                 <td><input :id="'supplier-cycle' + i" v-model.number="offer.supplyCycleDays" type="number" min="1" max="365" /></td>
-                <td><input :id="'supplier-expire' + i" v-model="offer.validTo" type="date" /></td>
+                <td><BusinessDate :id="'supplier-expire' + i" v-model="offer.validTo" /></td>
                 <td><input :id="'supplier-price' + i" v-model.number="offer.supplyPrice" type="number" step="0.01" min="0.01" /></td>
                 <td><input v-model.trim="offer.remark" maxlength="255" /></td>
                 <td>
@@ -805,7 +806,7 @@ onMounted(() =>
               <tr v-for="(cert, i) in draft.certificates" :key="cert.id">
                 <td><input v-model.trim="cert.certName" maxlength="80" /></td>
                 <td><input v-model.trim="cert.certNo" maxlength="64" /></td>
-                <td><input v-model="cert.expiresOn" type="date" /></td>
+                <td><BusinessDate v-model="cert.expiresOn" /></td>
                 <td>
                   <FileUpload v-model="cert.fileKey" purpose="supplier-cert" :disabled="busy || certUploading"
                     @uploading="certUploading = $event" @preview="openCertAttachment" />
@@ -909,7 +910,7 @@ onMounted(() =>
 .subtable-foot { padding: 9px 10px; border-top: 1px dashed var(--line); background: var(--surface-2); display: flex; align-items: center; gap: 10px; }
 .subtable-foot .hint { margin-left: auto; }
 .sub-table input[type="search"] { min-width: 154px; }
-.sub-table input[type="date"] { min-width: 135px; }
+.sub-table .business-date { min-width: 148px; }
 @media (min-width: 1051px) and (max-width: 1500px) {
   .page-heading, .stat-grid, .panel { margin-inline: -8px; }
 }

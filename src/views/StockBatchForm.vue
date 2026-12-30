@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import BusinessDate from '../components/BusinessDate.vue'
 import WaybillFields from '../components/WaybillFields.vue'
 import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { checkRows, type RowLocator } from '../api/rowError'
@@ -112,7 +113,7 @@ function submit() {
             <small>{{ boxSummary(quantity, item.packQty) || '请按件填写发货数量' }}</small>
           </label>
           <label class="field"><span>发货日期 *</span>
-            <input v-model="shipment.shippedOn" type="date" min="1000-01-01" :max="today()" required />
+            <BusinessDate v-model="shipment.shippedOn" min="1000-01-01" :max="today()" required />
           </label>
           <WaybillFields v-model:carrier="shipment.carrierName" v-model:tracking-no="shipment.trackingNo"
             v-model:phone-tail="shipment.phoneTail" :carriers="carriers" :max-length="128" :disabled="busy" warehouse />

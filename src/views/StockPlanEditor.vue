@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import BusinessDate from '../components/BusinessDate.vue'
 import { computed, nextTick, onMounted, reactive, ref } from 'vue'
 import { RowError, checkRows, type RowLocator } from '../api/rowError'
 import { savePlan, type PlanDetail, type PlanLine } from '../api/stockPlans'
@@ -91,7 +92,7 @@ function save(event: SubmitEvent) {
       </p>
       <div class="form-grid">
         <label class="field"><span>计划月份 *</span>
-          <input v-model="form.planMonth" type="month" min="1000-01" max="9999-12" required />
+          <BusinessDate v-model="form.planMonth" type="month" min="1000-01" max="9999-12" required />
         </label>
         <label class="field"><span>收货仓库 *</span>
           <select v-model="form.warehouseId" required @change="form.deliveryAddress = warehouse(form.warehouseId)?.address || ''">
@@ -146,7 +147,7 @@ function save(event: SubmitEvent) {
                   <span v-if="r.oldPackQty && r.oldPackQty !== r.packQty" class="chip chip-warn">原为 {{ r.oldPackQty }} 件 / 箱</span>
                 </td>
                 <td><b>{{ pieces(r) ?? '—' }}</b> 件</td>
-                <td><label class="field"><input v-model="r.expectedOn" type="date" min="1000-01-01" max="9999-12-31" required aria-label="期望到货日" /></label></td>
+                <td><label class="field"><BusinessDate v-model="r.expectedOn" min="1000-01-01" max="9999-12-31" required aria-label="期望到货日" /></label></td>
                 <td class="wrap-cell">
                   <label class="field">
                     <select v-model="r.receivingWarehouseId" aria-label="实际收货仓">

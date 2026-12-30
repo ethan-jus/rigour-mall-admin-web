@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import DateRange from '../components/DateRange.vue'
+import BusinessDate from '../components/BusinessDate.vue'
 import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { loadOrderLabels, type OrderLabels } from '../api/orderDisplay'
 import {
@@ -189,7 +191,7 @@ onMounted(() => {
   </section>
   <section class="panel">
     <form class="filter-panel plan-search" @submit.prevent="search()">
-      <label class="field"><span>计划月份</span><input v-model="filters.planMonth" type="month" min="1000-01" max="9999-12" /></label>
+      <label class="field"><span>计划月份</span><BusinessDate v-model="filters.planMonth" type="month" min="1000-01" max="9999-12" /></label>
       <label class="field"><span>计划来源</span>
         <select v-model="filters.source">
           <option value="">全部来源</option>
@@ -241,10 +243,8 @@ onMounted(() => {
         </div>
       </div>
       <div v-if="dateFilters && !nonApproved" class="date-fields">
-        <label class="field"><span>发货开始日</span><input v-model="filters.shippedFrom" type="date" /></label>
-        <label class="field"><span>发货结束日</span><input v-model="filters.shippedTo" type="date" /></label>
-        <label class="field"><span>验收开始日</span><input v-model="filters.inspectedFrom" type="date" /></label>
-        <label class="field"><span>验收结束日</span><input v-model="filters.inspectedTo" type="date" /></label>
+        <DateRange v-model:from="filters.shippedFrom" v-model:to="filters.shippedTo" label="发货日期" />
+        <DateRange v-model:from="filters.inspectedFrom" v-model:to="filters.inspectedTo" label="验收日期" />
       </div>
     </form>
     <p v-if="filtersChanged && !busy" class="filter-note" role="status">

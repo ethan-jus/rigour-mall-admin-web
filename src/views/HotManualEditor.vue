@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import BusinessDate from '../components/BusinessDate.vue'
 import { computed, onMounted, ref, watch } from 'vue'
 import { formatCatalogTime } from '../api/catalogTime'
 import { validateRequired } from '../fieldValidation'
@@ -195,11 +196,11 @@ function save() {
         <div class="schedule">
           <label class="field">
             <span>展示开始 *</span>
-            <input v-model="draft.startAt" type="datetime-local" step="1" required />
+            <BusinessDate v-model="draft.startAt" type="datetime" required />
           </label>
           <label class="field">
             <span>展示结束 *</span>
-            <input v-model="draft.endAt" type="datetime-local" step="1" required />
+            <BusinessDate v-model="draft.endAt" type="datetime" required />
           </label>
         </div>
         <small class="muted">时间按上海时区录入，开始即展示，截止即移除。同一排位或同一商品（含同一 SPU 的不同货架）排期重叠时不能同时生效。</small>
