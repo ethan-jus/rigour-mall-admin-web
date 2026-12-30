@@ -12,7 +12,7 @@ const loadFailed = ref(false)
 const desk = import.meta.env.DEV || import.meta.env.VITE_STOCK_PREVIEW === 'true'
   ? defineAsyncComponent(async () => {
     try {
-      return await import('./StockDesk.vue')
+      return (await import('./StockDesk.vue')).default
     } catch {
       loadFailed.value = true
       modern.value = false
