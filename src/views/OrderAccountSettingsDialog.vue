@@ -170,7 +170,7 @@ function save() {
   if (!current || !can('orders') || !can('orders.accountRules') || (!isRisk && (pending.value || preview.value.error)) || locked.value) return
   void run(async () => {
     const next = isRisk ? await saveRisk(current.version, risk.value!)
-      : await saveAccountRules(current.version, modes.value, preferred.value, pricing.value, savedDiscount.value)
+      : await saveAccountRules(current.version, modes.value, preferred.value, pricing.value, savedDiscount.value, current.accountLimit)
     saved.value = next
     if (isRisk) risk.value = { ...next.risk }
     else {
