@@ -95,6 +95,7 @@ h3 { margin: 0; color: var(--text-1); font-size: 14px; }
 .quantities b { display: block; font-size: 21px; color: var(--text-1); margin-top: 4px; }
 .columns { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(300px, 100%), 1fr)); gap: 14px; }
 .columns > div { display: grid; align-content: start; gap: 10px; padding: 15px; border: 1px solid var(--line); border-radius: 12px; }
+.data-table { min-width: 0; }
 .data-table td { white-space: normal; overflow-wrap: anywhere; }
 summary { cursor: pointer; color: var(--brand-ink); margin-bottom: 8px; }
 </style>
