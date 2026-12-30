@@ -35,7 +35,8 @@ test('仓库筛选按申请时间、原商品及进度，刷新回退到有效�
   const invoice = { status: 'INVOICE', no: 'F1', occurredAt: rows[0].occurredAt }
   const lot = { id: 'lot', skuId: 'other', remainingQty: 2, receivedAt: rows[0].occurredAt }
   const data = shallowRef({ lots: [lot], transfers: [], skus: [{ id: 'other', productName: '标准' }], activities: [...rows, invoice] })
-  const { tab, page, size, count, total, clampPage, filters } = useWarehouseList(data, ref('W'))
+  const { tab, page, size, count, total, clampPage, filters, switchView } = useWarehouseList(data, ref('W'))
+  switchView('库存明细')
   filters.keyword = '标准'
   tab.value = '待售后'
   size.value = 8

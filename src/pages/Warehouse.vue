@@ -107,7 +107,7 @@ function saleSaved(no: string) {
 }
 const searchHint = computed(() => ({
   库存明细: salesTab.value ? '售后单号、订单号、商品或规格' : inboundTab.value ? '商品、来源批次、调出仓、调拨或运单号' : '商品、规格、批次、订单或运单号',
-  库存汇总: '商品、规格、编码或品类',
+  库存汇总: '商品名称、规格、商品编码或 SKU，可用空格组合',
   入库批次: '商品、规格、批次或来源单号',
   调拨记录: '商品、仓库、批次、调拨或运单号',
   库存流水: '商品、批次、业务单号或经办人',
@@ -209,7 +209,7 @@ watch([() => staff.value?.username, () => staff.value?.permissions.warehouseDeta
       orderNo.value = planNo.value = ''
       if (user !== previousUser) {
         position = undefined
-        switchView('库存明细', {})
+        switchView('库存汇总', {})
         snapshot().positions.clear()
       }
     } else {
@@ -279,7 +279,6 @@ onMounted(() => load())
     <div v-if="warehouse" class="heading-actions">
       <button class="btn" @click="details = true">仓库资料</button>
       <button v-if="can('export')" class="btn" :disabled="busy" @click="run(() => exportInventory(warehouse!.id), '全仓库存汇总已导出')">导出全仓库存汇总</button>
-      <button class="btn btn-primary" :disabled="busy" @click="taskSearch = {}">订单出库与签收</button>
     </div>
   </PageTitle>
   <button v-if="error && !warehouse" class="btn btn-sm" @click="load()">重试</button>
@@ -298,7 +297,10 @@ onMounted(() => load())
     </div>
     <div class="stock-controls">
       <nav class="button-row view-tabs" aria-label="库存管理视图">
-        <button v-for="name in views" :key="name" :class="['btn btn-sm', { 'btn-primary': view === name }]"
+        <button class="btn btn-sm" :class="{ 'btn-primary': view === '库存汇总' }" :aria-pressed="view === '库存汇总'"
+          @click="switchView('库存汇总')">按商品查库存</button>
+        <button class="btn btn-sm btn-soft" :disabled="busy" @click="taskSearch = {}">按订单查履约 · 出库与签收</button>
+        <button v-for="name in views.slice(1)" :key="name" :class="['btn btn-sm', { 'btn-primary': view === name }]"
           :aria-pressed="view === name" @click="switchView(name)">{{ name }}</button>
         <button v-if="previous" class="btn btn-sm btn-soft" @click="back">← 返回{{ previous }}</button>
       </nav>
@@ -310,7 +312,7 @@ onMounted(() => load())
     </div>
     <form class="panel toolbar" @submit.prevent="load('', true)">
       <label class="field">
-        <span>关键词</span>
+        <span>{{ view === '库存汇总' ? '查找商品' : '关键词' }}</span>
         <input v-model.trim="filters.keyword" type="search" :placeholder="searchHint" maxlength="128" />
       </label>
       <label class="field">
@@ -326,12 +328,6 @@ onMounted(() => load())
         </select>
       </label>
       <template v-if="view === '库存明细'">
-        <label class="field">
-          <span>商品状态</span>
-          <select v-model="tab">
-            <option v-for="name in tabs" :key="name" :value="name">{{ name === '全部' ? '全部状态' : name }}</option>
-          </select>
-        </label>
         <template v-if="salesTab">
           <label class="field">售后类型
             <select v-model="filters.saleType">
@@ -449,12 +445,13 @@ onMounted(() => load())
       <div class="panel-heading supply-heading">
         <div>
           <h2>{{ warehouse.name }} · {{ view }}清单</h2>
+          <p v-if="view === '库存汇总'">每行一个规格。在库包含可用和占用，在途另计。点击占用或在途数量可查看来源。</p>
           <p v-if="taskWarning && (view === '库存明细' || view === '库存流水')">任务状态加载失败，请打开对应任务核对。</p>
           <p v-if="view === '库存明细'">
             <template v-if="inboundTab">仅列调入本仓且仍待收货的调拨商品。到货后按实际数量办理调拨收货。</template>
             <template v-if="tab === '待出库'">本仓实购和赠品全部备齐后才能办理出库。已发货的商品请到「待签收」查看。</template>
             <template v-if="tab === '待签收'">按配送批次核对回单。标为「待核实」的记录缺少有效实签数量，请先查签收记录或原订单，避免重复登记。</template>
-            <template v-if="tab === '全部'">待收调拨单独列在「待入库」。</template>
+            <template v-if="tab === '全部'">按业务时间混排批次、出库、配送和售后。查商品余量请用「按商品查库存」，待收调拨单列在「待入库」。</template>
             <template v-if="tab === '在库'">仅列有可用余量的批次，预占件数见库存汇总。</template>
             <template v-if="tab === '已签收'">按配送明细展示实签数量。申请售后时请核对商品性质和可申请件数。</template>
             <template v-if="tab === '待售后'">退回商品短少或破损时先联系销售，足量合格后再核收。换货缺货时请先备货或调拨入库，再重新预占。</template>
@@ -630,16 +627,15 @@ onMounted(() => load())
         </table>
         <table v-else-if="view === '库存汇总'" class="data-table">
           <thead>
-            <tr><th>序号</th><th>商品 / 规格</th><th>品类</th><th>当前在售价</th><th>在库（件）</th><th>可用</th><th>占用</th><th>在途</th><th>安全库存</th><th class="op-cell">操作</th></tr>
+            <tr><th>序号</th><th>商品 / 规格</th><th>品类</th><th>在库（件）</th><th>可用</th><th>占用</th><th>在途</th><th>安全库存</th><th class="op-cell">操作</th></tr>
           </thead>
           <tbody>
             <tr v-for="(b, i) in current(balances)" :key="b.skuId">
               <td class="idx">{{ offset + i + 1 }}</td>
               <td class="wrap-cell"><StockSku :id="b.skuId" :sku="skus.get(b.skuId)" photo /></td>
               <td>{{ skus.get(b.skuId)?.categoryName || '—' }}</td>
-              <td>{{ currentPrice(sku(b.skuId)) }}</td>
               <td><b>{{ b.availableQty + b.reservedQty }}</b></td>
-              <td>{{ b.availableQty }}</td>
+              <td><strong :class="b.availableQty ? 'available' : 'depleted'">{{ b.availableQty }}</strong></td>
               <td>
                 <button v-if="b.reservedQty > 0" class="op-btn quantity-link" :disabled="busy" title="查看占用明细"
                   :aria-label="'查看占用明细，' + b.reservedQty + ' 件'" @click="insight = { skuId: b.skuId, tab: '占用明细' }">{{ b.reservedQty }}</button>
@@ -721,7 +717,11 @@ onMounted(() => load())
           </tbody>
         </table>
       </div>
-      <p v-if="!total && !busy" class="empty-state">暂无符合条件的{{ view === '库存明细' && tab !== '全部' ? tab + '记录' : view }}</p>
+      <p v-if="!total && !busy && view === '库存汇总'" class="empty-state">
+        未找到符合条件的商品。可清除库存筛选，或
+        <button class="op-btn" @click="taskSearch = {}">按订单号或运单号查履约</button>
+      </p>
+      <p v-else-if="!total && !busy" class="empty-state">暂无符合条件的{{ view === '库存明细' && tab !== '全部' ? tab + '记录' : view }}</p>
       <Pager supply selectable :page="page" :size="size" :total="total" :busy="busy" @change="page = $event" @resize="size = $event" />
     </section>
     <StockInsights v-if="insight" :target="insight" :warehouse="warehouse" :data="data" :rows="rows" :sku="sku(insight.skuId)"
@@ -770,7 +770,7 @@ onMounted(() => load())
         <template v-else>
           <dt>{{ quantityLabel(activity) }}</dt><dd>{{ activity.qty == null ? '暂无逐行依据' : activity.qty + ' 件' }}</dd>
         </template>
-        <template v-if="needsVerification(activity)"><dt>客户实签</dt><dd>实签统计待核实。仓管登记的签收明细请在「订单出库与签收」查看。</dd></template>
+        <template v-if="needsVerification(activity)"><dt>客户实签</dt><dd>实签统计待核实。仓管登记的签收明细请在「按订单查履约」查看。</dd></template>
         <template v-else-if="hasReceipt(activity)"><dt>客户实签</dt><dd>{{ activity.signedQty }} 件</dd></template>
         <dt>商品状态</dt><dd>{{ activityLabel(activity) }}</dd>
         <dt>记录时间</dt><dd>{{ stockTime(activity.occurredAt || '') }}</dd>
@@ -816,6 +816,8 @@ onMounted(() => load())
   <p v-else-if="busy" role="status" class="empty-state">正在加载仓库资料和库存…</p>
 </template>
 <style scoped>
+.available { color: var(--success); }
+.depleted { color: var(--warn); }
 .quantity-link { text-decoration: underline; text-underline-offset: 3px; font-weight: 600; }
 .stock-overview { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 18px; color: var(--text-2); font-size: 12px; }
 .page-heading { margin-bottom: 10px; }
@@ -841,7 +843,7 @@ onMounted(() => load())
 .selection span { margin-right: auto; color: var(--text-2); }
 .toolbar { align-items: end; background: var(--surface); border: 1px solid var(--line); padding: 10px 18px; gap: 10px; margin-bottom: 10px; }
 .toolbar .field { min-width: 122px; flex: 1 1 134px; }
-.toolbar > .field:first-child { flex: 1.5 1 180px; }
+.toolbar > .field:first-child { flex: 2 1 300px; }
 .toolbar .btn { min-height: 36px; }
 .wrap-cell { overflow-wrap: anywhere; }
 .stock-table .stock-name { white-space: normal; overflow-wrap: anywhere; min-width: 6.5em; line-height: 1.5; }

@@ -86,7 +86,7 @@ function back() {
   <EditorDialog v-else-if="!hidden" size="xl" :title="warehouse.name + (lotId ? ' · 批次流水' : ' · 商品库存详情')"
     class="insights" @close="$emit('close')">
     <div class="overview">
-      <StockSku :id="skuId" :sku="sku" photo />
+      <StockSku :id="skuId" :sku="sku" photo detail />
       <span v-if="lotId">入库批次　<CopyNumber :value="lotId" /></span>
       <template v-else-if="balance">
         <span>在库 <b>{{ balance.availableQty + balance.reservedQty }}</b> 件</span>
