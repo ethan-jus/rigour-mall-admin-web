@@ -18,7 +18,7 @@ import StockProduct from './StockProduct.vue'
 import StockQuantity from './StockQuantity.vue'
 import StockReceiptHistory from './StockReceiptHistory.vue'
 import {
-  batchDetails, limitHandling, modeTitles, progress, purchaseAction, purchaseRows, saveIfCurrent,
+  arrivalLabel, batchDetails, limitHandling, modeTitles, purchaseAction, purchaseRows, saveIfCurrent,
   statuses, timestamp, type BatchDetails, type PlanMode,
 } from './stockPlan'
 
@@ -138,7 +138,7 @@ function download(selection?: { itemId?: string; categoryName?: string }) {
       <div v-if="plan.deliveryAddress"><dt>收货地址</dt><dd>{{ plan.deliveryAddress }}</dd></div>
       <div><dt>商品项数</dt><dd>{{ items.length }} 项 · {{ groups.length }} 个品类</dd></div>
       <div><dt>备货折合件数</dt><dd>{{ totals.requestedQty }} 件</dd></div>
-      <div v-if="approved"><dt>到货状态</dt><dd><template v-if="!partialScope">{{ progress[plan.progress] }} · </template>合格 {{ totals.qualifiedQty }} / {{ totals.approvedQty }} 件</dd></div>
+      <div v-if="approved"><dt>到货状态</dt><dd><template v-if="!partialScope">{{ arrivalLabel(plan) }} · </template>合格 {{ totals.qualifiedQty }} / {{ totals.approvedQty }} 件</dd></div>
       <div v-if="plan.remark"><dt>备注</dt><dd>{{ plan.remark }}</dd></div>
     </dl>
     <p v-if="approved && warehouseId" class="inline-note">

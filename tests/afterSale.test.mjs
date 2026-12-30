@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { ref, shallowRef } from 'vue'
-import { actionableLines, handledStages, lineProgress, options, pendingStages, saleDetail, submitSale, uploadPhoto } from '../src/api/afterSale.ts'
+import { actionableLines, handledStages, lineProgress, matchesSaleStage, options, pendingStages, saleDetail, submitSale, uploadPhoto } from '../src/api/afterSale.ts'
 import { orderSaleActions, permittedOperations } from '../src/views/orderAfterSales.ts'
 import { useWarehouseList } from '../src/views/warehouseList.ts'
 
@@ -149,4 +149,18 @@ test('仓库可重新预占，销售登记签收、清算和结案要求全局�
   assert.deepEqual(Object.fromEntries(orderSaleActions(rows, can, inScope)), {
     A1: ['DETAIL', 'RESERVE'], A2: [], A3: [],
   })
+})
+
+test('售后可单筛差异和本仓已办但整单未结，不以仓库进度推断清算结果', () => {
+  assert.ok(pendingStages.includes('DIFFERENCE'))
+  assert.ok(handledStages.includes('OPEN_CASE'))
+  assert.equal(matchesSaleStage('DIFFERENCE', { progress: 'DIFFERENCE', status: 'INSPECTING' }), true)
+  for (const progress of ['DONE', 'SENT']) {
+    assert.equal(matchesSaleStage('OPEN_CASE', { progress, status: 'INSPECTING' }), true)
+    for (const status of ['COMPLETED', 'CANCELLED', 'REJECTED', 'UNKNOWN']) {
+      assert.equal(matchesSaleStage('OPEN_CASE', { progress, status }), false)
+    }
+  }
+  assert.equal(matchesSaleStage('OPEN_CASE', null), false)
+  assert.equal(matchesSaleStage('UNKNOWN', null), true)
 })

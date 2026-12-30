@@ -95,3 +95,28 @@ test('仓管登记后按整批检查拒收，赠品拒收时保留签收记录�
   assert.equal(taskLink(target, tasks, actions, 'inventory'), undefined)
   assert.equal(taskLink(target, tasks, actions), '查看签收记录')
 })
+
+test('同任务不同批次保留任务需求，登记和回执只使用本批实购和赠品，缺少批次数量时不代填', async t => {
+  const line = { itemKind: 'SALE', lineId: '11', skuCode: 'SKU', quantity: 8, shippedQty: 8, batchShippedQty: 4 }
+  const gift = { ...line, itemKind: 'GIFT', quantity: 1, shippedQty: 1, batchShippedQty: 1 }
+  const batch = { taskNo: 'CK1', stage: 'SHIPPED', shipmentNo: 'PS2', canAccept: true, lines: [line, gift] }
+  const first = { ...batch, shipmentNo: 'PS1', canAccept: false, lines: [line, { ...gift, batchShippedQty: 0 }] }
+  let items = [first, batch]
+  t.mock.method(globalThis, 'fetch', async () => Response.json({ items, total: items.length, size: 10, page: 1 }))
+  const load = () => listFulfillmentTasks('1', 1, '', { taskNo: 'CK1', size: 10 })
+  const page = await load()
+  assert.deepEqual(page.items[0].lines.map(l => l.shippedQty), [4])
+  assert.deepEqual(page.items[1].lines.map(l => l.shippedQty), [4, 1])
+  assert.equal(page.items[1].lines[0].quantity, 8)
+  for (const bad of [undefined, null, -1, 0.5, 9]) {
+    items = [{ ...batch, lines: [{ ...line, batchShippedQty: bad }, gift] }]
+    const result = (await load()).items[0]
+    assert.equal(result.canAccept, false)
+    assert.equal(result.lines.length, 0)
+    assert.match(result.acceptanceBlockedReason, /核实/)
+  }
+  items = [first, first]
+  await assert.rejects(load(), /定位/)
+  items = [first, { ...batch, taskNo: 'CK2' }]
+  await assert.rejects(load(), /定位/)
+})
