@@ -74,6 +74,16 @@ test('计划按来源与可发条件共同筛选，保留加急原单，单仓�
   assert.equal(deskRow({ ...urgent, sourceCancelled: true }).plan.sourceCancelled, true)
 })
 
+test('同运单的不同批次展示各自的批次号、发货日期和商品项数', () => {
+  const data = { ...batch, productName: '手套', receivingWarehouseName: '乙仓', shippedOn: '2026-12-20', itemCount: 2 }
+  const row = deskRow(data)
+  assert.equal(row.title, 'T10')
+  assert.equal(row.subtitle, '手套 等 2 项 · 乙仓')
+  assert.equal(row.batchInfo, '批次 FH10 · 2026-12-20 发出')
+  assert.notEqual(row.batchInfo, deskRow({ ...data, deliveryNo: 'FH11' }).batchInfo)
+  assert.equal(deskRow({ ...data, trackingNo: null, shippedOn: null }).title, 'FH10')
+})
+
 test('跨菜单按目标 ID 和单号定位，运单或商品模糊匹配不得顶替目标', () => {
   const other = deskRow({ ...batch, deliveryId: '12', deliveryNo: 'FH109', trackingNo: 'FH10' })
   const row = deskRow(batch)

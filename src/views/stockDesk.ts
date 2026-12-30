@@ -20,7 +20,9 @@ export function deskRow(row: Plan | ArrivalBatch, warehouseId = '') {
   if ('deliveryId' in row) {
     return {
       id: row.deliveryId, number: row.deliveryNo, planId: row.planId, planNo: row.planNo, title: row.trackingNo || row.deliveryNo,
-      subtitle: row.productName + ' · ' + row.receivingWarehouseName,
+      subtitle: row.productName + (row.itemCount > 1 ? ' 等 ' + row.itemCount + ' 项' : '') + ' · ' + row.receivingWarehouseName,
+      batchInfo: [row.trackingNo ? '批次 ' + row.deliveryNo : '', row.shippedOn ? row.shippedOn + ' 发出' : '']
+        .filter(Boolean).join(' · '),
       status: row.pendingQty ? '待验 ' + row.pendingQty + ' 件' : '已验完',
     }
   }
