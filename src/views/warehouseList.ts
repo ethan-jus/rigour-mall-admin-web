@@ -4,7 +4,7 @@ import {
 } from '../api/inventory.ts'
 import { saleStage } from '../api/afterSale.ts'
 
-export const views = ['库存明细', '库存汇总', '入库批次', '调拨记录', '库存流水'] as const
+export const views = ['库存汇总', '库存明细', '入库批次', '调拨记录', '库存流水'] as const
 export const tabs = ['全部', '在库', '待入库', '待出库', '待签收', '已签收', '待售后', '已售后'] as const
 type View = typeof views[number]
 type Tab = typeof tabs[number]
@@ -30,7 +30,7 @@ type Filters = typeof empty
 type Location = { view: View; tab: Tab; page: number; size: number; filters: Filters }
 
 export function useWarehouseList(data: Ref<Inventory>, warehouseId: Ref<string>) {
-  const view = ref<View>('库存明细')
+  const view = ref<View>('库存汇总')
   const activeTab = ref<Tab>('全部')
   const filters = reactive({ ...empty })
   const page = ref(1)
@@ -47,8 +47,9 @@ export function useWarehouseList(data: Ref<Inventory>, warehouseId: Ref<string>)
 
   function keywordMatches(filters: Filters, ...values: (string | null | undefined)[]) {
     if (!filters.keyword) return true
-    const term = filters.keyword.toLowerCase()
-    return values.some(text => text?.toLowerCase().includes(term))
+    const query = filters.keyword.toLowerCase()
+    const terms = view.value === '库存汇总' ? query.split(/\s+/) : [query]
+    return terms.every(term => values.some(text => text?.toLowerCase().includes(term)))
   }
   function matchesWith(filters: Filters, id: string | null, ...other: (string | null | undefined)[]) {
     const product = sku(id)

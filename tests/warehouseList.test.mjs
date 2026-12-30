@@ -26,8 +26,33 @@ function setup() {
     ],
     transfers: [],
   })
-  return { data, ...useWarehouseList(data, ref('W1')) }
+  const list = useWarehouseList(data, ref('W1'))
+  list.switchView('库存明细')
+  return { data, ...list }
 }
+
+test('首次进入按规格找货，全部占用也可用名称和规格组合检索', () => {
+  const data = shallowRef({
+    skus: [
+      { id: 'a', productName: '台球桌刷', skuCode: 'K04', specSummary: '长柄' },
+      { id: 'b', productName: '台球桌刷', skuCode: 'K05', specSummary: '短柄' },
+    ],
+    balances: [
+      { skuId: 'a', availableQty: 3, reservedQty: 0 },
+      { skuId: 'b', availableQty: 0, reservedQty: 2 },
+    ],
+    lots: [], activities: [], transfers: [],
+  })
+  const { view, filters, balances, total } = useWarehouseList(data, ref('W1'))
+  assert.equal(view.value, '库存汇总')
+  assert.equal(total.value, 2)
+  filters.keyword = '桌刷 短柄'
+  assert.deepEqual(balances.value.map(b => b.skuId), ['b'])
+  filters.balance = 'available'
+  assert.equal(total.value, 0)
+  filters.keyword = 'k04'
+  assert.equal(total.value, 1)
+})
 
 test('汇总到批次只查该规格，含无可用批次，往返两层保留条件、页码及条数，清除勾选', () => {
   const { view, filters, page, size, total, go, back, switchView, selected, current, stock } = setup()
