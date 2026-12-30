@@ -160,9 +160,18 @@ export function receiptRows(lines: BatchDetails['lines']) {
       qualifiedQty: enabled ? line.pendingQty : 0, rejectedQty: 0 }
   })
 }
-type PendingLine = ReceiptLine & { pendingQty: number }
+// 新版按实到数清点，未到的件数不计入拒收。原版仍直接填写合格数。
+export function countedReceipt<T extends ReceiptLine>(row: T, actual: number | '') {
+  const qty = actual === '' ? 0 : actual
+  return { ...row, actualQty: qty, qualifiedQty: qty - row.rejectedQty }
+}
+type PendingLine = ReceiptLine & { pendingQty: number; actualQty?: number }
 
-function receiptError({ qualifiedQty, rejectedQty, pendingQty }: PendingLine) {
+function receiptError({ qualifiedQty, rejectedQty, pendingQty, actualQty }: PendingLine) {
+  if (actualQty != null) {
+    if (!Number.isInteger(actualQty) || actualQty < 0 || actualQty > pendingQty) return '本次实际到货须为不超过待验数的非负整数'
+    if (rejectedQty > actualQty) return '拒收件数不能超过本次实际到货数'
+  }
   if (![qualifiedQty, rejectedQty].every(qty => Number.isInteger(qty) && qty >= 0)) return '合格和拒收件数须为非负整数'
   if (qualifiedQty + rejectedQty > pendingQty) return '合格与拒收合计不能超过本批待验件数'
 }

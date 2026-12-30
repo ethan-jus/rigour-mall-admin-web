@@ -102,6 +102,23 @@ export interface Delivery extends Shipment {
   createdBy: string
   createdByName: string
 }
+export interface ArrivalBatch {
+  planId: string
+  planNo: string
+  deliveryId: string
+  deliveryNo: string
+  trackingNo: string | null
+  carrierName: string | null
+  shippedOn: string | null
+  receivingWarehouseId: string | null
+  receivingWarehouseName: string
+  productName: string
+  itemCount: number
+  shippedQty: number
+  qualifiedQty: number
+  rejectedQty: number
+  pendingQty: number
+}
 export interface DeliveryItem {
   id: string
   deliveryId: string
@@ -145,6 +162,8 @@ const root = '/api/admin/v1/'
 const path = (id: string, view: PlanView = 'stock-plans') => root + view + '/' + encodeURIComponent(id)
 export const listPlans = (view: PlanView, filters: Record<string, string | number>, signal?: AbortSignal) =>
   read<Page<Plan>>(root + view + '?' + query(filters), signal)
+export const listArrivalBatches = (filters: Record<string, string | number>) =>
+  read<Page<ArrivalBatch>>(root + 'arrivals/batches?' + query(filters))
 export const getPlanSummary = (view: PlanView, filters: Record<string, string>) =>
   read<PlanSummary>(root + view + '/summary?' + query(filters))
 export const getPlan = (view: PlanView, id: string, signal?: AbortSignal) => read<PlanDetail>(path(id, view), signal)
