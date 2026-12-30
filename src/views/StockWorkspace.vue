@@ -180,7 +180,7 @@ onMounted(() => {
     :description="arrivals
       ? '按发货批次验收。合格件优先补占订单缺口，拒收后按剩余可发件数补发。'
       : '普通备货按月提报，订单缺货自动提交加急计划。审批通过后可登记采购发货。'"
-  />
+  ><slot /></PageTitle>
   <StatStrip :cards="cards" />
   <section v-if="!arrivals && can('stockPlans.submit')" class="panel supply-operations">
     <div class="supply-actions">

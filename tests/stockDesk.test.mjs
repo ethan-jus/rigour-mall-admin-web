@@ -1,0 +1,111 @@
+import assert from 'node:assert/strict'
+import test from 'node:test'
+import { createSSRApp } from 'vue'
+import { renderToString } from 'vue/server-renderer'
+import { createServer } from 'vite'
+import { listArrivalBatches } from '../src/api/stockPlans.ts'
+import { countedReceipt, receiptLines, receiptRows, receiptSummary } from '../src/views/stockPlan.ts'
+import { canDispatch, canInspect, deskDetail, deskRow, listParams, quantities } from '../src/views/stockDesk.ts'
+
+const actions = ['stockPlans.purchase', 'arrivals.ship', 'arrivals.receive', 'arrivals']
+const plan = {
+  id: '9007199254740993', planNo: 'BH10', status: 'APPROVED', actions,
+  productName: '手套', itemCount: 2, receivingWarehouseName: '甲仓', progress: 'PARTIAL',
+}
+const batch = { planId: plan.id, planNo: 'BH10', deliveryId: '9007199254740995', deliveryNo: 'FH10', trackingNo: 'T10' }
+function sample() {
+  return {
+    plan,
+    items: [
+      { id: '1', productName: '手套', receivingWarehouseId: 'A', receivingWarehouseName: '甲仓', actions,
+        approvedQty: 24, qualifiedQty: 24, pendingQty: 0, remainingQty: 0, rejectedQty: 0 },
+      { id: '2', productName: '巧粉', receivingWarehouseId: 'B', receivingWarehouseName: '乙仓', actions,
+        approvedQty: 100, qualifiedQty: 38, pendingQty: 20, remainingQty: 42, rejectedQty: 2 },
+    ],
+    deliveries: [{ id: '999', trackingNo: 'T20' }, { id: batch.deliveryId, trackingNo: 'T10', deliveryNo: 'FH10' }],
+    deliveryItems: [
+      { id: '3', planItemId: '1', deliveryId: '999', shippedQty: 24, pendingQty: 0, qualifiedQty: 24, rejectedQty: 0 },
+      { id: '4', planItemId: '2', deliveryId: batch.deliveryId, shippedQty: 60, pendingQty: 20, qualifiedQty: 38, rejectedQty: 2 },
+    ],
+    receipts: [], receiptItems: [],
+  }
+}
+
+test('按运单查询独立批次分页，计划筛选不向批次接口混入布尔值', async t => {
+  const query = { keyword: 'T+1', filter: 'PENDING', warehouseId: '9007199254740994' }
+  t.mock.method(globalThis, 'fetch', async url => {
+    const { pathname, searchParams } = new URL(url, 'http://localhost')
+    assert.equal(pathname, '/api/admin/v1/arrivals/batches')
+    assert.deepEqual(Object.fromEntries(searchParams), {
+      keyword: 'T+1', warehouseId: query.warehouseId, state: 'PENDING', page: '2', size: '10',
+    })
+    return Response.json({ items: [batch], page: 2, size: 10, total: 11 })
+  })
+  const result = await listArrivalBatches({ ...listParams('arrivals', query), page: 2, size: 10 })
+  assert.equal(deskRow(result.items[0]).id, batch.deliveryId)
+  assert.equal(listParams('stock-plans', { ...query, filter: 'SHIP' }).remainingOnly, 'true')
+  assert.equal(listParams('stock-plans', { ...query, filter: 'RECEIVE' }).pendingOnly, 'true')
+})
+
+test('选仓只汇总本仓明细，采购操作同时要求表头与商品权限', () => {
+  const a = deskDetail('stock-plans', deskRow(plan), sample(), 'A')
+  assert.deepEqual(quantities(a), { total: 24, qualified: 24, pending: 0, remaining: 0, rejected: 0 })
+  assert.equal(a.items.length, 1)
+  assert.equal(canDispatch(a.detail.plan, a.items[0]), false)
+  assert.equal(canDispatch(a.detail.plan, a.detail.items[1]), false)
+  const b = deskDetail('stock-plans', deskRow(plan), sample(), 'B')
+  assert.equal(canDispatch(b.detail.plan, b.items[0]), true)
+  assert.equal(canDispatch({ ...plan, actions: [] }, b.items[0]), false)
+  assert.equal(canDispatch(plan, { ...b.items[0], actions: ['stockPlans.purchase'] }), false)
+  assert.equal(canDispatch({ ...plan, status: 'DRAFT' }, b.items[0]), false)
+})
+
+test('按批次 ID 定位历史运单，混仓、失效单据及不可验行不允许误收', () => {
+  const row = deskRow(batch)
+  const result = deskDetail('arrivals', row, sample(), 'B')
+  assert.equal(result.batch.batch.trackingNo, 'T10')
+  assert.equal(quantities(result).total, 60)
+  assert.equal(canInspect(result), true)
+  result.batch.lines[0].pendingQty = 0
+  assert.equal(canInspect(result), false)
+  const noScope = sample()
+  noScope.items[1].actions = []
+  assert.equal(canInspect(deskDetail('arrivals', row, noScope, 'B')), false)
+  assert.throws(() => deskDetail('arrivals', row, sample(), 'A'), /收货仓/)
+  assert.throws(() => deskDetail('arrivals', { ...row, planId: '1' }, sample(), ''), /计划已变更/)
+  assert.throws(() => deskDetail('arrivals', { ...row, id: '1' }, sample(), ''), /批次已变更/)
+  const mixed = sample()
+  mixed.deliveryItems[0].deliveryId = row.id
+  assert.throws(() => deskDetail('arrivals', row, mixed, ''), /收货仓/)
+})
+
+test('新版按实到数减拒收，未到不入库。原版仍预填全部待验', () => {
+  const [row] = receiptRows([{ id: '42', pendingQty: 60, item: { actions } }])
+  assert.equal(row.qualifiedQty, 60)
+  const receive = (actual, rejectedQty = 0) => countedReceipt({ ...row, rejectedQty }, actual)
+  assert.throws(() => receiptLines([receive('')], ''), /至少验收/)
+  const part = [receive(40, 2)]
+  assert.equal(receiptSummary(part), '本次合格 38 件，拒收 2 件，余下待验 20 件')
+  assert.throws(() => receiptLines(part, ''), /拒收原因/)
+  assert.deepEqual(receiptLines(part, '破损'), [{ deliveryItemId: '42', qualifiedQty: 38, rejectedQty: 2 }])
+  assert.equal(receiptLines([receive(60, 60)], '错发')[0].qualifiedQty, 0)
+  assert.throws(() => receiptLines([receive(1, 2)], '破损'), /拒收件数不能超过/)
+  for (const n of [-1, 1.5, 61]) assert.throws(() => receiptLines([receive(n)], ''), /实际到货/)
+})
+
+test('新版提供批次直接验收入口，仅查看时保留记录，实到表单初始为零入库', async t => {
+  const vite = await createServer({ server: { middlewareMode: true, hmr: false, ws: false, watch: null },
+    optimizeDeps: { noDiscovery: true } })
+  t.after(() => vite.close())
+  const { default: Focus } = await vite.ssrLoadModule('/src/views/StockFocus.vue')
+  const { default: Form } = await vite.ssrLoadModule('/src/views/StockBatchForm.vue')
+  const record = deskDetail('arrivals', deskRow(batch), sample(), 'B')
+  const render = () => renderToString(createSSRApp(Focus, { record, linked: true }))
+  assert.match(await render(), />到货验收</)
+  const form = await renderToString(createSSRApp(Form, {
+    guided: true, detail: record.detail, operation: { receive: record.batch },
+  }))
+  assert.match(form, /本次合格 0 件，拒收 0 件，余下待验 20 件/)
+  record.detail.plan.actions = []
+  assert.doesNotMatch(await render(), />到货验收</)
+})

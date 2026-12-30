@@ -1,0 +1,75 @@
+import type { ArrivalBatch, Plan, PlanDetail, PlanItem, PlanView } from '../api/stockPlans.ts'
+import { batchDetails, limitHandling, progress, statuses } from './stockPlan.ts'
+
+export interface DeskQuery {
+  keyword: string
+  warehouseId: string
+  filter: string
+}
+
+export function listParams(view: PlanView, { keyword, warehouseId, filter }: DeskQuery) {
+  const base = { keyword, warehouseId }
+  if (view === 'arrivals') return { ...base, state: filter }
+  if (filter === 'SHIP') return { ...base, remainingOnly: 'true' }
+  if (filter === 'RECEIVE') return { ...base, pendingOnly: 'true' }
+  return { ...base, status: filter }
+}
+
+export function deskRow(row: Plan | ArrivalBatch) {
+  if ('deliveryId' in row) {
+    return {
+      id: row.deliveryId, planId: row.planId, planNo: row.planNo, title: row.trackingNo || row.deliveryNo,
+      subtitle: row.productName + ' · ' + row.receivingWarehouseName,
+      status: row.pendingQty ? '待验 ' + row.pendingQty + ' 件' : '已验完',
+    }
+  }
+  const approved = row.status === 'APPROVED'
+  const status = approved && row.sourceShortageQty === 0 && !row.pendingQty ? '缺口已补齐'
+    : approved ? progress[row.progress] : statuses[row.status]
+  return {
+    id: row.id, planId: row.id, planNo: row.planNo, status,
+    title: row.productName + (row.itemCount > 1 ? ' 等 ' + row.itemCount + ' 项' : ''),
+    subtitle: row.planNo + ' · ' + (row.receivingWarehouseName || '未记录收货仓'),
+  }
+}
+
+export type DeskRow = ReturnType<typeof deskRow>
+
+export function deskDetail(view: PlanView, row: DeskRow, source: PlanDetail, warehouseId: string) {
+  const detail = limitHandling(source, warehouseId)
+  if (detail.plan.id !== row.planId || detail.plan.planNo !== row.planNo) throw new Error('计划已变更，请刷新后核对')
+  const items = detail.items.filter(i => !warehouseId || i.receivingWarehouseId === warehouseId)
+  if (!items.length) throw new Error('当前收货仓没有可见商品，请刷新后核对')
+  if (view === 'stock-plans') return { detail, items, batch: undefined }
+  const delivery = detail.deliveries.find(d => d.id === row.id)
+  if (!delivery || detail.plan.status !== 'APPROVED') throw new Error('批次已变更，请刷新后核对')
+  const batch = batchDetails(detail, delivery)
+  if (!batch.lines.length || batch.lines.some(l => !l.item || !items.includes(l.item)) ||
+    new Set(batch.lines.map(l => l.item?.receivingWarehouseId)).size !== 1) {
+    throw new Error('批次的收货仓与明细不一致，请在原版核对计划')
+  }
+  return { detail, items, batch }
+}
+
+export type DeskDetail = ReturnType<typeof deskDetail>
+
+export function canDispatch(plan: Plan, item: PlanItem) {
+  return plan.status === 'APPROVED' && item.remainingQty > 0 &&
+    ['stockPlans.purchase', 'arrivals.ship'].every(code => plan.actions.includes(code) && item.actions.includes(code))
+}
+
+export function canInspect({ detail, batch }: DeskDetail) {
+  return !!batch && detail.plan.status === 'APPROVED' && detail.plan.actions.includes('arrivals.receive') &&
+    batch.lines.some(l => l.pendingQty > 0 && l.item?.actions.includes('arrivals.receive'))
+}
+
+export function quantities({ items, batch }: DeskDetail) {
+  const lines = batch?.lines ?? items
+  return {
+    total: batch ? batch.lines.reduce((n, l) => n + l.shippedQty, 0) : items.reduce((n, i) => n + i.approvedQty, 0),
+    qualified: lines.reduce((n, l) => n + l.qualifiedQty, 0),
+    pending: lines.reduce((n, l) => n + l.pendingQty, 0),
+    rejected: lines.reduce((n, l) => n + l.rejectedQty, 0),
+    remaining: items.reduce((n, i) => n + i.remainingQty, 0),
+  }
+}

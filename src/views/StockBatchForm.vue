@@ -17,10 +17,15 @@ import StockOrderSource from './StockOrderSource.vue'
 import StockQuantity from './StockQuantity.vue'
 import StockReceiptHistory from './StockReceiptHistory.vue'
 import {
-  boxSummary, checkShipment, receiptLines, receiptRows, receiptSummary, saveIfCurrent, shipmentOptions, today, type BatchDetails,
+  boxSummary, checkShipment, countedReceipt, receiptLines, receiptRows, receiptSummary,
+  saveIfCurrent, shipmentOptions, today, type BatchDetails,
 } from './stockPlan'
 
-const { detail, operation } = defineProps<{ detail: PlanDetail; operation: { ship: PlanItem } | { receive: BatchDetails } }>()
+const { detail, operation, guided = false } = defineProps<{
+  detail: PlanDetail
+  operation: { ship: PlanItem } | { receive: BatchDetails }
+  guided?: boolean
+}>()
 const emit = defineEmits<{ close: []; saved: [message: string]; invalidate: [message: string] }>()
 const { busy, error, run } = useTask()
 const uploading = ref(false)
@@ -35,11 +40,19 @@ onMounted(async () => {
   }
 })
 const requestKey = newRequestKey()
-const quantity = ref(item?.remainingQty ?? 0)
+const quantity = ref<number | ''>(guided ? '' : item?.remainingQty ?? 0)
 const additional = ref(item ? shipmentOptions(item, detail.items) : [])
 const shipment = reactive<Shipment>({ carrierName: '', trackingNo: '', shippedOn: today(), photoKeys: [], remark: '' })
 const remark = ref('')
-const rows = ref(receiptRows(entry?.lines ?? []))
+const inputs = ref(receiptRows(entry?.lines ?? []).map(row => ({ ...row, actual: '' as number | '' })))
+const rows = computed(() => guided ? inputs.value.map(row => countedReceipt(row, row.actual)) : inputs.value)
+function fillReceipt() {
+  for (const row of inputs.value) {
+    if (!row.enabled) continue
+    row.actual = row.pendingQty
+    row.rejectedQty = 0
+  }
+}
 const receivingNames = [...new Set(rows.value.filter(row => row.enabled).map(row => row.line.item?.receivingWarehouseName))]
 const rejected = computed(() => rows.value.some(r => r.rejectedQty > 0))
 const locator = ref<RowLocator>()
@@ -62,6 +75,7 @@ function submit() {
   void run(async () => {
     if (item) {
       if (!shipment.carrierName || !shipment.trackingNo) throw new Error('请填写物流公司和物流单号')
+      if (quantity.value === '') throw new Error('请填写本批发货数量')
       checkShipment(item, quantity.value)
       const extra = extraRows.value.map(row => {
         try {
@@ -72,25 +86,34 @@ function submit() {
         }
         return { planItemId: row.item.id, shippedQty: row.shippedQty }
       })
+      const total = quantity.value + extraQty.value
+      const trackingNo = shipment.trackingNo
       const change = shipPlan(detail.plan, requestKey, shipment, item.id, quantity.value, extra)
       if (!await saveIfCurrent(change, message => emit('invalidate', message))) return
-      emit('saved', '已登记发货批次，收货仓可按批验收')
+      emit('saved', guided
+        ? '已登记运单 ' + trackingNo + '，本批发货 ' + total + ' 件。请仓管在到货情况按运单验收。'
+        : '已登记发货批次，收货仓可按批验收')
     } else if (delivery) {
       const lines = checkRows(locator.value, () => receiptLines(rows.value, remark.value))
       if (otherRows.value.length && !confirmed.value) throw new Error('请先确认其他页的验收数量')
       const change = receiveDelivery(detail.plan, requestKey, delivery.id, lines, remark.value)
       if (!await saveIfCurrent(change, message => emit('invalidate', message))) return
       const accepted = lines.reduce((total, row) => total + row.qualifiedQty, 0)
-      emit('saved', '本次验收已登记，合格入库 ' + accepted + ' 件')
+      const refused = lines.reduce((total, row) => total + row.rejectedQty, 0)
+      const pending = rows.value.reduce((total, row) => total + row.pendingQty, 0) - accepted - refused
+      emit('saved', guided
+        ? delivery.deliveryNo + ' 本次入库 ' + accepted + ' 件，拒收 ' + refused + ' 件。' +
+          (pending ? '本批剩余 ' + pending + ' 件待验。' : '本批已验完。') + (refused ? '请采购跟进补发。' : '')
+        : '本次验收已登记，合格入库 ' + accepted + ' 件')
     }
   })
 }
 </script>
 
 <template>
-  <EditorDialog class="supply-dialog batch-dialog"
+  <EditorDialog class="supply-dialog batch-dialog" :class="{ guided }"
     :eyebrow="item ? 'PURCHASE SHIPMENT · 发货批次' : 'BATCH RECEIPT · PARTIAL ACCEPTANCE'"
-    :title="item ? '登记采购发货 · ' + item.productName : '本批到货验收 · ' + delivery?.deliveryNo"
+    :title="item ? (guided ? '登记供应商发货 · ' : '登记采购发货 · ') + item.productName : '本批到货验收 · ' + delivery?.deliveryNo"
     @close="!busy && !uploading && emit('close')">
     <form class="form-stack" @input="error = ''" @submit.prevent="submit">
       <StockOrderSource :plan="detail.plan" />
@@ -110,8 +133,11 @@ function submit() {
           <label class="field">
             <span>本批发货数量（件）*</span>
             <input v-model.number="quantity" type="number" required min="1" :max="item.remainingQty" step="1" />
-            <small>{{ boxSummary(quantity, item.packQty) || '请按件填写发货数量' }}</small>
+            <small>{{ (quantity !== '' && boxSummary(quantity, item.packQty)) || '请按件填写发货数量' }}</small>
           </label>
+          <button v-if="guided" type="button" class="btn btn-soft" :disabled="busy" @click="quantity = item.remainingQty">
+            填入本商品全部可发数（{{ item.remainingQty }} 件）
+          </button>
           <label class="field"><span>发货日期 *</span>
             <BusinessDate v-model="shipment.shippedOn" min="1000-01-01" :max="today()" required />
           </label>
@@ -143,6 +169,9 @@ function submit() {
           <legend>本批发货照片（选填）</legend>
           <EvidencePhotos v-model="shipment.photoKeys" @busy="uploading = $event" />
         </fieldset>
+        <p v-if="guided && quantity && quantity <= item.remainingQty" class="receipt-summary" role="status">
+          本批发货 {{ quantity + extraQty }} 件，仓管验收合格后入库。
+        </p>
         <label class="field"><span>发货备注</span><textarea v-model.trim="shipment.remark" maxlength="500" /></label>
       </template>
       <template v-else-if="entry && delivery">
@@ -158,34 +187,47 @@ function submit() {
         </dl>
         <EvidencePhotos v-if="delivery.photoKeys?.length" :model-value="delivery.photoKeys" readonly />
         <small v-else class="muted">本批暂无发货照片</small>
-        <div class="inline-note">
+        <div v-if="guided" class="inline-note">
+          请按实物填写本次到货数，包含拒收件。未到的行留空，不计入拒收。仅合格件入库，优先补占订单缺口。
+          <button type="button" class="btn btn-soft btn-sm" :disabled="busy" @click="fillReceipt">可验商品全部到货且合格（含所有页）</button>
+        </div>
+        <div v-else class="inline-note">
           默认将本批可验收的待验件全部填为合格。分次验收或拒收时请先调减合格件数，本次不验的行两项都填 0。
           仅合格件入库，优先补占收货仓的订单缺口，余量计入可用库存。
         </div>
-        <SupplyPages ref="locator" :busy="busy" @range="updateRange" :rows="rows" v-slot="{ part, offset }">
+        <SupplyPages ref="locator" :busy="busy" @range="updateRange" :rows="inputs" v-slot="{ part, offset }">
           <div class="table-wrap">
             <table class="data-table">
               <thead>
                 <tr>
-                  <th>序号</th><th>商品 / 类型</th><th>本批发货</th><th>已合格</th><th>已拒收</th><th>待验收</th>
-                  <th>本次合格（件）</th><th>本次拒收（件）</th><th>入库仓库</th>
+                  <th>序号</th><th>商品 / 类型</th>
+                  <template v-if="!guided"><th>本批发货</th><th>已合格</th><th>已拒收</th></template>
+                  <th>待验收</th>
+                  <th>{{ guided ? '本次实到（件）' : '本次合格（件）' }}</th><th>本次拒收（件）</th><th>入库仓库</th>
                 </tr>
               </thead>
               <tbody>
                 <tr v-for="(r, i) in part" :key="r.deliveryItemId">
                   <td class="idx">{{ offset + i + 1 }}</td>
                   <td class="wrap-cell"><StockProduct v-if="r.line.item" :item="r.line.item" /><span class="cell-sub">{{ r.line.item?.categoryName }}</span></td>
-                  <td><StockQuantity :qty="r.line.shippedQty" :pack="r.line.item?.packQty" /></td>
-                  <td><StockQuantity :qty="r.line.qualifiedQty" :pack="r.line.item?.packQty" /></td>
-                  <td><StockQuantity :qty="r.line.rejectedQty" :pack="r.line.item?.packQty" /></td>
+                  <template v-if="!guided">
+                    <td><StockQuantity :qty="r.line.shippedQty" :pack="r.line.item?.packQty" /></td>
+                    <td><StockQuantity :qty="r.line.qualifiedQty" :pack="r.line.item?.packQty" /></td>
+                    <td><StockQuantity :qty="r.line.rejectedQty" :pack="r.line.item?.packQty" /></td>
+                  </template>
                   <td><StockQuantity :qty="r.pendingQty" :pack="r.line.item?.packQty" /></td>
                   <td>
-                    <label class="field"><input v-model.number="r.qualifiedQty" type="number" min="0" :max="r.pendingQty" step="1"
+                    <label v-if="guided" class="field">
+                      <input v-model.number="r.actual" type="number" min="0" :max="r.pendingQty" step="1" placeholder="未到留空"
+                        :aria-label="r.line.item?.skuCode + ' 本次实到（件）'" :disabled="!r.enabled || busy" />
+                      <small v-if="r.enabled && Number(r.actual) >= r.rejectedQty">合格 {{ Number(r.actual) - r.rejectedQty }} 件</small>
+                    </label>
+                    <label v-else class="field"><input v-model.number="r.qualifiedQty" type="number" min="0" :max="r.pendingQty" step="1"
                       :aria-label="r.line.item?.skuCode + ' 本次合格（件）'" required :disabled="!r.enabled" /></label>
                   </td>
                   <td>
                     <label class="field"><input v-model.number="r.rejectedQty" type="number" min="0" :max="r.pendingQty" step="1"
-                      :aria-label="r.line.item?.skuCode + ' 本次拒收（件）'" required :disabled="!r.enabled" /></label>
+                      :aria-label="r.line.item?.skuCode + ' 本次拒收（件）'" required :disabled="!r.enabled || busy" /></label>
                   </td>
                   <td class="wrap-cell">{{ r.line.item?.receivingWarehouseName }}<span class="cell-sub">{{ r.line.item?.receivingAddress }}</span></td>
                 </tr>
@@ -196,7 +238,7 @@ function submit() {
         <p class="receipt-summary" role="status">全部页办理 {{ handling.length }} 行 · {{ receiptSummary(rows) }}</p>
         <label v-if="otherRows.length" class="inline-note">
           <input type="checkbox" v-model="confirmed" :disabled="busy" />
-          我已核对并确认一并提交其他页的 {{ otherRows.length }} 行（含默认预填数量）。{{ receiptSummary(otherRows) }}
+          我已核对并确认一并提交其他页的 {{ otherRows.length }} 行{{ guided ? '' : '（含默认预填数量）' }}。{{ receiptSummary(otherRows) }}
         </label>
         <label class="field"><span>验收备注 / 拒收原因{{ rejected ? ' *' : '' }}</span>
           <textarea v-model.trim="remark" rows="3" maxlength="500" :required="rejected" placeholder="有拒收时请填写原因" />
@@ -207,7 +249,7 @@ function submit() {
         <button type="button" class="btn" :disabled="busy || uploading" @click="emit('close')">
           {{ item ? '取消并返回采购' : '取消并返回批次' }}
         </button>
-        <button class="btn btn-primary" :disabled="busy || uploading">{{ item ? '确认发货' : '确认本次验收' }}</button>
+        <button class="btn btn-primary" :disabled="busy || uploading">{{ guided ? (item ? '确认登记发货' : '确认本次验收') : (item ? '确认发货' : '确认本次验收') }}</button>
       </div>
     </form>
   </EditorDialog>
@@ -215,6 +257,9 @@ function submit() {
 
 <style scoped>
 .batch-dialog { width: min(1120px, calc(100% - 24px)); overflow-wrap: anywhere; }
+.batch-dialog.guided { width: min(880px, calc(100% - 24px)); }
+.guided .receipt-summary { padding: 12px 15px; border-radius: 10px; background: var(--brand-soft); }
+.guided .facts { margin-bottom: 0; }
 .form-stack { grid-template-columns: minmax(0, 1fr); }
 .facts { margin: 0; gap: 1px; padding: 1px; background: var(--line); border-radius: 10px; overflow: hidden; }
 .facts dt, .facts dd { padding: 9px; background: var(--surface); font-size: 12px; }

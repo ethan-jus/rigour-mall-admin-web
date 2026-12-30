@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import StockWorkspace from '../views/StockWorkspace.vue'
+import StockView from '../views/StockView.vue'
 </script>
 <template>
-  <StockWorkspace view="stock-plans" />
+  <StockView view="stock-plans" />
 </template>

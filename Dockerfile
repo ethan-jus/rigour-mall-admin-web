@@ -3,6 +3,7 @@ WORKDIR /web
 COPY package.json package-lock.json ./
 RUN npm ci --no-audit --no-fund
 COPY . .
+ARG VITE_STOCK_PREVIEW=false
 RUN npm run build
 
 FROM nginx:1.30.8-alpine
