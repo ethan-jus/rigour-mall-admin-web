@@ -1,4 +1,4 @@
-import { computed, reactive, ref, watch, type Ref } from 'vue'
+import { computed, reactive, ref, shallowReactive, watch, type Ref } from 'vue'
 import {
   inventoryRows, pendingLines, stockTime, visibleStock, type Balance, type Entry, type Inventory,
 } from '../api/inventory.ts'
@@ -26,6 +26,7 @@ const empty = {
   bizType: '', operatorName: '', transitOnly: false,
 }
 
+const sharedFields = ['keyword', 'category', 'supplier', 'skuId', 'from', 'to'] as const
 type Filters = typeof empty
 type Location = { view: View; tab: Tab; page: number; size: number; filters: Filters }
 
@@ -35,36 +36,35 @@ export function useWarehouseList(data: Ref<Inventory>, warehouseId: Ref<string>)
   const filters = reactive({ ...empty })
   const page = ref(1)
   const size = ref(20)
-  const positions = new Map<string, Location>()
+  const positions = shallowReactive(new Map<string, Location>())
   const tab = computed({ get: () => activeTab.value, set: selectTab })
   const selected = ref<string[]>([])
-  const trail = ref<{ source: Location; query: Partial<Filters>; tabs: Map<string, Location> }[]>([])
+  const trail = ref<{ source: Location; tabs: Map<string, Location> }[]>([])
   const trace = computed(() => trail.value.at(-1))
   const previous = computed(() => trace.value?.source.view)
   const tabPositions = computed(() => trace.value?.tabs ?? positions)
   const skus = computed(() => new Map(data.value.skus.map(s => [s.id, s])))
   const sku = (id: string | null) => id ? skus.value.get(id) : undefined
 
-  function keywordMatches(filters: Filters, ...values: (string | null | undefined)[]) {
+  function keywordMatches(...values: (string | null | undefined)[]) {
     if (!filters.keyword) return true
     const query = filters.keyword.toLowerCase()
     const terms = view.value === '库存汇总' ? query.split(/\s+/) : [query]
     return terms.every(term => values.some(text => text?.toLowerCase().includes(term)))
   }
-  function matchesWith(filters: Filters, id: string | null, ...other: (string | null | undefined)[]) {
+  function matches(id: string | null, ...other: (string | null | undefined)[]) {
     const product = sku(id)
     if (filters.category && filters.category !== (product?.categoryCode || product?.categoryName)) return false
     if (filters.supplier && filters.supplier !== (product?.supplierCode || product?.supplierName)) return false
     if (filters.skuId && id !== filters.skuId) return false
-    return keywordMatches(filters, product?.productName, product?.productCode, product?.skuCode,
+    return keywordMatches(product?.productName, product?.productCode, product?.skuCode,
       product?.specSummary, product?.categoryName, ...other)
   }
-  const matches = (id: string | null, ...other: (string | null | undefined)[]) => matchesWith(filters, id, ...other)
-  function during(time?: string | null, filtersForDate = filters) {
-    if (!filtersForDate.from && !filtersForDate.to) return true
+  function during(time?: string | null) {
+    if (!filters.from && !filters.to) return true
     if (!time) return false
     const day = stockTime(time).slice(0, 10)
-    return (!filtersForDate.from || day >= filtersForDate.from) && (!filtersForDate.to || day <= filtersForDate.to)
+    return (!filters.from || day >= filters.from) && (!filters.to || day <= filters.to)
   }
   const balances = computed(() => data.value.balances.filter(b =>
     matches(b.skuId) && (!filters.balance || balanceTests[filters.balance].test(b))))
@@ -93,44 +93,43 @@ export function useWarehouseList(data: Ref<Inventory>, warehouseId: Ref<string>)
   }))
   const pendingRows = computed(() => pendingLines(data.value.transfers, warehouseId.value))
   const rows = computed(() => inventoryRows(data.value))
-  function incomingFor(query: Filters) {
-    return pendingRows.value.filter(({ transfer: t, item: i }) =>
-      during(t.dispatchedAt, query) && matchesWith(query, i.skuId, i.lotId, t.transferNo, t.trackingNo, t.fromName))
-  }
-  function matchedFor(query: Filters) {
-    return rows.value.filter(({ skuId, lot, activity: a }) =>
-      (!query.saleType || query.saleType === a?.afterSale?.type) &&
-      (!query.saleStatus || query.saleStatus === (a?.afterSale ? saleStage(a.afterSale) : 'UNKNOWN')) &&
-      during(lot?.receivedAt || a?.occurredAt, query) && matchesWith(query, skuId, lot?.id, lot?.sourceNo, a?.no,
-        a?.trackingNo, a?.orderNo, a?.afterSale?.productName, a?.afterSale?.spec, a?.taskLine?.productName, a?.taskLine?.skuCode))
-  }
-  const incoming = computed(() => incomingFor(filters))
-  const matched = computed(() => matchedFor(filters))
-  const visible = computed(() => visibleStock(matched.value, filters.phase))
-  // 普通标签各自查询。由汇总定位规格时，首次切换保留该规格及适用的出库阶段。
-  function tabQuery(name: Tab) {
+  // 先按明细公共条件筛一次。待收调拨按转出日单列，不计入「全部」。
+  const incoming = computed(() => pendingRows.value.filter(({ transfer: t, item: i }) =>
+    during(t.dispatchedAt) && matches(i.skuId, i.lotId, t.transferNo, t.trackingNo, t.fromName)))
+  const matched = computed(() => rows.value.filter(({ skuId, lot, activity: a }) =>
+    during(lot?.receivedAt || a?.occurredAt) && matches(skuId, lot?.id, lot?.sourceNo, a?.no,
+      a?.trackingNo, a?.orderNo, a?.afterSale?.productName, a?.afterSale?.spec, a?.taskLine?.productName, a?.taskLine?.skuCode)))
+  const visible = computed(() => visibleStock(matched.value, ''))
+
+  function tabFilters(name: Tab) {
     if (name === tab.value) return filters
     const saved = tabPositions.value.get(name)
     if (saved) return saved.filters
-    const { skuId = '', phase = '' } = trace.value?.query ?? filters
-    const stage = name === '全部' || (name === '待出库' && ['shortage', 'reserved'].includes(phase)) ? phase : ''
-    return skuId || stage ? { ...empty, skuId, phase: stage } : empty
+    // 首次查看待出库，延续全部明细中的缺货或占用定位。
+    const phase = tab.value === '全部' ? filters.phase : tabPositions.value.get('全部')?.filters.phase
+    return name === '待出库' && (phase === 'shortage' || phase === 'reserved') ? { ...empty, phase } : empty
   }
-  // 徽标与目标标签使用相同筛选。无条件时复用全量行，不随翻页、勾选重新扫描。
-  const counts = computed(() => new Map(tabs.map(name => {
-    const query = tabQuery(name)
-    if (name === '待入库') return [name, query === empty ? pendingRows.value.length : incomingFor(query).length]
-    const list = query === filters ? visible.value : visibleStock(query === empty ? rows.value : matchedFor(query), query.phase)
-    return [name, name === '全部' ? list.length : list.filter(r => r.status === name).length]
-  })))
-  const count = (name: Tab) => counts.value.get(name)
+  function detailRows(name: Tab) {
+    if (name === '待入库') return []
+    const { phase, saleType, saleStatus } = tabFilters(name)
+    const list = phase ? visibleStock(matched.value, phase) : visible.value
+    if (name === '全部') return list
+    return list.filter(({ status, activity }) => {
+      if (status !== name) return false
+      const sale = activity?.afterSale
+      return (!saleType || saleType === sale?.type) &&
+        (!saleStatus || saleStatus === (sale ? saleStage(sale) : 'UNKNOWN'))
+    })
+  }
+  const byTab = computed(() => new Map(tabs.map(name => [name, detailRows(name)])))
+  const count = (name: Tab) => name === '待入库' ? incoming.value.length : byTab.value.get(name)?.length ?? 0
   const inboundTab = computed(() => view.value === '库存明细' && tab.value === '待入库')
   const stock = computed(() => {
     if (view.value === '入库批次') {
       return matched.value.filter(({ lot }) => lot && (!filters.source || filters.source === lot.sourceType) &&
         (!filters.remainder || (filters.remainder === 'zero' ? lot.remainingQty === 0 : lot.remainingQty > 0)))
     }
-    return tab.value === '全部' ? visible.value : visible.value.filter(r => r.status === tab.value)
+    return byTab.value.get(tab.value) ?? []
   })
   const total = computed(() => {
     switch (view.value) {
@@ -151,6 +150,12 @@ export function useWarehouseList(data: Ref<Inventory>, warehouseId: Ref<string>)
   watch([filters, size], firstPage, { flush: 'sync' })
   watch(page, () => { selected.value = [] }, { flush: 'sync' })
   function reset() {
+    if (view.value === '库存明细') {
+      for (const name of tabs) {
+        const saved = tabPositions.value.get(name)
+        if (saved) tabPositions.value.set(name, { ...saved, page: 1, filters: { ...empty } })
+      }
+    }
     Object.assign(filters, empty)
     firstPage()
   }
@@ -174,11 +179,15 @@ export function useWarehouseList(data: Ref<Inventory>, warehouseId: Ref<string>)
     if (name === tab.value) return
     remember()
     const saved = tabPositions.value.get(name)
-    if (saved) return restore(saved)
-    Object.assign(filters, tabQuery(name))
+    const { phase, saleType, saleStatus } = tabFilters(name)
+    Object.assign(filters, { phase, saleType, saleStatus })
     activeTab.value = name
-    size.value = 20
+    size.value = saved?.size ?? 20
     firstPage()
+    if (saved && sharedFields.every(key => saved.filters[key] === filters[key])) {
+      page.value = saved.page
+      clampPage()
+    }
   }
   function show(name: View, values: Partial<Filters> = {}, target: Tab = '全部') {
     view.value = name
@@ -188,7 +197,7 @@ export function useWarehouseList(data: Ref<Inventory>, warehouseId: Ref<string>)
     Object.assign(filters, values)
   }
   function go(name: View, values: Partial<Filters>) {
-    trail.value.push({ source: remember(), query: values, tabs: new Map() })
+    trail.value.push({ source: remember(), tabs: new Map() })
     show(name, values)
   }
   function clampPage() {

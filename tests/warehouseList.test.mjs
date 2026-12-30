@@ -157,7 +157,7 @@ test('同仓撤销释放后历史占用流水不再指向不可访问的任务�
   assert.deepEqual(relatedTask({ bizNo: 'PS1', bizType: 'ORDER_DEDUCT' }), { shipmentNo: 'PS1' })
 })
 
-test('各状态徽标预告点击后的实际行数，排除即将清除的阶段或商品条件', () => {
+test('各状态徽标预告点击后的实际行数，保留定位规格，排除不适用的阶段', () => {
   for (const name of ['在库', '待入库', '待出库', '全部']) {
     const { data, tab, count, total, filters } = setup()
     const item = { skuId: '01', shippedQty: 3, qualifiedQty: 0, rejectedQty: 0, damagedQty: 0, shortQty: 0 }
@@ -170,7 +170,94 @@ test('各状态徽标预告点击后的实际行数，排除即将清除的阶�
   }
 })
 
-test('动态仓库各标签独立保存条件和位置，精确跳转、返回和缩页不串状态', () => {
+test('明细搜唯一已签收单号，所有状态共用关键词，换标签修改和刷新后数字与列表仍一致', () => {
+  const { data, tab, filters, total, count, stock, reset } = setup()
+  data.value = { ...data.value, activities: [
+    ...data.value.activities,
+    { no: 'PS1', skuId: '01', status: 'SIGNED', signedQty: 1, qty: 1 },
+    { no: 'PS2', skuId: '01', status: 'SIGNED', signedQty: 1, qty: 1 },
+    { no: 'PS3', skuId: '01', status: 'SHIPPED' },
+    { no: 'SH1', skuId: '01', status: 'AFTERSALE' },
+    { no: 'SH2', skuId: '01', status: 'RETURNED' },
+  ] }
+  filters.keyword = 'PS1'
+  assert.deepEqual(tabs.map(count), [1, 0, 0, 0, 0, 1, 0, 0])
+  for (const name of tabs) {
+    const expected = count(name)
+    tab.value = name
+    assert.equal(filters.keyword, 'PS1')
+    assert.equal(total.value, expected, name)
+    if (expected) assert.equal(stock.value[0].activity.no, 'PS1')
+  }
+  filters.keyword = 'CK1'
+  data.value = { ...data.value }
+  assert.deepEqual(tabs.map(count), [1, 0, 0, 1, 0, 0, 0, 0])
+  tab.value = '待出库'
+  assert.equal(filters.keyword, 'CK1')
+  assert.equal(stock.value[0].activity.no, 'CK1')
+  filters.keyword = '查无此单'
+  assert.deepEqual(tabs.map(count), Array(8).fill(0))
+  tab.value = '待售后'
+  reset()
+  assert.deepEqual(tabs.map(count), [9, 2, 0, 2, 1, 2, 1, 1])
+  tab.value = '全部'
+  assert.equal(filters.keyword, '')
+})
+
+test('待入库按转出日单列，品类、供应商和日期与其他明细共用，顶部待收入口清空旧筛选', () => {
+  const { data, filters, tab, count, incoming, total, switchView } = setup()
+  const time = '2026-12-17T16:00:00Z'
+  const old = '2026-12-17T15:59:59Z'
+  const skus = [
+    { id: '1', categoryCode: 'C', supplierCode: 'V' },
+    { id: '2', categoryCode: 'C', supplierCode: 'W' },
+    { id: '3', categoryCode: 'D', supplierCode: 'V' },
+  ]
+  const items = ['1', '2', '3', '1'].map((skuId, i) => ({
+    skuId, lotId: 'L' + i, shippedQty: 1, qualifiedQty: 0, rejectedQty: 0, damagedQty: 0, shortQty: 0,
+  }))
+  data.value = { ...data.value, skus, activities: [],
+    lots: items.map((item, i) => ({ ...item, id: item.lotId, remainingQty: 1, receivedAt: i === 3 ? old : time })),
+    transfers: items.map((item, i) => ({ toWarehouseId: 'W1', items: [item], dispatchedAt: i === 0 ? old : time })),
+  }
+  filters.category = 'C'
+  assert.deepEqual(tabs.map(count), [3, 3, 3, 0, 0, 0, 0, 0])
+  tab.value = '待入库'
+  filters.supplier = 'V'
+  assert.deepEqual(tabs.map(count), [2, 2, 2, 0, 0, 0, 0, 0])
+  tab.value = '在库'
+  filters.from = '2026-12-18'
+  filters.to = '2026-12-18'
+  assert.deepEqual(tabs.map(count), [1, 1, 1, 0, 0, 0, 0, 0])
+  tab.value = '待入库'
+  assert.deepEqual(incoming.value.map(r => r.item.lotId), ['L3'])
+  switchView('库存明细', {}, '待入库')
+  assert.equal(total.value, 4)
+  assert.equal(count('全部'), 4)
+})
+
+test('重置清除其他标签的出库及售后条件，当前标签本来为空也要刷新数字', () => {
+  const { data, filters, tab, count, reset } = setup()
+  data.value = { ...data.value, activities: [
+    ...data.value.activities,
+    { no: 'SH1', status: 'AFTERSALE', afterSale: { type: 'EXCHANGE', status: 'RETURNING' } },
+  ] }
+  tab.value = '待出库'
+  filters.phase = 'reserved'
+  tab.value = '待售后'
+  filters.saleType = 'EXCHANGE'
+  filters.saleStatus = 'RESEND'
+  tab.value = '在库'
+  assert.deepEqual(tabs.map(count), [5, 2, 0, 1, 0, 0, 0, 0])
+  reset()
+  assert.deepEqual(tabs.map(count), [5, 2, 0, 2, 0, 0, 1, 0])
+  tab.value = '待出库'
+  assert.equal(filters.phase, '')
+  tab.value = '待售后'
+  assert.deepEqual([filters.saleType, filters.saleStatus], ['', ''])
+})
+
+test('动态仓库各标签共用条件，独立记页，精确跳转、返回和缩页不串状态', () => {
   const first = setup()
   const lots = Array.from({ length: 65 }, (_, i) => ({ id: 'L' + i, skuId: '01', remainingQty: 1 }))
   first.data.value = { ...first.data.value, lots }
@@ -181,14 +268,25 @@ test('动态仓库各标签独立保存条件和位置，精确跳转、返回�
   first.selected.value = ['L50']
   first.tab.value = '待出库'
   assert.deepEqual(first.selected.value, [])
-  assert.equal(first.filters.keyword, '')
-  first.filters.keyword = 'CK1'
+  assert.equal(first.filters.keyword, '毛巾')
   first.size.value = 50
   assert.equal(first.count('全部'), 67)
   first.tab.value = '全部'
   assert.equal(first.page.value, 6)
   assert.equal(first.size.value, 10)
-  assert.equal(first.filters.keyword, '毛巾')
+  first.tab.value = '待出库'
+  first.filters.keyword = '毛'
+  first.tab.value = '全部'
+  assert.equal(first.total.value, 67)
+  assert.equal(first.page.value, 1)
+  first.tab.value = '待出库'
+  first.filters.keyword = 'CK1'
+  assert.equal(first.count('全部'), 1)
+  first.tab.value = '全部'
+  assert.equal(first.filters.keyword, 'CK1')
+  assert.equal(first.page.value, 1)
+  first.filters.keyword = '毛巾'
+  first.page.value = 6
   first.switchView('库存流水')
   first.filters.keyword = '旧关键字'
   first.switchView('库存明细')
@@ -202,7 +300,7 @@ test('动态仓库各标签独立保存条件和位置，精确跳转、返回�
   assert.equal(next.page.value, 3)
   assert.equal(next.filters.keyword, '毛巾')
   next.tab.value = '待出库'
-  assert.equal(next.filters.keyword, 'CK1')
+  assert.equal(next.filters.keyword, '毛巾')
   assert.equal(next.size.value, 50)
   next.switchView('库存流水')
   assert.equal(next.filters.keyword, '旧关键字')
@@ -255,9 +353,12 @@ test('规格追溯中各状态独立记页，跨路由恢复和徽标不读取�
   assert.equal(next.filters.phase, 'reserved')
   next.tab.value = '在库'
   assert.deepEqual([next.page.value, next.size.value, next.total.value], [2, 10, 16])
+  next.reset()
+  next.tab.value = '待出库'
+  assert.deepEqual([next.filters.skuId, next.filters.phase, next.total.value], ['', '', 2])
   next.back()
   next.switchView('库存明细')
-  assert.equal(next.filters.keyword, '普通标签')
+  assert.equal(next.filters.keyword, '旧批次')
   next.tab.value = '在库'
   assert.equal(next.filters.keyword, '旧批次')
 })
