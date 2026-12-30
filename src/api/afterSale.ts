@@ -1,7 +1,7 @@
 import { query, read, request } from './http.ts'
 
 export const actionLabels = {
-  APPLY: '申请售后', DETAIL: '售后详情', REVIEW: '售后审核', RETURN_SHIP: '登记退回',
+  APPLY: '申请售后', DETAIL: '售后详情', REVIEW: '售后审核', RETURN_SHIP: '代客户登记退回',
   WAREHOUSE_CHECK: '核收退回商品', RESERVE: '重新预占', EXCHANGE_SHIP: '换货补发',
   EXCHANGE_RECEIPT: '登记换货签收', SETTLE: '重新清算', CLOSE: '销售结案',
 } as const
