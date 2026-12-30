@@ -9,7 +9,7 @@ import 'element-plus/theme-chalk/el-date-picker.css'
 import 'element-plus/theme-chalk/el-time-picker.css'
 import { formatCatalogTime } from '../api/catalogTime'
 import { clearRequired } from '../fieldValidation'
-import { calendarDay, dateRange } from './businessDate'
+import { calendarDay, dateRange, withMilliseconds } from './businessDate'
 
 const props = withDefaults(defineProps<{
   type?: 'date' | 'datetime' | 'month' | 'time'
@@ -28,9 +28,15 @@ const dateTime = computed(() => props.type === 'datetime')
 const format = computed(() => ({ month: 'YYYY-MM', date: 'YYYY-MM-DD', time: 'HH:mm', datetime: 'YYYY-MM-DD HH:mm:ss' })[props.type])
 const value = computed(() =>
   dateTime.value ? model.value?.replace('T', ' ').slice(0, 19) : model.value || '')
+const fine = ref(false)
+function setMilliseconds(event: Event) {
+  const input = event.target as HTMLInputElement
+  if (model.value) model.value = withMilliseconds(model.value, input.valueAsNumber)
+}
 function update(next: string | null) {
   if (next && next === value.value) return
-  model.value = next?.replace(' ', 'T') || ''
+  const stamp = next?.replace(' ', 'T') || ''
+  model.value = props.precise && fine.value ? withMilliseconds(stamp, Number(model.value?.slice(20) || 0)) : stamp
 }
 function disabledDay(day: Date) {
   const key = calendarDay(day).slice(0, props.type === 'month' ? 7 : 10)
@@ -38,7 +44,8 @@ function disabledDay(day: Date) {
 }
 function fillNow() {
   const now = Date.now()
-  model.value = formatCatalogTime(now).replace(' ', 'T') + (props.precise ? '.' + String(now % 1000).padStart(3, '0') : '')
+  const stamp = formatCatalogTime(now).replace(' ', 'T')
+  model.value = props.precise ? withMilliseconds(stamp, now % 1000) : stamp
 }
 const shortcuts = computed(() => props.type === 'date' ? [
   { text: '今天', value: () => new Date(dateRange(1)[0] + 'T00:00:00') },
@@ -68,6 +75,11 @@ function vRequired(element: HTMLElement) {
         :format="format" :value-format="format" :automatic-dropdown="false" :append-to="dialog" :popper-options="{ strategy: 'fixed' }"
         popper-class="mall-calendar" @update:model-value="update" />
     </ElConfigProvider>
+    <template v-if="precise && model">
+      <input v-if="fine" type="number" class="milliseconds" aria-label="毫秒" min="0" max="999" required
+        :disabled="disabled" :value="Number(model.slice(20) || 0)" @input="setMilliseconds" />
+      <button type="button" class="btn" :disabled="disabled" :aria-pressed="fine" @click="fine = !fine">毫秒</button>
+    </template>
     <button v-if="dateTime" type="button" class="btn btn-soft" :disabled="disabled" @click="fillNow">此刻</button>
   </span>
 </template>
@@ -80,6 +92,7 @@ function vRequired(element: HTMLElement) {
   padding: 0; height: 32px; min-width: 0; border: none; background: transparent; color: var(--text-1); font-size: 12px; box-shadow: none;
 }
 .business-date :deep(.field-feedback) { position: absolute; inset: 100% auto auto 0; z-index: 1; background: var(--surface); }
+.business-date input.milliseconds { width: 70px; }
 .business-date .btn { padding-inline: 9px; }
 </style>
 

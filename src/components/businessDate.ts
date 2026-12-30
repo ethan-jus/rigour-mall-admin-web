@@ -10,3 +10,8 @@ export function calendarDay(value: Date) {
   const pad = (n: number) => String(n).padStart(2, '0')
   return String(value.getFullYear()).padStart(4, '0') + '-' + pad(value.getMonth() + 1) + '-' + pad(value.getDate())
 }
+
+export function withMilliseconds(value: string, milliseconds: number) {
+  if (!value || !Number.isInteger(milliseconds) || milliseconds < 0 || milliseconds > 999) return value
+  return value.slice(0, 19) + '.' + String(milliseconds).padStart(3, '0')
+}
