@@ -51,14 +51,15 @@ test('采购优先定位唯一命中的可发商品，歧义、多条未命中�
   const a = { productName: '球杆', productCode: 'SP1', skuCode: 'A01', categoryName: '球具' }
   const b = { productName: '球刷', productCode: 'SP2', skuCode: 'B02', categoryName: '球具' }
   const c = { productName: '球盒', productCode: 'SP3', skuCode: 'C03', categoryName: '球具' }
+  const record = { items: [a, b, c], matchedProduct: b.productName, detail: { plan, deliveries: [] } }
   for (const keyword of ['球刷', 'sp2', 'B02']) {
-    assert.equal(initialShipment([a, b], [a, b], keyword), b)
+    assert.equal(initialShipment(record, [a, b], keyword), b)
   }
-  assert.equal(initialShipment([a, b], [a], 'B02'), undefined)
-  assert.equal(initialShipment([a, b, c], [a, b], '球'), undefined)
-  assert.equal(initialShipment([a, b], [a, b], 'BH123'), undefined)
-  assert.equal(initialShipment([a, b], [b], ''), b)
-  assert.equal(initialShipment([a, b], [], 'B02'), undefined)
+  assert.equal(initialShipment(record, [a], 'B02'), undefined)
+  assert.equal(initialShipment(record, [a, b], '球'), undefined)
+  assert.equal(initialShipment(record, [a, b], 'BH123'), undefined)
+  assert.equal(initialShipment(record, [b], ''), b)
+  assert.equal(initialShipment(record, [], 'B02'), undefined)
 })
 
 test('计划按来源与可发条件共同筛选，保留加急原单，单仓不误用整单数量', () => {
@@ -92,6 +93,20 @@ test('已验完不等于全部合格，有拒收时不得用成功状态，未�
   assert.equal(result(0, 5).status, '全部拒收')
   assert.equal(result(0, 5).tone, 'danger')
   assert.equal(result(0, 2, 3).status, '待验 3 件')
+})
+
+test('搜索词同时命中其他商品运单和规格，或列表命中行与可发商品不一致，须主动选品', () => {
+  const source = sample()
+  const [a, b] = source.items
+  Object.assign(a, { remainingQty: 1, skuCode: 'A88' })
+  source.deliveries[1].trackingNo = 'EXP88'
+  const selected = name => deskDetail('stock-plans', deskRow({ ...plan, productName: name }), source, '')
+  const first = selected(a.productName)
+  assert.equal(initialShipment(first, [a, b], '88'), undefined)
+  source.deliveries[1].trackingNo = 'EXP90'
+  const other = selected(b.productName)
+  assert.equal(initialShipment(other, [a, b], '88'), undefined)
+  assert.equal(initialShipment(first, [a, b], '88'), a)
 })
 
 test('跨菜单按目标 ID 和单号定位，运单或商品模糊匹配不得顶替目标', () => {

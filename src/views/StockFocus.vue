@@ -32,7 +32,7 @@ const delivery = batch?.batch
 const approved = plan.status === 'APPROVED'
 const counts = quantities(record)
 const allowed = items.filter(item => canDispatch(plan, item))
-const initial = initialShipment(items, allowed, keyword)
+const initial = initialShipment(record, allowed, keyword)
 const firstId = ref(initial?.id ?? '')
 const start = computed(() => allowed.find(i => i.id === firstId.value))
 const receipt = canInspect(record)

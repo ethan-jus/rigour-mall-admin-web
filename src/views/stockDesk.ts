@@ -62,7 +62,7 @@ export function deskDetail(view: PlanView, row: DeskRow, source: PlanDetail, war
   if (detail.plan.id !== row.planId || detail.plan.planNo !== row.planNo) throw new Error('计划已变更，请刷新后核对')
   const items = detail.items.filter(i => !warehouseId || i.receivingWarehouseId === warehouseId)
   if (!items.length) throw new Error('当前收货仓没有可见商品，请刷新后核对')
-  if (view === 'stock-plans') return { detail, items, batch: undefined }
+  if (view === 'stock-plans') return { detail, items, batch: undefined, matchedProduct: row.plan?.productName }
   const delivery = detail.deliveries.find(d => d.id === row.id)
   if (!delivery || delivery.deliveryNo !== row.number || detail.plan.status !== 'APPROVED') throw new Error('批次已变更，请刷新后核对')
   const batch = batchDetails(detail, delivery)
@@ -76,12 +76,15 @@ export function deskDetail(view: PlanView, row: DeskRow, source: PlanDetail, war
 export type DeskDetail = ReturnType<typeof deskDetail>
 
 // 关键词也可能命中计划号或运单号。多商品时无法唯一定位，就由采购明确选择。
-export function initialShipment(items: PlanItem[], allowed: PlanItem[], keyword: string) {
+export function initialShipment({ items, detail, matchedProduct }: DeskDetail, allowed: PlanItem[], keyword: string) {
   const term = keyword.trim().toLowerCase()
   if (!term || items.length === 1) return allowed.length === 1 ? allowed[0] : undefined
-  const matches = items.filter(item =>
-    [item.productName, item.productCode, item.skuCode, item.categoryName].some(field => field?.toLowerCase().includes(term)))
-  return matches.length === 1 && allowed.includes(matches[0]) ? matches[0] : undefined
+  const matches = (field?: string | null) => field?.toLowerCase().includes(term)
+  const { plan, deliveries } = detail
+  if ([plan.planNo, plan.sourceOrderNo, plan.applicantName].some(matches) ||
+    deliveries.some(d => matches(d.deliveryNo) || matches(d.trackingNo))) return
+  const hits = items.filter(item => [item.productName, item.productCode, item.skuCode, item.categoryName].some(matches))
+  if (hits.length === 1 && hits[0].productName === matchedProduct && allowed.includes(hits[0])) return hits[0]
 }
 
 export function canDispatch(plan: Plan, item: PlanItem) {
@@ -111,7 +114,7 @@ export function planBatches(record: DeskDetail) {
       warehouse: consistent ? warehouse.receivingWarehouseName : '收货仓待核对',
       pending: visible.reduce((sum, line) => sum + line.pendingQty, 0),
       trackable,
-      receivable: trackable && canInspect({ ...record, batch }),
+      receivable: trackable && canInspect({ detail, items, batch }),
     }]
   })
 }
