@@ -9,18 +9,18 @@ const { view } = defineProps<{ view: PlanView }>()
 const desk = import.meta.env.DEV || import.meta.env.VITE_STOCK_PREVIEW === 'true'
   ? defineAsyncComponent(() => import('./StockDesk.vue')) : null
 const modern = ref(false)
-type Target = { view: PlanView; keyword: string; warehouseId: string }
+type Target = { view: PlanView; id: string; keyword: string; warehouseId: string }
 let target: Target | undefined
 // 两个菜单共享本次登录内的选择。跨页只传一次检索条件，不把单号放进 URL。
 const last = useSupplyMemory('stock-view', () => ({ modern: modern.value, target }))
 modern.value = !!desk && !!last?.modern
 const initial = last?.target?.view === view ? last.target : undefined
 
-async function jump(keyword: string, warehouseId: string) {
+async function jump(id: string, keyword: string, warehouseId: string) {
   const arrivals = view === 'stock-plans'
   const path = linkFor(arrivals ? 'arrivals' : 'stockPlans')
   if (!path) return
-  target = { view: arrivals ? 'arrivals' : 'stock-plans', keyword, warehouseId }
+  target = { view: arrivals ? 'arrivals' : 'stock-plans', id, keyword, warehouseId }
   try {
     await router.push(path)
   } finally {

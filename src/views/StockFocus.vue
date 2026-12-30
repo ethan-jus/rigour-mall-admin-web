@@ -21,7 +21,7 @@ const emit = defineEmits<{
   inspect: []
   edit: []
   review: []
-  jump: [keyword: string]
+  jump: [id: string, keyword: string]
 }>()
 const { items, detail, batch } = record
 const { plan } = detail
@@ -76,7 +76,7 @@ const focus = computed(() => {
         <span>批次 {{ delivery.deliveryNo }}</span>
         <span>{{ batch.lines[0].item?.receivingWarehouseName }}</span>
         <span v-if="delivery.shippedOn">{{ delivery.shippedOn }} 发出</span>
-        <button v-if="linked && sourceAllowed" class="link-btn" @click="emit('jump', plan.planNo)">来源计划 {{ plan.planNo }} ↗</button>
+        <button v-if="linked && sourceAllowed" class="link-btn" @click="emit('jump', plan.id, plan.planNo)">来源计划 {{ plan.planNo }} ↗</button>
         <span v-else>来源计划 {{ plan.planNo }}</span>
       </template>
       <template v-else>
@@ -165,7 +165,7 @@ const focus = computed(() => {
             <b>{{ d.carrierName }} · {{ d.trackingNo || d.deliveryNo }}</b>
             <button v-if="linked && plan.actions.includes('arrivals') && detail.deliveryItems.some(l =>
               l.deliveryId === d.id && items.some(i => i.id === l.planItemId && i.actions.includes('arrivals')))"
-              class="link-btn" @click="emit('jump', d.deliveryNo)">查看批次 ↗</button>
+              class="link-btn" @click="emit('jump', d.id, d.deliveryNo)">查看批次 ↗</button>
           </div>
           <small>{{ d.deliveryNo }} · {{ d.shippedOn }} · {{ d.status === 'RECEIVED' ? '已验完' : d.status === 'PARTIAL_RECEIVED' ? '部分验收' : '已发待验' }}</small>
         </div>

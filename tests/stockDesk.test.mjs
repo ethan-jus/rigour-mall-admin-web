@@ -5,7 +5,7 @@ import { renderToString } from 'vue/server-renderer'
 import { createServer } from 'vite'
 import { listArrivalBatches } from '../src/api/stockPlans.ts'
 import { countedReceipt, receiptLines, receiptRows, receiptSummary } from '../src/views/stockPlan.ts'
-import { canDispatch, canInspect, deskDetail, deskRow, listParams, quantities } from '../src/views/stockDesk.ts'
+import { canDispatch, canInspect, deskDetail, deskRow, linkedRow, listParams, quantities } from '../src/views/stockDesk.ts'
 
 const actions = ['stockPlans.purchase', 'arrivals.ship', 'arrivals.receive', 'arrivals']
 const plan = {
@@ -45,6 +45,17 @@ test('按运单查询独立批次分页，计划筛选不向批次接口混入�
   assert.equal(deskRow(result.items[0]).id, batch.deliveryId)
   assert.equal(listParams('stock-plans', { ...query, filter: 'SHIP' }).remainingOnly, 'true')
   assert.equal(listParams('stock-plans', { ...query, filter: 'RECEIVE' }).pendingOnly, 'true')
+})
+
+test('跨菜单按目标 ID 和单号定位，运单或商品模糊匹配不得顶替目标', () => {
+  const other = deskRow({ ...batch, deliveryId: '12', deliveryNo: 'FH109', trackingNo: 'FH10' })
+  const row = deskRow(batch)
+  const target = { id: batch.deliveryId, keyword: batch.deliveryNo }
+  assert.equal(linkedRow([other, row], target), row)
+  assert.equal(linkedRow([other], target), undefined)
+  assert.equal(linkedRow([{ ...row, number: 'FH9' }], target), undefined)
+  assert.equal(linkedRow([deskRow({ ...plan, id: '8' })], { id: plan.id, keyword: plan.planNo }), undefined)
+  assert.equal(linkedRow([deskRow(plan)], { id: plan.id, keyword: plan.planNo }).id, plan.id)
 })
 
 test('选仓只汇总本仓明细，采购操作同时要求表头与商品权限', () => {

@@ -18,7 +18,7 @@ export function listParams(view: PlanView, { keyword, warehouseId, filter }: Des
 export function deskRow(row: Plan | ArrivalBatch) {
   if ('deliveryId' in row) {
     return {
-      id: row.deliveryId, planId: row.planId, planNo: row.planNo, title: row.trackingNo || row.deliveryNo,
+      id: row.deliveryId, number: row.deliveryNo, planId: row.planId, planNo: row.planNo, title: row.trackingNo || row.deliveryNo,
       subtitle: row.productName + ' · ' + row.receivingWarehouseName,
       status: row.pendingQty ? '待验 ' + row.pendingQty + ' 件' : '已验完',
     }
@@ -27,13 +27,18 @@ export function deskRow(row: Plan | ArrivalBatch) {
   const status = approved && row.sourceShortageQty === 0 && !row.pendingQty ? '缺口已补齐'
     : approved ? progress[row.progress] : statuses[row.status]
   return {
-    id: row.id, planId: row.id, planNo: row.planNo, status,
+    id: row.id, number: row.planNo, planId: row.id, planNo: row.planNo, status,
     title: row.productName + (row.itemCount > 1 ? ' 等 ' + row.itemCount + ' 项' : ''),
     subtitle: row.planNo + ' · ' + (row.receivingWarehouseName || '未记录收货仓'),
   }
 }
 
 export type DeskRow = ReturnType<typeof deskRow>
+
+// 关键字可能命中别的运单或商品，跨菜单跳转时绝不能默认打开首个近似结果。
+export function linkedRow(rows: DeskRow[], target: { id: string; keyword: string }) {
+  return rows.find(r => r.id === target.id && r.number === target.keyword)
+}
 
 export function deskDetail(view: PlanView, row: DeskRow, source: PlanDetail, warehouseId: string) {
   const detail = limitHandling(source, warehouseId)
@@ -42,7 +47,7 @@ export function deskDetail(view: PlanView, row: DeskRow, source: PlanDetail, war
   if (!items.length) throw new Error('当前收货仓没有可见商品，请刷新后核对')
   if (view === 'stock-plans') return { detail, items, batch: undefined }
   const delivery = detail.deliveries.find(d => d.id === row.id)
-  if (!delivery || detail.plan.status !== 'APPROVED') throw new Error('批次已变更，请刷新后核对')
+  if (!delivery || delivery.deliveryNo !== row.number || detail.plan.status !== 'APPROVED') throw new Error('批次已变更，请刷新后核对')
   const batch = batchDetails(detail, delivery)
   if (!batch.lines.length || batch.lines.some(l => !l.item || !items.includes(l.item)) ||
     new Set(batch.lines.map(l => l.item?.receivingWarehouseId)).size !== 1) {

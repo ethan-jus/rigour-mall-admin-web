@@ -12,13 +12,13 @@ import StockPlanEditor from './StockPlanEditor.vue'
 import StockFocus from './StockFocus.vue'
 import { useSupplyMemory } from './supplyMemory'
 import { type BatchDetails } from './stockPlan'
-import { canDispatch, canInspect, deskDetail, deskRow, listParams, type DeskDetail, type DeskQuery, type DeskRow } from './stockDesk'
+import { canDispatch, canInspect, deskDetail, deskRow, linkedRow, listParams, type DeskDetail, type DeskQuery, type DeskRow } from './stockDesk'
 
 const { view, initial } = defineProps<{
   view: PlanView
-  initial?: { keyword: string; warehouseId: string }
+  initial?: { id: string; keyword: string; warehouseId: string }
 }>()
-const emit = defineEmits<{ jump: [keyword: string, warehouseId: string] }>()
+const emit = defineEmits<{ jump: [id: string, keyword: string, warehouseId: string] }>()
 const arrivals = view === 'arrivals'
 const { run, busy, error } = useTask()
 const warehouses = ref<WarehouseOption[]>([])
@@ -33,6 +33,7 @@ const editor = shallowRef<PlanDetail | 'new'>()
 const reviewing = ref(false)
 const operation = shallowRef<{ ship: PlanItem } | { receive: BatchDetails }>()
 const feedback = ref('')
+const target = shallowRef(initial)
 const size = 10
 const saved = useSupplyMemory('desk-' + view, () => applied.value && ({
   query: applied.value, page: page.value, id: selected.value,
@@ -61,13 +62,15 @@ async function load(params: DeskQuery, next: number, prefer = '') {
   rows.value = result.items.map(deskRow)
   applied.value = params
   selected.value = ''
-  const choice = rows.value.find(r => r.id === prefer) ?? rows.value[0]
+  const choice = target.value ? linkedRow(rows.value, target.value)
+    : rows.value.find(r => r.id === prefer) ?? rows.value[0]
   if (choice) await select(choice)
 }
 
 function search(filter = query.filter) {
   if (busy.value) return
   feedback.value = ''
+  target.value = undefined
   query.filter = filter
   void run(() => load({ ...query }, 1))
 }
@@ -76,6 +79,7 @@ function refresh(next = page.value) {
   void run(() => load({ ...(applied.value ?? query) }, next, selected.value))
 }
 function choose(row: DeskRow) {
+  target.value = undefined
   feedback.value = ''
   void run(() => select(row))
 }
@@ -164,7 +168,8 @@ onMounted(() => {
       <p v-else-if="error" class="empty-state">{{ error }} <button class="link-btn" @click="refresh()">重新加载</button></p>
       <StockFocus v-else-if="detail" :key="selected" :record="detail" :warehouse-id="applied?.warehouseId"
         :linked="!!linkFor(arrivals ? 'stockPlans' : 'arrivals')" @dispatch="dispatch" @inspect="inspect"
-        @edit="editor = detail.detail" @review="reviewing = true" @jump="keyword => emit('jump', keyword, query.warehouseId)" />
+        @edit="editor = detail.detail" @review="reviewing = true" @jump="(id, keyword) => emit('jump', id, keyword, query.warehouseId)" />
+      <p v-else-if="target" class="empty-state">当前页没有找到关联单据 {{ target.keyword }}，请翻页或重新查询后核对。</p>
       <p v-else class="empty-state">暂无可展示的单据</p>
     </section>
   </div>
