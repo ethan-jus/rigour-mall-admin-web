@@ -141,7 +141,7 @@ onMounted(() => {
 
 <template>
   <PageTitle :eyebrow="arrivals ? 'MODULE 09 · 到货验收' : 'MODULE 08 · 备货计划'"
-    :description="arrivals ? '仓管按运单查找批次。实物到仓后再验收，合格件自动入库。' : '采购按批准的计划跟进供应商。拿到运单后，登记实际发出的商品。'">
+    :description="arrivals ? '仓管按运单查找批次。实物到仓后再验收，合格件自动入库。' : '普通备货需审批，订单缺货由系统自动提报、免审批。采购登记实际发货后，仓管在到货情况按批验收。'">
     <slot />
   </PageTitle>
   <div class="desk" :aria-busy="busy">

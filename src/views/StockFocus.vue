@@ -110,7 +110,7 @@ const focus = computed(() => {
         </button>
       </template>
       <template v-else-if="allowed.length">
-        <label v-if="allowed.length > 1 || !initial" class="field">
+        <label v-if="items.length > 1" class="field">
           <span>先选择本次发货商品，同仓同品类可一起登记</span>
           <select v-model="firstId" aria-label="本次发货商品">
             <option disabled value="">请选择本次实际发货的商品</option>
@@ -256,7 +256,7 @@ section, p, .meta, small { font-size: 13px; color: var(--text-2); line-height: 1
 .next.done { background: var(--success-soft); }
 .next.refused { background: var(--warn-soft); }
 .next.refused svg { color: var(--warn); }
-.next > div { flex: 1; min-width: 0; display: grid; justify-items: start; gap: 9px; }
+.next > div { flex: 1; min-width: 0; display: grid; grid-template-columns: minmax(0, 1fr); justify-items: start; gap: 9px; }
 .next > svg { color: var(--brand); width: min(20%, 94px); }
 .next.done svg { color: var(--success); }
 .next .field, select { min-width: 0; max-width: 100%; }
