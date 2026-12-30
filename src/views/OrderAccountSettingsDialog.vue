@@ -194,7 +194,7 @@ onMounted(load)
     </nav>
     <p v-if="loading && !saved" role="status">正在加载支付方式…</p>
     <button v-if="error && !saved" class="link-btn" @click="load">重新加载支付方式</button>
-    <OrderTemplateSettings v-if="can('orders.contractTemplates')" v-show="tab === 'contracts'" ref="contracts" :labels="labels" :terms="saved?.modes" />
+    <OrderTemplateSettings v-if="can('orders.contractTemplates')" v-show="tab === 'contracts'" ref="contracts" :labels="labels" :terms="saved?.modes" :remind-days="saved?.remindDays" />
     <template v-if="tab !== 'contracts' && can('orders.accountRules')">
       <fieldset v-if="saved && tab === 'rules'" class="policy" :disabled="locked">
         <section v-if="pricing" class="mall-rules" aria-labelledby="mall-rules-title">
