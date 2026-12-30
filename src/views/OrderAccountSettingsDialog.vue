@@ -22,6 +22,13 @@ const { run, busy } = useTask()
 const confirmDiscard = ref(false)
 const saved = ref<AccountRules>()
 const pricing = ref<CheckoutEditor>()
+const reminderNote = computed(() => {
+  const value = pricing.value?.remindDays ?? ''
+  const days = Number(value)
+  if (!/^\d+$/.test(value) || days > 30) return '请输入 0 至 30 的整数。'
+  if (days === 0) return '0 天不提醒，仍显示到期日和逾期状态。'
+  return `提前 ${days} 天和到期当天各提醒一次，逾期后每 ${days} 天提醒一次，直至结清。设为 0 可关闭提醒。`
+})
 const savedDiscount = computed(() => saved.value && effectiveCashDiscount(saved.value))
 const preview = computed(() => {
   if (!pricing.value) return {}
@@ -214,7 +221,7 @@ onMounted(load)
               <input id="ptRemindDays" type="number" inputmode="numeric" min="0" max="30" step="1" required
                 :value="pricing.remindDays" aria-describedby="ptRemindNote"
                 @input="pricing.remindDays = ($event.target as HTMLInputElement).value" />
-              <small id="ptRemindNote">账期到期前提醒天数，0表示不提前提醒，最长30天。改动随底部保存生效。</small>
+              <small id="ptRemindNote">{{ reminderNote }}保存后生效。</small>
             </div>
           </div>
           <p v-if="preview.error" role="alert">{{ preview.error }}</p>

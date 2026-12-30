@@ -128,7 +128,7 @@ export interface CheckoutSettings {
   cashDiscount: number
   /** 仅兼容尚未升级的后台，原值随版本回送，不参与编辑。 */
   accountLimit?: number | null
-  /** 到期前提醒的自然日数，0 表示到期当天。 */
+  /** 提前提醒天数及逾期提醒间隔，0 关闭全部提醒，到期和逾期状态仍按实际日期展示。 */
   remindDays: number
 }
 

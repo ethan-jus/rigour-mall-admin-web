@@ -835,7 +835,10 @@ test('订单账期异常时不展示预警文案、错误逾期天数或催收�
   const order = { settlementMode: 'CREDIT', paymentStage: 'RELEASED', paymentStatus: 'UNPAID', creditDays: 30, createdAt: '2021-01-01', dueDate: '2021-01-31' }
   assert(state.creditWarning(order).days.includes('逾期'))
   assert.equal(state.dueBadge(1, 0).color, '#2F80ED')
-  assert.equal(state.dueBadge(0, 0).label, '到期提醒')
+  assert.equal(state.dueBadge(0, 0).label, '今日到期')
+  assert.equal(state.dueBadge(0, 0).today, undefined)
+  assert.equal(state.dueBadge(0, undefined).label, '今日到期')
+  assert.equal(state.dueBadge(0, 3).label, '到期提醒')
   assert.equal(state.dueBadge(3, 3).label, '到期提醒')
   assert.equal(state.dueBadge(1, undefined), null)
   assert.equal(state.creditWarning({ ...order, paymentWarning: '账期合同缺失' }), null)
