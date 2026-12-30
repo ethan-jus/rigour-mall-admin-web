@@ -878,7 +878,7 @@ test('内部风控预览跟随口径和两级阈值，编辑草稿不写入，�
 
 test('仅改到期提醒保留原折数，改成新步长后不能再写旧精度，权限收回禁止保存', async t => {
   const current = { version: 5, defaultTermCode: 'CASH', cashDiscountEnabled: true, cashDiscount: 8.27,
-    accountLimit: 10000.25, remindDays: 3, risk: {}, modes: [{ termCode: 'CASH', name: '现金支付', days: 0, enabled: true }] }
+    remindDays: 3, risk: {}, modes: [{ termCode: 'CASH', name: '现金支付', days: 0, enabled: true }] }
   const writes = []
   t.mock.method(globalThis, 'fetch', async (url, init) => {
     assert.match(url, /credit\/account-rules$/)
@@ -901,7 +901,7 @@ test('仅改到期提醒保留原折数，改成新步长后不能再写旧精�
   await setImmediate()
   assert.equal(writes.length, 1)
   assert.deepEqual(writes[0], { version: 5, cashDiscountEnabled: true, cashDiscount: 8.27,
-    accountLimit: 10000.25, remindDays: 0, modes: [{ termCode: 'CASH', name: '现金支付', days: 0, enabled: true, preferred: true }] })
+    remindDays: 0, modes: [{ termCode: 'CASH', name: '现金支付', days: 0, enabled: true, preferred: true }] })
   state.pricing.cashDiscount = '8.28'
   assert.match(state.preview.error, /步长/)
   state.save()

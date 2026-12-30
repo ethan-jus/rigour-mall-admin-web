@@ -126,8 +126,8 @@ export interface CheckoutSettings {
   cashDiscountEnabled: boolean
   /** 新设基础折扣为 1 至 10 折，步长 0.1。历史折数未改时保留原值。 */
   cashDiscount: number
-  /** 单俱乐部新授信默认额度，单位为元。 */
-  accountLimit: number
+  /** 仅兼容尚未升级的后台，原值随版本回送，不参与编辑。 */
+  accountLimit?: number | null
   /** 到期前提醒的自然日数，0 表示到期当天。 */
   remindDays: number
 }
@@ -135,7 +135,6 @@ export interface CheckoutSettings {
 /** 文本框保留用户输入，提交前统一校验精度与范围。 */
 export interface CheckoutEditor {
   cashDiscount: string
-  accountLimit: string
   remindDays: string
 }
 
@@ -147,7 +146,6 @@ export function effectiveCashDiscount(saved: CheckoutSettings) {
 export function checkoutDraft(saved: CheckoutSettings): CheckoutEditor {
   return {
     cashDiscount: String(effectiveCashDiscount(saved) ?? ''),
-    accountLimit: String(saved.accountLimit ?? ''),
     remindDays: String(saved.remindDays ?? ''),
   }
 }
@@ -158,7 +156,6 @@ export function isCashDiscountStep(value: number) {
 
 export function checkoutValues(input: CheckoutEditor, savedDiscount?: number): CheckoutSettings {
   const cashDiscount = Number(input.cashDiscount)
-  const accountLimit = Number(input.accountLimit)
   const remindDays = Number(input.remindDays)
   const decimal = /^\d+(?:\.\d{1,2})?$/
   // 只允许和本次读取的旧折数相同的历史值随其他设置原样保存，不向接口提交兼容标志。
@@ -166,12 +163,8 @@ export function checkoutValues(input: CheckoutEditor, savedDiscount?: number): C
   if (!decimal.test(input.cashDiscount) || (!unchanged && !isCashDiscountStep(cashDiscount))) {
     throw new Error('基础现金折扣须为 1 至 10 折，步长 0.1')
   }
-  // 超过 2^46 元时 JS 无法逐分区分相邻金额，须避免已读取金额被静默舍入写回。
-  if (!decimal.test(input.accountLimit) || accountLimit >= 2 ** 46) {
-    throw new Error('账期额度须为非负金额，最多两位小数，且小于 70,368,744,177,664 元')
-  }
   if (!/^\d+$/.test(input.remindDays) || remindDays > 30) throw new Error('到期提醒须为 0 至 30 的整数')
-  return { cashDiscountEnabled: cashDiscount < 10, cashDiscount, accountLimit, remindDays }
+  return { cashDiscountEnabled: cashDiscount < 10, cashDiscount, remindDays }
 }
 
 export interface AccountRules extends CheckoutSettings {
@@ -209,9 +202,12 @@ export function getAccountRules(signal?: AbortSignal) {
 
 export async function saveAccountRules(
   version: number, modes: TermOption[], preferred: number, editor?: CheckoutEditor, savedDiscount?: number,
+  legacyLimit?: number | null,
 ) {
   validateTerms(modes, preferred)
-  const body = { version, ...(editor && checkoutValues(editor, savedDiscount)), modes: modes.map(({ termCode, name, days, enabled }, index) =>
+  // 旧版接口要求四项同传，只回送同版本读取的原值。新版缺省时不补值。
+  const compatible = editor && legacyLimit != null ? { accountLimit: legacyLimit } : {}
+  const body = { version, ...compatible, ...(editor && checkoutValues(editor, savedDiscount)), modes: modes.map(({ termCode, name, days, enabled }, index) =>
     ({ termCode, name, days, enabled, preferred: index === preferred })) }
   return (await writeJson(accountRulesPath, 'PUT', body)).json() as Promise<AccountRules>
 }

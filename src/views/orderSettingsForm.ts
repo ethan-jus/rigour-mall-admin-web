@@ -7,8 +7,7 @@ export function accountChanges(
 ) {
   const changes: string[] = []
   if (pricing && (Number(pricing.cashDiscount) !== effectiveCashDiscount(saved) ||
-    (['accountLimit', 'remindDays'] as const).some(key =>
-      !pricing[key] || Number(pricing[key]) !== saved[key]))) changes.push('支付与账期 · 商城规则')
+    !pricing.remindDays || Number(pricing.remindDays) !== saved.remindDays)) changes.push('支付与账期 · 商城规则')
   const original = saved.modes.findIndex(m => m.termCode === saved.defaultTermCode)
   if (preferred < 0 ? original >= 0 : modes[preferred]?.termCode !== saved.defaultTermCode) changes.push('支付与账期 · 默认支付方式')
   if (saved.modes.length !== modes.length || modes.some((mode, index) => {
