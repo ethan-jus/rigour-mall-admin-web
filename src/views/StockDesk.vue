@@ -191,7 +191,7 @@ onMounted(() => {
           <small>{{ row.subtitle }}<template v-if="row.amounts"> · {{ row.amounts }}</template></small>
           <small v-if="row.plan?.sourceOrderNo">原单 {{ row.plan.sourceOrderNo }}</small>
           <small v-if="row.plan">计划 {{ row.planNo }}</small>
-          <small v-if="row.batchInfo">{{ row.batchInfo }}</small>
+          <small v-else-if="row.batchInfo">{{ row.batchInfo }}</small>
         </button>
         <p v-if="!rows.length && !busy && !error" class="empty-state">暂无匹配的{{ arrivals ? '批次' : '计划' }}</p>
       </div>
