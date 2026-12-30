@@ -62,7 +62,27 @@ function quantityError({ acceptedQty, rejectedQty }: Draft['quantities'][number]
   if (acceptedQty + rejectedQty !== shipped) return '实签与拒收合计应为 ' + shipped + ' 件，请核清差异'
 }
 
-export function acceptanceStep(task: FulfillmentTask, draft: Draft, mode: 'all' | 'manual' | undefined) {
+export function acceptanceTimeError(shippedAt: string | null, localTime: string, now = Date.now()) {
+  if (!localTime) return '请填写实际签收时间'
+  if (!shippedAt) return '请核对本批出库时间'
+  if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d{1,3})?)?$/.test(localTime)) {
+    return '请填写客户实际签收时间'
+  }
+  const accepted = Date.parse(localTime + '+08:00')
+  const input = localTime.length === 16 ? localTime + ':00' : localTime.slice(0, 19)
+  if (!Number.isFinite(accepted) || timestamp(new Date(accepted).toISOString()).replace(' ', 'T') !== input) {
+    return '签收时间无效'
+  }
+  // 接口出库时间精确到微秒。浏览器只能录到毫秒，截断后的同一毫秒仍可能早于出库。
+  const shipped = Date.parse(shippedAt)
+  const subMillisecond = /\.\d{3}\d*[1-9]\d*(Z|[+-]\d\d:\d\d)$/.test(shippedAt)
+  if (!Number.isFinite(shipped) || accepted < shipped || (accepted === shipped && subMillisecond)) {
+    return '签收时间不能早于出库时间，请核对时间或稍后重选“此刻”'
+  }
+  if (accepted > now) return '签收时间不能晚于当前时间'
+}
+
+export function acceptanceStep(task: FulfillmentTask, draft: Draft, mode: 'all' | 'manual' | undefined, now = Date.now()) {
   if (!mode) return { field: 'mode', message: '请先选择签收结果' }
   if (!task.lines.length || task.lines.length !== draft.quantities.length) {
     return { field: 'mode', message: '实发明细不完整，请返回列表刷新' }
@@ -71,7 +91,8 @@ export function acceptanceStep(task: FulfillmentTask, draft: Draft, mode: 'all' 
     const error = quantityError(draft.quantities[index], line.shippedQty)
     if (error) return { field: 'quantity', index, message: '第 ' + (index + 1) + ' 行，' + error }
   }
-  if (!draft.localTime) return { field: 'time', message: '请填写实际签收时间' }
+  const error = acceptanceTimeError(task.shippedAt, draft.localTime, now)
+  if (error) return { field: 'time', message: error }
   if (!draft.proofKeys.length) return { field: 'proof', message: '请上传签收单或有效物流回单' }
 }
 
@@ -80,21 +101,9 @@ export function acceptanceBody(
 ): CustomerAcceptance {
   if (!canRegister(task) || !task.shipmentNo || !task.shippedAt) throw new Error('当前任务不可登记签收，请刷新后核对')
   const { localTime, proofKeys, quantities } = draft
-  if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d{1,3})?)?$/.test(localTime)) {
-    throw new Error('请填写客户实际签收时间')
-  }
+  const error = acceptanceTimeError(task.shippedAt, localTime, now)
+  if (error) throw new Error(error)
   const accepted = Date.parse(localTime + '+08:00')
-  const input = localTime.length === 16 ? localTime + ':00' : localTime.slice(0, 19)
-  if (!Number.isFinite(accepted) || timestamp(new Date(accepted).toISOString()).replace(' ', 'T') !== input) {
-    throw new Error('签收时间无效')
-  }
-  // 接口出库时间精确到微秒。浏览器只能录到毫秒，截断后的同一毫秒仍可能早于出库。
-  const shipped = Date.parse(task.shippedAt)
-  const subMillisecond = /\.\d{3}\d*[1-9]\d*(Z|[+-]\d\d:\d\d)$/.test(task.shippedAt)
-  if (!Number.isFinite(shipped) || accepted < shipped || (accepted === shipped && subMillisecond)) {
-    throw new Error('签收时间不能早于出库时间，请核对秒和毫秒')
-  }
-  if (accepted > now) throw new Error('签收时间不能晚于当前时间')
   if (!proofKeys.length || proofKeys.length > 10 || new Set(proofKeys).size !== proofKeys.length ||
       proofKeys.some(key => typeof key !== 'string' || !key.trim())) {
     throw new Error('请上传 1 至 10 张有效签收凭证')

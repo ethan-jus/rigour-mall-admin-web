@@ -9,7 +9,7 @@ import EvidencePhotos from '../components/EvidencePhotos.vue'
 import SupplyPages from '../components/SupplyPages.vue'
 import TrackingButton from '../components/TrackingButton.vue'
 import { hasGlobalPermission } from '../router'
-import { acceptAll, acceptanceDraft, acceptanceStep } from './customerAcceptance'
+import { acceptAll, acceptanceDraft, acceptanceStep, acceptanceTimeError } from './customerAcceptance'
 import { timestamp, today } from './stockPlan'
 
 const { task, warehouse, locked, uncertain, precise, uploading } = defineProps<{
@@ -34,6 +34,7 @@ const draft = ref(acceptanceDraft(task))
 const manual = draft.value.quantities
 const frozen = computed(() => locked || uncertain)
 const step = computed(() => acceptanceStep(task, draft.value, mode.value))
+const timeError = computed(() => draft.value.localTime && acceptanceTimeError(task.shippedAt, draft.value.localTime))
 const shipped = computed(() => task.lines.reduce((total, row) => total + row.shippedQty, 0))
 const rejected = computed(() => draft.value.quantities.reduce((total, row) => total + Number(row.rejectedQty), 0))
 
@@ -129,6 +130,7 @@ function submit() {
           <span>实际签收时间（北京时间） <i>*</i></span>
           <BusinessDate v-model="draft.localTime" type="datetime" required precise aria-label="实际签收时间（北京时间）"
             :min="timestamp(task.shippedAt).slice(0, 10)" :max="today()" :disabled="frozen" />
+          <small v-if="timeError" class="time-error" role="alert">{{ timeError }}</small>
           <small>出库时间　{{ timestamp(task.shippedAt) }}{{ task.shippedAt?.match(/\.\d+/)?.[0] }}</small>
           <div v-if="task.shipmentNo && task.trackingNo">
             {{ task.carrierName }}　<CopyNumber :value="task.trackingNo" />
@@ -165,7 +167,7 @@ form > * { min-width: 0; }
 .heading { justify-content: space-between; }
 h3 { margin: 0; color: var(--text-1); font-size: 14px; }
 h3 b { border-radius: 50%; background: var(--brand-soft); color: var(--brand-ink); text-align: center; width: 22px; line-height: 22px; }
-i { color: var(--danger); font-style: normal; }
+i, .time-error { color: var(--danger); font-style: normal; }
 .choices { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
 .choices button {
   position: relative; text-align: left; padding: 11px 12px 11px 40px; color: var(--text-1);
