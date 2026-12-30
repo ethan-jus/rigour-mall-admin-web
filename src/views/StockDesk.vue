@@ -105,7 +105,8 @@ function refresh(next?: number) {
     return
   }
   if (changed.value) return search()
-  clearFeedback()
+  // 刷新和翻页不代表选中了下一批，保留刚办理的批次和结果。
+  if (!receivedBatch.value) feedback.value = ''
   void run(() => load({ ...query }, next ?? page.value, selected.value))
 }
 function choose(row: DeskRow) {

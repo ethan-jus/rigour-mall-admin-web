@@ -101,8 +101,17 @@ async function checkReceipt(t, conflict) {
     planId: plan.id, planNo: plan.planNo, deliveryId: id, deliveryNo: 'FH' + id, pendingQty: 5,
   }))
   let pending = batches
+  let failRefresh = false
   const state = await mountDesk(t, url => {
-    if (url.pathname.endsWith('/batches')) return { page: 1, total: pending.length, items: pending }
+    if (url.pathname.endsWith('/batches')) {
+      if (failRefresh) {
+        failRefresh = false
+        throw new TypeError('network failure')
+      }
+      const page = Number(url.searchParams.get('page'))
+      const size = Number(url.searchParams.get('size'))
+      return { page, total: pending.length, items: pending.slice((page - 1) * size, page * size) }
+    }
     return {
       plan, items: [{ id: '100', actions, receivingWarehouseId: '7' }],
       deliveries: batches.map(row => ({ id: row.deliveryId, deliveryNo: row.deliveryNo })),
@@ -128,6 +137,32 @@ async function checkReceipt(t, conflict) {
   assert.equal(state.detail, undefined)
   assert.equal(state.selected, '')
   assert.equal(state.rows.length, 1)
+  state.refresh()
+  await setImmediate()
+  assert.equal(state.selected, '')
+  assert.equal(state.feedback, result)
+  failRefresh = true
+  state.refresh()
+  await setImmediate()
+  assert.match(state.error, /网络/)
+  state.refresh()
+  await setImmediate()
+  assert.equal(state.error, '')
+  assert.equal(state.detail, undefined)
+  assert.equal(state.feedback, result)
+  const more = Array.from({ length: 10 }, (_, i) => ({
+    ...batches[1], deliveryId: String(i + 3), deliveryNo: 'FH' + (i + 3),
+  }))
+  pending = [...more, batches[1]]
+  state.refresh()
+  await setImmediate()
+  state.refresh(2)
+  await setImmediate()
+  assert.equal(state.page, 2)
+  assert.equal(state.rows[0].number, 'FH2')
+  assert.equal(state.selected, '')
+  assert.equal(state.detail, undefined)
+  assert.equal(state.feedback, result)
   state.inspect()
   assert.equal(state.operation, undefined)
   state.choose(state.rows[0])
@@ -140,4 +175,9 @@ async function checkReceipt(t, conflict) {
   await setImmediate()
   assert.equal(state.detail, undefined)
   assert.equal(state.rows.length, 0)
+  pending = [{ ...batches[0], pendingQty: 0 }]
+  state.search('COMPLETED')
+  await setImmediate()
+  assert.equal(state.feedback, '')
+  assert.equal(state.detail.batch.batch.deliveryNo, 'FH1')
 }
