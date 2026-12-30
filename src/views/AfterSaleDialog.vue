@@ -86,7 +86,7 @@ const noteLabel = computed(() => applying ? '问题描述' : !approve.value ? '�
   receiving ? '签收依据' : mode.value === 'PICKUP' ? '交接情况' : reviewing ? '审核意见' : '办理备注')
 const photoLabel = applying ? '问题照片' : shipping ? '新商品照片' : returning ? '退回凭证' : '核收凭证'
 const submitLabels = {
-  APPLY: '提交售后申请', REVIEW: '审核通过', RETURN_SHIP: '确认退回登记', WAREHOUSE_CHECK: '确认退货入库',
+  APPLY: '提交售后申请', REVIEW: '审核通过', RETURN_SHIP: '确认代登记', WAREHOUSE_CHECK: '确认退货入库',
   RESERVE: '确认重新预占', EXCHANGE_SHIP: '确认补发出库', EXCHANGE_RECEIPT: '确认换货签收',
   CLOSE: '确认结案', SETTLE: '确认重新清算', DETAIL: '',
 }
@@ -95,8 +95,10 @@ const guidance = computed(() => {
     case 'APPLY': return type.value === 'EXCHANGE'
       ? '审核通过后登记退回。换货按原仓、同规格、等量补发。'
       : '审核通过后登记退回。全单核收合格后，按原支付及账期记录清算。'
-    case 'REVIEW': return approve.value ? '审核针对整张售后单。通过后可登记退回。' : '驳回后本次申请结束，请写明原因。'
-    case 'RETURN_SHIP': return '按实际交接方式登记。提交后由各仓核对退回商品。'
+    case 'REVIEW': return approve.value ? '审核针对整张售后单。通过后优先由客户登记退回，销售可代办。' : '驳回后本次申请结束，请写明原因。'
+    case 'RETURN_SHIP': return mode.value === 'PICKUP'
+      ? '取货后请记录实际交接时间、地点和件数，无需运单号。登记后由仓库核收。'
+      : '客户已自行登记时无需代填。代办请向客户索取寄件面单或截图，填写寄回单号，勿填原发货单号。'
     case 'WAREHOUSE_CHECK':
       if (!canCheck.value) return '核收数量或进度异常，请关闭并刷新核对。'
       return detail.value?.type === 'EXCHANGE'
@@ -385,18 +387,26 @@ async function submit() {
               </label>
             </template>
             <template v-if="returning || shipping">
-              <label class="field wide">
-                <span>{{ shipping ? '补发方式' : '退回方式' }} <i>*</i> <small v-if="shipping">补发 {{ line?.received }} 件</small></span>
+              <div v-if="returning" class="wide">
+                <span>实际交接方式</span>
+                <div class="choices handover" role="group" aria-label="退回方式">
+                  <button type="button" :aria-pressed="mode === 'EXPRESS'" @click="mode = 'EXPRESS'">客户寄回</button>
+                  <button type="button" :aria-pressed="mode === 'PICKUP'" @click="mode = 'PICKUP'">取货交接</button>
+                </div>
+                <p class="guidance">{{ guidance }}</p>
+              </div>
+              <label v-else class="field wide">
+                <span>补发方式 <i>*</i> <small>补发 {{ line?.received }} 件</small></span>
                 <select v-model="mode">
                   <option value="EXPRESS">快递</option>
-                  <option v-if="returning" value="PICKUP">取货</option>
-                  <option v-else value="SELF">自送</option>
+                  <option value="SELF">自送</option>
                 </select>
               </label>
               <WaybillFields v-if="mode === 'EXPRESS'" :key="selectedId" v-model:carrier="carrier"
-                v-model:tracking-no="trackingNo" v-model:phone-tail="phoneTail" :optional="shipping" :disabled="busy" />
+                v-model:tracking-no="trackingNo" v-model:phone-tail="phoneTail" :number-label="returning ? '客户寄回运单号' : undefined"
+                :optional="shipping" :disabled="busy" />
             </template>
-            <p v-if="!applying" class="wide guidance" :class="{ caution: !approve || (checking && !canCheck) }">{{ guidance }}</p>
+            <p v-if="!applying && !returning" class="wide guidance" :class="{ caution: !approve || (checking && !canCheck) }">{{ guidance }}</p>
             <label v-if="action !== 'RESERVE' && action !== 'SETTLE'" class="field wide">
               <span>{{ noteLabel }} <i v-if="requiresNote">*</i><small>{{ remark.length }} / 500</small></span>
               <textarea v-model="remark" rows="3" maxlength="500" :required="requiresNote"
@@ -467,6 +477,7 @@ form, fieldset, .field, select, input, textarea { min-width: 0; max-width: 100%;
 .field small { font-size: 11px; font-weight: 400; }
 .field span small { float: right; }
 .choices { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+.handover { margin: 7px 0 10px; }
 .choices button, .reasons button { border: 1px solid var(--line); color: var(--text-2); background: var(--surface); }
 .choices button { height: 34px; border-radius: 9px; font-weight: 600; }
 .reasons { margin-top: -6px; }

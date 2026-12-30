@@ -13,6 +13,7 @@ const props = defineProps<{
   optional?: boolean
   maxLength?: number
   warehouse?: boolean
+  numberLabel?: string
 }>()
 const number = defineModel<string>('trackingNo', { required: true })
 const carrier = defineModel<string>('carrier', { required: true })
@@ -49,7 +50,7 @@ function choose(value?: string) {
 
 <template>
   <label class="field waybill-field">
-    <span>运单号 *</span>
+    <span>{{ numberLabel || '运单号' }} *</span>
     <input :value="number" required maxlength="64" pattern="\S+" title="运单号不能包含空格"
       placeholder="输入或粘贴运单号" :disabled="disabled" @input="editNumber" />
     <small v-if="suggestion && !manual" class="matched">已根据单号识别为{{ suggestion }}</small>
