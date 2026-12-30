@@ -84,6 +84,16 @@ test('同运单的不同批次展示各自的批次号、发货日期和商品�
   assert.equal(deskRow({ ...data, trackingNo: null, shippedOn: null }).title, 'FH10')
 })
 
+test('已验完不等于全部合格，有拒收时不得用成功状态，未验完仍列待验量', () => {
+  const result = (qualifiedQty, rejectedQty, pendingQty = 0) => deskRow({ ...batch, qualifiedQty, rejectedQty, pendingQty })
+  assert.equal(result(5, 0).status, '全部合格')
+  assert.equal(result(4, 1).status, '验完 · 有拒收')
+  assert.equal(result(4, 1).tone, 'warn')
+  assert.equal(result(0, 5).status, '全部拒收')
+  assert.equal(result(0, 5).tone, 'danger')
+  assert.equal(result(0, 2, 3).status, '待验 3 件')
+})
+
 test('跨菜单按目标 ID 和单号定位，运单或商品模糊匹配不得顶替目标', () => {
   const other = deskRow({ ...batch, deliveryId: '12', deliveryNo: 'FH109', trackingNo: 'FH10' })
   const row = deskRow(batch)

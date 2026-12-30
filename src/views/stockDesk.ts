@@ -16,6 +16,11 @@ export function listParams(view: PlanView, { keyword, warehouseId, filter, sourc
   return { ...base, status: filter }
 }
 
+export function inspectionResult(qualified: number, rejected: number) {
+  if (rejected > 0) return qualified > 0 ? { status: '验完 · 有拒收', tone: 'warn' } : { status: '全部拒收', tone: 'danger' }
+  return qualified > 0 ? { status: '全部合格', tone: 'success' } : { status: '已验完', tone: 'muted' }
+}
+
 export function deskRow(row: Plan | ArrivalBatch, warehouseId = '') {
   if ('deliveryId' in row) {
     return {
@@ -23,7 +28,8 @@ export function deskRow(row: Plan | ArrivalBatch, warehouseId = '') {
       subtitle: row.productName + (row.itemCount > 1 ? ' 等 ' + row.itemCount + ' 项' : '') + ' · ' + row.receivingWarehouseName,
       batchInfo: [row.trackingNo ? '批次 ' + row.deliveryNo : '', row.shippedOn ? row.shippedOn + ' 发出' : '']
         .filter(Boolean).join(' · '),
-      status: row.pendingQty ? '待验 ' + row.pendingQty + ' 件' : '已验完',
+      ...(row.pendingQty ? { status: '待验 ' + row.pendingQty + ' 件', tone: 'info' }
+        : inspectionResult(row.qualifiedQty, row.rejectedQty)),
     }
   }
   const perWarehouse = !!warehouseId && row.warehouseCount > 1
@@ -33,6 +39,7 @@ export function deskRow(row: Plan | ArrivalBatch, warehouseId = '') {
   return {
     id: row.id, number: row.planNo, planId: row.id, planNo: row.planNo, plan: row,
     status: perWarehouse && approved ? '整单' + status : status,
+    tone: status === '已到齐' || status === '缺口已补齐' ? 'success' : 'info',
     title: row.productName + (!perWarehouse && row.itemCount > 1 ? ' 等 ' + row.itemCount + ' 项' : ''),
     subtitle: (row.receivingWarehouseName || '未记录收货仓') +
       (!warehouseId && row.warehouseCount > 1 ? ' 等 ' + row.warehouseCount + ' 仓' : ''),

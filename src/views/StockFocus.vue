@@ -9,7 +9,7 @@ import StockReceiptHistory from './StockReceiptHistory.vue'
 import StockOrderSource from './StockOrderSource.vue'
 import StockApplicant from './StockApplicant.vue'
 import { statuses } from './stockPlan'
-import { canDispatch, canInspect, initialShipment, quantities, type DeskDetail } from './stockDesk'
+import { canDispatch, canInspect, initialShipment, inspectionResult, quantities, type DeskDetail } from './stockDesk'
 
 const { record, warehouseId, linked, keyword = '' } = defineProps<{
   record: DeskDetail
@@ -50,7 +50,8 @@ const metrics = [
 ]
 const focus = computed(() => {
   if (batch) {
-    if (!counts.pending) return ['本批已验完', counts.rejected ? '拒收件不入库，请采购核对可补发数量。' : '合格件已入库，无需手工入库。']
+    if (!counts.pending) return ['本批' + inspectionResult(counts.qualified, counts.rejected).status,
+      counts.rejected ? '拒收件不入库，请采购核对可补发数量。' : '合格件已入库，无需手工入库。']
     return ['本批待验 ' + counts.pending + ' 件', receipt
       ? '仓管清点实物后，只填写本次到仓的件数。' : '当前账号或收货仓暂不可办理，请联系有权限的仓管核对。']
   }
@@ -92,7 +93,10 @@ const focus = computed(() => {
     <StockOrderSource v-if="plan.sourceOrderNo" :plan="plan" :openable="canViewOrder" @open="emit('order')" />
     <p v-if="plan.sourceCancelled && approved" class="inline-note">原订单已撤销，已批准的计划仍可登记发货和验收。</p>
   </header>
-  <div class="next" :class="{ done: approved && !counts.pending && (batch || counts.qualified === counts.total) }">
+  <div class="next" :class="{
+    done: approved && !counts.pending && counts.qualified === counts.total,
+    refused: batch && !counts.pending && counts.rejected,
+  }">
     <div>
       <h2>{{ focus[0] }}</h2>
       <p>{{ focus[1] }}</p>
@@ -204,6 +208,8 @@ section, p, .meta, small { font-size: 13px; color: var(--text-2); line-height: 1
 .meta, small { margin-top: 7px; }
 .next { background: var(--brand-soft); padding: 20px; border-radius: 13px; display: flex; align-items: center; gap: 12px; }
 .next.done { background: var(--success-soft); }
+.next.refused { background: var(--warn-soft); }
+.next.refused svg { color: var(--warn); }
 .next > div { flex: 1; min-width: 0; display: grid; justify-items: start; gap: 9px; }
 .next > svg { color: var(--brand); width: min(24%, 146px); }
 .next.done svg { color: var(--success); }

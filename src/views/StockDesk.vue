@@ -178,7 +178,7 @@ onMounted(() => {
           :disabled="busy || changed" @click="choose(row)">
           <span class="record-head">
             <b>{{ row.title }}</b>
-            <span class="chip" :class="['已到齐', '已验完'].includes(row.status) ? 'chip-success' : 'chip-info'">{{ row.status }}</span>
+            <span class="chip" :class="'chip-' + row.tone">{{ row.status }}</span>
           </span>
           <span v-if="row.plan && row.plan.status !== 'DRAFT'" class="origin-tags">
             <span v-if="row.plan.sourceOrderNo" class="chip"
