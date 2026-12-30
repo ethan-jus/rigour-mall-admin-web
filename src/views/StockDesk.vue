@@ -2,11 +2,12 @@
 import { computed, onMounted, reactive, ref, shallowRef } from 'vue'
 import { getPlan, listArrivalBatches, listPlans, type PlanDetail, type PlanItem, type PlanView } from '../api/stockPlans'
 import { listWarehouseOptions, type WarehouseOption } from '../api/supply'
-import { can, linkFor } from '../router'
+import { can, hasGlobalPermission, linkFor } from '../router'
 import { useTask } from '../task'
 import PageTitle from '../components/PageTitle.vue'
 import Pager from '../components/Pager.vue'
 import StockApplicant from './StockApplicant.vue'
+import StockOrder from './StockOrder.vue'
 import StockBatchForm from './StockBatchForm.vue'
 import StockPlanDetail from './StockPlanDetail.vue'
 import StockPlanEditor from './StockPlanEditor.vue'
@@ -33,6 +34,8 @@ const selected = ref('')
 const detail = shallowRef<DeskDetail>()
 const editor = shallowRef<PlanDetail | 'new'>()
 const reviewing = ref(false)
+const canViewOrder = computed(() => hasGlobalPermission('orders'))
+const showOrder = ref(false)
 const operation = shallowRef<{ ship: PlanItem } | { receive: BatchDetails }>()
 const feedback = ref('')
 const target = shallowRef(initial)
@@ -48,6 +51,7 @@ const changed = computed(() => applied.value && (query.keyword !== applied.value
   query.warehouseId !== applied.value.warehouseId || query.filter !== applied.value.filter))
 
 async function select(row: DeskRow) {
+  showOrder.value = false
   selected.value = row.id
   detail.value = undefined
   const record = await getPlan(view, row.planId)
@@ -92,6 +96,7 @@ function choose(row: DeskRow) {
   void run(() => select(row))
 }
 function closeForms() {
+  showOrder.value = false
   operation.value = undefined
   reviewing.value = false
   editor.value = undefined
@@ -197,6 +202,7 @@ onMounted(() => {
       <p v-else-if="changed" class="empty-state">请先查询，确认本次要办理的收货仓和单据。</p>
       <p v-else-if="error" class="empty-state">{{ error }} <button class="link-btn" @click="refresh()">重新加载</button></p>
       <StockFocus v-else-if="detail" :key="selected" :record="detail" :warehouse-id="applied?.warehouseId" :keyword="applied?.keyword"
+        :can-view-order="canViewOrder" @order="showOrder = true"
         :linked="!!linkFor(arrivals ? 'stockPlans' : 'arrivals')" @dispatch="dispatch" @inspect="inspect"
         @edit="editor = detail.detail" @review="reviewing = true" @jump="(id, keyword) => emit('jump', id, keyword, query.warehouseId)" />
       <p v-else-if="target" class="empty-state">当前页没有找到关联单据 {{ target.keyword }}，请翻页或重新查询后核对。</p>
@@ -208,7 +214,10 @@ onMounted(() => {
   <StockPlanEditor v-if="editor" :original="editor === 'new' ? undefined : editor"
     @close="closeForms" @saved="completed" @invalidate="invalidate" />
   <StockPlanDetail v-if="reviewing && detail" :detail="detail.detail" mode="review" :arrivals="false"
+    :can-view-order="canViewOrder" @order="showOrder = true" @cancel-order="showOrder = false"
     @close="closeForms" @saved="completed" @invalidate="invalidate" />
+  <StockOrder v-if="showOrder && detail?.detail.plan.sourceOrderNo" :order-no="detail.detail.plan.sourceOrderNo"
+    :source="detail.detail.plan" @close="showOrder = false" />
 </template>
 
 <style scoped>

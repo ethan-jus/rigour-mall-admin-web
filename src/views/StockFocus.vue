@@ -16,12 +16,14 @@ const { record, warehouseId, linked, keyword = '' } = defineProps<{
   warehouseId?: string
   keyword?: string
   linked: boolean
+  canViewOrder?: boolean
 }>()
 const emit = defineEmits<{
   dispatch: [item: PlanItem]
   inspect: []
   edit: []
   review: []
+  order: []
   jump: [id: string, keyword: string]
 }>()
 const { items, detail, batch } = record
@@ -87,7 +89,7 @@ const focus = computed(() => {
         <StockApplicant :plan="plan" />
       </template>
     </div>
-    <StockOrderSource v-if="plan.sourceOrderNo" :plan="plan" />
+    <StockOrderSource v-if="plan.sourceOrderNo" :plan="plan" :openable="canViewOrder" @open="emit('order')" />
     <p v-if="plan.sourceCancelled && approved" class="inline-note">原订单已撤销，已批准的计划仍可登记发货和验收。</p>
   </header>
   <div class="next" :class="{ done: approved && !counts.pending && (batch || counts.qualified === counts.total) }">

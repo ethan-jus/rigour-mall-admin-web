@@ -4,9 +4,9 @@ import { loadOrderLabels, type OrderLabels } from '../api/orderDisplay'
 import EditorDialog from '../components/EditorDialog.vue'
 import { hasGlobalPermission } from '../router'
 import OrderDetailDialog from './OrderDetailDialog.vue'
-import { useLinkedDetail } from './urgentPlan'
+import { useLinkedDetail, type OrderSource } from './urgentPlan'
 
-const props = defineProps<{ orderNo: string }>()
+const props = defineProps<{ orderNo: string; source?: OrderSource }>()
 const emit = defineEmits<{ close: [] }>()
 const allowed = computed(() => hasGlobalPermission('orders') && !!props.orderNo.trim())
 const loading = ref(false)
@@ -34,7 +34,8 @@ watch([() => props.orderNo, allowed], load, { immediate: true })
 </script>
 
 <template>
-  <OrderDetailDialog v-if="allowed && labels" :key="orderNo" supply readonly :order-no="orderNo" :labels="labels" @close="dismiss" />
+  <OrderDetailDialog v-if="allowed && labels" :key="orderNo" supply readonly :order-no="orderNo"
+    :source="source" :labels="labels" @close="dismiss" />
   <EditorDialog v-else-if="allowed" class="supply-dialog" :title="'订单详情（只读） · ' + orderNo" @close="dismiss">
     <p role="status">{{ loading ? '正在加载订单信息…' : '订单信息加载失败，请重试。' }}</p>
     <div class="form-actions">

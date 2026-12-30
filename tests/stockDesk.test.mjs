@@ -151,4 +151,13 @@ test('新版提供批次直接验收入口，仅查看时保留记录，实到�
   assert.match(form, /本次合格 0 件，拒收 0 件，余下待验 20 件/)
   record.detail.plan.actions = []
   assert.doesNotMatch(await render(), />到货验收</)
+  const source = sample()
+  source.plan = { ...plan, sourceOrderNo: 'DD123', sourceItemKind: 'GIFT', sourceLineId: '82' }
+  for (const mode of ['arrivals', 'stock-plans']) {
+    const selected = deskDetail(mode, deskRow(mode === 'arrivals' ? batch : plan), source, 'B')
+    const renderOrder = canViewOrder => renderToString(createSSRApp(Focus, { record: selected, linked: true, canViewOrder }))
+    assert.match(await renderOrder(true), /DD123 ↗/)
+    assert.doesNotMatch(await renderOrder(false), /DD123 ↗/)
+    assert.match(await renderOrder(false), /订单加急 · 赠品/)
+  }
 })
