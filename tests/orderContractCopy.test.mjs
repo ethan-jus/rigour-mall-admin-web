@@ -113,7 +113,10 @@ test('模板参考按本单已授权信息单次展开，不补当前配置、�
   const variables = ['订单编号', '账期天数', '商品明细', '商品数量', '品类', '订单金额', '应付金额', '已收金额', '未付金额',
     '俱乐部名称', '联系电话', '账期额度', '提醒天数']
   const raw = variables.map(v => '{{' + v + '}}').join('|')
-  const context = { orderNo: 'DD1', archive: { orderNo: 'DD1', amount: 30 }, detail }
+  const context = { orderNo: 'DD1', archive: { orderNo: 'DD1', amount: 30 }, detail, remindDays: 3 }
+  for (const remindDays of [0, 3]) {
+    assert.equal(previewText('提前{{提醒天数}}天', variables, { remindDays }), '提前' + remindDays + '天')
+  }
   assert.equal(previewText(raw, variables, context),
     'DD1|15|球桌 × 2|2|器材|¥32.00|¥30.00|¥0.00|¥30.00|甲{{订单编号}}|138****1111|【账期额度暂无可用信息】|【提醒天数暂无可用信息】')
   assert.doesNotMatch(previewText(raw, variables, { ...context, orderNo: 'DD2' }), /球桌|甲|¥|138|DD1/)

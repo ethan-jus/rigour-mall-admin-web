@@ -12,7 +12,7 @@ import EditorDialog from '../components/EditorDialog.vue'
 import { hasGlobalPermission as can } from '../router'
 import { useTask } from '../task'
 
-const props = defineProps<{ labels: OrderLabels; terms?: TermOption[] }>()
+const props = defineProps<{ labels: OrderLabels; terms?: TermOption[]; remindDays?: number }>()
 const emit = defineEmits<{ changed: [] }>()
 const { busy: loading, error, run: read } = useTask()
 const { busy: writing, run } = useTask()
@@ -61,7 +61,7 @@ const sellerName = computed({
 })
 const sellerValid = computed(() => !!sellerName.value.trim() && sellerName.value.length <= 200
   && !/[\p{Cc}\p{Cf}\u2028\u2029]/u.test(sellerName.value))
-const previewBody = computed(() => previewText(content.value, current.value?.variables, { days: term.value?.days }))
+const previewBody = computed(() => previewText(content.value, current.value?.variables, { days: term.value?.days, remindDays: props.remindDays }))
 const sealUrl = computed(() => draft.value?.file === undefined ? edition.value?.sealUrl : draft.value.localUrl)
 const hasSeal = computed(() => draft.value?.file === undefined ? !!edition.value?.sealFileKey : !!draft.value.file)
 const editable = computed(() => can('orders.contractTemplates') && current.value && !current.value.readOnly && !stale.value)
@@ -279,7 +279,7 @@ defineExpose({ templates: verifiedTemplates, confirmTemplate, publishTemplate, c
             <small v-if="editable">正文按纯文本保存，右侧实时预览。HTML 标签按原文展示。</small>
             <details v-if="editable && current.variables.length">
               <summary>可用合同变量</summary>
-              <button v-for="variable in current.variables.filter(v => !['签署时间','签收时间','自动签收小时'].includes(v))" :key="variable" class="btn btn-sm" type="button" :disabled="busy" @click="insertVariable(variable)">{{ variable }}</button>
+              <button v-for="variable in current.variables.filter(v => !['签署时间','签收时间','自动签收小时','账期额度','合同额度','已用金额','归属部门'].includes(v))" :key="variable" class="btn btn-sm" type="button" :disabled="busy" @click="insertVariable(variable)">{{ variable }}</button>
             </details>
           </div>
           <section class="seal">
