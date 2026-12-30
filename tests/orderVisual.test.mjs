@@ -157,7 +157,11 @@ test('原型8当前商城规则只有基础现金折扣和到期提醒，预览�
   assert.deepEqual([...card.matchAll(/<label[^>]*>([^<]*)<\/label>/g)].map(m => m[1]), ['基础现金折扣（折）', '到期提醒（天）'])
   assert.match(card, /id="ptCashDiscount"[^>]*min="1" max="10" step="0.1"[^>]*value="10"/)
   assert.match(card, /id="ptRemindDays"[^>]*min="0" max="30" step="1"[^>]*value="0"/)
-  assert.match(card, /0表示不提前提醒/)
+  assert.match(card, /0 天不提醒，仍显示到期日和逾期状态/)
+  assert.doesNotMatch(card, /到期当天各提醒|0表示不提前提醒/)
+  rules.remindDays = 3
+  assert.match(await render(), /提前 3 天和到期当天各提醒一次，逾期后每 3 天提醒一次/)
+  rules.remindDays = 0
   assert.doesNotMatch(card, /<button/)
   assert.doesNotMatch(html, /补充设置/)
   assert.equal(card.match(/<input\b/g).length, 2)

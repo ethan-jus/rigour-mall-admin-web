@@ -241,8 +241,13 @@ function listDiscount(order: OrderSummary) {
 function dueBadge(remaining: number, remindDays?: number) {
   const due = labels.value.creditDueStatus
   if (remaining < 0) return { label: statusText(due, 'OVERDUE'), color: '#C0392B' }
-  if (remaining === 0) return { label: '到期提醒', color: '#E8664C' }
-  if (remindDays == null || !Number.isInteger(remindDays) || remindDays < 0 || remindDays > 30) return null
+  const configured = remindDays != null && Number.isInteger(remindDays) && remindDays >= 0 && remindDays <= 30
+  if (remaining === 0) {
+    return configured && remindDays > 0
+      ? { label: '到期提醒', color: '#E8664C', today: '今日到期' }
+      : { label: '今日到期', color: '#2F80ED' }
+  }
+  if (!configured) return null
   if (remaining <= remindDays) return { label: '到期提醒', color: '#E9B23C' }
   return { label: statusText(due, 'NOT_DUE'), color: '#2F80ED' }
 }
@@ -269,7 +274,7 @@ function creditWarning(order: OrderSummary) {
     note: control ? `内部风控 · ${statusText(dueStatus, stage)}（${metricDays}天）` : undefined,
     overdueDays: stage === 'LEGAL_REVIEW' ? -remaining : undefined,
     color: badge.color,
-    days: remaining < 0 ? `逾期 ${Math.abs(remaining)} 天` : remaining === 0 ? '今日到期' : `剩 ${remaining} 天`,
+    days: remaining < 0 ? `逾期 ${Math.abs(remaining)} 天` : remaining === 0 ? badge.today : `剩 ${remaining} 天`,
   }
 }
 
