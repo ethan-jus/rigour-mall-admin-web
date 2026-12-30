@@ -209,6 +209,7 @@ onMounted(() => {
           </span>
           <small>{{ row.subtitle }}<template v-if="row.amounts"> · {{ row.amounts }}</template></small>
           <small v-if="row.plan?.sourceOrderNo">原单 {{ row.plan.sourceOrderNo }}</small>
+          <small v-if="row.plan">{{ row.submitted }}</small>
           <small v-if="row.plan">计划 {{ row.planNo }}</small>
           <small v-else-if="row.batchInfo">{{ row.batchInfo }}</small>
         </button>

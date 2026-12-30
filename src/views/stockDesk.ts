@@ -1,5 +1,5 @@
 import type { ArrivalBatch, Plan, PlanDetail, PlanItem, PlanView } from '../api/stockPlans.ts'
-import { batchDetails, limitHandling, progress, statuses } from './stockPlan.ts'
+import { batchDetails, limitHandling, progress, statuses, timestamp } from './stockPlan.ts'
 
 export interface DeskQuery {
   keyword: string
@@ -21,6 +21,11 @@ export function inspectionResult(qualified: number, rejected: number) {
   return qualified > 0 ? { status: '全部合格', tone: 'success' } : { status: '已验完', tone: 'muted' }
 }
 
+export function submissionLabel(plan: Plan) {
+  if (plan.status === 'DRAFT') return '尚未提报'
+  return plan.submittedAt ? '提报时间 ' + timestamp(plan.submittedAt) : '提报时间未记录'
+}
+
 export function deskRow(row: Plan | ArrivalBatch, warehouseId = '') {
   if ('deliveryId' in row) {
     return {
@@ -38,6 +43,7 @@ export function deskRow(row: Plan | ArrivalBatch, warehouseId = '') {
     : approved ? progress[row.progress] : statuses[row.status]
   return {
     id: row.id, number: row.planNo, planId: row.id, planNo: row.planNo, plan: row,
+    submitted: submissionLabel(row),
     status: perWarehouse && approved ? '整单' + status : status,
     tone: status === '已到齐' || status === '缺口已补齐' ? 'success' : 'info',
     title: row.productName + (!perWarehouse && row.itemCount > 1 ? ' 等 ' + row.itemCount + ' 项' : ''),

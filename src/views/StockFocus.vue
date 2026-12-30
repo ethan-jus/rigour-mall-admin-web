@@ -9,7 +9,9 @@ import StockReceiptHistory from './StockReceiptHistory.vue'
 import StockOrderSource from './StockOrderSource.vue'
 import StockApplicant from './StockApplicant.vue'
 import { statuses } from './stockPlan'
-import { canDispatch, canInspect, initialShipment, inspectionResult, planBatches, quantities, type DeskDetail } from './stockDesk'
+import {
+  canDispatch, canInspect, initialShipment, inspectionResult, planBatches, quantities, submissionLabel, type DeskDetail,
+} from './stockDesk'
 
 const { record, warehouseId, linked, keyword = '' } = defineProps<{
   record: DeskDetail
@@ -91,6 +93,7 @@ const focus = computed(() => {
       <template v-else>
         <span>{{ plan.planNo }}</span><span>{{ warehouses.join('、') }}</span>
         <StockApplicant :plan="plan" />
+        <span>{{ submissionLabel(plan) }}</span>
       </template>
     </div>
     <StockOrderSource v-if="plan.sourceOrderNo" :plan="plan" :openable="canViewOrder" @open="emit('order')" />

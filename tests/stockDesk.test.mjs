@@ -22,7 +22,7 @@ function sample() {
       { id: '2', productName: '巧粉', receivingWarehouseId: 'B', receivingWarehouseName: '乙仓', actions,
         approvedQty: 100, qualifiedQty: 38, pendingQty: 20, remainingQty: 42, rejectedQty: 2 },
     ],
-    deliveries: [{ id: '999', trackingNo: 'T20' }, { id: batch.deliveryId, trackingNo: 'T10', deliveryNo: 'FH10' }],
+    deliveries: [{ id: '999', trackingNo: 'T20', deliveryNo: 'FH20' }, { id: batch.deliveryId, trackingNo: 'T10', deliveryNo: 'FH10' }],
     deliveryItems: [
       { id: '3', planItemId: '1', deliveryId: '999', shippedQty: 24, pendingQty: 0, qualifiedQty: 24, rejectedQty: 0 },
       { id: '4', planItemId: '2', deliveryId: batch.deliveryId, shippedQty: 60, pendingQty: 20, qualifiedQty: 38, rejectedQty: 2 },
@@ -73,6 +73,28 @@ test('计划按来源与可发条件共同筛选，保留加急原单，单仓�
   assert.equal(deskRow(urgent).amounts, '待验 3 件 · 可发 2 件')
   assert.equal(deskRow({ ...urgent, warehouseCount: 2 }, 'A').amounts, '')
   assert.equal(deskRow({ ...urgent, sourceCancelled: true }).plan.sourceCancelled, true)
+})
+
+test('计划清单与详情展示北京时间的提报时间，区分草稿和缺失时间的历史记录', async t => {
+  const vite = await createServer({ server: { middlewareMode: true, hmr: false, ws: false, watch: null },
+    optimizeDeps: { noDiscovery: true } })
+  t.after(() => vite.close())
+  const { default: Focus } = await vite.ssrLoadModule('/src/views/StockFocus.vue')
+  const submittedAt = '2026-12-29T16:08:35Z'
+  for (const [fields, expected] of [
+    [{ submittedAt, applicantId: '7', revision: 2 }, '提报时间 2026-12-30 00:08:35'],
+    [{ submittedAt, sourceOrderNo: 'DD10', applicantId: null }, '提报时间 2026-12-30 00:08:35'],
+    [{ submittedAt: null, status: 'DRAFT' }, '尚未提报'],
+    [{ submittedAt: null }, '提报时间未记录'],
+  ]) {
+    const source = sample()
+    source.plan = { ...plan, ...fields }
+    const row = deskRow(source.plan)
+    assert.equal(row.submitted, expected)
+    const record = deskDetail('stock-plans', row, source, '')
+    const html = await renderToString(createSSRApp(Focus, { record, linked: false }))
+    assert.ok(html.includes(expected))
+  }
 })
 
 test('同运单的不同批次展示各自的批次号、发货日期和商品项数', () => {
