@@ -9,11 +9,12 @@ import StockReceiptHistory from './StockReceiptHistory.vue'
 import StockOrderSource from './StockOrderSource.vue'
 import StockApplicant from './StockApplicant.vue'
 import { statuses } from './stockPlan'
-import { canDispatch, canInspect, quantities, type DeskDetail } from './stockDesk'
+import { canDispatch, canInspect, initialShipment, quantities, type DeskDetail } from './stockDesk'
 
-const { record, warehouseId, linked } = defineProps<{
+const { record, warehouseId, linked, keyword = '' } = defineProps<{
   record: DeskDetail
   warehouseId?: string
+  keyword?: string
   linked: boolean
 }>()
 const emit = defineEmits<{
@@ -29,7 +30,8 @@ const delivery = batch?.batch
 const approved = plan.status === 'APPROVED'
 const counts = quantities(record)
 const allowed = items.filter(item => canDispatch(plan, item))
-const firstId = ref(allowed[0]?.id)
+const initial = initialShipment(items, allowed, keyword)
+const firstId = ref(initial?.id ?? '')
 const start = computed(() => allowed.find(i => i.id === firstId.value))
 const receipt = canInspect(record)
 const shipping = allowed.reduce((sum, row) => sum + row.remainingQty, 0)
@@ -66,7 +68,8 @@ const focus = computed(() => {
 <template>
   <header>
     <div class="row">
-      <h2>{{ delivery ? delivery.trackingNo || delivery.deliveryNo : items[0].productName + (items.length > 1 ? '等商品' : '') }}</h2>
+      <h2 v-if="delivery">{{ delivery.trackingNo || delivery.deliveryNo }}</h2>
+      <h2 v-else>{{ items.length === 1 ? items[0].productName : '备货计划 · ' + items.length + ' 项商品' }}</h2>
       <span class="chip chip-info">{{ delivery ? delivery.carrierName || '未记录承运商' : statuses[plan.status] }}</span>
       <TrackingButton v-if="delivery?.trackingNo" kind="PURCHASE" :no="delivery.deliveryNo" :plan-id="plan.id"
         :tracking-no="delivery.trackingNo" :carrier="delivery.carrierName" arrivals />
@@ -81,7 +84,7 @@ const focus = computed(() => {
       </template>
       <template v-else>
         <span>{{ plan.planNo }}</span><span>{{ warehouses.join('、') }}</span>
-        <span>{{ items.length }} 项商品</span><StockApplicant :plan="plan" />
+        <StockApplicant :plan="plan" />
       </template>
     </div>
     <StockOrderSource v-if="plan.sourceOrderNo" :plan="plan" />
@@ -96,16 +99,17 @@ const focus = computed(() => {
           {{ batch.history.length ? '继续验收' : '到货验收' }}
         </button>
       </template>
-      <template v-else-if="start">
-        <label v-if="allowed.length > 1" class="field">
+      <template v-else-if="allowed.length">
+        <label v-if="allowed.length > 1 || !initial" class="field">
           <span>先选择本次发货商品，同仓同品类可一起登记</span>
           <select v-model="firstId" aria-label="本次发货商品">
+            <option disabled value="">请选择本次实际发货的商品</option>
             <option v-for="item in allowed" :key="item.id" :value="item.id">
               {{ item.receivingWarehouseName }} · {{ item.productName }} {{ item.specSummary }} · {{ item.skuCode }} · 可发 {{ item.remainingQty }} 件
             </option>
           </select>
         </label>
-        <button class="btn btn-primary" @click="emit('dispatch', start)">登记供应商发货</button>
+        <button class="btn btn-primary" :disabled="!start" @click="start && emit('dispatch', start)">登记供应商发货</button>
       </template>
       <button v-else-if="plan.actions.includes('stockPlans.review')" class="btn btn-primary" @click="emit('review')">审批备货计划</button>
       <button v-else-if="plan.actions.includes('stockPlans.submit')" class="btn btn-primary" @click="emit('edit')">

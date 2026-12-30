@@ -168,7 +168,7 @@ onMounted(() => {
       <p v-if="busy" class="empty-state">正在读取{{ arrivals ? '到货批次' : '备货计划' }}…</p>
       <p v-else-if="changed" class="empty-state">请先查询，确认本次要办理的收货仓和单据。</p>
       <p v-else-if="error" class="empty-state">{{ error }} <button class="link-btn" @click="refresh()">重新加载</button></p>
-      <StockFocus v-else-if="detail" :key="selected" :record="detail" :warehouse-id="applied?.warehouseId"
+      <StockFocus v-else-if="detail" :key="selected" :record="detail" :warehouse-id="applied?.warehouseId" :keyword="applied?.keyword"
         :linked="!!linkFor(arrivals ? 'stockPlans' : 'arrivals')" @dispatch="dispatch" @inspect="inspect"
         @edit="editor = detail.detail" @review="reviewing = true" @jump="(id, keyword) => emit('jump', id, keyword, query.warehouseId)" />
       <p v-else-if="target" class="empty-state">当前页没有找到关联单据 {{ target.keyword }}，请翻页或重新查询后核对。</p>

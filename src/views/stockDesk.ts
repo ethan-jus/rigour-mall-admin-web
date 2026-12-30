@@ -60,6 +60,15 @@ export function deskDetail(view: PlanView, row: DeskRow, source: PlanDetail, war
 
 export type DeskDetail = ReturnType<typeof deskDetail>
 
+// 关键词也可能命中计划号或运单号。多商品时无法唯一定位，就由采购明确选择。
+export function initialShipment(items: PlanItem[], allowed: PlanItem[], keyword: string) {
+  const term = keyword.trim().toLowerCase()
+  if (!term || items.length === 1) return allowed.length === 1 ? allowed[0] : undefined
+  const matches = items.filter(item =>
+    [item.productName, item.productCode, item.skuCode, item.categoryName].some(field => field?.toLowerCase().includes(term)))
+  return matches.length === 1 && allowed.includes(matches[0]) ? matches[0] : undefined
+}
+
 export function canDispatch(plan: Plan, item: PlanItem) {
   return plan.status === 'APPROVED' && item.remainingQty > 0 &&
     ['stockPlans.purchase', 'arrivals.ship'].every(code => plan.actions.includes(code) && item.actions.includes(code))

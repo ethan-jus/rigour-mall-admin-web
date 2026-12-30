@@ -5,7 +5,7 @@ import { renderToString } from 'vue/server-renderer'
 import { createServer } from 'vite'
 import { listArrivalBatches } from '../src/api/stockPlans.ts'
 import { countedReceipt, receiptLines, receiptRows, receiptSummary } from '../src/views/stockPlan.ts'
-import { canDispatch, canInspect, deskDetail, deskRow, linkedRow, listParams, quantities } from '../src/views/stockDesk.ts'
+import { canDispatch, canInspect, deskDetail, deskRow, initialShipment, linkedRow, listParams, quantities } from '../src/views/stockDesk.ts'
 
 const actions = ['stockPlans.purchase', 'arrivals.ship', 'arrivals.receive', 'arrivals']
 const plan = {
@@ -45,6 +45,20 @@ test('按运单查询独立批次分页，计划筛选不向批次接口混入�
   assert.equal(deskRow(result.items[0]).id, batch.deliveryId)
   assert.equal(listParams('stock-plans', { ...query, filter: 'SHIP' }).remainingOnly, 'true')
   assert.equal(listParams('stock-plans', { ...query, filter: 'RECEIVE' }).pendingOnly, 'true')
+})
+
+test('采购优先定位唯一命中的可发商品，歧义、多条未命中和不可发的命中行不代选其他商品', () => {
+  const a = { productName: '球杆', productCode: 'SP1', skuCode: 'A01', categoryName: '球具' }
+  const b = { productName: '球刷', productCode: 'SP2', skuCode: 'B02', categoryName: '球具' }
+  const c = { productName: '球盒', productCode: 'SP3', skuCode: 'C03', categoryName: '球具' }
+  for (const keyword of ['球刷', 'sp2', 'B02']) {
+    assert.equal(initialShipment([a, b], [a, b], keyword), b)
+  }
+  assert.equal(initialShipment([a, b], [a], 'B02'), undefined)
+  assert.equal(initialShipment([a, b, c], [a, b], '球'), undefined)
+  assert.equal(initialShipment([a, b], [a, b], 'BH123'), undefined)
+  assert.equal(initialShipment([a, b], [b], ''), b)
+  assert.equal(initialShipment([a, b], [], 'B02'), undefined)
 })
 
 test('跨菜单按目标 ID 和单号定位，运单或商品模糊匹配不得顶替目标', () => {
