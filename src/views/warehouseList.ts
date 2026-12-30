@@ -1,6 +1,6 @@
 import { computed, reactive, ref, shallowReactive, watch, type Ref } from 'vue'
 import {
-  inventoryRows, pendingLines, stockTime, visibleStock, type Balance, type Entry, type Inventory,
+  inventoryRows, needsVerification, pendingLines, stockTime, visibleStock, type Balance, type Entry, type Inventory,
 } from '../api/inventory.ts'
 import { saleStage } from '../api/afterSale.ts'
 
@@ -131,6 +131,7 @@ export function useWarehouseList(data: Ref<Inventory>, warehouseId: Ref<string>)
     }
     return byTab.value.get(tab.value) ?? []
   })
+  const verificationCount = computed(() => stock.value.filter(row => row.activity && needsVerification(row.activity)).length)
   const total = computed(() => {
     switch (view.value) {
       case '库存明细': return inboundTab.value ? incoming.value.length : stock.value.length
@@ -230,7 +231,7 @@ export function useWarehouseList(data: Ref<Inventory>, warehouseId: Ref<string>)
     restore(saved.current)
   }
   return {
-    snapshot, resume, rows,
+    snapshot, resume, rows, verificationCount,
     view, tab, filters, page, size, selected, previous, skus, sku, balances, entries, ledgerQuery, transfers,
     released, relatedTask, pendingRows, incoming, count, inboundTab, stock, total, offset, current, reset, go, back, switchView, clampPage,
   }

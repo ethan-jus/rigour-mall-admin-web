@@ -163,6 +163,7 @@ function submit(task: FulfillmentTask, draft?: ReturnType<typeof acceptanceDraft
 <template>
   <EditorDialog v-if="precise && !selected" size="sm" title="本仓任务" @close="!busy && emit('close')">
     <p v-if="busy" role="status">正在查询 {{ initial.taskNo || initial.shipmentNo }}…</p>
+    <p v-else-if="data && initial.shipmentNo">本仓没有与配送批次 {{ initial.shipmentNo }} 匹配的有效履约任务。请核对原订单及回单，勿重复登记。</p>
     <p v-else-if="data">未找到 {{ initial.taskNo || initial.shipmentNo }} 对应的本仓任务，请刷新或核对原订单。</p>
     <p v-else>任务查询失败，请重试。</p>
     <template #footer>
