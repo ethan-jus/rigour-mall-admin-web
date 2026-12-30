@@ -64,7 +64,10 @@ test('切仓失败后刷新重试所选仓、来源和关键词，不得回到�
   assert.deepEqual(requests[3], { page: '1', size: '10' })
 })
 
-test('验完一批后保留结果，明确选择才打开下一批，分次验收仍定位原批次', async t => {
+test('验完一批后保留结果，明确选择才打开下一批，分次验收仍定位原批次', t => checkReceipt(t, false))
+test('验收发生版本冲突后只重读原批次，其他人已验完时不自动切换到另一批', t => checkReceipt(t, true))
+
+async function checkReceipt(t, conflict) {
   const actions = ['arrivals', 'arrivals.receive']
   const plan = { id: '10', planNo: 'BH10', status: 'APPROVED', actions }
   const batches = ['1', '2'].map(id => ({
@@ -84,14 +87,17 @@ test('验完一批后保留结果，明确选择才打开下一批，分次验�
   await setImmediate()
   assert.equal(state.selected, '1')
   state.inspect()
-  state.completed('FH1 部分验收')
+  if (conflict) state.invalidate('FH1 版本冲突')
+  else state.completed('FH1 部分验收')
   await setImmediate()
   assert.equal(state.detail.batch.batch.deliveryNo, 'FH1')
   state.inspect()
   pending = [batches[1]]
-  state.completed('FH1 已验完')
+  const result = conflict ? 'FH1 版本冲突' : 'FH1 已验完'
+  if (conflict) state.invalidate(result)
+  else state.completed(result)
   await setImmediate()
-  assert.equal(state.feedback, 'FH1 已验完')
+  assert.equal(state.feedback, result)
   assert.equal(state.detail, undefined)
   assert.equal(state.selected, '')
   assert.equal(state.rows.length, 1)
@@ -107,4 +113,4 @@ test('验完一批后保留结果，明确选择才打开下一批，分次验�
   await setImmediate()
   assert.equal(state.detail, undefined)
   assert.equal(state.rows.length, 0)
-})
+}

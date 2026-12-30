@@ -109,17 +109,16 @@ function closeForms() {
   editor.value = undefined
 }
 function completed(message: string) {
-  const created = editor.value === 'new'
+  reloadAfterAction(message, editor.value === 'new')
+}
+function invalidate(message: string) {
+  reloadAfterAction(message, false)
+}
+function reloadAfterAction(message: string, created: boolean) {
   receivedBatch.value = operation.value && 'receive' in operation.value ? operation.value.receive.batch.id : ''
   closeForms()
   feedback.value = message
   void run(() => load({ ...applied.value! }, created ? 1 : page.value, created ? '' : selected.value))
-}
-function invalidate(message: string) {
-  receivedBatch.value = ''
-  closeForms()
-  feedback.value = message
-  void run(() => load({ ...applied.value! }, page.value, selected.value))
 }
 function dispatch(item: PlanItem) {
   const record = detail.value
