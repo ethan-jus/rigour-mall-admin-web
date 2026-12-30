@@ -156,6 +156,37 @@ test('新版按实到数减拒收，未到不入库。原版仍预填全部待�
   for (const n of [-1, 1.5, 61]) assert.throws(() => receiptLines([receive(n)], ''), /实际到货/)
 })
 
+test('计划可同时发货和验收，单批按权限直达，多批必须选择，混仓不得办理', async t => {
+  const vite = await createServer({ server: { middlewareMode: true, hmr: false, ws: false, watch: null },
+    optimizeDeps: { noDiscovery: true } })
+  t.after(() => vite.close())
+  const { default: Focus } = await vite.ssrLoadModule('/src/views/StockFocus.vue')
+  const source = sample()
+  const render = (linked = true, warehouse = 'B') => {
+    const record = deskDetail('stock-plans', deskRow(plan), source, warehouse)
+    return renderToString(createSSRApp(Focus, { record, linked }))
+  }
+  const both = await render()
+  assert.match(both, /登记供应商发货/)
+  assert.match(both, /等待仓库验收 · 20 件/)
+  assert.match(both, /前往验收/)
+  assert.doesNotMatch(await render(false), /前往验收|查看到货情况/)
+  assert.doesNotMatch(await render(true, 'A'), /前往验收|等待仓库验收/)
+  source.items[1].actions = ['arrivals']
+  assert.match(await render(), /查看到货情况/)
+  assert.doesNotMatch(await render(), /前往验收/)
+  source.items[1].actions = actions
+  source.deliveries.push({ ...source.deliveries[1], id: '8', deliveryNo: 'FH11' })
+  source.deliveryItems.push({ ...source.deliveryItems[1], id: '9', deliveryId: '8' })
+  source.items[1].pendingQty = 40
+  const multi = await render()
+  assert.match(multi, /选择待验批次/)
+  assert.match(multi, /FH11/)
+  assert.doesNotMatch(multi, /前往验收/)
+  source.deliveryItems[0].deliveryId = '8'
+  assert.doesNotMatch(await render(), /选择待验批次/)
+})
+
 test('新版提供批次直接验收入口，仅查看时保留记录，实到表单初始为零入库', async t => {
   const vite = await createServer({ server: { middlewareMode: true, hmr: false, ws: false, watch: null },
     optimizeDeps: { noDiscovery: true } })

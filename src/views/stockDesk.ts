@@ -94,6 +94,28 @@ export function canInspect({ detail, batch }: DeskDetail) {
     batch.lines.some(l => l.pendingQty > 0 && l.item?.actions.includes('arrivals.receive'))
 }
 
+// 按实际收货仓选出发货批次。历史混仓记录只提示核对，不给出整批办理入口。
+export function planBatches(record: DeskDetail) {
+  const { detail, items } = record
+  return detail.deliveries.flatMap(delivery => {
+    const batch = batchDetails(detail, delivery)
+    const visible = batch.lines.filter(line => line.item && items.includes(line.item))
+    if (!visible.length) return []
+    const warehouse = visible[0].item!
+    const consistent = batch.lines.every(line => line.item?.receivingWarehouseId === warehouse.receivingWarehouseId)
+    const trackable = consistent && detail.plan.actions.includes('arrivals') &&
+      visible.every(line => line.item?.actions.includes('arrivals'))
+    return [{
+      delivery,
+      batch: consistent ? batch : undefined,
+      warehouse: consistent ? warehouse.receivingWarehouseName : '收货仓待核对',
+      pending: visible.reduce((sum, line) => sum + line.pendingQty, 0),
+      trackable,
+      receivable: trackable && canInspect({ ...record, batch }),
+    }]
+  })
+}
+
 export function quantities({ items, batch }: DeskDetail) {
   const lines = batch?.lines ?? items
   return {

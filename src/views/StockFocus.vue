@@ -9,7 +9,7 @@ import StockReceiptHistory from './StockReceiptHistory.vue'
 import StockOrderSource from './StockOrderSource.vue'
 import StockApplicant from './StockApplicant.vue'
 import { statuses } from './stockPlan'
-import { canDispatch, canInspect, initialShipment, inspectionResult, quantities, type DeskDetail } from './stockDesk'
+import { canDispatch, canInspect, initialShipment, inspectionResult, planBatches, quantities, type DeskDetail } from './stockDesk'
 
 const { record, warehouseId, linked, keyword = '' } = defineProps<{
   record: DeskDetail
@@ -38,8 +38,12 @@ const start = computed(() => allowed.find(i => i.id === firstId.value))
 const receipt = canInspect(record)
 const shipping = allowed.reduce((sum, row) => sum + row.remainingQty, 0)
 const warehouses = [...new Set(items.map(i => i.receivingWarehouseName))]
-const deliveries = detail.deliveries.filter(d => detail.deliveryItems.some(l =>
-  d.id === l.deliveryId && items.some(item => item.id === l.planItemId)))
+const deliveries = batch ? [] : planBatches(record)
+const awaiting = !batch && approved && counts.pending > 0
+const pending = deliveries.filter(row => row.pending > 0)
+const targets = pending.filter(row => row.trackable)
+const selectedBatch = ref(targets.length === 1 ? targets[0].delivery.id : '')
+const target = computed(() => targets.find(row => row.delivery.id === selectedBatch.value))
 const sourceAllowed = plan.actions.includes('stockPlans.purchase') && batch?.lines.some(l =>
   l.item?.actions.includes('stockPlans.purchase'))
 const metrics = [
@@ -62,7 +66,6 @@ const focus = computed(() => {
   if (shipping) return ['还可登记发货 ' + shipping + ' 件', '采购拿到运单后，按供应商实发件数登记。' +
     (shipping < counts.remaining ? '仅限有发货权限的明细。' : '')]
   if (counts.remaining) return ['还有 ' + counts.remaining + ' 件可发', '当前账号或收货仓暂不可登记，请由有权限的采购跟进。']
-  if (counts.pending) return ['等待仓库验收', '已发待验 ' + counts.pending + ' 件。采购暂时无需操作。']
   if (counts.qualified === counts.total) return [warehouseId ? '本仓已到齐' : '可见商品已到齐', '合格件已入库。']
   return ['暂无可发商品', '请核对原订单缺口，其他入库也可能已补齐缺货。']
 })
@@ -96,8 +99,9 @@ const focus = computed(() => {
   <div class="next" :class="{
     done: approved && !counts.pending && counts.qualified === counts.total,
     refused: batch && !counts.pending && counts.rejected,
+    split: awaiting && counts.remaining,
   }">
-    <div>
+    <div v-if="!awaiting || counts.remaining">
       <h2>{{ focus[0] }}</h2>
       <p>{{ focus[1] }}</p>
       <template v-if="batch">
@@ -122,7 +126,34 @@ const focus = computed(() => {
         {{ plan.status === 'REJECTED' ? '修改重提' : '编辑申请' }}
       </button>
     </div>
-    <svg v-if="batch" viewBox="0 0 144 108" aria-hidden="true">
+    <div v-if="awaiting">
+      <h2>等待仓库验收 · {{ counts.pending }} 件</h2>
+      <p>
+        {{ pending.length === 1 ? pending[0].warehouse + ' · ' : '' }}{{ pending.length }} 个批次，含运输途中商品。实物到仓后由收货仓管验收。
+        <template v-if="!counts.remaining && plan.sourceOrderNo && !plan.sourceCancelled">当前无需追加发货。</template>
+      </p>
+      <template v-if="linked && targets.length">
+        <label v-if="targets.length > 1" class="field">
+          <span>选择待验批次（{{ targets.length }}）</span>
+          <select v-model="selectedBatch" aria-label="选择待验批次">
+            <option disabled value="">请按收货仓和运单选择</option>
+            <option v-for="row in targets" :key="row.delivery.id" :value="row.delivery.id">
+              {{ row.warehouse }} · {{ row.delivery.trackingNo }} · {{ row.delivery.deliveryNo }} · 待验 {{ row.pending }} 件
+            </option>
+          </select>
+        </label>
+        <div v-if="target" class="row">
+          <span v-if="pending.length > 1 && targets.length === 1">{{ target.warehouse }} · {{ target.delivery.deliveryNo }}</span>
+          <button class="btn btn-primary" @click="emit('jump', target.delivery.id, target.delivery.deliveryNo)">
+            {{ target.receivable ? '前往验收' : '查看到货情况' }} ↗
+          </button>
+          <TrackingButton v-if="target.delivery.trackingNo" :key="target.delivery.id" kind="PURCHASE" :no="target.delivery.deliveryNo"
+            :plan-id="plan.id" :tracking-no="target.delivery.trackingNo" :carrier="target.delivery.carrierName" />
+        </div>
+      </template>
+      <small v-else>请联系收货仓管在「到货情况」按运单核对。</small>
+    </div>
+    <svg v-else-if="batch" viewBox="0 0 144 108" aria-hidden="true">
       <path fill="currentColor" opacity=".18" d="m27 33 43-22 43 22v45l-43 22-43-22Z" />
       <path fill="currentColor" opacity=".35" d="m27 33 43 22v45L27 78Z" />
       <path stroke="currentColor" fill="none" stroke-width="2" d="m27 33 43-22 43 22v45l-43 22-43-22Z M27 33l43 22 43-22M70 55v45" />
@@ -170,14 +201,13 @@ const focus = computed(() => {
     <section v-if="deliveries.length">
       <h3>发货记录 · {{ deliveries.length }} 批</h3>
       <SupplyPages :rows="deliveries" v-slot="{ part }">
-        <div v-for="d in part" :key="d.id" class="line">
+        <div v-for="{ delivery: d, trackable, warehouse, pending: qty } in part" :key="d.id" class="line">
           <div class="row between">
             <b>{{ d.carrierName }} · {{ d.trackingNo || d.deliveryNo }}</b>
-            <button v-if="linked && plan.actions.includes('arrivals') && detail.deliveryItems.some(l =>
-              l.deliveryId === d.id && items.some(i => i.id === l.planItemId && i.actions.includes('arrivals')))"
+            <button v-if="linked && trackable"
               class="link-btn" @click="emit('jump', d.id, d.deliveryNo)">查看批次 ↗</button>
           </div>
-          <small>{{ d.deliveryNo }} · {{ d.shippedOn }} · {{ d.status === 'RECEIVED' ? '已验完' : d.status === 'PARTIAL_RECEIVED' ? '部分验收' : '已发待验' }}</small>
+          <small>{{ warehouse }} · {{ d.deliveryNo }} · {{ d.shippedOn || '发货日期未记录' }} · {{ qty ? '待验 ' + qty + ' 件' : '已验完' }}</small>
         </div>
       </SupplyPages>
     </section>
@@ -206,12 +236,13 @@ h3 { font-size: 15px; color: var(--text-1); }
 .between { justify-content: space-between; }
 section, p, .meta, small { font-size: 13px; color: var(--text-2); line-height: 1.7; }
 .meta, small { margin-top: 7px; }
-.next { background: var(--brand-soft); padding: 20px; border-radius: 13px; display: flex; align-items: center; gap: 12px; }
+.next { background: var(--brand-soft); padding: 16px; border-radius: 13px; display: flex; align-items: center; gap: 16px; }
+.next.split { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 275px), 1fr)); align-items: start; }
 .next.done { background: var(--success-soft); }
 .next.refused { background: var(--warn-soft); }
 .next.refused svg { color: var(--warn); }
 .next > div { flex: 1; min-width: 0; display: grid; justify-items: start; gap: 9px; }
-.next > svg { color: var(--brand); width: min(24%, 146px); }
+.next > svg { color: var(--brand); width: min(20%, 94px); }
 .next.done svg { color: var(--success); }
 .next .field, select { min-width: 0; max-width: 100%; }
 .next .btn { margin-top: 4px; }
