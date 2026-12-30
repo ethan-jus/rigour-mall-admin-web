@@ -18,7 +18,7 @@ import StockQuantity from './StockQuantity.vue'
 import StockReceiptHistory from './StockReceiptHistory.vue'
 import {
   boxSummary, checkShipment, countedReceipt, receiptLines, receiptRows, receiptSummary,
-  saveIfCurrent, shipmentOptions, today, type BatchDetails,
+  saveIfCurrent, shipmentOptions, today, uncountedReceipts, type BatchDetails,
 } from './stockPlan'
 
 const { detail, operation, guided = false } = defineProps<{
@@ -46,12 +46,9 @@ const shipment = reactive<Shipment>({ carrierName: '', trackingNo: '', shippedOn
 const remark = ref('')
 const inputs = ref(receiptRows(entry?.lines ?? []).map(row => ({ ...row, actual: '' as number | '' })))
 const rows = computed(() => guided ? inputs.value.map(row => countedReceipt(row, row.actual)) : inputs.value)
+const uncounted = computed(() => uncountedReceipts(inputs.value))
 function fillReceipt() {
-  for (const row of inputs.value) {
-    if (!row.enabled) continue
-    row.actual = row.pendingQty
-    row.rejectedQty = 0
-  }
+  for (const row of uncounted.value) row.actual = row.pendingQty
 }
 const receivingNames = [...new Set(rows.value.filter(row => row.enabled).map(row => row.line.item?.receivingWarehouseName))]
 const rejected = computed(() => rows.value.some(r => r.rejectedQty > 0))
@@ -189,7 +186,10 @@ function submit() {
         <small v-else class="muted">本批暂无发货照片</small>
         <div v-if="guided" class="inline-note">
           请按实物填写本次到货数，包含拒收件。未到的行留空，不计入拒收。仅合格件入库，优先补占订单缺口。
-          <button type="button" class="btn btn-soft btn-sm" :disabled="busy" @click="fillReceipt">可验商品全部到货且合格（含所有页）</button>
+          <button type="button" class="btn btn-soft btn-sm" :disabled="busy || !uncounted.length" @click="fillReceipt">
+            未填写的 {{ uncounted.length }} 行按全部到货且合格填入（含所有页）
+          </button>
+          <small>已填数量和拒收件不变。未到的商品可填 0，避免被批量填入。</small>
         </div>
         <div v-else class="inline-note">
           默认将本批可验收的待验件全部填为合格。分次验收或拒收时请先调减合格件数，本次不验的行两项都填 0。

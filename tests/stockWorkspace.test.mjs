@@ -6,7 +6,22 @@ import { createSSRApp } from 'vue'
 import { renderToString } from 'vue/server-renderer'
 import {
   loadSourcePlan, purchaseAction, receiptLines, receiptRows, receiptSummary, shipmentOptions, sourcePlanViews,
+  uncountedReceipts,
 } from '../src/views/stockPlan.ts'
+
+test('批量填入只处理所有页中从未清点的可验行，保留实到零、拒收和部分到货', () => {
+  const rows = Array.from({ length: 12 }, () => ({ enabled: true, actual: '', rejectedQty: 0 }))
+  Object.assign(rows[0], { actual: 3, rejectedQty: 1 })
+  rows[1].actual = 0
+  rows[2].enabled = false
+  rows[10].actual = 2
+  rows[11].rejectedQty = 1
+  assert.deepEqual(uncountedReceipts(rows), rows.slice(3, 10))
+  for (const row of uncountedReceipts(rows)) row.actual = 5
+  assert.equal(uncountedReceipts(rows).length, 0)
+  assert.deepEqual(rows[0], { enabled: true, actual: 3, rejectedQty: 1 })
+  assert.equal(rows[11].actual, '')
+})
 
 test('本次验收合计只计可办理行，分次收货后仍显示待验余量，超额时不显示负数', () => {
   const rows = receiptRows([

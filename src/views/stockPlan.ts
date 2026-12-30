@@ -160,6 +160,11 @@ export function receiptRows(lines: BatchDetails['lines']) {
       qualifiedQty: enabled ? line.pendingQty : 0, rejectedQty: 0 }
   })
 }
+// 显式填 0 代表本次未到，拒收先填的行也不能被批量覆盖。
+export function uncountedReceipts<T extends { enabled?: boolean; actual: number | ''; rejectedQty: number }>(rows: T[]) {
+  return rows.filter(row => row.enabled && row.actual === '' && row.rejectedQty === 0)
+}
+
 // 新版按实到数清点，未到的件数不计入拒收。原版仍直接填写合格数。
 export function countedReceipt<T extends ReceiptLine>(row: T, actual: number | '') {
   const qty = actual === '' ? 0 : actual
