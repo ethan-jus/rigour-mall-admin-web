@@ -330,13 +330,15 @@ onMounted(() => load())
       </label>
       <template v-if="view === '库存明细'">
         <template v-if="salesTab">
-          <label class="field">售后类型
+          <label class="field">
+            <span>售后类型</span>
             <select v-model="filters.saleType">
               <option value="">全部类型</option>
               <option v-for="(label, key) in saleTypes" :key="key" :value="key">{{ label }}</option>
             </select>
           </label>
-          <label class="field">办理进度
+          <label class="field">
+            <span>办理进度</span>
             <select v-model="filters.saleStatus">
               <option value="">全部进度</option>
               <option v-for="key in tab === '已售后' ? handledStages : pendingStages" :key="key" :value="key">
@@ -835,6 +837,7 @@ onMounted(() => load())
 .toolbar { align-items: end; background: var(--surface); border: 1px solid var(--line); padding: 10px 18px; gap: 10px; margin-bottom: 10px; }
 .toolbar .field { min-width: 122px; flex: 1 1 134px; }
 .toolbar > .field:first-child { flex: 2 1 300px; }
+.toolbar :deep(.range-caption) { font-size: 12px; }
 .toolbar .btn { min-height: 36px; }
 .wrap-cell { overflow-wrap: anywhere; }
 .stock-table .stock-name { white-space: normal; overflow-wrap: anywhere; min-width: 6.5em; line-height: 1.5; }
