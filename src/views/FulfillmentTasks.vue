@@ -203,13 +203,15 @@ function submit(task: FulfillmentTask, draft?: ReturnType<typeof acceptanceDraft
           <tr v-for="(task, i) in data.items" :key="task.shipmentNo || task.taskNo">
             <td class="idx">{{ (data.page - 1) * data.size + i + 1 }}</td>
             <td><b><CopyNumber :value="task.orderNo" /></b><span class="cell-sub"><CopyNumber :value="task.taskNo" /></span></td>
-            <td class="wrap-cell">
-              {{ task.lines[0]?.productName || task.lines[0]?.skuCode }}
-              <span class="cell-sub">共 {{ task.lines.length }} 行</span>
-            </td>
-            <td v-if="!task.lines.length" colspan="2">本批实发待核实</td>
-            <td v-else>{{ task.lines.reduce((n, l) => n + l.quantity, 0) }} / {{ task.lines.reduce((n, l) => n + l.reservedQty, 0) }}</td>
-            <td v-if="task.lines.length">{{ task.lines.reduce((n, l) => n + l.shortageQty, 0) }} / {{ task.lines.reduce((n, l) => n + l.shippedQty, 0) }}</td>
+            <template v-if="task.lines.length">
+              <td class="wrap-cell">
+                {{ task.lines[0].productName || task.lines[0].skuCode }}
+                <span class="cell-sub">共 {{ task.lines.length }} 行</span>
+              </td>
+              <td>{{ task.lines.reduce((n, l) => n + l.quantity, 0) }} / {{ task.lines.reduce((n, l) => n + l.reservedQty, 0) }}</td>
+              <td>{{ task.lines.reduce((n, l) => n + l.shortageQty, 0) }} / {{ task.lines.reduce((n, l) => n + l.shippedQty, 0) }}</td>
+            </template>
+            <td v-else colspan="3">本批实发待核实</td>
             <td class="wrap-cell">
               <span :class="['chip', { WAITING_STOCK: 'chip-warn', READY_TO_SHIP: 'chip-brand', SHIPPED: 'chip-success' }[task.stage]]">
                 {{ stages[task.stage] }}
@@ -251,7 +253,7 @@ function submit(task: FulfillmentTask, draft?: ReturnType<typeof acceptanceDraft
     @close="closeDetail" @order="orderNo = selected.orderNo" @submit="submit" />
   <EditorDialog v-else-if="selected && !orderNo" size="lg" :title="warehouse.name + ' · ' + selected.orderNo"
     :description="'任务号 ' + selected.taskNo + ' · ' + stages[selected.stage] + ' · 数量单位为件'" @close="closeDetail">
-    <SupplyPages :busy="locked" :rows="selected.lines" v-slot="{ part, offset }">
+    <SupplyPages v-if="selected.lines.length" :busy="locked" :rows="selected.lines" v-slot="{ part, offset }">
       <div class="table-wrap">
         <table class="data-table line-table">
           <thead><tr>
