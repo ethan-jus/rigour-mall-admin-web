@@ -64,6 +64,33 @@ test('切仓失败后刷新重试所选仓、来源和关键词，不得回到�
   assert.deepEqual(requests[3], { page: '1', size: '10' })
 })
 
+test('翻页失败时重试原请求页，改变筛选后从第一页重新查', async t => {
+  const requests = []
+  const state = await mountDesk(t, url => {
+    const page = Number(url.searchParams.get('page'))
+    requests.push(page)
+    if ([2, 4].includes(requests.length)) throw new TypeError('network failure')
+    return { page, total: 30, items: [] }
+  })
+  state.refresh(2)
+  await setImmediate()
+  assert.match(state.error, /网络/)
+  assert.equal(state.page, 1)
+  state.refresh()
+  await setImmediate()
+  assert.deepEqual(requests, [1, 2, 2])
+  assert.equal(state.page, 2)
+  state.refresh(3)
+  await setImmediate()
+  assert.match(state.error, /网络/)
+  state.query.keyword = '新运单'
+  state.refresh()
+  await setImmediate()
+  assert.deepEqual(requests, [1, 2, 2, 3, 1])
+  assert.equal(state.page, 1)
+  assert.equal(state.applied.keyword, '新运单')
+})
+
 test('验完一批后保留结果，明确选择才打开下一批，分次验收仍定位原批次', t => checkReceipt(t, false))
 test('验收发生版本冲突后只重读原批次，其他人已验完时不自动切换到另一批', t => checkReceipt(t, true))
 

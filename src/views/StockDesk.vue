@@ -27,6 +27,7 @@ const warehouses = ref<WarehouseOption[]>()
 const emptyQuery: DeskQuery = { keyword: '', warehouseId: '', filter: '', source: '' }
 const query = reactive({ ...emptyQuery })
 const applied = ref<DeskQuery>()
+let lastRequest: { query: DeskQuery; page: number } | undefined
 const page = ref(1)
 const total = ref(0)
 const rows = shallowRef<DeskRow[]>([])
@@ -48,8 +49,11 @@ if (!initial && saved) target.value = saved.target
 const filters = computed(() => arrivals
   ? [['', '全部'], ['PENDING', '待验收'], ['COMPLETED', '已验完']]
   : [['', '全部'], ['SHIP', '可发货'], ['RECEIVE', '有待验'], ['PENDING_REVIEW', '待审批']])
-const changed = computed(() => applied.value && (query.keyword !== applied.value.keyword || query.source !== applied.value.source ||
-  query.warehouseId !== applied.value.warehouseId || query.filter !== applied.value.filter))
+function matchesQuery(params: DeskQuery) {
+  return query.keyword === params.keyword && query.source === params.source &&
+    query.warehouseId === params.warehouseId && query.filter === params.filter
+}
+const changed = computed(() => applied.value && !matchesQuery(applied.value))
 
 async function select(row: DeskRow) {
   showOrder.value = false
@@ -60,6 +64,7 @@ async function select(row: DeskRow) {
 }
 
 async function load(params: DeskQuery, next: number, prefer = '') {
+  lastRequest = { query: params, page: next }
   detail.value = undefined
   if (!warehouses.value) warehouses.value = await listWarehouseOptions(arrivals ? 'ARRIVAL' : 'PLAN')
   const request = { ...listParams(view, params), page: next, size }
@@ -92,10 +97,16 @@ function resetQuery() {
   Object.assign(query, emptyQuery)
   search()
 }
-function refresh(next = page.value) {
+function refresh(next?: number) {
+  if (error.value && lastRequest && next == null) {
+    const request = lastRequest
+    if (!matchesQuery(request.query)) return search()
+    void run(() => load(request.query, request.page, selected.value))
+    return
+  }
   if (changed.value) return search()
-  if (!error.value || next !== page.value) clearFeedback()
-  void run(() => load({ ...(applied.value ?? query) }, next, selected.value))
+  clearFeedback()
+  void run(() => load({ ...query }, next ?? page.value, selected.value))
 }
 function choose(row: DeskRow) {
   target.value = undefined
