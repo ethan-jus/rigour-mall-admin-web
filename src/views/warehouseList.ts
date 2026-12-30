@@ -2,7 +2,7 @@ import { computed, reactive, ref, shallowReactive, watch, type Ref } from 'vue'
 import {
   inventoryRows, needsVerification, pendingLines, stockTime, visibleStock, type Balance, type Entry, type Inventory,
 } from '../api/inventory.ts'
-import { saleStage } from '../api/afterSale.ts'
+import { matchesSaleStage } from '../api/afterSale.ts'
 
 export const views = ['库存汇总', '库存明细', '入库批次', '调拨记录', '库存流水'] as const
 export const tabs = ['全部', '在库', '待入库', '待出库', '待签收', '已签收', '待售后', '已售后'] as const
@@ -118,7 +118,7 @@ export function useWarehouseList(data: Ref<Inventory>, warehouseId: Ref<string>)
       if (status !== name) return false
       const sale = activity?.afterSale
       return (!saleType || saleType === sale?.type) &&
-        (!saleStatus || saleStatus === (sale ? saleStage(sale) : 'UNKNOWN'))
+        matchesSaleStage(saleStatus, sale)
     })
   }
   const byTab = computed(() => new Map(tabs.map(name => [name, detailRows(name)])))

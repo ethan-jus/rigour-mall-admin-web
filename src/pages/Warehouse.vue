@@ -38,7 +38,7 @@ import StockChecklist from '../views/StockChecklist.vue'
 import StockLogistics from '../views/StockLogistics.vue'
 import AfterSaleDialog from '../views/AfterSaleDialog.vue'
 import {
-  actionLabels, handledStages, pendingStages, saleStage, saleStatuses, saleTypes, type Action, type SaleTarget,
+  actionLabels, handledStages, matchesSaleStage, pendingStages, saleStage, saleStatuses, saleTypes, type Action, type SaleTarget,
 } from '../api/afterSale'
 import { permittedOperations } from '../views/orderAfterSales'
 import FulfillmentTasks from '../views/FulfillmentTasks.vue'
@@ -585,8 +585,11 @@ onMounted(() => load())
                   {{ record?.afterSale ? saleStatuses[saleStage(record.afterSale)] || '进度待核实' :
                     record ? activityLabel(record) : status === '已出清' ? '暂无可用' : status }}
                 </span>
-                <span v-if="record?.afterSale && record.status === 'RETURNED' && record.afterSale.status !== 'COMPLETED'"
-                  class="cell-sub">整单在办</span>
+                <template v-if="record?.status === 'RETURNED' && matchesSaleStage('OPEN_CASE', record.afterSale)">
+                  <span class="chip chip-warn">整单未结</span>
+                  <span class="cell-sub">{{ record.afterSale?.type === 'RETURN_REFUND' ? '请在详情核对清算进度' : '请核对换货签收与结案进度' }}</span>
+                </template>
+                <span v-if="record?.afterSale?.progress === 'DIFFERENCE'" class="cell-sub">请联系销售核对退回数量和质量</span>
               </td>
               <td>
                 <template v-if="record?.afterSale">
