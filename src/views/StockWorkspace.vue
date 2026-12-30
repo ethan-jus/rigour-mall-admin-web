@@ -277,16 +277,17 @@ onMounted(() => {
             <template v-else>
               <th>备货数量</th><th>申请人 / 申请时间</th>
             </template>
+            <th>{{ arrivals ? '到货状态' : '审批 / 到货状态' }}</th>
             <th>期望到货日<span v-if="arrivals" class="cell-sub">最近验收日</span></th>
             <th>最新物流信息</th>
-            <th>{{ arrivals ? '到货状态' : '审批 / 到货状态' }}</th><th class="op-cell">操作</th>
+            <th class="op-cell">操作</th>
           </tr>
         </thead>
         <tbody>
           <tr v-for="(r, index) in data.items" :key="r.id">
             <td class="idx">{{ (data.page - 1) * data.size + index + 1 }}</td>
             <td class="plan-ref">
-              <b>{{ r.planNo }}</b>
+              <b class="plan-number"><CopyNumber :value="r.planNo" /></b>
               <StockOrderSource v-if="r.sourceOrderNo" :plan="r" :openable="canViewOrder"
                 :disabled="busy" @open="showOrder(r)" />
               <span v-else class="cell-sub">{{ r.planMonth }} 月度计划</span>
@@ -319,6 +320,18 @@ onMounted(() => {
                 <span class="cell-sub">{{ timestamp(r.submittedAt) }}</span>
               </td>
             </template>
+            <td class="plan-progress">
+              <div v-if="!arrivals">
+                <span :class="['chip', { APPROVED: 'chip-success', REJECTED: 'chip-danger', DRAFT: 'chip-muted', PENDING_REVIEW: 'chip-warn', CLOSED: 'chip-muted' }[r.status]]">
+                  {{ statuses[r.status] }}
+                </span>
+              </div>
+              <span v-if="r.status === 'APPROVED'" :class="['chip', { WAITING: 'chip-muted', SHIPPED: 'chip-warn', PARTIAL: 'chip-info', COMPLETED: 'chip-success' }[r.progress]]">
+                {{ arrivalLabel(r) }}
+              </span>
+              <span v-if="r.pendingQty > 0 && !arrivals" class="cell-sub">待验 {{ r.pendingQty }} 件</span>
+              <span v-if="r.remainingQty > 0" class="cell-sub">可发 {{ r.remainingQty }} 件</span>
+            </td>
             <td>
               {{ r.expectedFrom || '—' }}<span v-if="r.expectedTo && r.expectedTo !== r.expectedFrom" class="cell-sub">至 {{ r.expectedTo }}</span>
               <span v-if="arrivals" class="cell-sub" :title="timestamp(r.inspectedAt)">
@@ -332,18 +345,6 @@ onMounted(() => {
                 <span class="cell-sub">发货批次　<CopyNumber :value="r.deliveryNo" /></span>
               </template>
               <template v-else>—</template>
-            </td>
-            <td>
-              <div v-if="!arrivals">
-                <span :class="['chip', { APPROVED: 'chip-success', REJECTED: 'chip-danger', DRAFT: 'chip-muted', PENDING_REVIEW: 'chip-warn', CLOSED: 'chip-muted' }[r.status]]">
-                  {{ statuses[r.status] }}
-                </span>
-              </div>
-              <span v-if="r.status === 'APPROVED'" :class="['chip', { WAITING: 'chip-muted', SHIPPED: 'chip-warn', PARTIAL: 'chip-info', COMPLETED: 'chip-success' }[r.progress]]">
-                {{ arrivalLabel(r) }}
-              </span>
-              <span v-if="r.pendingQty > 0 && !arrivals" class="cell-sub">待验 {{ r.pendingQty }} 件</span>
-              <span v-if="r.remainingQty > 0" class="cell-sub">可发 {{ r.remainingQty }} 件</span>
             </td>
             <td class="op-cell">
               <div class="op-group">
@@ -424,10 +425,15 @@ onMounted(() => {
 [aria-expanded="true"] .date-arrow { transform: translateY(1px) rotate(225deg); }
 .filter-note { margin: 0; padding: 0 18px 14px; font-size: 12px; color: var(--brand-ink); }
 .data-table th, .data-table td { padding-inline: 8px; }
-.data-table .plan-ref { min-width: 124px; max-width: 158px; white-space: normal; overflow-wrap: anywhere; }
+@media (max-width: 1500px) {
+  .data-table th, .data-table td { padding-inline: 6px; }
+}
+.data-table .plan-ref { min-width: 176px; white-space: normal; }
+.plan-number :deep(.copy-no) { white-space: nowrap; font-variant-numeric: tabular-nums; }
 .data-table .wrap-cell { min-width: 108px; max-width: 154px; overflow-wrap: anywhere; }
-.data-table .tracking { min-width: 168px; max-width: 205px; white-space: normal; overflow-wrap: anywhere; }
+.data-table .tracking { min-width: 148px; max-width: 205px; white-space: normal; overflow-wrap: anywhere; }
 .data-table .bar-cell { min-width: 92px; }
+.plan-progress .chip { width: max-content; max-width: 9em; white-space: normal; text-wrap: balance; border-radius: 9px; }
 .op-group { max-width: 176px; flex-wrap: wrap; gap: 3px; }
 .chip { margin-block: 2px; }
 </style>
