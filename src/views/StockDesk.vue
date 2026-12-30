@@ -6,6 +6,7 @@ import { can, linkFor } from '../router'
 import { useTask } from '../task'
 import PageTitle from '../components/PageTitle.vue'
 import Pager from '../components/Pager.vue'
+import StockApplicant from './StockApplicant.vue'
 import StockBatchForm from './StockBatchForm.vue'
 import StockPlanDetail from './StockPlanDetail.vue'
 import StockPlanEditor from './StockPlanEditor.vue'
@@ -22,7 +23,8 @@ const emit = defineEmits<{ consume: []; jump: [id: string, keyword: string, ware
 const arrivals = view === 'arrivals'
 const { run, busy, error } = useTask()
 const warehouses = ref<WarehouseOption[]>()
-const query = reactive({ keyword: '', warehouseId: '', filter: '' })
+const emptyQuery: DeskQuery = { keyword: '', warehouseId: '', filter: '', source: '' }
+const query = reactive({ ...emptyQuery })
 const applied = ref<DeskQuery>()
 const page = ref(1)
 const total = ref(0)
@@ -42,7 +44,7 @@ if (!initial && saved) target.value = saved.target
 const filters = computed(() => arrivals
   ? [['', '全部'], ['PENDING', '待验收'], ['COMPLETED', '已验完']]
   : [['', '全部'], ['SHIP', '可发货'], ['RECEIVE', '有待验'], ['PENDING_REVIEW', '待审批']])
-const changed = computed(() => applied.value && (query.keyword !== applied.value.keyword ||
+const changed = computed(() => applied.value && (query.keyword !== applied.value.keyword || query.source !== applied.value.source ||
   query.warehouseId !== applied.value.warehouseId || query.filter !== applied.value.filter))
 
 async function select(row: DeskRow) {
@@ -75,6 +77,10 @@ function search(filter = query.filter) {
   target.value = undefined
   query.filter = filter
   void run(() => load({ ...query }, 1))
+}
+function resetQuery() {
+  Object.assign(query, emptyQuery)
+  search()
 }
 function refresh(next = page.value) {
   feedback.value = ''
@@ -133,19 +139,28 @@ onMounted(() => {
         <button class="link-btn" :disabled="busy" @click="refresh()">刷新</button>
       </div>
       <form class="search" @submit.prevent="search()">
-        <label class="field">
-          <select v-model="query.warehouseId" aria-label="收货仓库" :disabled="busy" @change="search()">
-            <option value="">全部收货仓库</option>
-            <option v-for="w in warehouses" :key="w.id" :value="w.id">{{ w.name }}</option>
-          </select>
-        </label>
+        <div class="lookup">
+          <label class="field">
+            <select v-model="query.warehouseId" aria-label="收货仓库" :disabled="busy" @change="search()">
+              <option value="">全部收货仓库</option>
+              <option v-for="w in warehouses" :key="w.id" :value="w.id">{{ w.name }}</option>
+            </select>
+          </label>
+          <label v-if="!arrivals" class="field origin">
+            <select v-model="query.source" aria-label="备货来源" :disabled="busy" @change="search()">
+              <option value="">全部来源</option>
+              <option value="URGENT">订单加急</option>
+              <option value="MONTHLY">普通备货</option>
+            </select>
+          </label>
+        </div>
         <div class="lookup">
           <label class="field">
             <input v-model.trim="query.keyword" :disabled="busy" type="search" maxlength="128" aria-label="搜索"
               :placeholder="arrivals ? '运单号、批次号、计划号或商品' : '商品、计划号或订单号'" />
           </label>
           <button class="btn btn-sm" :disabled="busy">查询</button>
-          <button type="button" class="link-btn" :disabled="busy" @click="query.keyword = ''; query.warehouseId = ''; search('')">重置</button>
+          <button type="button" class="link-btn" :disabled="busy" @click="resetQuery">重置</button>
         </div>
         <div class="filters">
           <button v-for="[key, name] in filters" :key="key" type="button" :aria-pressed="query.filter === key"
@@ -156,8 +171,21 @@ onMounted(() => {
       <div class="results">
         <button v-for="row in rows" :key="row.id" class="record" :aria-pressed="selected === row.id"
           :disabled="busy || changed" @click="choose(row)">
-          <span><b>{{ row.title }}</b><small>{{ row.subtitle }}</small></span>
-          <span class="chip" :class="['已到齐', '已验完'].includes(row.status) ? 'chip-success' : 'chip-info'">{{ row.status }}</span>
+          <span class="record-head">
+            <b>{{ row.title }}</b>
+            <span class="chip" :class="['已到齐', '已验完'].includes(row.status) ? 'chip-success' : 'chip-info'">{{ row.status }}</span>
+          </span>
+          <span v-if="row.plan && row.plan.status !== 'DRAFT'" class="origin-tags">
+            <span v-if="row.plan.sourceOrderNo" class="chip"
+              :class="row.plan.sourceCancelled || row.plan.sourceShortageQty == null ? 'chip-muted'
+                : row.plan.sourceShortageQty ? 'chip-danger' : 'chip-success'">
+              {{ row.plan.sourceCancelled ? '订单加急 · 原单已撤销' : '订单加急' }}
+            </span>
+            <StockApplicant :plan="row.plan" />
+          </span>
+          <small>{{ row.subtitle }}<template v-if="row.amounts"> · {{ row.amounts }}</template></small>
+          <small v-if="row.plan?.sourceOrderNo">原单 {{ row.plan.sourceOrderNo }}</small>
+          <small v-if="row.plan">计划 {{ row.planNo }}</small>
         </button>
         <p v-if="!rows.length && !busy && !error" class="empty-state">暂无匹配的{{ arrivals ? '批次' : '计划' }}</p>
       </div>
@@ -192,14 +220,19 @@ onMounted(() => {
 .heading h2 { font-size: 16px; margin: 0 auto 0 0; }
 .search { padding: 15px 16px; display: grid; gap: 11px; }
 .lookup label { flex: 1; min-width: 0; }
+.lookup .origin { flex: 0 0 100px; }
 .search :is(input, select) { width: 100%; min-width: 0; }
 .filters { gap: 4px; }
 .filters button { flex: auto; color: var(--text-2); background: transparent; border: none; padding: 7px 2px; font-size: 12px; border-radius: 7px; }
 .filters button[aria-pressed=true] { color: var(--brand-ink); background: var(--brand-soft); font-weight: 700; }
 .results { max-height: 560px; overflow: auto; }
-.record { display: flex; width: 100%; text-align: left; justify-content: space-between; gap: 8px; align-items: center;
-  color: var(--text-1); background: transparent; border: 0; border-top: 1px solid var(--line); padding: 16px; font-size: 14px; }
-.record small { display: block; margin-top: 7px; font-size: 12px; color: var(--text-2); }
+.record { display: grid; grid-template-columns: minmax(0, 1fr); width: 100%; text-align: left; gap: 5px;
+  color: var(--text-1); background: transparent; border: 0; border-top: 1px solid var(--line); padding: 13px 16px; font-size: 14px; }
+.record-head, .origin-tags { display: flex; gap: 5px 8px; align-items: center; }
+.record-head { justify-content: space-between; }
+.record-head b { min-width: 0; }
+.origin-tags { flex-wrap: wrap; font-size: 12px; }
+.record small { font-size: 12px; color: var(--text-2); }
 .record:hover { background: var(--surface-2); }
 .record[aria-pressed=true] { box-shadow: inset 3px 0 var(--brand); background: var(--brand-soft); }
 .record .chip { flex-shrink: 0; }

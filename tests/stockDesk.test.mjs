@@ -61,6 +61,19 @@ test('采购优先定位唯一命中的可发商品，歧义、多条未命中�
   assert.equal(initialShipment([a, b], [], 'B02'), undefined)
 })
 
+test('计划按来源与可发条件共同筛选，保留加急原单，单仓不误用整单数量', () => {
+  const query = { source: 'URGENT', keyword: 'DD1', warehouseId: 'A', filter: 'SHIP' }
+  assert.deepEqual(listParams('stock-plans', query), {
+    source: 'URGENT', keyword: 'DD1', warehouseId: 'A', remainingOnly: 'true',
+  })
+  assert.equal(listParams('arrivals', { ...query, filter: '' }).source, undefined)
+  const urgent = { ...plan, sourceOrderNo: 'DD1', sourceShortageQty: 5, pendingQty: 3, remainingQty: 2 }
+  assert.equal(deskRow(urgent).plan.sourceOrderNo, 'DD1')
+  assert.equal(deskRow(urgent).amounts, '待验 3 件 · 可发 2 件')
+  assert.equal(deskRow({ ...urgent, warehouseCount: 2 }, 'A').amounts, '')
+  assert.equal(deskRow({ ...urgent, sourceCancelled: true }).plan.sourceCancelled, true)
+})
+
 test('跨菜单按目标 ID 和单号定位，运单或商品模糊匹配不得顶替目标', () => {
   const other = deskRow({ ...batch, deliveryId: '12', deliveryNo: 'FH109', trackingNo: 'FH10' })
   const row = deskRow(batch)

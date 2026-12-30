@@ -5,11 +5,12 @@ export interface DeskQuery {
   keyword: string
   warehouseId: string
   filter: string
+  source: string
 }
 
-export function listParams(view: PlanView, { keyword, warehouseId, filter }: DeskQuery) {
-  const base = { keyword, warehouseId }
-  if (view === 'arrivals') return { ...base, state: filter }
+export function listParams(view: PlanView, { keyword, warehouseId, filter, source }: DeskQuery): Record<string, string> {
+  if (view === 'arrivals') return { keyword, warehouseId, state: filter }
+  const base = { keyword, warehouseId, source }
   if (filter === 'SHIP') return { ...base, remainingOnly: 'true' }
   if (filter === 'RECEIVE') return { ...base, pendingOnly: 'true' }
   return { ...base, status: filter }
@@ -28,10 +29,15 @@ export function deskRow(row: Plan | ArrivalBatch, warehouseId = '') {
   const status = approved && row.sourceShortageQty === 0 && !row.pendingQty ? '缺口已补齐'
     : approved ? progress[row.progress] : statuses[row.status]
   return {
-    id: row.id, number: row.planNo, planId: row.id, planNo: row.planNo,
+    id: row.id, number: row.planNo, planId: row.id, planNo: row.planNo, plan: row,
     status: perWarehouse && approved ? '整单' + status : status,
     title: row.productName + (!perWarehouse && row.itemCount > 1 ? ' 等 ' + row.itemCount + ' 项' : ''),
-    subtitle: row.planNo + ' · ' + (row.receivingWarehouseName || '未记录收货仓'),
+    subtitle: (row.receivingWarehouseName || '未记录收货仓') +
+      (!warehouseId && row.warehouseCount > 1 ? ' 等 ' + row.warehouseCount + ' 仓' : ''),
+    amounts: approved && !perWarehouse ? [
+      row.pendingQty ? '待验 ' + row.pendingQty + ' 件' : '',
+      row.remainingQty ? '可发 ' + row.remainingQty + ' 件' : '',
+    ].filter(Boolean).join(' · ') : '',
   }
 }
 
