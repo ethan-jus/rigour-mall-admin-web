@@ -187,6 +187,28 @@ test('计划可同时发货和验收，单批按权限直达，多批必须选�
   assert.doesNotMatch(await render(), /选择待验批次/)
 })
 
+test('只有采购查看权时可在计划内按批核对商品、轨迹和拒收原因，不开放到货和跨仓记录', async t => {
+  const vite = await createServer({ server: { middlewareMode: true, hmr: false, ws: false, watch: null },
+    optimizeDeps: { noDiscovery: true } })
+  t.after(() => vite.close())
+  const { default: Focus } = await vite.ssrLoadModule('/src/views/StockFocus.vue')
+  const source = sample()
+  const purchase = ['stockPlans.purchase']
+  source.plan = { ...plan, actions: purchase }
+  source.items[1].actions = purchase
+  source.receipts = [
+    { id: '20', deliveryId: batch.deliveryId, receiptNo: 'YS20', remark: '包装破损', inspectedAt: '2026-12-01T06:00:00Z' },
+    { id: '21', deliveryId: '999', receiptNo: 'YS21', remark: '其他仓备注', inspectedAt: '2026-12-01T06:00:00Z' },
+  ]
+  source.receiptItems = [{ receiptId: '20', deliveryItemId: '4', qualifiedQty: 38, rejectedQty: 2 }]
+  const record = deskDetail('stock-plans', deskRow(source.plan), source, 'B')
+  const html = await renderToString(createSSRApp(Focus, { record, linked: true }))
+  assert.match(html, /查看轨迹/)
+  assert.match(html, /包装破损/)
+  assert.match(html, /发货 60 · 合格 38 · 拒收 2 · 待验 20 件/)
+  assert.doesNotMatch(html, /其他仓备注|T20|查看批次|前往验收|登记供应商发货/)
+})
+
 test('新版提供批次直接验收入口，仅查看时保留记录，实到表单初始为零入库', async t => {
   const vite = await createServer({ server: { middlewareMode: true, hmr: false, ws: false, watch: null },
     optimizeDeps: { noDiscovery: true } })

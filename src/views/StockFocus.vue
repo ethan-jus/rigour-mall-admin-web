@@ -199,15 +199,30 @@ const focus = computed(() => {
   </template>
   <template v-else>
     <section v-if="deliveries.length">
-      <h3>发货记录 · {{ deliveries.length }} 批</h3>
+      <h3>发货及验收记录 · {{ deliveries.length }} 批</h3>
       <SupplyPages :rows="deliveries" v-slot="{ part }">
-        <div v-for="{ delivery: d, trackable, warehouse, pending: qty } in part" :key="d.id" class="line">
+        <div v-for="{ delivery: d, batch: entry, trackable, warehouse, pending: qty } in part" :key="d.id" class="line">
           <div class="row between">
-            <b>{{ d.carrierName }} · {{ d.trackingNo || d.deliveryNo }}</b>
-            <button v-if="linked && trackable"
-              class="link-btn" @click="emit('jump', d.id, d.deliveryNo)">查看批次 ↗</button>
+            <b>{{ d.carrierName || '未记录承运商' }} · {{ d.trackingNo || d.deliveryNo }}</b>
+            <div class="row">
+              <TrackingButton v-if="entry && d.trackingNo" kind="PURCHASE" :no="d.deliveryNo"
+                :plan-id="plan.id" :tracking-no="d.trackingNo" :carrier="d.carrierName" />
+              <button v-if="linked && trackable" class="link-btn" @click="emit('jump', d.id, d.deliveryNo)">查看批次 ↗</button>
+            </div>
           </div>
           <small>{{ warehouse }} · {{ d.deliveryNo }} · {{ d.shippedOn || '发货日期未记录' }} · {{ qty ? '待验 ' + qty + ' 件' : '已验完' }}</small>
+          <details v-if="entry">
+            <summary>本批商品（{{ entry.lines.length }} 项）及验收记录（{{ entry.history.length }} 次）</summary>
+            <p v-if="d.remark">发货备注　{{ d.remark }}</p>
+            <SupplyPages :rows="entry.lines" v-slot="{ part: lines }">
+              <div v-for="line in lines" :key="line.id" class="row between">
+                <span>{{ line.item?.productName }} · {{ line.item?.skuCode }} {{ line.item?.specSummary }}</span>
+                <span>发货 {{ line.shippedQty }} · 合格 {{ line.qualifiedQty }} · 拒收 {{ line.rejectedQty }} · 待验 {{ line.pendingQty }} 件</span>
+              </div>
+            </SupplyPages>
+            <StockReceiptHistory :history="entry.history" />
+          </details>
+          <small v-else>本批收货仓与明细不一致，请在原版核对计划。</small>
         </div>
       </SupplyPages>
     </section>
@@ -251,5 +266,7 @@ i { display: inline-block; width: 9px; height: 9px; margin-right: 6px; border-ra
 b { color: var(--text-1); }
 .rejected { margin-top: 9px; font-size: 12px; color: var(--text-2); }
 .line { margin-top: 10px; padding: 12px; border: 1px solid var(--line); border-radius: 10px; }
+summary { cursor: pointer; color: var(--brand-ink); margin-top: 7px; }
+details .row { margin: 7px 0; }
 small { display: block; font-size: 12px; }
 </style>
