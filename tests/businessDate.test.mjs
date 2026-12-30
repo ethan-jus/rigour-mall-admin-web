@@ -1,5 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { validateRequired } from '../src/fieldValidation.ts'
 import { calendarDay, dateRange, validCalendarInput, withMilliseconds } from '../src/components/businessDate.ts'
 
 test('日期快捷范围以北京时间自然日含首尾，支持跨月、跨年和闰日', () => {
@@ -31,4 +32,23 @@ test('手输时拦截自动进位的无效日期、月份和时分秒，保留�
     assert.equal(validCalendarInput('', type), true)
     assert.equal(validCalendarInput(bad, type), false)
   }
+})
+
+test('页脚保存拦截日期自定义错误，修正日期或停用字段后可继续', t => {
+  const original = globalThis.HTMLInputElement
+  t.after(() => { globalThis.HTMLInputElement = original })
+  globalThis.HTMLInputElement = class {}
+  let reports = 0
+  const field = Object.assign(new HTMLInputElement(), {
+    willValidate: true, validity: { customError: true }, value: '2026-02-31',
+    reportValidity() { reports++ },
+  })
+  const form = { elements: [field] }
+  assert.equal(validateRequired(form), false)
+  assert.equal(reports, 1)
+  field.willValidate = false
+  assert.equal(validateRequired(form), true)
+  field.willValidate = true
+  field.validity.customError = false
+  assert.equal(validateRequired(form), true)
 })

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, ref, useId, watch } from 'vue'
 import { ElConfigProvider, ElDatePicker, ElTimePicker } from 'element-plus'
 import zhCn from 'element-plus/es/locale/lang/zh-cn'
 import 'element-plus/theme-chalk/el-scrollbar.css'
@@ -39,6 +39,14 @@ function validateTyping(event: Event) {
   input.setCustomValidity(invalid ? '请输入有效的日期或时间，格式为 ' + format.value : outside ? '日期超出可选范围' : '')
   if (!input.validity.valid && text) event.stopPropagation()
 }
+// 日期时间浮层另有两个不经过主输入校验的编辑框，仅允许通过日历和时间列表选值。
+const panelClass = 'mall-panel-' + useId()
+function onVisible(visible: boolean) {
+  if (!visible || !dateTime.value) return
+  const inputs = document.querySelectorAll<HTMLInputElement>('.' + panelClass + ' .el-date-picker__editor-wrap input')
+  inputs.forEach(input => { input.readOnly = true })
+}
+watch(model, () => host.value?.querySelector('input')?.setCustomValidity(''))
 const fine = ref(false)
 function setMilliseconds(event: Event) {
   const input = event.target as HTMLInputElement
@@ -86,7 +94,7 @@ function vRequired(element: HTMLElement) {
         :placeholder="dateTime ? '选择日期和时间' : type === 'month' ? '选择月份' : '选择日期'"
         :disabled="disabled" :disabled-date="disabledDay" :shortcuts="shortcuts" :show-now="false"
         :format="format" :value-format="format" :automatic-dropdown="false" :append-to="dialog" :popper-options="{ strategy: 'fixed' }"
-        popper-class="mall-calendar" @update:model-value="update" />
+        :popper-class="'mall-calendar ' + panelClass" @visible-change="onVisible" @update:model-value="update" />
     </ElConfigProvider>
     <template v-if="precise && model">
       <input v-if="fine" type="number" class="milliseconds" aria-label="毫秒" min="0" max="999" required
