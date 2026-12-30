@@ -436,7 +436,7 @@ test('实际订单弹窗结构、合同操作与页脚按交易类型、单据�
   assert.equal(contractReads, reads)
 })
 
-test('订单列表临期三档用下单时的账期，保留实际结清、风控阈值和取消状态', async t => {
+test('订单列表按后台提醒天数提示到期，保留实际结清、风控阈值和取消状态', async t => {
   const { vite, staff } = await orderViews(t)
   const { default: Orders } = await vite.ssrLoadModule('/src/pages/Orders.vue')
   staff.value.permissions = { orders: 'ALL' }
@@ -445,16 +445,13 @@ test('订单列表临期三档用下单时的账期，保留实际结清、风�
   const order = { ...detail.order, paymentStatus: 'UNPAID', paymentStage: 'RELEASED',
     goods: { productName: '样本', quantity: 1 }, warehouseNames: ['总部仓'], invoiceStatus: 'PENDING' }
   const samples = [
-    [30, 21, /正常 \/ 安全.*剩 21 天/],
-    [30, 20, /中风险 \/ 关注.*剩 20 天/],
-    [30, 10, /高风险 \/ 预警.*剩 10 天/],
-    [15, 5, /高风险 \/ 预警/],
-    [60, 22, /历史留存 · 60 天.*中风险 \/ 关注/],
-    [60, 20, /^历史留存 · 60 天高风险 \/ 预警\s*剩 20 天$/],
-    [60, 19, /^历史留存 · 60 天高风险 \/ 预警\s*剩 19 天$/],
-    [2, 1, /临近到期.*剩 1 天$/],
-    [7, 8, /正常 \/ 安全.*超账期 · 按 7 天计$/],
-    [7, 0, /高风险 \/ 预警.*剩 0 天$/],
+    [15, 10, /未到期.*剩 10 天/],
+    [8, 4, /未到期.*剩 4 天/],
+    [8, 3, /到期提醒.*剩 3 天/],
+    [60, 22, /历史留存 · 60 天.*未到期/],
+    [60, 2, /历史留存 · 60 天.*到期提醒.*剩 2 天/],
+    [2, 1, /到期提醒.*剩 1 天$/],
+    [7, 0, /到期提醒.*今日到期$/],
     [30, -1, /已逾期.*逾期 1 天/],
     [30, -45, /内部风控 · 一级风险关注（45天）/],
     [30, -60, /内部风控 · 二级风险升级（60天）/],
@@ -465,9 +462,6 @@ test('订单列表临期三档用下单时的账期，保留实际结清、风�
     [15, null, /^—$/, { dueDate: '2026-02-30' }],
     [0, 12, /^—$/],
     [null, -90, /^—$/],
-    [3, 2, /中风险 \/ 关注/],
-    [3, 1, /高风险 \/ 预警/],
-    [30, 11, /中风险 \/ 关注/],
     [30, -89, /内部风控 · 二级风险升级（89天）/],
     [15, 12, /^已结清$/, { paymentStatus: 'PAID' }],
     [15, 12, /^—$/, { paymentStatus: 'CANCELED', displayStatus: null }],
@@ -489,7 +483,7 @@ test('订单列表临期三档用下单时的账期，保留实际结清、风�
     if (this.$options.__name !== 'Orders') return
     const state = this.$.setupState
     state.labels = { ...state.labels, ...labels, creditDueStatus: {
-      SETTLED: '已结清', OVERDUE: '已逾期', FOLLOW_UP: '一级风险关注', CONTROL: '二级风险升级',
+      SETTLED: '已结清', NOT_DUE: '未到期', OVERDUE: '已逾期', FOLLOW_UP: '一级风险关注', CONTROL: '二级风险升级',
     } }
     state.accountRules = { remindDays: 3, risk: { basis: 'OVERDUE', stageOneDays: 45, stageTwoDays: 60 } }
     await state.loadPage()

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import BusinessDate from '../components/BusinessDate.vue'
-import { computed, onBeforeUnmount, onMounted, ref, shallowRef } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
 import { formatCatalogTime } from '../api/catalogTime'
 import { ApiError, newRequestKey } from '../api/http'
 import {
@@ -17,7 +17,7 @@ import { hasGlobalPermission as can, linkFor } from '../router'
 import { pageTurnFrom, useListTask } from '../views/useListTask'
 import { useTask } from '../task'
 import { type PageTurn } from '../api/listPage'
-import { toast } from '../toast'
+import { toast, useToastError } from '../toast'
 import OrderDetailDialog from '../views/OrderDetailDialog.vue'
 import { canOpenOrder, type OrderMode } from '../views/orderSales'
 import OrderAccountSettingsDialog from '../views/OrderAccountSettingsDialog.vue'
@@ -69,12 +69,12 @@ const overview = ref<OrderPage['stats'] | null>(null)
 const { busy: loading, error, run } = useListTask()
 const { busy: exporting, run: runExport } = useTask()
 const { busy: deleting, run: runDelete } = useTask()
-const accountTask = useTask()
-const initialRules = useOrderRead()
+const rulesError = useToastError()
+const rulesRead = useOrderRead()
 
 function rulesSaved(rules: AccountRules) {
-  initialRules.cancel()
-  accountTask.error.value = ''
+  rulesRead.cancel()
+  rulesError.value = ''
   accountRules.value = rules
 }
 const applied = shallowRef<OrderFilters>({})
@@ -237,14 +237,14 @@ function listDiscount(order: OrderSummary) {
   return formatOrderDiscount(rate, labels.value.discountSource)
 }
 
-// 原型按订单留存天数的三等分展示临期程度，分界日归入风险更高的一档。
-// 仅影响列表徽标，不改已配置的内部风控、法务评估或提醒天数。
-function dueBadge(term: number, remaining: number) {
-  if (remaining < 0) return { color: '#C0392B' }
-  if (term < 3) return { label: '临近到期', color: '#E8664C' }
-  if (remaining <= Math.floor(term / 3)) return { label: '高风险 / 预警', color: '#E8664C' }
-  if (remaining <= Math.floor(term * 2 / 3)) return { label: '中风险 / 关注', color: '#E9B23C' }
-  return { label: '正常 / 安全', color: '#2F80ED' }
+// 账期天数留在原订单上，提前提醒窗口取当前已保存的商城配置。
+function dueBadge(remaining: number, remindDays?: number) {
+  const due = labels.value.creditDueStatus
+  if (remaining < 0) return { label: statusText(due, 'OVERDUE'), color: '#C0392B' }
+  if (remaining === 0) return { label: '到期提醒', color: '#E8664C' }
+  if (remindDays == null || !Number.isInteger(remindDays) || remindDays < 0 || remindDays > 30) return null
+  if (remaining <= remindDays) return { label: '到期提醒', color: '#E9B23C' }
+  return { label: statusText(due, 'NOT_DUE'), color: '#2F80ED' }
 }
 
 function creditWarning(order: OrderSummary) {
@@ -259,32 +259,41 @@ function creditWarning(order: OrderSummary) {
   const age = -daysUntilDue(ordered)
   const risk = accountRules.value?.risk
   const stage = riskStage(risk, remaining, age)
-  const badge = dueBadge(term, remaining)
+  const badge = dueBadge(remaining, accountRules.value?.remindDays)
+  if (!badge) return null
   const metricDays = risk?.basis === 'AGING' ? age : -remaining
   const control = stage === 'FOLLOW_UP' || stage === 'CONTROL'
   return {
     term: (term > 30 ? '历史留存 · ' : '') + term + ' 天',
-    label: badge.label ?? statusText(dueStatus, 'OVERDUE'),
+    label: badge.label,
     note: control ? `内部风控 · ${statusText(dueStatus, stage)}（${metricDays}天）` : undefined,
     overdueDays: stage === 'LEGAL_REVIEW' ? -remaining : undefined,
     color: badge.color,
-    days: remaining < 0 ? `逾期 ${Math.abs(remaining)} 天` : remaining > term ? `超账期 · 按 ${term} 天计` : `剩 ${remaining} 天`,
+    days: remaining < 0 ? `逾期 ${Math.abs(remaining)} 天` : remaining === 0 ? '今日到期' : `剩 ${remaining} 天`,
   }
 }
 
-function loadRules() {
-  void accountTask.run(async () => {
-    const initial = await initialRules.load(getAccountRules)
-    if (initial && !accountRules.value) accountRules.value = initial
-  })
+async function loadRules() {
+  if (!can('orders')) return
+  rulesError.value = ''
+  try {
+    const current = await rulesRead.load(getAccountRules)
+    if (current) accountRules.value = current
+  } catch (cause) {
+    accountRules.value = undefined
+    rulesError.value = cause instanceof Error ? cause.message : '账期提醒配置读取失败'
+  }
 }
 
 onMounted(() => {
   if (!can('orders')) return
   loadLabels()
+  // 查询、翻页或回到本窗口时重新读取，保存后取消旧读，避免跨账号调整后仍显示旧窗口。
+  watch(table, () => { void loadRules() })
+  globalThis.window?.addEventListener?.('focus', loadRules)
   void loadPage()
-  loadRules()
 })
+onBeforeUnmount(() => globalThis.window?.removeEventListener?.('focus', loadRules))
 </script>
 
 <template>
@@ -325,7 +334,7 @@ onMounted(() => {
     </ListToolbar>
 
     <section class="panel">
-      <button v-if="accountTask.error.value" class="btn btn-sm" type="button" @click="loadRules">重新加载账期预警规则</button>
+      <button v-if="rulesError" class="btn btn-sm" type="button" @click="loadRules">重新加载账期预警规则</button>
       <button v-if="dictTask.error.value" class="btn btn-sm" type="button" @click="loadLabels">重新加载订单字典</button>
       <form class="filter-panel filter-row commerce-filters" aria-label="筛选订单" @submit.prevent="applyFilters">
         <label class="field">
@@ -400,7 +409,7 @@ onMounted(() => {
                 <th scope="col">折扣</th><th scope="col">应付金额</th><th scope="col">发货仓</th>
                 <th scope="col">订单状态</th><th scope="col">支付方式</th><th scope="col">支付状态</th>
                 <th scope="col">发票</th><th scope="col" class="op-cell">操作</th>
-                <th scope="col" :title="accountTask.error.value">账期预警</th>
+                <th scope="col" :title="rulesError">账期预警</th>
               </tr>
             </thead>
             <tbody>

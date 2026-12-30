@@ -14,11 +14,12 @@ function phone(value?: string | null) {
 /** 仅预览。不得用当前客户资料、授信或提醒配置还原历史值，签署原文和副本不经此函数。 */
 export function previewText(body: string, variables: readonly string[] = [], context: {
   days?: number
+  remindDays?: number
   orderNo?: string
   archive?: OrderContract
   detail?: OrderDetail
 }) {
-  const { orderNo, archive, detail } = context
+  const { orderNo, archive, detail, remindDays } = context
   const order = orderNo && detail?.order?.orderNo === orderNo ? detail : undefined
   const signed = orderNo && archive?.orderNo === orderNo ? archive : undefined
   const days = signed?.creditDays ?? order?.order.creditDays ?? context.days
@@ -27,6 +28,8 @@ export function previewText(body: string, variables: readonly string[] = [], con
   const quantities = items.length && items.every(i => Number.isSafeInteger(i.quantity) && i.quantity > 0)
   const values = new Map<string, string | null | undefined>([
     ['账期天数', days != null && Number.isInteger(days) && days > 0 ? String(days) : undefined],
+    ['提醒天数', !orderNo && !archive && !detail && remindDays != null && Number.isInteger(remindDays)
+      && remindDays >= 0 && remindDays <= 30 ? String(remindDays) : undefined],
     ['订单编号', orderNo],
     ['合同编号', signed?.contractNo],
     ['用户姓名', signed?.signerName],
