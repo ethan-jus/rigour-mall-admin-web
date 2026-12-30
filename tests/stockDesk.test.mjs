@@ -51,7 +51,7 @@ test('采购优先定位唯一命中的可发商品，歧义、多条未命中�
   const a = { productName: '球杆', productCode: 'SP1', skuCode: 'A01', categoryName: '球具' }
   const b = { productName: '球刷', productCode: 'SP2', skuCode: 'B02', categoryName: '球具' }
   const c = { productName: '球盒', productCode: 'SP3', skuCode: 'C03', categoryName: '球具' }
-  const record = { items: [a, b, c], matchedProduct: b.productName, detail: { plan, deliveries: [] } }
+  const record = { items: [a, b, c], matchedLine: b, detail: { plan, deliveries: [] } }
   for (const keyword of ['球刷', 'sp2', 'B02']) {
     assert.equal(initialShipment(record, [a, b], keyword), b)
   }
@@ -71,7 +71,7 @@ test('搜索后可见商品缩减为一项时仍核对关键词和列表商品�
   const item = source.items[1]
   item.skuCode = 'SKU-B'
   source.items = [item]
-  source.plan = { ...plan, itemCount: 1, productName: item.productName }
+  source.plan = { ...plan, itemCount: 1, productName: item.productName, receivingWarehouseName: item.receivingWarehouseName }
   source.deliveries = source.deliveries.slice(1)
   source.deliveryItems = source.deliveryItems.slice(1)
   const stale = deskDetail('stock-plans', deskRow(plan), source, '')
@@ -79,14 +79,32 @@ test('搜索后可见商品缩减为一项时仍核对关键词和列表商品�
   const html = await renderToString(createSSRApp(Focus, { record: stale, linked: true, keyword: 'SKU-A' }))
   assert.match(html, /重新查询/)
   assert.doesNotMatch(html, /登记供应商发货/)
-  const sameName = deskDetail('stock-plans', deskRow({ ...plan, productName: item.productName }), source, '')
+  const sameName = deskDetail('stock-plans', deskRow({ ...source.plan, itemCount: 2 }), source, '')
   assert.equal(initialShipment(sameName, [item], 'T10'), undefined)
+  const otherWarehouse = deskRow({ ...source.plan, receivingWarehouseName: '甲仓' })
+  const swapped = deskDetail('stock-plans', otherWarehouse, source, '')
+  assert.equal(initialShipment(swapped, [item], item.productName), undefined)
+  assert.equal(initialShipment(swapped, [item], 'T10'), undefined)
   const current = deskDetail('stock-plans', deskRow(source.plan), source, '')
   assert.equal(initialShipment(current, [item], 'SKU-A'), undefined)
   assert.equal(initialShipment(current, [item], 'SKU-B'), item)
   assert.equal(initialShipment(current, [item], plan.planNo), item)
   assert.equal(initialShipment(current, [item], 'T10'), item)
   assert.equal(initialShipment(current, [item], ''), item)
+})
+
+test('跨仓查询按清单命中行核对收货仓，不能拿详情首行替代', () => {
+  const source = sample()
+  const item = source.items[1]
+  Object.assign(item, { categoryName: '球具', receivingAddress: '乙仓地址' })
+  const summary = {
+    ...plan, productName: item.productName, categoryName: item.categoryName,
+    receivingWarehouseName: item.receivingWarehouseName, receivingAddress: item.receivingAddress,
+  }
+  const selected = fields => deskDetail('stock-plans', deskRow({ ...summary, ...fields }), source, 'B')
+  assert.equal(initialShipment(selected({}), [item], item.productName), item)
+  assert.equal(initialShipment(selected({ receivingAddress: '其他地址' }), [item], item.productName), undefined)
+  assert.equal(initialShipment(selected({ categoryName: '其他品类' }), [item], item.productName), undefined)
 })
 
 test('计划按来源与可发条件共同筛选，保留加急原单，单仓不误用整单数量', () => {

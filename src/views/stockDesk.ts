@@ -70,8 +70,8 @@ export function deskDetail(view: PlanView, row: DeskRow, source: PlanDetail, war
   if (!items.length) throw new Error('当前收货仓没有可见商品，请刷新后核对')
   if (view === 'stock-plans') {
     // 清单项数按整单可见行统计。范围变化后，即使商品同名也不能沿用原命中结果。
-    const matchedProduct = row.plan?.itemCount === detail.items.length ? row.plan.productName : undefined
-    return { detail, items, batch: undefined, matchedProduct }
+    const matchedLine = row.plan?.itemCount === detail.items.length ? row.plan : undefined
+    return { detail, items, batch: undefined, matchedLine }
   }
   const delivery = detail.deliveries.find(d => d.id === row.id)
   if (!delivery || delivery.deliveryNo !== row.number || detail.plan.status !== 'APPROVED') throw new Error('批次已变更，请刷新后核对')
@@ -86,16 +86,21 @@ export function deskDetail(view: PlanView, row: DeskRow, source: PlanDetail, war
 export type DeskDetail = ReturnType<typeof deskDetail>
 
 // 关键词也可能命中计划号或运单号。多商品时无法唯一定位，就由采购明确选择。
-export function initialShipment({ items, detail, matchedProduct }: DeskDetail, allowed: PlanItem[], keyword: string) {
+export function initialShipment({ items, detail, matchedLine }: DeskDetail, allowed: PlanItem[], keyword: string) {
   const term = keyword.trim().toLowerCase()
   if (!term) return allowed.length === 1 ? allowed[0] : undefined
+  if (!matchedLine) return
   const matches = (field?: string | null) => field?.toLowerCase().includes(term)
   const { plan, deliveries } = detail
   const matchesDocument = [plan.planNo, plan.sourceOrderNo, plan.applicantName].some(matches) ||
     deliveries.some(d => matches(d.deliveryNo) || matches(d.trackingNo))
   const hits = matchesDocument ? items : items.filter(item =>
     [item.productName, item.productCode, item.skuCode, item.categoryName].some(matches))
-  if (hits.length === 1 && hits[0].productName === matchedProduct && allowed.includes(hits[0])) return hits[0]
+  if (hits.length !== 1) return
+  const [item] = hits
+  if (allowed.includes(item) && item.productName === matchedLine.productName &&
+    item.categoryName === matchedLine.categoryName && item.receivingWarehouseName === matchedLine.receivingWarehouseName &&
+    item.receivingAddress === matchedLine.receivingAddress) return item
 }
 
 export function canDispatch(plan: Plan, item: PlanItem) {
