@@ -366,14 +366,39 @@ test('编辑税率保留未填写原值，字典没有 0% 时不能新增该值�
   assert.deepEqual(invoiceTaxOptions(active, null).map(o => o.code), [null, '0%'])
 })
 
-test('仅最后一笔全冲记录可以重开，新申请待开、已开或撤销均不会重启旧申请', async () => {
-  const { canReopen } = await import('../src/api/invoices.ts')
-  const row = { latest: true, reopenAmount: 17.8, noReissueNeeded: false, credited: '18.80', totalAmount: 18.8, reopenedRequestNo: null, reopenedStatus: null }
+test('首次重开仅允许最后一笔全冲记录，未关联申请时不携带恢复参数', async () => {
+  const { canReopen, invoiceReopenPath } = await import('../src/api/invoices.ts')
+  const row = { requestNo: 'KP1', orderNo: 'DD1', redNo: 'FP1', latest: true, reopenAmount: 17.8,
+    noReissueNeeded: false, credited: '18.80', totalAmount: 18.8, reopenedRequestNo: null, reopenedStatus: null }
   assert.equal(canReopen(row, () => true), true)
+  assert.equal(invoiceReopenPath(row), '/api/admin/v1/finance/invoices/reversals/FP1/reopen')
   assert.equal(canReopen(row, code => code !== 'invoiceDone.reopen'), false)
   for (const patch of [{ latest: false }, { noReissueNeeded: true }, { reopenAmount: null }, { credited: '18.79' }, { credited: '18.81' }, { reopenedRequestNo: 'KP1' },
-    ...['PENDING', 'ISSUED', 'CANCELLED'].map(reopenedStatus => ({ reopenedStatus }))]) {
+    { reopenedVersion: 3 }, ...['PENDING', 'ISSUED', 'CANCELLED'].map(reopenedStatus => ({ reopenedStatus }))]) {
     assert.equal(canReopen({ ...row, ...patch }, () => true), false)
+  }
+})
+
+test('恢复沿用已撤销重开申请号、撤销版本和两位小数净额，缺关联或无权时禁止操作', async () => {
+  const { canReopen, invoiceReopenPath } = await import('../src/api/invoices.ts')
+  const row = { requestNo: 'KP1', orderNo: 'DD1', redNo: 'FP2', latest: true, reopenAmount: 17.8, noReissueNeeded: false,
+    credited: '18.80', totalAmount: 18.8, reopenedRequestNo: 'KP2', reopenedStatus: 'CANCELLED', reopenedVersion: 3 }
+  const prefix = '/api/admin/v1/finance/invoices/reversals/FP2/reopen?restoreRequestNo=KP2&restoreVersion=3&restoreAmount='
+  assert.equal(canReopen(row, () => true), true)
+  assert.equal(invoiceReopenPath(row), prefix + '17.80')
+  const large = '9999999999999999.99'
+  assert.equal(invoiceReopenPath({ ...row, credited: large, totalAmount: large, reopenAmount: large }), prefix + large)
+  for (const permission of ['invoiceDone', 'invoiceDone.reopen']) {
+    assert.equal(canReopen(row, code => code !== permission), false)
+  }
+  for (const patch of [{ latest: false }, { noReissueNeeded: true }, { credited: 18.79 }, { credited: 18.81 },
+    { orderNo: '' }, { requestNo: null }, { redNo: ' /' },
+    ...[null, 'KP1', 'AP2', ' KP2', ''].map(reopenedRequestNo => ({ reopenedRequestNo })),
+    ...[null, 'PENDING', 'ISSUED', 'NEED_SUPPLEMENT'].map(reopenedStatus => ({ reopenedStatus })),
+    ...[undefined, null, 0, -1, 1.5, '3', Number.MAX_SAFE_INTEGER + 1].map(reopenedVersion => ({ reopenedVersion })),
+    ...[null, 0, -1, 18.81, '0.001', ''].map(reopenAmount => ({ reopenAmount }))]) {
+    assert.equal(canReopen({ ...row, ...patch }, () => true), false)
+    assert.equal(invoiceReopenPath({ ...row, ...patch }), undefined)
   }
 })
 
