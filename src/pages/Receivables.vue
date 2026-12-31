@@ -57,7 +57,7 @@ function saved(message: string) {
       :exporting="exporting" @search="load(1, $event)" @download="downloadList">
       <template v-if="canBatch">
         <span v-if="available.length" class="batch-hint">仅选本页可收款的账期单</span>
-        <span v-if="available.length" class="batch-total" role="status">本页已选 {{ selected.length }} 笔 · 合计 {{ money(total) }}</span>
+        <span class="batch-total" role="status">本页已选 {{ selected.length }} 笔 · 合计 {{ money(total) }}</span>
         <button class="btn btn-primary" type="button" :title="table && !available.length ? '本页暂无可确认的账期单' : undefined" :disabled="busy || !selected.length" @click="batch = true">
           ✓ 批量确认收款
         </button>
@@ -75,8 +75,8 @@ function saved(message: string) {
       </template>
       <template v-if="table">
         <thead><tr>
-          <th v-if="canBatch && available.length" class="selection" scope="col" title="全选本页可确认的账期订单">
-            <input type="checkbox" aria-label="全选本页可确认的账期订单"
+          <th v-if="canBatch" class="selection" scope="col" :title="available.length ? '全选本页可确认的账期订单' : '本页暂无可确认的账期单'">
+            <input type="checkbox" aria-label="全选本页可确认的账期订单" :disabled="!available.length"
               :checked="available.length > 0 && selected.length === available.length"
               :indeterminate="selected.length > 0 && selected.length < available.length"
               @change="chosen = selected.length === available.length ? [] : available.map(row => row.receivableNo)" />
@@ -87,9 +87,9 @@ function saved(message: string) {
           <th scope="col" title="最近一次收款确认时间">付款时间</th><th scope="col" class="op-cell">操作</th>
         </tr></thead>
         <tbody>
-          <tr v-if="!table.items.length"><td :colspan="canBatch && available.length ? 15 : 14"><div class="empty-state" role="status"><span class="empty-icon" aria-hidden="true">▤</span>暂无符合条件的数据，请调整筛选条件</div></td></tr>
+          <tr v-if="!table.items.length"><td :colspan="canBatch ? 15 : 14"><div class="empty-state" role="status"><span class="empty-icon" aria-hidden="true">▤</span>暂无符合条件的数据，请调整筛选条件</div></td></tr>
           <tr v-for="(row, index) in table.items" :key="row.receivableNo">
-            <td v-if="canBatch && available.length" class="selection">
+            <td v-if="canBatch" class="selection">
               <input v-model="chosen" type="checkbox" :disabled="!canCollect(row)" :value="row.receivableNo"
                 :aria-label="canCollect(row) ? '选择 ' + row.receivableNo : row.receivableNo" />
             </td>

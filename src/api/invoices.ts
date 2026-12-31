@@ -207,10 +207,13 @@ export async function getInvoiceFile(no: string, versionNo: number) {
   return body
 }
 
+function validBusinessNo(value: unknown): value is string {
+  return typeof value === 'string' && /^[A-Za-z0-9_-]{1,32}$/.test(value)
+}
+
 /** 先校验原始关联数，不通过去重、过滤或截取首项把异常申请当作单笔申请。 */
 export function validInvoiceOrders(numbers: unknown): numbers is [string] {
-  return Array.isArray(numbers) && numbers.length === 1 &&
-    typeof numbers[0] === 'string' && /^[A-Za-z0-9_-]{1,32}$/.test(numbers[0])
+  return Array.isArray(numbers) && numbers.length === 1 && validBusinessNo(numbers[0])
 }
 
 /** 管理端只检查关联结构，订单归属、可开金额与最终资格由服务端复核。 */
@@ -280,7 +283,11 @@ export function invoiceWriter() {
     reverse: (row: Invoice, file: File, invoiceNo: string, issuedAt: string, amount: string, reason: string) =>
       send(invoicePath(row.requestNo) + '/reversals', 'POST', { version: row.version, printedNo: row.invoiceNo,
         invoiceNo: invoiceNo.trim(), issuedAt, amount, reason: reason.trim() }, file),
-    reopen: (redNo: string) => send(base + '/reversals/' + encodeURIComponent(redNo) + '/reopen', 'POST'),
+    reopen: (record: ReversalRecord) => {
+      const path = invoiceReopenPath(record)
+      if (!path) throw new Error('重开申请信息已变更，请刷新红冲记录后核对')
+      return send(path, 'POST')
+    },
     edit: (no: string, data: InvoiceEdit) => send(invoicePath(no), 'PUT', data),
     remove: (no: string, version: number) => send(invoicePath(no) + '?' + query({ version }), 'DELETE'),
     issue: (no: string, version: number, file: File, invoiceNo: string, issuedAt: string) =>
@@ -350,6 +357,8 @@ export interface ReversalRecord {
   hasFile: boolean
   reopenedRequestNo: string | null
   reopenedStatus: string | null
+  /** 关联重开申请的当前版本。旧服务未提供时禁止恢复已撤销申请。 */
+  reopenedVersion?: number | null
   latest: boolean
   reopenAmount: FinanceMoney | null
   noReissueNeeded: boolean
@@ -364,9 +373,31 @@ export function reversalFile(redNo: string, original: boolean) {
     original ? '原蓝票' : '红字发票')
 }
 
+/** 首次重开不传恢复参数。恢复必须使用同一笔红冲记录上的申请号、撤销版本和本次确认净额。 */
+export function invoiceReopenPath(record: ReversalRecord) {
+  const { redNo, reopenedRequestNo, reopenedStatus, reopenedVersion, reopenAmount } = record
+  if (record.latest !== true || record.noReissueNeeded !== false || reopenAmount == null ||
+      !validBusinessNo(record.orderNo) || !validBusinessNo(record.requestNo) || !validBusinessNo(redNo)) return
+  let cents: bigint
+  try {
+    cents = positiveCents(reopenAmount)
+    const total = positiveCents(record.totalAmount)
+    if (cents > total || positiveCents(record.credited) !== total) return
+  } catch {
+    return
+  }
+  const path = base + '/reversals/' + encodeURIComponent(redNo) + '/reopen'
+  if (reopenedRequestNo == null && reopenedStatus == null && reopenedVersion == null) return path
+  if (reopenedStatus !== 'CANCELLED' || typeof reopenedRequestNo !== 'string' || reopenedRequestNo === record.requestNo ||
+      !/^KP[1-9]\d{0,18}$/.test(reopenedRequestNo) || reopenedVersion == null ||
+      !Number.isSafeInteger(reopenedVersion) || reopenedVersion < 1) return
+  return path + '?' + query({
+    restoreRequestNo: reopenedRequestNo,
+    restoreVersion: reopenedVersion,
+    restoreAmount: String(cents / 100n) + '.' + String(cents % 100n).padStart(2, '0'),
+  })
+}
+
 export function canReopen(record: ReversalRecord, can: (code: string) => boolean) {
-  return can('invoiceDone') && can('invoiceDone.reopen') && record.latest === true
-    && record.reopenAmount != null && !record.noReissueNeeded && positiveCents(record.reopenAmount) <= positiveCents(record.totalAmount)
-    && record.reopenedRequestNo == null && !record.reopenedStatus
-    && positiveCents(record.credited) === positiveCents(record.totalAmount)
+  return can('invoiceDone') && can('invoiceDone.reopen') && !!invoiceReopenPath(record)
 }

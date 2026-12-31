@@ -238,6 +238,18 @@ test('只有拦截原因时，单笔和批量仍被阻止，列表与详情不�
   }
 })
 
+test('有批量权限时固定显示选择列及已选合计，本页无可收账期单仅禁用操作', async () => {
+  const { readFile } = await import('node:fs/promises')
+  const page = await readFile(new URL('../src/pages/Receivables.vue', import.meta.url), 'utf8')
+  assert.match(page, /<th v-if="canBatch" class="selection"/)
+  assert.match(page, /<td v-if="canBatch" class="selection"/)
+  assert.match(page, /:colspan="canBatch \? 15 : 14"/)
+  assert.match(page, /<span class="batch-total" role="status">本页已选/)
+  assert.match(page, /aria-label="全选本页可确认的账期订单" :disabled="!available.length"/)
+  assert.match(page, /v-model="chosen" type="checkbox" :disabled="!canCollect\(row\)"/)
+  assert.match(page, /:disabled="busy \|\| !selected.length"/)
+})
+
 test('账款列表与详情只展示未结清、无核验异常的账期逾期天数', () => {
   const row = { ...credit, overdueDays: 60 }
   assert.equal(receivableOverdueDays(row), 60)
